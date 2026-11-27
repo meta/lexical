@@ -17,6 +17,7 @@ import type {
   ThematicBreak,
 } from 'mdast';
 
+import isCjkCharacter from '@lexical/internal/isCjkCharacter';
 import {fromMarkdown} from 'mdast-util-from-markdown';
 
 import {createNodeImporter} from './MdastImport';
@@ -53,6 +54,33 @@ function contentStartOffset(node: MdastNode, line: string): number {
     }
     current = current.children[0];
   }
+}
+
+// Scripts written without spaces between words, beside the CJK of the
+// CJK-friendly amendment.
+const UNSPACED_SCRIPT =
+  /[\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}]/u;
+const WORD_CHARACTER = /[\p{L}\p{N}\p{M}]/u;
+
+/**
+ * Whether the character before `offset` in `value` is inside a word of a
+ * script written with spaces between words: a letter, digit or mark of any
+ * script but CJK, Thai, Lao, Khmer and Myanmar.
+ */
+function followsWordCharacter(value: string, offset: number): boolean {
+  if (offset === 0) {
+    return false;
+  }
+  const code = value.charCodeAt(offset - 1);
+  const character =
+    code >= 0xdc00 && code <= 0xdfff && offset > 1
+      ? value.slice(offset - 2, offset)
+      : value[offset - 1];
+  return (
+    WORD_CHARACTER.test(character) &&
+    !isCjkCharacter(character) &&
+    !UNSPACED_SCRIPT.test(character)
+  );
 }
 
 /**
@@ -234,15 +262,15 @@ export class MarkdownStreamScanner {
     // CommonMark also opens a `*` or `~` run inside a word, so `2*3*4` and
     // `x*y*z` read as emphasis. Typed, they are math or names, so emphasis,
     // strong and strikethrough convert only at the start of a word. (`_` runs
-    // never open inside a word.) Only ASCII letters and digits count, so text
-    // without spaces between words, such as Chinese or Japanese, still
+    // never open inside a word.) A letter, digit or mark of any script counts
+    // (`café*x*`, `слово*курсив*`), except in scripts written without spaces
+    // between words, such as Chinese, Japanese or Thai, where it still
     // converts.
     if (
-      start > 0 &&
       (last.type === 'emphasis' ||
         last.type === 'strong' ||
         last.type === 'delete') &&
-      /[A-Za-z0-9]/.test(value[start - 1])
+      followsWordCharacter(value, start)
     ) {
       return null;
     }
