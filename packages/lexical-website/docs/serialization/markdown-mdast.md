@@ -24,6 +24,8 @@ to `@lexical/markdown` built on the
 spec-compliant parser used by `remark`, and recognizes Markdown typing
 shortcuts by feeding keystrokes back through that same grammar — there
 is no second set of regular expressions to keep in sync with import.
+Typing only holds back two constructs that grammar reads, as
+[What typing leaves as typed](#what-typing-leaves-as-typed) describes.
 
 The trade-off is bundle weight: the micromark/mdast stack costs
 roughly 26 kB (min+gzip) more than the bespoke `@lexical/markdown`
@@ -90,6 +92,29 @@ their content (without `MdastTableExtension`, which brings the GFM
 table grammar, a table is read as plain CommonMark), and typing
 shortcuts only fire for constructs the editor can represent (`> `
 stays literal without `MdastBlockquoteExtension`).
+
+## What typing leaves as typed
+
+Typed, two constructs that CommonMark reads stay as typed, since typed
+they are more often something else:
+
+- Emphasis, strong and strikethrough whose opening delimiter follows a
+  letter or decimal digit of any script, as in `2*3*4`, `x*y*z` or
+  `café*x*`: math or a name. They still convert after a space or
+  punctuation (`a *b*`, `(*b*`), after a symbol or a number that is not a
+  decimal digit (`½*x*`, `①*x*`), and after a letter of a script written
+  without spaces between words: Chinese, Japanese and Korean, Thai, Lao,
+  Khmer, Myanmar and the other Tai scripts (`中文*强调*`).
+- A `__` run around one word of ASCII letters, digits and underscores, as
+  in Python's `__init__`: a name. It keeps its underscores inside another
+  construct too, when that construct's closing delimiter is typed:
+  `*the __init__*`, `~~old __init__~~`, `**__init__**` and
+  `[see __init__](https://example.com)`. `**word**`, `__two words__`,
+  `_word_` and `___word___` (bold italic, a delimiter run rather than a
+  name) still convert.
+
+Imported Markdown is read as CommonMark reads it: `x*y*z` imports with an
+italic `y`, and `__init__` as a bold `init`.
 
 ## Import and export share one extension
 
