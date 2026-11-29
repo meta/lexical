@@ -87,7 +87,7 @@ import {
   withEdits,
 } from './cmarkGfmModel';
 import {getStrictMicromarkExtensions, isReferenceAgnostic} from './compile';
-import {parseRecordingForeignReads} from './foreignReads';
+import {type ForeignReads, parseRecordingForeignReads} from './foreignReads';
 import {
   $exportLineBreak,
   $isBlockLevelNode,
@@ -2546,6 +2546,38 @@ function writeReferences(markdown: string, edits: Iterable<number>): string {
 }
 
 /**
+ * What the constructs of foreign syntax among `extensions` read of
+ * `markdown`, which micromark reads as `document` (see
+ * `parseRecordingForeignReads`); null without such syntax. The records come
+ * from wrapping those constructs, which syntax may tell apart from
+ * micromark's own objects: where that parse throws or reads otherwise, every
+ * character reads as read, so that a parse judges every repair, as without
+ * the records.
+ */
+function recordForeignReads(
+  markdown: string,
+  extensions: MicromarkExtension[],
+  document: string,
+): ForeignReads | null {
+  try {
+    const recorded = parseRecordingForeignReads(markdown, extensions);
+    if (
+      !recorded ||
+      readForCmarkGfm(markdown, recorded.events).document === document
+    ) {
+      return recorded;
+    }
+  } catch {
+    // Read as unknown below.
+  }
+  return {
+    events: [],
+    isRead: new Uint8Array(markdown.length).fill(1),
+    resolved: [[-1, markdown.length]],
+  };
+}
+
+/**
  * The index of the first of `sorted`, in ascending order, that is at least
  * `value`.
  */
@@ -2738,12 +2770,9 @@ function toCmarkGfmCompatible(
   if (!isProbe && !CMARK_GFM_GATE.test(markdown)) {
     return markdown;
   }
-  // With syntax that the pairing model does not read, the reading records
-  // what its constructs read, so that the model judges where none of them
-  // read an edit.
-  // And what it looked up of the definitions, so that the model judges an
-  // edit in brackets that matches no label otherwise than before.
-  // And what its literal autolinks read.
+  // The reading records what it looked up of the definitions, so that the
+  // model judges an edit in brackets that matches no label otherwise than
+  // before, and what its literal autolinks read.
   const labels = baseEvents ? null : createLabelLookups();
   const literalReads = baseEvents ? null : createLiteralReads(markdown.length);
   const prepare =
@@ -2753,13 +2782,7 @@ function toCmarkGfmCompatible(
           recordLiteralReads(literalReads)(parser);
         }
       : undefined;
-  const foreign =
-    isProbe || baseEvents
-      ? null
-      : parseRecordingForeignReads(markdown, extensions, prepare);
-  const events = foreign
-    ? foreign.events
-    : baseEvents || parseEvents(markdown, extensions, prepare);
+  const events = baseEvents || parseEvents(markdown, extensions, prepare);
   const {excluded, parentPairs, roles, runsBeside, runsNear, subjects} =
     analyzeForCmarkGfm(markdown, events, areCells);
   const searches: SubjectSearch[] = subjects
@@ -2780,6 +2803,13 @@ function toCmarkGfmCompatible(
     return markdown;
   }
   const base = readForCmarkGfm(markdown, events);
+  // With syntax that the pairing model does not read, a parse of its own
+  // records what its constructs read, so that the model judges where none
+  // of them read an edit.
+  const foreign =
+    isProbe || baseEvents
+      ? null
+      : recordForeignReads(markdown, extensions, base.document);
   // The last text parsed and how micromark reads it as a document, which
   // the final check takes as it is when the edits it checks are those.
   let lastParsed = markdown;

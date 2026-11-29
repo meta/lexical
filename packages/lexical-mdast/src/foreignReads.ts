@@ -13,6 +13,7 @@ import type {
   Extension as MicromarkExtension,
   ParseContext,
   Point,
+  Resolver,
   TokenizeContext,
 } from 'micromark-util-types';
 
@@ -62,6 +63,9 @@ let contexts: WeakMap<TokenizeContext, TokenizeContext> | null = null;
 // The construct that each copy of a construct tracked is of, which the
 // context of an attempt gives as its current construct.
 let originals: WeakMap<Construct, Construct> | null = null;
+// The copy of each `resolveAll` tracked: micromark runs one once, however
+// many constructs or codes hold it, by its identity.
+let resolveAlls: WeakMap<Resolver, Resolver> | null = null;
 // The effects of each tokenizer whose `consume` records the attempts.
 let trackedEffects: WeakSet<Effects> | null = null;
 // Each strict extension list, with the constructs of foreign syntax tracked,
@@ -116,6 +120,24 @@ function trackContext(context: TokenizeContext): TokenizeContext {
   return tracked;
 }
 
+/**
+ * `resolver`, given the context that the tokenizer of its construct is, and
+ * called on `receiver` where micromark calls it on the construct.
+ */
+function trackResolver(
+  resolver: Resolver,
+  receiver: Construct | undefined,
+): Resolver {
+  return function (this: unknown, events, context) {
+    resolving++;
+    try {
+      return resolver.call(receiver ?? this, events, trackContext(context));
+    } finally {
+      resolving--;
+    }
+  };
+}
+
 /** `construct`, recording what each attempt of it reads. */
 function trackConstruct(construct: Construct): Construct {
   const {previous, tokenize} = construct;
@@ -123,19 +145,24 @@ function trackConstruct(construct: Construct): Construct {
     return construct;
   }
   const hasResolver = Boolean(construct.resolveAll || construct.resolveTo);
-  // Its resolvers are given the context its tokenizer is.
+  // Its resolvers are given the context its tokenizer is. micromark calls
+  // `resolve` and `resolveTo` on the construct, and `resolveAll` apart from
+  // it.
   const resolvers: Partial<Construct> = {};
   for (const key of ['resolve', 'resolveAll', 'resolveTo'] as const) {
     const resolver = construct[key];
     if (resolver) {
-      resolvers[key] = function (this: unknown, events, context) {
-        resolving++;
-        try {
-          return resolver.call(this, events, trackContext(context));
-        } finally {
-          resolving--;
+      if (key === 'resolveAll') {
+        resolveAlls ||= new WeakMap();
+        let wrapped = resolveAlls.get(resolver);
+        if (!wrapped) {
+          wrapped = trackResolver(resolver, undefined);
+          resolveAlls.set(resolver, wrapped);
         }
-      };
+        resolvers[key] = wrapped;
+      } else {
+        resolvers[key] = trackResolver(resolver, construct);
+      }
     }
   }
   const tracked = inheriting(construct, {

@@ -10,6 +10,7 @@
 
 import type {MdastConfig} from '../../index';
 import type {
+  Code,
   Construct,
   Event,
   Extension as MicromarkExtension,
@@ -807,6 +808,121 @@ describe('the model of the cmark-gfm pass', () => {
         parseRecordingForeignReads(markdown, [strictEmphasis(), {flow}])!
           .resolved;
 
+      // At `%` or `$`, the code and the lowercase letters after it.
+      const word = (type: 'markSequence' | 'thematicBreak'): Construct => ({
+        name: type,
+        tokenize(effects, ok) {
+          const rest: State = code => {
+            if (code !== null && code > 96 && code < 123) {
+              effects.consume(code);
+              return rest;
+            }
+            effects.exit(type);
+            return ok(code);
+          };
+          return code => {
+            effects.enter(type);
+            effects.consume(code);
+            return rest;
+          };
+        },
+      });
+      // A parse of another document from inside the first, once.
+      const parseInside = () => {
+        let isInside = false;
+        return () => {
+          if (!isInside) {
+            isInside = true;
+            parseRecordingForeignReads('$x', [
+              {text: {36: word('thematicBreak')}},
+            ]);
+            isInside = false;
+          }
+        };
+      };
+      const isReadOf = (markdown: string, construct: Construct) =>
+        [
+          ...parseRecordingForeignReads(markdown, [{text: {37: construct}}])!
+            .isRead,
+        ].join('');
+
+      it('keeps the records of a parse that another parses inside', () => {
+        const inside = parseInside();
+        const {tokenize} = word('markSequence');
+        const construct: Construct = {
+          name: 'parsing',
+          tokenize(effects, ok, nok) {
+            inside();
+            return tokenize.call(this, effects, ok, nok);
+          },
+        };
+        expect(isReadOf('ab %cd ef', construct)).toBe('001111100');
+        // And the attempts it is inside of: a check reads `cd` after it.
+        const looking: Construct = {
+          partial: true,
+          tokenize(effects, _ok, nok) {
+            const rest: State = code => {
+              if (code !== null && code > 96 && code < 123) {
+                effects.consume(code);
+                return rest;
+              }
+              return nok(code);
+            };
+            return code => {
+              effects.enter('markSequence');
+              effects.consume(code);
+              return rest;
+            };
+          },
+        };
+        const checking: Construct = {
+          name: 'checking',
+          tokenize(effects, ok) {
+            inside();
+            const one: State = code => {
+              effects.enter('markSequence');
+              effects.consume(code);
+              effects.exit('markSequence');
+              return ok;
+            };
+            return code => effects.check(looking, one, one)(code);
+          },
+        };
+        expect(isReadOf('ab %cd ef', checking)).toBe('001111100');
+      });
+
+      it('records what its check before an attempt reads of the events', () => {
+        const construct: Construct = {
+          ...word('markSequence'),
+          previous() {
+            return this.events.length >= 0;
+          },
+        };
+        expect(isReadOf('ab cd %e', construct)).toBe('11111111');
+      });
+
+      it.each(['resolve', 'resolveTo'] as const)(
+        'gives %s the context its tokenizer is given',
+        key => {
+          const contexts = new WeakSet<object>();
+          const {tokenize} = word('markSequence');
+          const construct: Construct = {
+            [key]: (events: Event[], context: object) => {
+              if (!contexts.has(context)) {
+                throw new Error('Not the context of the tokenizer');
+              }
+              return events;
+            },
+            name: 'resolving',
+            tokenize(effects, ok, nok) {
+              contexts.add(this);
+              return tokenize.call(this, effects, ok, nok);
+            },
+          };
+          expect(isReadOf('ab %cd', construct)).toBe('001111');
+        },
+      );
+
       it('keeps a read with the innermost attempt until it ends', () => {
         // So that a read costs the same however deep the attempts are.
         const outer = {max: 0};
@@ -978,8 +1094,9 @@ describe('the model of the cmark-gfm pass', () => {
         [`$a$${SPLITS}`, `${SPLITS} $`, '$©$_a_', '$a ©_a_', '©_a_ $b$ ©_c_'],
       );
       expect(createCmarkGfmModel).toHaveBeenCalled();
-      // The reading and the final check, however long the paragraph.
-      expect(countParsesWith(editor, long)).toBe(2);
+      // The reading, the records of the syntax and the final check, however
+      // long the paragraph.
+      expect(countParsesWith(editor, long)).toBe(3);
     });
 
     // An odd number of references on a line that says `REVIEW` makes it a
@@ -1137,8 +1254,8 @@ describe('the model of the cmark-gfm pass', () => {
       };
       const markdown = `©_a_ ${twenty}`;
       const editor = expectAsParsing([{text: {169: peek}}], [markdown]);
-      expect(countParsesWith(editor, markdown)).toBe(121);
-      expect(countParsesWith(editor, `x ${twenty}`)).toBe(2);
+      expect(countParsesWith(editor, markdown)).toBe(122);
+      expect(countParsesWith(editor, `x ${twenty}`)).toBe(3);
     });
 
     it.each(['resolveAll', 'resolveTo'] as const)(
@@ -1149,10 +1266,10 @@ describe('the model of the cmark-gfm pass', () => {
           [{text: {61: createMark(resolver)}}],
           [`==${SPLITS}`, `${SPLITS}==`],
         );
-        expect(countParsesWith(editor, `==${twenty}`)).toBeGreaterThan(2);
-        expect(countParsesWith(editor, twenty)).toBe(2);
+        expect(countParsesWith(editor, `==${twenty}`)).toBeGreaterThan(3);
+        expect(countParsesWith(editor, twenty)).toBe(3);
         // An attempt that fails at the end resolves nothing.
-        expect(countParsesWith(editor, `${twenty} =`)).toBe(2);
+        expect(countParsesWith(editor, `${twenty} =`)).toBe(3);
       },
     );
 
@@ -1261,6 +1378,135 @@ describe('the model of the cmark-gfm pass', () => {
         );
       });
 
+      // Each checks what micromark gives it against what the records of
+      // its reads may give in its place, and throws, or reads `%` otherwise,
+      // where they differ: the records are then left out.
+      it.each([
+        'the context in its events',
+        'one slice function',
+        'a slice fixed on its context',
+        "its construct among the parser's",
+        'its construct as a property of its context',
+        'its construct to its resolver',
+        'its construct to its resolver at the end',
+        'the context in its events, reading otherwise',
+      ])('where it sees %s', check => {
+        const construct: Construct = {
+          ...percent(),
+          tokenize(effects, ok) {
+            const {sliceSerialize, text} = {
+              sliceSerialize: this.sliceSerialize,
+              text: this.parser.constructs.text,
+            };
+            if (check === 'one slice function') {
+              if (this.sliceSerialize !== this.sliceSerialize) {
+                throw new Error(check);
+              }
+            } else if (check === 'a slice fixed on its context') {
+              Object.defineProperty(this, 'sliceSerialize', {
+                configurable: false,
+                value: sliceSerialize,
+                writable: false,
+              });
+            } else if (check === "its construct among the parser's") {
+              if (![text[37]].flat().includes(this.currentConstruct!)) {
+                throw new Error(check);
+              }
+            } else if (check === 'its construct as a property of its context') {
+              const own = Object.getOwnPropertyDescriptor(
+                this,
+                'currentConstruct',
+              );
+              if (own && own.value !== this.currentConstruct) {
+                throw new Error(check);
+              }
+            }
+            return code => {
+              effects.enter('markSequence');
+              const isSame = this.events[this.events.length - 1][2] === this;
+              if (check === 'the context in its events' && !isSame) {
+                throw new Error(check);
+              }
+              effects.consume(code);
+              effects.exit('markSequence');
+              if (check === 'a slice fixed on its context') {
+                this.sliceSerialize(this.events[this.events.length - 1][1]);
+              }
+              // A thematic break where it sees another context.
+              return check === 'the context in its events, reading otherwise' &&
+                !isSame
+                ? (next: Code) => {
+                    effects.enter('thematicBreak');
+                    effects.consume(next);
+                    effects.exit('thematicBreak');
+                    return ok;
+                  }
+                : ok;
+            };
+          },
+        };
+        if (check === 'its construct to its resolver') {
+          construct.resolve = function (this: unknown, events) {
+            if (this !== construct) {
+              throw new Error(check);
+            }
+            return events;
+          };
+        } else if (check === 'its construct to its resolver at the end') {
+          construct.resolveTo = function (this: unknown, events) {
+            if (this !== construct) {
+              throw new Error(check);
+            }
+            return events;
+          };
+        }
+        expect(exportBeside(construct)).toBe('% &#xA9;_a_');
+        // Without the records, or where the construct resolved, a parse
+        // judges every repair: 14 parses, against 3 with them.
+        const editor = createModelEditor(true, [MdastGfmExtension], {
+          micromarkExtensions: [{text: {37: construct}}],
+        });
+        expect(countParsesWith(editor, `% ${SPLITS} ${SPLITS}`)).toBe(
+          check === 'its construct to its resolver' ? 3 : 14,
+        );
+      });
+
+      it.each([
+        ['one construct with a resolver at two codes', true],
+        ['two constructs that share a resolver', false],
+      ])('where it has %s', (_name, isOne) => {
+        // micromark runs a resolver once; twice, it throws.
+        const resolvedTokens = new WeakSet<object>();
+        const resolveAll = (events: Event[]) => {
+          for (const [kind, token] of events) {
+            if (kind === 'enter' && token.type === 'markSequence') {
+              if (resolvedTokens.has(token)) {
+                throw new Error('Resolved twice');
+              }
+              resolvedTokens.add(token);
+            }
+          }
+          return events;
+        };
+        const construct: Construct = {...percent(), resolveAll};
+        const editor = createModelEditor(true, [MdastGfmExtension], {
+          micromarkExtensions: [
+            {
+              text: {
+                36: construct,
+                37: isOne ? construct : {...percent(), resolveAll},
+              },
+            },
+          ],
+        });
+        // The records hold: the second paragraph is the model's.
+        const markdown = `$ %\n\n${SPLITS} ${SPLITS}`;
+        expect(exportWith(editor, markdown)).toBe(
+          `$ %\n\n${SPLITS_REPAIRED} ${SPLITS_REPAIRED}`,
+        );
+        expect(countParsesWith(editor, markdown)).toBe(3);
+      });
+
       it('where its context gives it as the construct under way', () => {
         const construct: Construct = {
           ...percent(),
@@ -1318,7 +1564,7 @@ describe('the model of the cmark-gfm pass', () => {
       };
       const markdown = '©*©_a_©_*©#';
       const editor = expectAsParsing([{text: {35: hashtag}}], [markdown]);
-      expect(countParsesWith(editor, markdown)).toBe(4);
+      expect(countParsesWith(editor, markdown)).toBe(5);
     });
 
     it('judges with the model again once a search starts over without the edit that a construct read', () => {
@@ -1347,7 +1593,7 @@ describe('the model of the cmark-gfm pass', () => {
       };
       const markdown = '#ab%*_~~€_b_€_#*b*€ ©%©__a__©*a*#©';
       const editor = expectAsParsing([{text: {37: ascii}}], [markdown]);
-      expect(countParsesWith(editor, markdown)).toBe(4);
+      expect(countParsesWith(editor, markdown)).toBe(5);
     });
   });
 
@@ -1445,8 +1691,9 @@ describe('the model of the cmark-gfm pass', () => {
             model.judge(subject, accepted, proposed) === null ? null : true,
         }),
       );
-      // The reading, and the verdict, whose reading the final check takes.
-      expect(parses).toBe(2);
+      // The reading, the records of the syntax, and the verdict, whose
+      // reading the final check takes.
+      expect(parses).toBe(3);
     });
 
     it('is one for every table of an export', () => {
