@@ -42,6 +42,7 @@ import {
   type CmarkGfmModel,
   createCmarkGfmModel,
   isForeignSyntax,
+  isKnownSyntax,
   isModelConfiguration,
   keyConfiguration,
   type ModelSubject,
@@ -58,9 +59,13 @@ import {
 import {parseRecordingForeignReads} from '../../foreignReads';
 import {
   $convertToMarkdownString,
+  MdastAutolinkLiteralExtension,
   MdastCommonMarkExtension,
   MdastExtension,
   MdastGfmExtension,
+  MdastStrikethroughExtension,
+  MdastTableExtension,
+  MdastTaskListExtension,
 } from '../../index';
 import {
   checkLabelEnd,
@@ -1630,6 +1635,72 @@ describe('the model of the cmark-gfm pass', () => {
           countWith([off]),
         );
       });
+
+      it('keeps the syntax lexical marked where a hook of it is empty', () => {
+        // micromark reads no construct from an empty hook.
+        const syntax = getSyntax(createModelEditor()).find(
+          extension => extension.text && extension.text[119],
+        )!;
+        expect(isKnownSyntax([syntax])).toBe(true);
+        const had = 'flow' in syntax;
+        onTestFinished(() => {
+          if (!had) {
+            Reflect.deleteProperty(syntax, 'flow');
+          }
+        });
+        if (!had) {
+          syntax.flow = undefined;
+        }
+        expect(isKnownSyntax([syntax])).toBe(true);
+      });
+
+      it.each([
+        ['the literals', MdastAutolinkLiteralExtension, '% ©_a_'],
+        ['task list items', MdastTaskListExtension, '% ©_a_'],
+        ['tables', MdastTableExtension, '%\n\n©_a_'],
+        ['strikethrough', MdastStrikethroughExtension, '~ ©_a_'],
+      ])(
+        'where it is put into the syntax lexical has for %s',
+        (name, extension, markdown) => {
+          // That syntax is the one lexical marked, but holds a construct of
+          // yours now, which throws where the reading records anything.
+          const [, config] = extension.dependencies!.find(
+            dependency =>
+              Array.isArray(dependency) &&
+              'micromarkExtensions' in (dependency[1] as object),
+          ) as [unknown, {micromarkExtensions: MicromarkExtension[]}];
+          const syntax = config.micromarkExtensions[0];
+          const hooks: Record<string, unknown> = {...syntax};
+          onTestFinished(() => {
+            for (const hook of ['flow', 'insideSpan', 'text']) {
+              if (hook in hooks) {
+                Reflect.set(syntax, hook, hooks[hook]);
+              } else {
+                Reflect.deleteProperty(syntax, hook);
+              }
+            }
+          });
+          const construct = checkingDefinitions();
+          if (name === 'strikethrough') {
+            Object.assign(syntax, {
+              insideSpan: {null: [construct]},
+              text: {126: construct},
+            });
+          } else if (name === 'tables') {
+            syntax.flow = {37: construct};
+          } else {
+            syntax.text = {...syntax.text, 37: construct};
+          }
+          expect(
+            exportWith(
+              createModelEditor(true, [MdastGfmExtension], {
+                micromarkExtensions: [syntax],
+              }),
+              markdown,
+            ),
+          ).toBe(markdown.replace('©', '&#xA9;'));
+        },
+      );
 
       it('where its context gives it as the construct under way', () => {
         const construct: Construct = {

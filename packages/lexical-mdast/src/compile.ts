@@ -27,6 +27,80 @@ import {
 // not read it as a hook.
 const CJK_FRIENDLY_VARIANT = '__lexicalCjkFriendlyVariant';
 
+// The constructs of each extension that lexical marks, by hook and code, as
+// they were when it marked it: a mark tells what lexical's own syntax reads,
+// which syntax put into the extension later is not.
+let markedConstructs: WeakMap<
+  MicromarkExtension,
+  Map<string, unknown[]>
+> | null = null;
+
+/**
+ * The constructs of `extension`, by hook and code, but for empty hooks,
+ * which micromark does not read.
+ */
+function readConstructs(extension: MicromarkExtension): Map<string, unknown[]> {
+  const constructs = new Map<string, unknown[]>();
+  for (const hook in extension) {
+    const record: unknown = Reflect.get(extension, hook);
+    if (record === null || record === undefined) {
+      continue;
+    }
+    if (typeof record === 'object') {
+      for (const code in record) {
+        const value: unknown = Reflect.get(record, code);
+        constructs.set(
+          `${hook} ${code}`,
+          Array.isArray(value) ? [...value] : [value],
+        );
+      }
+    } else {
+      constructs.set(hook, [record]);
+    }
+  }
+  return constructs;
+}
+
+/** `extension` with `key` defined as `value`, and its constructs kept. */
+function mark(
+  extension: MicromarkExtension,
+  key: string,
+  value: unknown,
+): MicromarkExtension {
+  Object.defineProperty(extension, key, {value});
+  markedConstructs ||= new WeakMap();
+  markedConstructs.set(extension, readConstructs(extension));
+  return extension;
+}
+
+/**
+ * Whether `extension`, which lexical marked, holds the constructs it held
+ * when lexical marked it.
+ *
+ * @internal
+ */
+export function isAsMarked(extension: MicromarkExtension): boolean {
+  const marked = markedConstructs && markedConstructs.get(extension);
+  if (!marked) {
+    return false;
+  }
+  const constructs = readConstructs(extension);
+  if (constructs.size !== marked.size) {
+    return false;
+  }
+  for (const [key, values] of marked) {
+    const held = constructs.get(key);
+    if (
+      !held ||
+      held.length !== values.length ||
+      held.some((value, i) => value !== values[i])
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * The GFM strikethrough syntax that `MdastStrikethroughExtension`
  * contributes, which a CJK-friendly import swaps for its own.
@@ -36,9 +110,9 @@ const CJK_FRIENDLY_VARIANT = '__lexicalCjkFriendlyVariant';
  */
 export function getStrikethroughSyntax(): MicromarkExtension {
   const syntax = gfmStrikethrough();
-  return Object.defineProperty(syntax, CJK_FRIENDLY_VARIANT, {
-    value: () => cjkFriendlyStrikethrough(syntax),
-  });
+  return mark(syntax, CJK_FRIENDLY_VARIANT, () =>
+    cjkFriendlyStrikethrough(syntax),
+  );
 }
 
 /**
@@ -70,7 +144,7 @@ const REFERENCE_AGNOSTIC = '__lexicalReferenceAgnostic';
 export function referenceAgnostic(
   factory: () => MicromarkExtension,
 ): MicromarkExtension {
-  return Object.defineProperty(factory(), REFERENCE_AGNOSTIC, {value: true});
+  return mark(factory(), REFERENCE_AGNOSTIC, true);
 }
 
 /** Whether {@link referenceAgnostic} marked `extension`. */
@@ -109,7 +183,7 @@ const REFERENCE_NEUTRAL = '__lexicalReferenceNeutral';
 export function referenceNeutral(
   factory: () => MicromarkExtension,
 ): MicromarkExtension {
-  return Object.defineProperty(factory(), REFERENCE_NEUTRAL, {value: true});
+  return mark(factory(), REFERENCE_NEUTRAL, true);
 }
 
 /**

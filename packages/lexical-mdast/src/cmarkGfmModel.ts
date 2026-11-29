@@ -20,6 +20,7 @@ import {
 } from './cjkFriendly';
 import {
   hasCjkFriendlyVariant,
+  isAsMarked,
   isOwnReferenceAgnostic,
   isReferenceNeutral,
 } from './compile';
@@ -656,7 +657,9 @@ export function isForeignSyntax(extension: MicromarkExtension): boolean {
 /**
  * Whether `extensions` hold only syntax that {@link classifyExtension} knows
  * and that is not foreign: micromark's constructs and lexical's alone read,
- * none of which tells apart what records what they read.
+ * none of which tells apart what records what they read. Lexical's syntax
+ * is told by its marks, so one that holds other constructs than it did when
+ * lexical marked it is not.
  *
  * @internal
  */
@@ -665,7 +668,14 @@ export function isKnownSyntax(
 ): boolean {
   return extensions.every(extension => {
     const kind = classifyExtension(extension);
-    return kind !== null && kind !== FOREIGN;
+    return (
+      kind !== null &&
+      kind !== FOREIGN &&
+      ((!isOwnReferenceAgnostic(extension) &&
+        !isReferenceNeutral(extension) &&
+        !hasCjkFriendlyVariant(extension)) ||
+        isAsMarked(extension))
+    );
   });
 }
 
