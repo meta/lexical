@@ -102,6 +102,7 @@ import {
   createLabelLookups,
   createLiteralReads,
   isLabelLink,
+  readAfterLabel,
   recordLabelLookups,
   recordLiteralReads,
 } from './labelLookups';
@@ -2797,10 +2798,22 @@ function toCmarkGfmCompatible(
   // The subjects that a construct of foreign syntax with a resolver of its
   // own succeeded in; and whether such a construct read an edit of `subject`,
   // or ran its resolver there, where a parse judges it.
+  // A span meets a subject where it starts before the subject's end and
+  // ends at or after its start: by the latest end of the spans that start
+  // at or before each offset, once for all subjects.
   const resolvedSubjects = new Set<CmarkSubject>();
-  for (const [start, end] of foreign ? foreign.resolved : []) {
+  if (foreign && foreign.resolved.length > 0) {
+    const latestEnds = new Float64Array(markdown.length + 1).fill(-1);
+    for (const [start, end] of foreign.resolved) {
+      const at = Math.max(0, start);
+      latestEnds[at] = Math.max(latestEnds[at], end);
+    }
+    for (let i = 1; i < latestEnds.length; i++) {
+      latestEnds[i] = Math.max(latestEnds[i], latestEnds[i - 1]);
+    }
     for (const subject of subjects) {
-      if (start < subject.end && end >= subject.start) {
+      const last = Math.min(subject.end, latestEnds.length) - 1;
+      if (last >= 0 && latestEnds[last] >= subject.start) {
         resolvedSubjects.add(subject);
       }
     }
@@ -2830,6 +2843,18 @@ function toCmarkGfmCompatible(
   // null where those do not tell what micromark makes of it. Read once, on
   // first use.
   let endsAt: Map<number, CheckedEnd[]> | null = null;
+  // A character's reference, as an identifier writes it.
+  const writtenOf = new Map<number, string>();
+  const getWritten = (offset: number) => {
+    let written = writtenOf.get(offset);
+    if (written === undefined) {
+      written = normalizeIdentifier(
+        writeReference(markdown.codePointAt(offset)!),
+      );
+      writtenOf.set(offset, written);
+    }
+    return written;
+  };
   let defined: ReadonlySet<string> = new Set();
   const getEndsAt = () => {
     if (!endsAt) {
@@ -2837,9 +2862,37 @@ function toCmarkGfmCompatible(
       const ids = labels && labels.parser ? labels.parser.defined : [];
       defined = new Set(ids);
       let longest = 0;
+      let shortest = Infinity;
       for (const id of ids) {
         longest = Math.max(longest, id.length);
+        shortest = Math.min(shortest, id.length);
       }
+      // The offsets that a proposal may edit, in order: the characters
+      // beside the runs of the subjects searched.
+      const candidates = [
+        ...new Set(
+          searches.flatMap(({subject}) =>
+            subject.runs.flatMap(run => run.cmark.map(({offset}) => offset)),
+          ),
+        ),
+      ].sort((a, b) => a - b);
+      const candidatesIn = (from: number, to: number) => {
+        let low = 0;
+        let high = candidates.length;
+        while (low < high) {
+          const middle = (low + high) >> 1;
+          if (candidates[middle] < from) {
+            low = middle + 1;
+          } else {
+            high = middle;
+          }
+        }
+        const inside: number[] = [];
+        for (let i = low; i < candidates.length && candidates[i] < to; i++) {
+          inside.push(candidates[i]);
+        }
+        return inside;
+      };
       const resourceStarts = new Set<number>();
       for (const [kind, token] of events) {
         if (kind === 'enter' && token.type === 'resource') {
@@ -2848,22 +2901,47 @@ function toCmarkGfmCompatible(
       }
       for (const end of labels && ids.length > 0 ? labels.ends : []) {
         const texts = end.reference ? [end.label, end.reference] : [end.label];
+        const lengths = texts.map(({text}) => normalizeIdentifier(text).length);
         if (
           texts.every(
-            ({isDefined, text}) =>
-              !isDefined && normalizeIdentifier(text).length > longest,
+            ({isDefined}, label) => !isDefined && lengths[label] > longest,
+          )
+        ) {
+          continue;
+        }
+        const inside = texts.map(({end: to, start}) => candidatesIn(start, to));
+        if (inside.every(edits => edits.length === 0)) {
+          continue;
+        }
+        // Where the labels that decide whether the brackets make a link stay
+        // shorter than every identifier defined whatever the search writes
+        // in them, which also says they are defined nowhere, they make none
+        // either way: an edit lengthens an identifier by at most its
+        // reference and a space.
+        const after = readAfterLabel(markdown, end, resourceStarts);
+        const deciding = after === 'label' ? [0] : after === 'full' ? [1] : [];
+        if (
+          isLabelLink(
+            after,
+            end.label.isDefined,
+            Boolean(end.reference && end.reference.isDefined),
+          ) === end.isOk &&
+          deciding.every(
+            label =>
+              inside[label].reduce(
+                (length, edit) => length + getWritten(edit).length + 1,
+                lengths[label],
+              ) < shortest,
           )
         ) {
           continue;
         }
         const checked = checkLabelEnd(markdown, end, resourceStarts);
-        for (const {end: to, start} of texts) {
-          for (let i = start; i < to; i++) {
+        for (const edits of inside) {
+          for (const i of edits) {
             const held = endsAt.get(i);
             if (held) {
-              if (!held.includes(checked)) {
-                held.push(checked);
-              }
+              held.push(checked);
             } else {
               endsAt.set(i, [checked]);
             }
@@ -2903,9 +2981,7 @@ function toCmarkGfmCompatible(
             pieces
               .map(piece =>
                 piece.offset >= 0 && isEdit(piece.offset)
-                  ? normalizeIdentifier(
-                      writeReference(markdown.codePointAt(piece.offset)!),
-                    )
+                  ? getWritten(piece.offset)
                   : piece.text,
               )
               .join(''),

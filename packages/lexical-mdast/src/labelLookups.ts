@@ -159,6 +159,8 @@ export function recordLabelLookups(
  * that one replaced. null where the label's text is not its source text
  * less what a container takes, or where the pieces do not make the
  * identifier.
+ *
+ * @internal
  */
 export function readPieces(
   markdown: string,
@@ -167,52 +169,63 @@ export function readPieces(
   const {start, end, text} = label;
   // The offset of each character of the text. A container takes only from
   // the start of a line, so each line of the text ends its line of the
-  // source.
-  const offsets: number[] = [];
-  const sourceLines = markdown.slice(start, end).split('\n');
-  const textLines = text.split('\n');
-  if (sourceLines.length !== textLines.length) {
-    return null;
-  }
-  let lineStart = start;
-  for (let line = 0; line < textLines.length; line++) {
-    const source = sourceLines[line];
-    const own = textLines[line];
-    if (!source.endsWith(own)) {
+  // source; a label on one line is its source.
+  let offsets: number[] | null = null;
+  if (text.includes('\n')) {
+    offsets = [];
+    const sourceLines = markdown.slice(start, end).split('\n');
+    const textLines = text.split('\n');
+    if (sourceLines.length !== textLines.length) {
       return null;
     }
-    const from = lineStart + source.length - own.length;
-    for (let i = 0; i <= own.length; i++) {
-      // The line ending too, but after the last line.
-      if (i < own.length || line < textLines.length - 1) {
-        offsets.push(from + i);
+    let lineStart = start;
+    for (let line = 0; line < textLines.length; line++) {
+      const source = sourceLines[line];
+      const own = textLines[line];
+      if (!source.endsWith(own)) {
+        return null;
       }
+      const from = lineStart + source.length - own.length;
+      for (let i = 0; i <= own.length; i++) {
+        // The line ending too, but after the last line.
+        if (i < own.length || line < textLines.length - 1) {
+          offsets.push(from + i);
+        }
+      }
+      lineStart += source.length + 1;
     }
-    lineStart += source.length + 1;
+  } else if (end - start !== text.length || !markdown.startsWith(text, start)) {
+    return null;
   }
   const pieces: {offset: number; text: string}[] = [];
+  let identifier = '';
   for (let i = 0; i < text.length; ) {
-    if (/[\t\n\r ]/.test(text[i])) {
-      while (i < text.length && /[\t\n\r ]/.test(text[i])) {
+    if (isLabelWhitespace(text.charCodeAt(i))) {
+      while (i < text.length && isLabelWhitespace(text.charCodeAt(i))) {
         i++;
       }
       if (pieces.length > 0 && i < text.length) {
         pieces.push({offset: -1, text: ' '});
+        identifier += ' ';
       }
       continue;
     }
     const code = text.codePointAt(i)!;
-    const character = String.fromCodePoint(code);
-    pieces.push({
-      offset: offsets[i],
-      text: character.toLowerCase().toUpperCase(),
-    });
-    i += character.length;
+    // As `normalizeIdentifier` folds case, through the lower case.
+    const folded =
+      code < 128
+        ? text[i].toUpperCase()
+        : String.fromCodePoint(code).toLowerCase().toUpperCase();
+    pieces.push({offset: offsets ? offsets[i] : start + i, text: folded});
+    identifier += folded;
+    i += code > 0xffff ? 2 : 1;
   }
-  return pieces.map(piece => piece.text).join('') === normalizeIdentifier(text)
-    ? pieces
-    : null;
+  return identifier === normalizeIdentifier(text) ? pieces : null;
 }
+
+// What `normalizeIdentifier` collapses: a tab, a line ending or a space.
+const isLabelWhitespace = (code: number) =>
+  code === 9 || code === 10 || code === 13 || code === 32;
 
 /**
  * What follows the `]` of `end`, where a resource that micromark read
@@ -220,6 +233,8 @@ export function readPieces(
  * with the matches whether the brackets make a link: a resource that
  * parsed, a collapsed reference, the second label of a full reference, or
  * else nothing that reads apart from the matches.
+ *
+ * @internal
  */
 export function readAfterLabel(
   markdown: string,
@@ -243,6 +258,8 @@ export function readAfterLabel(
 /**
  * Whether the brackets of a `]` make a link, by what follows it and whether
  * its labels are defined.
+ *
+ * @internal
  */
 export function isLabelLink(
   after: LabelAfter,

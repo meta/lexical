@@ -1240,6 +1240,9 @@ describe('the model of the cmark-gfm pass', () => {
         // least as long, so that the label is read.
         `[İ ${SPLITS}]\n\n[${'x'.repeat(40)}]: /url`,
         `[ϴ ${SPLITS}]\n\n[${'x'.repeat(40)}]: /url`,
+        // Whitespace at either end, which the identifier drops.
+        `[ ${SPLITS}]\n\n[${'x'.repeat(40)}]: /url`,
+        `[${SPLITS}\t]\n\n[${'x'.repeat(40)}]: /url`,
       ]) {
         expect(countParsesWith(editor, markdown)).toBeLessThanOrEqual(2);
         expect(exportWith(editor, markdown)).toBe(
@@ -1331,6 +1334,26 @@ describe('the model of the cmark-gfm pass', () => {
       // reference, no link.
       expect(read('[a][]\n\n[x]: /u')[0].after).toBe('label');
       expect(read('[a][b\n\n[x]: /u')[0].after).toBe('none');
+      // A character outside the Basic Multilingual Plane is one piece.
+      expect(read('[😀b]\n\n[x]: /u')[0].pieces).toEqual([
+        {offset: 1, text: '😀'},
+        {offset: 3, text: 'B'},
+      ]);
+      // A label on one line that is not its source.
+      expect(
+        readPieces('[ab]', {end: 3, isDefined: false, start: 1, text: 'ax'}),
+      ).toBe(null);
+    });
+
+    it('judges with the model a label that an edit makes as long as a definition', () => {
+      // The label is shorter than the definition before the edit, which
+      // makes it match.
+      const editor = createModelEditor();
+      const markdown = '[xxxxxxxx©_a_]\n\n[xxxxxxxx&#xA9;_a_]: /url';
+      expect(countParsesWith(editor, markdown)).toBe(1);
+      expect(exportWith(editor, markdown)).toBe(
+        exportWith(createModelEditor(false), markdown),
+      );
     });
 
     it('judges by parsing an edit in a label it cannot read', () => {
