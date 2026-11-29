@@ -32,7 +32,7 @@ import {
   ParagraphNode,
   TextNode,
 } from 'lexical';
-import {attention} from 'micromark-core-commonmark';
+import {attention, labelEnd} from 'micromark-core-commonmark';
 import {afterEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 
 import {parseEvents, strictEmphasis} from '../../cjkFriendly';
@@ -1197,6 +1197,97 @@ describe('the model of the cmark-gfm pass', () => {
       expect(
         inheriting(Object.create({add: 'after', name: 'a'}), {name: 'b'}),
       ).toMatchObject({add: 'after', name: 'b'});
+    });
+
+    describe('reads with syntax of your own as micromark does', () => {
+      // At `%`, consumes it.
+      const percent = (): Construct => ({
+        name: 'percent',
+        tokenize(effects, ok) {
+          return code => {
+            effects.enter('markSequence');
+            effects.consume(code);
+            effects.exit('markSequence');
+            return ok;
+          };
+        },
+      });
+      const exportBeside = (construct: Construct) =>
+        exportWith(
+          createModelEditor(true, [MdastGfmExtension], {
+            micromarkExtensions: [{text: {37: construct}}],
+          }),
+          '% ©_a_',
+        );
+
+      it('where the construct is frozen, or its tokenizer a getter', () => {
+        expect(exportBeside(Object.freeze(percent()))).toBe('% &#xA9;_a_');
+        const {tokenize} = percent();
+        expect(
+          exportBeside(
+            Object.defineProperty({name: 'percent'}, 'tokenize', {
+              get: () => tokenize,
+            }) as Construct,
+          ),
+        ).toBe('% &#xA9;_a_');
+      });
+
+      it('where its tokenizer and its resolver are given the same context', () => {
+        const contexts = new WeakSet<object>();
+        const construct: Construct = {
+          ...percent(),
+          resolveAll(events, context) {
+            if (!contexts.has(context)) {
+              throw new Error('Not the context of the tokenizer');
+            }
+            return events;
+          },
+          tokenize(effects, ok, nok) {
+            contexts.add(this);
+            return percent().tokenize.call(this, effects, ok, nok);
+          },
+        };
+        expect(exportBeside(construct)).toBe('% &#xA9;_a_');
+      });
+
+      it('where it inherits the stock end of a label', () => {
+        // Which the records of the labels wrap, as they wrap the stock one.
+        const editor = createModelEditor(true, [MdastGfmExtension], {
+          micromarkExtensions: [{text: {93: Object.create(labelEnd)}}],
+        });
+        expect(exportWith(editor, '[a](b) ©_a_')).toBe('[a](b) &#xA9;_a_');
+        expect(exportWith(editor, '[a] ©_a_\n\n[a]: /u')).toBe(
+          '[a] &#xA9;_a_\n\n[a]: /u',
+        );
+      });
+
+      it('where its context gives it as the construct under way', () => {
+        const construct: Construct = {
+          ...percent(),
+          tokenize(effects, ok, nok) {
+            if (this.currentConstruct !== construct) {
+              throw new Error('Not the construct under way');
+            }
+            return percent().tokenize.call(this, effects, ok, nok);
+          },
+        };
+        expect(exportBeside(construct)).toBe('% &#xA9;_a_');
+      });
+
+      it('where it exports another document as it reads', () => {
+        // Which parses with records of its own inside the first.
+        const nested = createModelEditor(true, [MdastGfmExtension], {
+          micromarkExtensions: [{text: {36: percent()}}],
+        });
+        const construct: Construct = {
+          ...percent(),
+          tokenize(effects, ok, nok) {
+            expect(exportWith(nested, '$ ©_a_')).toBe('$ &#xA9;_a_');
+            return percent().tokenize.call(this, effects, ok, nok);
+          },
+        };
+        expect(exportBeside(construct)).toBe('% &#xA9;_a_');
+      });
     });
 
     it('judges by parsing once the first batch accepts an edit that a construct read', () => {

@@ -47,10 +47,21 @@ export interface ForeignReads {
   readonly resolved: readonly [start: number, end: number][];
 }
 
-// What the parse under way records, and the attempts it is inside of.
+// What the parse under way records, the attempts it is inside of, and how
+// many resolvers of foreign syntax run, whose reads it does not record. A
+// parse that starts inside another, from a construct of syntax of your own,
+// keeps the other's to give back as it ends.
 let reads: [start: number, end: number][] | null = null;
 let resolved: [start: number, end: number][] | null = null;
 const attempts: AttemptRead[] = [];
+let resolving = 0;
+// The context that foreign syntax is given for each of micromark's, so that
+// its tokenizer, its check before an attempt and its resolvers are given the
+// same one, as micromark gives them.
+let contexts: WeakMap<TokenizeContext, TokenizeContext> | null = null;
+// The construct that each copy of a construct tracked is of, which the
+// context of an attempt gives as its current construct.
+let originals: WeakMap<Construct, Construct> | null = null;
 // The effects of each tokenizer whose `consume` records the attempts.
 let trackedEffects: WeakSet<Effects> | null = null;
 // Each strict extension list, with the constructs of foreign syntax tracked,
@@ -70,26 +81,39 @@ function record(start: number, end: number): void {
 
 /** `context` with what a construct reads of its events and text recorded. */
 function trackContext(context: TokenizeContext): TokenizeContext {
-  return new Proxy(context, {
-    get(target, key, receiver) {
-      if (key === 'events') {
-        const {events} = target;
-        if (events.length > 0) {
-          record(events[0][1].start.offset - 1, target.now().offset);
+  contexts ||= new WeakMap();
+  let tracked = contexts.get(context);
+  if (!tracked) {
+    tracked = new Proxy(context, {
+      get(target, key, receiver) {
+        if (key === 'currentConstruct') {
+          const current = Reflect.get(target, key, receiver);
+          return (current && originals && originals.get(current)) || current;
         }
-      } else if (key === 'sliceSerialize' || key === 'sliceStream') {
-        const slice: unknown = Reflect.get(target, key, receiver);
-        return (token: {end: Point; start: Point}, ...rest: unknown[]) => {
-          record(token.start.offset - 1, token.end.offset);
-          return Reflect.apply(slice as () => unknown, target, [
-            token,
-            ...rest,
-          ]);
-        };
-      }
-      return Reflect.get(target, key, receiver);
-    },
-  });
+        if (resolving > 0) {
+          return Reflect.get(target, key, receiver);
+        }
+        if (key === 'events') {
+          const {events} = target;
+          if (events.length > 0) {
+            record(events[0][1].start.offset - 1, target.now().offset);
+          }
+        } else if (key === 'sliceSerialize' || key === 'sliceStream') {
+          const slice: unknown = Reflect.get(target, key, receiver);
+          return (token: {end: Point; start: Point}, ...rest: unknown[]) => {
+            record(token.start.offset - 1, token.end.offset);
+            return Reflect.apply(slice as () => unknown, target, [
+              token,
+              ...rest,
+            ]);
+          };
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    contexts.set(context, tracked);
+  }
+  return tracked;
 }
 
 /** `construct`, recording what each attempt of it reads. */
@@ -99,7 +123,23 @@ function trackConstruct(construct: Construct): Construct {
     return construct;
   }
   const hasResolver = Boolean(construct.resolveAll || construct.resolveTo);
-  return inheriting(construct, {
+  // Its resolvers are given the context its tokenizer is.
+  const resolvers: Partial<Construct> = {};
+  for (const key of ['resolve', 'resolveAll', 'resolveTo'] as const) {
+    const resolver = construct[key];
+    if (resolver) {
+      resolvers[key] = function (this: unknown, events, context) {
+        resolving++;
+        try {
+          return resolver.call(this, events, trackContext(context));
+        } finally {
+          resolving--;
+        }
+      };
+    }
+  }
+  const tracked = inheriting(construct, {
+    ...resolvers,
     // The check before an attempt reads the character before it, even where
     // it lets no attempt start.
     ...(previous && {
@@ -152,6 +192,9 @@ function trackConstruct(construct: Construct): Construct {
       );
     },
   });
+  originals ||= new WeakMap();
+  originals.set(tracked, construct);
+  return tracked;
 }
 
 /** `extension`, with each of its constructs tracked. */
@@ -207,13 +250,17 @@ export function parseRecordingForeignReads(
   if (!syntax) {
     return null;
   }
-  reads = [];
-  resolved = [];
+  const outer = {attempts: attempts.splice(0), reads, resolved, resolving};
+  const own: [number, number][] = [];
+  const ownResolved: [number, number][] = [];
+  reads = own;
+  resolved = ownResolved;
+  resolving = 0;
   try {
     const events = parseEvents(markdown, syntax, prepare);
     // Each span adds one at its start and takes one off after its end.
     const depth = new Int32Array(markdown.length + 1);
-    for (const [start, end] of reads) {
+    for (const [start, end] of own) {
       depth[Math.max(0, start)]++;
       depth[Math.min(markdown.length, end + 1)]--;
     }
@@ -222,10 +269,10 @@ export function parseRecordingForeignReads(
       held += depth[i];
       isRead[i] = held > 0 ? 1 : 0;
     }
-    return {events, isRead, resolved};
+    return {events, isRead, resolved: ownResolved};
   } finally {
-    reads = null;
-    resolved = null;
+    ({reads, resolved, resolving} = outer);
     attempts.length = 0;
+    attempts.push(...outer.attempts);
   }
 }

@@ -323,7 +323,8 @@ export function checkLabelEnd(
 /**
  * `construct` with `own` in place of what it holds of those: what else it
  * holds, including what it inherits (such as `add` or a resolver), is the
- * copy's by inheritance too, as micromark reads them.
+ * copy's by inheritance too, as micromark reads them. `own` is defined on
+ * the copy, which a frozen construct or a getter does not stop.
  *
  * @internal
  */
@@ -331,7 +332,16 @@ export function inheriting(
   construct: Construct,
   own: Partial<Construct>,
 ): Construct {
-  return Object.assign(Object.create(construct) as Construct, own);
+  const properties: PropertyDescriptorMap = {};
+  for (const [key, value] of Object.entries(own)) {
+    properties[key] = {
+      configurable: true,
+      enumerable: true,
+      value,
+      writable: true,
+    };
+  }
+  return Object.create(construct, properties) as Construct;
 }
 
 /** An attempt of a construct under way, with the last offset it read. */
