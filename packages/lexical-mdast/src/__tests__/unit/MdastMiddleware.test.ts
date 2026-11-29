@@ -661,7 +661,7 @@ describe('mdast middleware', () => {
         $createTextNode('ab').toggleFormat('bold'),
         $createTextNode('cd').toggleFormat('bold').toggleFormat('italic'),
       ],
-      '> **ab*cd***',
+      '> **a&#x62;_&#x63;d_**',
       [
         ['ab', IS_BOLD],
         ['cd', IS_BOLD | IS_ITALIC],
@@ -1107,7 +1107,7 @@ describe('mdast middleware', () => {
       {discrete: true},
     );
     expect(editor.read(() => $convertToMarkdownString())).toBe(
-      '**xy**__a__*b***c**__yz__',
+      '**xy**__a__*b*__c__**yz**',
     );
   });
 
@@ -1232,11 +1232,11 @@ describe('mdast middleware', () => {
       );
       // Written apart, `w.世` does not see the `ww` before it, so `www.` goes
       // out unescaped and the link it reads back as takes in the `*`. In the
-      // strong, the `*` after it ends the link anyway, so only the escape shows
+      // strong, the `_` after it ends the link anyway, so only the escape shows
       // that the join reaches it.
       // The first line: a table writes its delimiter row after it.
       expect(editor.read(() => $convertToMarkdownString()).split('\n')[0]).toBe(
-        prefix + 'see www\\.世*www\\.世**www\\.世***' + suffix,
+        prefix + 'see www\\.世*www\\.&#x4E16;__&#x77;ww\\.世__*' + suffix,
       );
     },
   );
