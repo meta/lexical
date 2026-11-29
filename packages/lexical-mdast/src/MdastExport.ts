@@ -2668,8 +2668,9 @@ const MAX_PROBED_CONFIGURATIONS = 16;
  * a reference in place of ASCII punctuation, a space or a tab, where a
  * literal autolink may be, or where a construct of syntax that the model
  * does not read read it, and every proposal beside syntax that turns the
- * model off (a construct at `*`, `_`, `~` or `&`, or a disable of another
- * construct than those it allows), so that a long document where many of
+ * model off (a text construct at `*`, `_`, `~` or `&`, attention markers, a
+ * resolver inside spans, or a disable of another construct than those it
+ * allows), so that a long document where many of
  * those fail parses a few times its length at most, at the cost of the
  * references that later parses would have found.
  *

@@ -896,6 +896,38 @@ describe('the model of the cmark-gfm pass', () => {
         expect(isReadOf('ab %cd ef', checking)).toBe('001111100');
       });
 
+      it('records what a parse inside a resolver reads', () => {
+        // Its records are its own, though the resolver around it reads
+        // unrecorded: the events that `$` reads hold all of `ab $`.
+        const seeing: Construct = {
+          name: 'seeing',
+          tokenize(effects, ok) {
+            const isEvents = this.events.length >= 0;
+            return code => {
+              effects.enter(isEvents ? 'markSequence' : 'thematicBreak');
+              effects.consume(code);
+              effects.exit(isEvents ? 'markSequence' : 'thematicBreak');
+              return ok;
+            };
+          },
+        };
+        let inner = '';
+        const resolving: Construct = {
+          ...word('markSequence'),
+          resolveAll(events) {
+            if (!inner) {
+              inner = [
+                ...parseRecordingForeignReads('ab $x', [{text: {36: seeing}}])!
+                  .isRead,
+              ].join('');
+            }
+            return events;
+          },
+        };
+        expect(isReadOf('ab %cd ef', resolving)).toBe('001111100');
+        expect(inner).toBe('11111');
+      });
+
       it('records what its check before an attempt reads of the events', () => {
         const construct: Construct = {
           ...word('markSequence'),
@@ -1634,6 +1666,45 @@ describe('the model of the cmark-gfm pass', () => {
         expect(countWith([off, {text: {37: percent()}}])).toBe(
           countWith([off]),
         );
+      });
+
+      // The syntax that lexical marked for the literals, which it shares.
+      const getLiteralSyntax = () => {
+        const [, config] = MdastAutolinkLiteralExtension.dependencies!.find(
+          dependency =>
+            Array.isArray(dependency) &&
+            'micromarkExtensions' in (dependency[1] as object),
+        ) as [unknown, {micromarkExtensions: MicromarkExtension[]}];
+        return config.micromarkExtensions[0];
+      };
+
+      it('where it takes the place of a construct in the syntax lexical has for the literals', () => {
+        // The list at `w` holds it, as an element of the list lexical marked.
+        const {text} = getLiteralSyntax();
+        const list = text![119] as Construct[];
+        const [first] = list;
+        onTestFinished(() => {
+          list[0] = first;
+        });
+        list[0] = checkingDefinitions();
+        expect(exportWith(createModelEditor(), 'w ©_a_')).toBe('w &#xA9;_a_');
+      });
+
+      it('where it copies the syntax lexical has for the literals', () => {
+        // With its marks, but not as lexical marked it.
+        const syntax = getLiteralSyntax();
+        const copy = Object.create(
+          Object.getPrototypeOf(syntax),
+          Object.getOwnPropertyDescriptors(syntax),
+        ) as MicromarkExtension;
+        expect(
+          exportWith(
+            createModelEditor(true, [MdastGfmExtension], {
+              micromarkExtensions: [copy],
+            }),
+            '©_a_',
+          ),
+        ).toBe('&#xA9;_a_');
       });
 
       it('keeps the syntax lexical marked where a hook of it is empty', () => {
