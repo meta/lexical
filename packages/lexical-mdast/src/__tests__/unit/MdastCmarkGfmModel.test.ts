@@ -960,6 +960,28 @@ describe('the model of the cmark-gfm pass', () => {
         },
       );
 
+      it('records with the effects of a tokenizer wrapped once', () => {
+        // At `%`, the `consume` of its effects, which the records of the
+        // literals and of foreign syntax wrap once for all their attempts:
+        // both have wrapped it by the first `%`, after a literal.
+        const consumes = new Set<unknown>();
+        const seeing: Construct = {
+          ...word('markSequence'),
+          tokenize(effects, ok, nok) {
+            consumes.add(effects.consume);
+            return word('markSequence').tokenize.call(this, effects, ok, nok);
+          },
+        };
+        const markdown = 'www.w %a www.x %b www.y %c http://z %d';
+        const literalReads = createLiteralReads(markdown.length);
+        parseRecordingForeignReads(
+          markdown,
+          [...getSyntax(createModelEditor()), {text: {37: seeing}}],
+          recordLiteralReads(literalReads),
+        );
+        expect(consumes.size).toBe(1);
+      });
+
       it('keeps a read with the innermost attempt until it ends', () => {
         // So that a read costs the same however deep the attempts are.
         const outer = {max: 0};
@@ -1452,7 +1474,7 @@ describe('the model of the cmark-gfm pass', () => {
               text: this.parser.constructs.text,
             };
             if (check === 'one slice function') {
-              if (this.sliceSerialize !== this.sliceSerialize) {
+              if (sliceSerialize !== this.sliceSerialize) {
                 throw new Error(check);
               }
             } else if (check === 'a slice fixed on its context') {
