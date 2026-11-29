@@ -287,10 +287,12 @@ space or a tab, may change a literal autolink, or is in what that syntax
 read; and every repair of a paragraph where such syntax with a resolver of
 its own succeeded, or after a repair that a parse kept of ASCII punctuation
 other than `&`, a space or a tab, or whitespace where a literal autolink may
-be. These parses
-read at most 65,536 characters and four times the length of the document
-and of the cells of each table, so a long document where many such repairs
-fail may keep some runs as they are.
+be. Syntax with a construct at `*`, `_`, `~` or `&`, or that disables a
+construct other than `autolink`, `codeIndented`, `htmlFlow` and `htmlText`,
+turns the model off, and a parse judges every repair. These parses read at
+most 65,536 characters and four times the length of the document and of the
+cells of each table, so a long document where many such repairs fail may
+keep some runs as they are.
 
 ### Raw HTML (`MdastHtmlExtension`)
 

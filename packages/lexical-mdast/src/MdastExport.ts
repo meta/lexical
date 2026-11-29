@@ -2667,9 +2667,11 @@ const MAX_PROBED_CONFIGURATIONS = 16;
  * the pairing model's verdicts. The model judges most proposals; parses judge
  * a reference in place of ASCII punctuation, a space or a tab, where a
  * literal autolink may be, or where a construct of syntax that the model
- * does not read read it, so that
- * a long document where many of those fail parses a few times its length at
- * most, at the cost of the references that later parses would have found.
+ * does not read read it, and every proposal beside syntax that turns the
+ * model off (a construct at `*`, `_`, `~` or `&`, or a disable of another
+ * construct than those it allows), so that a long document where many of
+ * those fail parses a few times its length at most, at the cost of the
+ * references that later parses would have found.
  *
  * @internal
  */
@@ -2844,9 +2846,10 @@ function toCmarkGfmCompatible(
   // Beside foreign syntax, which the model judges beside, a parse of their
   // own records the labels and literals and what its constructs read, so
   // that the model judges where none of them read an edit. The search again
-  // reads none of them.
+  // and the drift probe, which compares the model with parses alone, read
+  // none of them.
   const {foreign, labels, literalReads}: DocumentReads =
-    isModeled && !baseEvents && extensions.some(isForeignSyntax)
+    !isProbe && isModeled && !baseEvents && extensions.some(isForeignSyntax)
       ? recordReads(markdown, extensions, base.document)
       : {
           foreign: null,
