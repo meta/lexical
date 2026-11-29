@@ -1507,6 +1507,72 @@ describe('the model of the cmark-gfm pass', () => {
         expect(countParsesWith(editor, markdown)).toBe(3);
       });
 
+      // Each checks what micromark gives it against what the records of the
+      // labels and literals may give in its place, and throws, or reads `%`
+      // otherwise, where they differ: the reading is micromark's, and the
+      // records are left out.
+      it.each([
+        ['a slice fixed on its context, before a label', 37, '% [a](b) ©_a_'],
+        ['itself as a literal under way', 37, '% ©_a_'],
+        ['itself as the end of a label under way', 93, '% [a](b) ©_a_'],
+        ["the stock end of a label among the parser's", 37, '% ©_a_'],
+        ['the definitions as micromark has them', 37, '% ©_a_'],
+        ['the definitions, reading otherwise', 37, '% ©_a_'],
+      ])('where it sees %s', (check, code, markdown) => {
+        const construct: Construct = {
+          name:
+            check === 'itself as a literal under way'
+              ? 'wwwAutolink'
+              : check === 'itself as the end of a label under way'
+                ? 'labelEnd'
+                : 'percent',
+          tokenize(effects, ok) {
+            const {constructs, defined} = this.parser;
+            const ownIncludes = Object.prototype.hasOwnProperty.call(
+              defined,
+              'includes',
+            );
+            if (check === 'a slice fixed on its context, before a label') {
+              Object.defineProperty(this, 'sliceSerialize', {
+                configurable: false,
+                value: this.sliceSerialize,
+                writable: false,
+              });
+            } else if (
+              check.startsWith('itself') &&
+              this.currentConstruct !== construct
+            ) {
+              throw new Error(check);
+            } else if (
+              check === "the stock end of a label among the parser's" &&
+              ![constructs.text[93]].flat().includes(labelEnd)
+            ) {
+              throw new Error(check);
+            } else if (
+              check === 'the definitions as micromark has them' &&
+              ownIncludes
+            ) {
+              throw new Error(check);
+            }
+            const type =
+              check === 'the definitions, reading otherwise' && ownIncludes
+                ? 'thematicBreak'
+                : 'markSequence';
+            return next => {
+              effects.enter(type);
+              effects.consume(next);
+              effects.exit(type);
+              return ok;
+            };
+          },
+        };
+        const expected = markdown.replace('©', '&#xA9;');
+        const editor = createModelEditor(true, [MdastGfmExtension], {
+          micromarkExtensions: [{text: {[code]: construct}}],
+        });
+        expect(exportWith(editor, markdown)).toBe(expected);
+      });
+
       it('where its context gives it as the construct under way', () => {
         const construct: Construct = {
           ...percent(),
@@ -2543,6 +2609,9 @@ describe('the model of the cmark-gfm pass', () => {
       expect(isKnownWith([...syntax, {text: {119: other()}}])).toBe(false);
       expect(isKnownWith([...syntax, {text: {72: other('h')}}])).toBe(false);
       expect(isKnownWith([...syntax, {text: {87: other('w')}}])).toBe(false);
+      // A name that is not a string, elsewhere, names no literal.
+      const symbol = {...other(), name: Symbol('name') as unknown as string};
+      expect(isKnownWith([...syntax, {text: {37: symbol}}])).toBe(true);
       expect(isKnownWith([...syntax, {text: {104: other('H')}}])).toBe(false);
       // With one of them named otherwise, as a later version may.
       renameLiterals(syntax, ['wwwAutolink']);

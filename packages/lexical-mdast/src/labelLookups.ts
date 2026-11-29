@@ -480,7 +480,9 @@ export function recordLiteralReads(
         if (
           construct &&
           (LITERAL_STARTS.includes(Number(code)) ||
-            (name !== 'autolink' && /autolink/i.test(name || '')))
+            (typeof name === 'string' &&
+              name !== 'autolink' &&
+              /autolink/i.test(name)))
         ) {
           isKnown &&= isKnownLiteral(name);
         }

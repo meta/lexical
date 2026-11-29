@@ -79,6 +79,7 @@ import {
   createCmarkGfmModel,
   type Edits,
   hasStrikethroughSyntax,
+  isForeignSyntax,
   isModelConfiguration,
   keyConfiguration,
   PAIR_TYPES,
@@ -102,6 +103,8 @@ import {
   createLabelLookups,
   createLiteralReads,
   isLabelLink,
+  type LabelLookups,
+  type LiteralReads,
   readAfterLabel,
   recordLabelLookups,
   recordLiteralReads,
@@ -2545,35 +2548,64 @@ function writeReferences(markdown: string, edits: Iterable<number>): string {
   return out + markdown.slice(last);
 }
 
+/** What a parse of its own records of a document (see {@link recordReads}). */
+interface DocumentReads {
+  /** What the constructs of foreign syntax read; null without such syntax. */
+  readonly foreign: ForeignReads | null;
+  /** The labels the reading matched against the definitions, if known. */
+  readonly labels: LabelLookups | null;
+  /** What the literal autolinks read, if known. */
+  readonly literalReads: LiteralReads | null;
+}
+
+/** Empty records of the labels and literal autolinks of `markdown`. */
+function createReads(markdown: string) {
+  const labels = createLabelLookups();
+  const literalReads = createLiteralReads(markdown.length);
+  const prepare = (parser: ParseContext) => {
+    recordLabelLookups(labels)(parser);
+    recordLiteralReads(literalReads)(parser);
+  };
+  return {labels, literalReads, prepare};
+}
+
 /**
- * What the constructs of foreign syntax among `extensions` read of
- * `markdown`, which micromark reads as `document` (see
- * `parseRecordingForeignReads`); null without such syntax. The records come
- * from wrapping those constructs, which syntax may tell apart from
- * micromark's own objects: where that parse throws or reads otherwise, every
- * character reads as read, so that a parse judges every repair, as without
- * the records.
+ * What micromark reads of `markdown` with `extensions`, foreign syntax among
+ * them, which it reads as `document`: the labels it matches against the
+ * definitions, what its literal autolinks read, and what the constructs of
+ * the foreign syntax read (see `parseRecordingForeignReads`). The records
+ * come from a parse of their own, with micromark's constructs and the
+ * foreign ones wrapped, which that syntax may tell apart from micromark's
+ * own objects: where the parse throws or reads otherwise, none is known, so
+ * that the model guards brackets beside definitions and runs that may hold
+ * a literal as without them, and every character reads as read by the
+ * foreign syntax, so that a parse judges every repair.
  */
-function recordForeignReads(
+function recordReads(
   markdown: string,
   extensions: MicromarkExtension[],
   document: string,
-): ForeignReads | null {
+): DocumentReads {
+  const {labels, literalReads, prepare} = createReads(markdown);
   try {
-    const recorded = parseRecordingForeignReads(markdown, extensions);
+    const foreign = parseRecordingForeignReads(markdown, extensions, prepare);
     if (
-      !recorded ||
-      readForCmarkGfm(markdown, recorded.events).document === document
+      foreign &&
+      readForCmarkGfm(markdown, foreign.events).document === document
     ) {
-      return recorded;
+      return {foreign, labels, literalReads};
     }
   } catch {
-    // Read as unknown below.
+    // Known as nothing below.
   }
   return {
-    events: [],
-    isRead: new Uint8Array(markdown.length).fill(1),
-    resolved: [[-1, markdown.length]],
+    foreign: {
+      events: [],
+      isRead: new Uint8Array(markdown.length).fill(1),
+      resolved: [[-1, markdown.length]],
+    },
+    labels: null,
+    literalReads: null,
   };
 }
 
@@ -2770,19 +2802,21 @@ function toCmarkGfmCompatible(
   if (!isProbe && !CMARK_GFM_GATE.test(markdown)) {
     return markdown;
   }
-  // The reading records what it looked up of the definitions, so that the
-  // model judges an edit in brackets that matches no label otherwise than
-  // before, and what its literal autolinks read.
-  const labels = baseEvents ? null : createLabelLookups();
-  const literalReads = baseEvents ? null : createLiteralReads(markdown.length);
-  const prepare =
-    labels && literalReads
-      ? (parser: ParseContext) => {
-          recordLabelLookups(labels)(parser);
-          recordLiteralReads(literalReads)(parser);
-        }
-      : undefined;
-  const events = baseEvents || parseEvents(markdown, extensions, prepare);
+  // Without syntax of your own, the reading records what it looked up of the
+  // definitions, so that the model judges an edit in brackets that matches
+  // no label otherwise than before, and what its literal autolinks read:
+  // only micromark's constructs and lexical's read, and none tells the
+  // records apart. Beside such syntax, which may, a parse of their own
+  // records them, after the reading (see `recordReads`).
+  const hasForeign = !baseEvents && extensions.some(isForeignSyntax);
+  const plainReads = baseEvents || hasForeign ? null : createReads(markdown);
+  const events =
+    baseEvents ||
+    parseEvents(
+      markdown,
+      extensions,
+      plainReads ? plainReads.prepare : undefined,
+    );
   const {excluded, parentPairs, roles, runsBeside, runsNear, subjects} =
     analyzeForCmarkGfm(markdown, events, areCells);
   const searches: SubjectSearch[] = subjects
@@ -2803,13 +2837,16 @@ function toCmarkGfmCompatible(
     return markdown;
   }
   const base = readForCmarkGfm(markdown, events);
-  // With syntax that the pairing model does not read, a parse of its own
-  // records what its constructs read, so that the model judges where none
-  // of them read an edit.
-  const foreign =
-    isProbe || baseEvents
-      ? null
-      : recordForeignReads(markdown, extensions, base.document);
+  // With syntax that the pairing model does not read, what its constructs
+  // read too, so that the model judges where none of them read an edit. The
+  // search again reads none of them.
+  const {foreign, labels, literalReads}: DocumentReads = hasForeign
+    ? recordReads(markdown, extensions, base.document)
+    : {
+        foreign: null,
+        labels: plainReads && plainReads.labels,
+        literalReads: plainReads && plainReads.literalReads,
+      };
   // The last text parsed and how micromark reads it as a document, which
   // the final check takes as it is when the edits it checks are those.
   let lastParsed = markdown;
