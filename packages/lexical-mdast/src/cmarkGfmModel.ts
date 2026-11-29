@@ -52,8 +52,8 @@ const MARKER_TYPES =
  * @internal
  */
 export const PAIR_TYPES = /^(?:emphasis|strikethrough|strong)$/;
-// A footnote definition needs footnote syntax, whose `[^` construct turns
-// the model off, so only a definition is read.
+// A footnote definition is of foreign syntax, whose constructs record what
+// they read (see `isForeignSyntax`), so only a link definition is read.
 const DEFINITION_TYPE = 'definition';
 /**
  * ASCII punctuation, which a reference may take the place of in other

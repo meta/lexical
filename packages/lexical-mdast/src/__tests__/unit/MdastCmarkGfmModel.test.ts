@@ -918,6 +918,8 @@ describe('the model of the cmark-gfm pass', () => {
         expect(readOf('ab cd%e', {text: {37: peeking}})).toEqual([
           0, 1, 2, 3, 4, 5, 6,
         ]);
+        // At the start of a paragraph, with no events yet.
+        expect(readOf('%e', {text: {37: peeking}})).toEqual([0, 1]);
       });
 
       it.each(['sliceSerialize', 'sliceStream'] as const)(
@@ -1148,6 +1150,8 @@ describe('the model of the cmark-gfm pass', () => {
         );
         expect(countParsesWith(editor, `==${twenty}`)).toBeGreaterThan(2);
         expect(countParsesWith(editor, twenty)).toBe(2);
+        // An attempt that fails at the end resolves nothing.
+        expect(countParsesWith(editor, `${twenty} =`)).toBe(2);
       },
     );
 
@@ -2044,6 +2048,54 @@ describe('the model of the cmark-gfm pass', () => {
       // An email is in a word with `@`, where the search proposes only ASCII
       // punctuation (see 'leaves a word with a link shape').
       expect(readOf('©_a_ a@b.co')).toEqual([]);
+    });
+
+    it('reads what literal attempts inside each other read', () => {
+      // Named as GFM's `www.` literal, it tries itself at each `$` and
+      // succeeds at `!`: the inner attempt reads `$a!`, the outer `$$a!!`.
+      const nesting: Construct = {
+        name: 'wwwAutolink',
+        tokenize(effects, ok, nok) {
+          const {text} = this.parser.constructs;
+          const resume: State = code => {
+            effects.enter('markSequence');
+            return inside(code);
+          };
+          const inside: State = code => {
+            if (code === null) {
+              return nok(code);
+            }
+            if (code === 33) {
+              effects.consume(code);
+              effects.exit('markSequence');
+              return ok;
+            }
+            if (code === 36) {
+              effects.exit('markSequence');
+              return effects.attempt(text[36]!, resume, nok)(code);
+            }
+            effects.consume(code);
+            return inside;
+          };
+          return code => {
+            effects.enter('markSequence');
+            effects.consume(code);
+            return inside;
+          };
+        },
+      };
+      const markdown = '$$a!! ©_a_';
+      const literalReads = createLiteralReads(markdown.length);
+      parseEvents(
+        markdown,
+        [...getSyntax(createModelEditor()), {text: {36: nesting}}],
+        recordLiteralReads(literalReads),
+      );
+      expect(literalReads.ranges).toEqual([
+        [1, 5],
+        [0, 6],
+      ]);
+      expect([...literalReads.reads]).toEqual([1, 1, 1, 1, 1, 1, 0, 0, 0, 0]);
     });
 
     it('judges by parsing an edit where a literal read', () => {

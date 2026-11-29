@@ -114,7 +114,10 @@ function trackConstruct(construct: Construct): Construct {
         trackedEffects.add(effects);
         const {consume} = effects;
         effects.consume = code => {
-          readInAttempts(attempts, now());
+          // Most of a document is read outside any attempt.
+          if (attempts.length > 0) {
+            readInAttempts(attempts, now());
+          }
           consume(code);
         };
       }

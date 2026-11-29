@@ -476,7 +476,9 @@ export function recordLiteralReads(
                 tracked.add(effects);
                 const {consume} = effects;
                 effects.consume = code => {
-                  readInAttempts(attempts, now());
+                  if (attempts.length > 0) {
+                    readInAttempts(attempts, now());
+                  }
                   consume(code);
                 };
               }
