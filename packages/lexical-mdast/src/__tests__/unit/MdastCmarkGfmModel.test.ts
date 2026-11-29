@@ -65,6 +65,8 @@ import {
   checkLabelEnd,
   createLabelLookups,
   createLiteralReads,
+  endAttempt,
+  readInAttempts,
   readPieces,
   recordLabelLookups,
   recordLiteralReads,
@@ -760,6 +762,100 @@ describe('the model of the cmark-gfm pass', () => {
           .map((isRead, offset) => (isRead ? offset : -1))
           .filter(offset => offset >= 0);
       };
+      // A flow construct with a resolver of its own that checks, after its
+      // first character, a construct that reads to the end of the document:
+      // its span holds what the check read, though it ends with its line.
+      const toEnd: Construct = {
+        name: 'toEnd',
+        tokenize(effects, ok) {
+          const inside: State = code => {
+            if (code === null) {
+              effects.exit('markSequence');
+              return ok(code);
+            }
+            effects.consume(code);
+            return inside;
+          };
+          return code => {
+            effects.enter('markSequence');
+            return inside(code);
+          };
+        },
+      };
+      const checkingAhead = (at: number): Construct => ({
+        name: 'checkingAhead',
+        resolveAll: (events: Event[]) => events,
+        tokenize(effects, ok, nok) {
+          const {flow} = this.parser.constructs;
+          const line: State = code => {
+            if (code === null || code < 0) {
+              effects.exit('markSequence');
+              return ok(code);
+            }
+            effects.consume(code);
+            return line;
+          };
+          return code => {
+            effects.enter('markSequence');
+            effects.consume(code);
+            return effects.check(flow[at]!, line, nok);
+          };
+        },
+      });
+      const resolvedOf = (markdown: string, flow: Record<number, Construct>) =>
+        parseRecordingForeignReads(markdown, [strictEmphasis(), {flow}])!
+          .resolved;
+
+      it('keeps a read with the innermost attempt until it ends', () => {
+        // So that a read costs the same however deep the attempts are.
+        const outer = {max: 0};
+        const inner = {max: 1};
+        const attempts = [outer, inner];
+        readInAttempts(attempts, 5);
+        expect(attempts).toEqual([{max: 0}, {max: 5}]);
+        expect(endAttempt(attempts, inner)).toBe(5);
+        expect(attempts).toEqual([{max: 5}]);
+        expect(endAttempt(attempts, outer)).toBe(5);
+        expect(attempts).toEqual([]);
+      });
+
+      it('records what a check inside an attempt with a resolver read past its line', () => {
+        expect(
+          resolvedOf('$%abc!\n\n©_a_\n\n©_b_', {
+            36: checkingAhead(37),
+            37: toEnd,
+          }),
+        ).toEqual([[-1, 18]]);
+      });
+
+      it('records what a check read inside an attempt with a resolver inside another attempt', () => {
+        const outer: Construct = {
+          name: 'outer',
+          tokenize(effects, ok, nok) {
+            const {flow} = this.parser.constructs;
+            return code => {
+              effects.enter('markSequence');
+              effects.consume(code);
+              return effects.attempt(
+                flow[37]!,
+                next => {
+                  effects.exit('markSequence');
+                  return ok(next);
+                },
+                nok,
+              );
+            };
+          },
+        };
+        expect(
+          resolvedOf('$%@abc!\n\n©_a_\n\n©_b_', {
+            36: outer,
+            37: checkingAhead(64),
+            64: toEnd,
+          }),
+        ).toEqual([[0, 19]]);
+      });
+
       // At `%`, consumes it and the character after it.
       const two: Construct = {
         name: 'two',

@@ -366,7 +366,15 @@ export function endAttempt(
 
 /** What the literal autolinks of a reading of a document read. */
 export interface LiteralReads {
-  /** 1 at each offset that an attempt read. */
+  /** The length of the document. */
+  readonly length: number;
+  /** Each range, from its start to before its end, that an attempt read. */
+  readonly ranges: [start: number, end: number][];
+  /**
+   * 1 at each offset that an attempt read, made from `ranges` when first
+   * read, once the parse is done: an attempt inside others is in their
+   * ranges too, so marking each as it ends would cost their depth.
+   */
   readonly reads: Uint8Array;
   /**
    * Whether the literals that the text constructs may hold are GFM's, as
@@ -382,7 +390,29 @@ export interface LiteralReads {
  * @internal
  */
 export function createLiteralReads(length: number): LiteralReads {
-  return {isKnown: false, reads: new Uint8Array(length)};
+  const ranges: [number, number][] = [];
+  let reads: Uint8Array | null = null;
+  return {
+    isKnown: false,
+    length,
+    ranges,
+    get reads() {
+      if (!reads) {
+        const depth = new Int32Array(length + 1);
+        for (const [start, end] of ranges) {
+          depth[start]++;
+          depth[end]--;
+        }
+        reads = new Uint8Array(length);
+        let held = 0;
+        for (let i = 0; i < length; i++) {
+          held += depth[i];
+          reads[i] = held > 0 ? 1 : 0;
+        }
+      }
+      return reads;
+    },
+  };
 }
 
 // The literal autolinks of GFM's syntax, by name: those that this records,
@@ -396,7 +426,7 @@ const isKnownLiteral = (name: string | undefined) =>
 const LITERAL_STARTS = [72, 87, 104, 119];
 
 /**
- * A `prepare` for `parseEvents` that marks in `into` each offset that an
+ * A `prepare` for `parseEvents` that records in `into` each offset that an
  * attempt of a `www.` or protocol literal autolink of GFM's syntax consumed,
  * and the character after, which it looked at: a reference in place of a
  * character there may end the literal's domain or path. An email literal
@@ -415,7 +445,7 @@ const LITERAL_STARTS = [72, 87, 104, 119];
 export function recordLiteralReads(
   into: LiteralReads,
 ): (parser: ParseContext) => void {
-  const {reads} = into;
+  const {length, ranges} = into;
   return parser => {
     const {text} = parser.constructs;
     let isKnown = true;
@@ -455,11 +485,9 @@ export function recordLiteralReads(
               attempts.push(attempt);
               const end = () => {
                 const max = endAttempt(attempts, attempt);
-                reads.fill(
-                  1,
-                  Math.max(0, start),
-                  Math.min(reads.length, Math.max(max + 1, now()) + 1),
-                );
+                const from = Math.max(0, start);
+                const to = Math.min(length, Math.max(max + 1, now()) + 1);
+                ranges.push([from, to]);
               };
               return construct.tokenize.call(
                 this,
