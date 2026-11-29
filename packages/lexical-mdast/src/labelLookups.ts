@@ -326,7 +326,7 @@ export function createLiteralReads(length: number): LiteralReads {
 }
 
 // The literal autolinks of GFM's syntax, by name: those that this records,
-// and the email literal, which consumes only ASCII.
+// and the email literal, which this need not (see below).
 const isRecordedLiteral = (name: string | undefined) =>
   name === 'wwwAutolink' || name === 'protocolAutolink';
 const isKnownLiteral = (name: string | undefined) =>
@@ -340,9 +340,10 @@ const LITERAL_STARTS = [72, 87, 104, 119];
  * attempt of a `www.` or protocol literal autolink of GFM's syntax consumed,
  * and the character after, which it looked at: a reference in place of a
  * character there may end the literal's domain or path. An email literal
- * consumes only ASCII, and a literal tests the character before it only for
- * whether it is ASCII and of which kind, which a reference in place of any
- * other character leaves as it is.
+ * lies in a word with `@`, where the search proposes ASCII punctuation
+ * alone, which a parse judges anyway; and a literal tests the character
+ * before it only for whether it is ASCII and of which kind, which a
+ * reference in place of any other character leaves as it is.
  *
  * Literals are found by name, so `into` is known only where each text
  * construct at a code that a literal starts at, and each one named as an

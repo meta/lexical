@@ -62,7 +62,10 @@ import {
 } from '../../index';
 import {
   checkLabelEnd,
+  createLabelLookups,
   createLiteralReads,
+  readPieces,
+  recordLabelLookups,
   recordLiteralReads,
 } from '../../labelLookups';
 import {CMARK_GFM_PARSE_BUDGET, probeCmarkGfmModel} from '../../MdastExport';
@@ -382,8 +385,14 @@ function readModel(
   markdown: string,
   syntax: MicromarkExtension[],
   change: (events: ReturnType<typeof parseEvents>) => void = () => {},
+  readsLiterals = false,
 ): {model: CmarkGfmModel; subjects: ModelSubject[]} {
-  const events = parseEvents(markdown, syntax);
+  const literalReads = createLiteralReads(markdown.length);
+  const events = parseEvents(
+    markdown,
+    syntax,
+    readsLiterals ? recordLiteralReads(literalReads) : undefined,
+  );
   change(events);
   const subjects: ModelSubject[] = [];
   for (const [kind, token] of events) {
@@ -399,7 +408,7 @@ function readModel(
     model: createCmarkGfmModel(markdown, events, {
       hasStrikethrough: true,
       judgesLabels: false,
-      literalReads: null,
+      literalReads: readsLiterals ? literalReads.reads : null,
     }),
     subjects,
   };
@@ -1226,6 +1235,11 @@ describe('the model of the cmark-gfm pass', () => {
         '[©_a_][x]\n\n[x]: /url',
         '[©_a_](u)\n\n[x]: /url',
         `[${SPLITS}]\n\n[x]: /url`,
+        // Letters whose case micromark folds through the lower case: `İ`
+        // and `ϴ` (see `normalizeIdentifier`), beside a definition at
+        // least as long, so that the label is read.
+        `[İ ${SPLITS}]\n\n[${'x'.repeat(40)}]: /url`,
+        `[ϴ ${SPLITS}]\n\n[${'x'.repeat(40)}]: /url`,
       ]) {
         expect(countParsesWith(editor, markdown)).toBeLessThanOrEqual(2);
         expect(exportWith(editor, markdown)).toBe(
@@ -1292,6 +1306,41 @@ describe('the model of the cmark-gfm pass', () => {
         checkLabelEnd(markdown, {isOk: true, label, reference: null}, new Set())
           .pieces,
       ).toBe(null);
+    });
+
+    it('reads a label from its source, and what follows its `]`', () => {
+      const syntax = getSyntax(createModelEditor());
+      const read = (markdown: string) => {
+        const labels = createLabelLookups();
+        parseEvents(markdown, syntax, recordLabelLookups(labels));
+        return labels.ends.map(end => ({
+          after: checkLabelEnd(markdown, end, new Set()).after,
+          pieces: readPieces(markdown, end.label),
+        }));
+      };
+      // A container's prefix before each later line.
+      expect(read('> [a\n> b]\n\n[x]: /u')[0].pieces).toEqual([
+        {offset: 3, text: 'A'},
+        {offset: -1, text: ' '},
+        {offset: 7, text: 'B'},
+      ]);
+      // A tab after the prefix, which micromark reads as spaces: the text
+      // is not the end of its line.
+      expect(read('> [a\n>\tb]\n\n[x]: /u')[0].pieces).toBe(null);
+      // A collapsed reference matches the label; a `[` that makes no full
+      // reference, no link.
+      expect(read('[a][]\n\n[x]: /u')[0].after).toBe('label');
+      expect(read('[a][b\n\n[x]: /u')[0].after).toBe('none');
+    });
+
+    it('judges by parsing an edit in a label it cannot read', () => {
+      const editor = createModelEditor();
+      // As above, with a definition as long as any label it may match.
+      const markdown = `> [x\n>\t${SPLITS}]\n>\n> [${'x'.repeat(40)}]: /u`;
+      expect(countParsesWith(editor, markdown)).toBeGreaterThan(2);
+      expect(exportWith(editor, markdown)).toBe(
+        exportWith(createModelEditor(false), markdown),
+      );
     });
 
     it('stays fast after an opener left over before a long paragraph', () => {
@@ -1786,8 +1835,25 @@ describe('the model of the cmark-gfm pass', () => {
       expect(readOf('x www.a©b.c y')).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       // A protocol that fails at the `y` it looked at.
       expect(readOf('x http:/y')).toEqual([2, 3, 4, 5, 6, 7, 8]);
-      // An email consumes only ASCII, which is judged by a parse anyway.
+      // A domain that fails at the `_` after the `b` it went back from.
+      expect(readOf('x www.é_b.c_d y')).toEqual([
+        2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+      ]);
+      // An email is in a word with `@`, where the search proposes only ASCII
+      // punctuation (see 'leaves a word with a link shape').
       expect(readOf('©_a_ a@b.co')).toEqual([]);
+    });
+
+    it('judges by parsing an edit where a literal read', () => {
+      const syntax = getSyntax(createModelEditor());
+      // The `©` is in the domain, which a reference ends.
+      const markdown = 'www.ab©_a_ b';
+      const {model, subjects} = readModel(markdown, syntax, undefined, true);
+      expect(model.judge(subjects[0], new Set(), [6])).toBe(null);
+      // The `©` after the space is the model's.
+      const after = 'www.ab ©_a_ b';
+      const read = readModel(after, syntax, undefined, true);
+      expect(read.model.judge(read.subjects[0], new Set(), [7])).not.toBe(null);
     });
 
     // A generated paragraph whose runs hold `www.a.b` and `a@b.co`: the

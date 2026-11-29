@@ -657,7 +657,9 @@ export function isForeignSyntax(extension: MicromarkExtension): boolean {
  * Whether the model reads micromark with `extensions`, a strict import's, as
  * micromark does: they hold the strict emphasis, and otherwise only
  * lexical's strikethrough syntax and syntax that {@link classifyExtension}
- * finds neutral.
+ * finds neutral or foreign. Beside foreign syntax the model judges only
+ * where a record of what its constructs read allows (see
+ * {@link isForeignSyntax}).
  *
  * @internal
  */
