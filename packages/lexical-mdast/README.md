@@ -283,8 +283,8 @@ bounded search finds no repair. With syntax in `micromarkExtensions` that
 the search does not know, it records what that syntax reads, and judges
 each repair beside it as without it. It judges a repair by parsing the
 document again where a reference takes the place of ASCII punctuation, a
-space or a tab, may change a literal autolink, is in brackets where the
-document has a definition, or is in what that syntax read. These parses
+space or a tab, may change a literal autolink, or is in what that syntax
+read. These parses
 read at most 65,536 characters and four times the length of the document
 and of the cells of each table, so a long document where many such repairs
 fail may keep some runs as they are.

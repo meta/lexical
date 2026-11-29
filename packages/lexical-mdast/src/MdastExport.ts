@@ -60,6 +60,7 @@ import {fromMarkdown} from 'mdast-util-from-markdown';
 import {gfmStrikethroughToMarkdown} from 'mdast-util-gfm-strikethrough';
 import {defaultHandlers, toMarkdown} from 'mdast-util-to-markdown';
 import {toString as mdastToString} from 'mdast-util-to-string';
+import {normalizeIdentifier} from 'micromark-util-normalize-identifier';
 
 import {
   classifyCode,
@@ -94,6 +95,13 @@ import {
   TEXT_FORMAT_MASK,
   type TextRun,
 } from './handlers';
+import {
+  type CheckedEnd,
+  checkLabelEnd,
+  createLabelLookups,
+  isLabelLink,
+  recordLabelLookups,
+} from './labelLookups';
 import {
   emphasisMarkerState,
   paragraphBreakState,
@@ -2527,10 +2535,15 @@ function writeReferences(markdown: string, edits: Iterable<number>): string {
   let last = 0;
   for (const offset of [...edits].sort((a, b) => a - b)) {
     const code = markdown.codePointAt(offset)!;
-    out += `${markdown.slice(last, offset)}&#x${code.toString(16).toUpperCase()};`;
+    out += markdown.slice(last, offset) + writeReference(code);
     last = offset + (code > 0xffff ? 2 : 1);
   }
   return out + markdown.slice(last);
+}
+
+/** The reference that the pass writes for the character of `code`. */
+function writeReference(code: number): string {
+  return `&#x${code.toString(16).toUpperCase()};`;
 }
 
 /**
@@ -2566,8 +2579,8 @@ const MAX_PROBED_CONFIGURATIONS = 16;
  * judges reads as changing micromark's reading, and the search goes on with
  * the pairing model's verdicts. The model judges most proposals; parses judge
  * a reference in place of ASCII punctuation, a space or a tab, where a
- * literal autolink may be, in brackets where a definition may match them, or
- * where a construct of syntax that the model does not read read it, so that
+ * literal autolink may be, or where a construct of syntax that the model
+ * does not read read it, so that
  * a long document where many of those fail parses a few times its length at
  * most, at the cost of the references that later parses would have found.
  *
@@ -2650,6 +2663,12 @@ interface SubjectSearch {
   groups: number[][][];
   /** Whether a group of those was accepted. */
   hasAccepted: boolean;
+  /**
+   * Whether a construct of foreign syntax read an edit of those accepted,
+   * and of `start`: what it reads with them is not recorded.
+   */
+  hasReadEdit: boolean;
+  hasReadStartEdit: boolean;
   isDone: boolean;
 }
 
@@ -2700,13 +2719,17 @@ function toCmarkGfmCompatible(
   // With syntax that the pairing model does not read, the reading records
   // what its constructs read, so that the model judges where none of them
   // read an edit.
+  // And what it looked up of the definitions, so that the model judges an
+  // edit in brackets that matches no label otherwise than before.
+  const labels = baseEvents ? null : createLabelLookups();
+  const prepare = labels ? recordLabelLookups(labels) : undefined;
   const foreign =
     isProbe || baseEvents
       ? null
-      : parseRecordingForeignReads(markdown, extensions);
+      : parseRecordingForeignReads(markdown, extensions, prepare);
   const events = foreign
     ? foreign.events
-    : baseEvents || parseEvents(markdown, extensions);
+    : baseEvents || parseEvents(markdown, extensions, prepare);
   const {excluded, parentPairs, roles, runsBeside, runsNear, subjects} =
     analyzeForCmarkGfm(markdown, events, areCells);
   const searches: SubjectSearch[] = subjects
@@ -2717,6 +2740,8 @@ function toCmarkGfmCompatible(
       edits: new Set(),
       groups: [],
       hasAccepted: false,
+      hasReadEdit: false,
+      hasReadStartEdit: false,
       isDone: false,
       start: new Set(),
       subject,
@@ -2741,6 +2766,7 @@ function toCmarkGfmCompatible(
               markdown,
               events,
               hasStrikethroughSyntax(extensions),
+              labels !== null,
             )
           : null;
     }
@@ -2766,15 +2792,11 @@ function toCmarkGfmCompatible(
       }
     }
   }
-  const readsForeign = (
-    subject: CmarkSubject,
-    edits: Iterable<number>,
-    proposed: readonly number[],
-  ) => {
+  const readsForeign = (search: SubjectSearch, proposed: readonly number[]) => {
     if (!foreign) {
       return false;
     }
-    if (resolvedSubjects.has(subject)) {
+    if (search.hasReadEdit || resolvedSubjects.has(search.subject)) {
       return true;
     }
     for (const offset of proposed) {
@@ -2782,12 +2804,109 @@ function toCmarkGfmCompatible(
         return true;
       }
     }
-    for (const offset of edits) {
-      if (foreign.isRead[offset]) {
-        return true;
+    return false;
+  };
+  // Whether an edit was read by such a construct, which the search keeps
+  // for the edits it accepts.
+  const isReadEdit = (offset: number) =>
+    foreign !== null && foreign.isRead[offset] === 1;
+  // The `]`s whose labels an edit may make match a definition otherwise,
+  // by each offset of those labels: one longer than every identifier
+  // defined when normalized matches none, as an edit only lengthens it.
+  // Each with the pieces of its labels' identifiers and what follows it, or
+  // null where those do not tell what micromark makes of it. Read once, on
+  // first use.
+  let endsAt: Map<number, CheckedEnd[]> | null = null;
+  let defined: ReadonlySet<string> = new Set();
+  const getEndsAt = () => {
+    if (!endsAt) {
+      endsAt = new Map();
+      const ids = labels && labels.parser ? labels.parser.defined : [];
+      defined = new Set(ids);
+      let longest = 0;
+      for (const id of ids) {
+        longest = Math.max(longest, id.length);
+      }
+      const resourceStarts = new Set<number>();
+      for (const [kind, token] of events) {
+        if (kind === 'enter' && token.type === 'resource') {
+          resourceStarts.add(token.start.offset);
+        }
+      }
+      for (const end of labels && ids.length > 0 ? labels.ends : []) {
+        const texts = end.reference ? [end.label, end.reference] : [end.label];
+        if (
+          texts.every(
+            ({isDefined, text}) =>
+              !isDefined && normalizeIdentifier(text).length > longest,
+          )
+        ) {
+          continue;
+        }
+        const checked = checkLabelEnd(markdown, end, resourceStarts);
+        for (const {end: to, start} of texts) {
+          for (let i = start; i < to; i++) {
+            const held = endsAt.get(i);
+            if (held) {
+              if (!held.includes(checked)) {
+                held.push(checked);
+              }
+            } else {
+              endsAt.set(i, [checked]);
+            }
+          }
+        }
       }
     }
-    return false;
+    return endsAt;
+  };
+  // What the edits make of the `]`s whose labels `proposed` edits: each as
+  // before, one otherwise (the subject reads otherwise), or one micromark
+  // may make otherwise for all the matches tell (a parse judges).
+  const readLabels = (
+    accepted: ReadonlySet<number>,
+    proposed: readonly number[],
+  ): 'same' | 'changed' | 'parse' => {
+    const at = getEndsAt();
+    if (at.size === 0) {
+      return 'same';
+    }
+    const isProposed = new Set(proposed);
+    const isEdit = (offset: number) =>
+      accepted.has(offset) || isProposed.has(offset);
+    const seen = new Set<CheckedEnd>();
+    let result: 'same' | 'changed' = 'same';
+    for (const offset of proposed) {
+      for (const checked of at.get(offset) || []) {
+        if (seen.has(checked)) {
+          continue;
+        }
+        seen.add(checked);
+        if (!checked.pieces) {
+          return 'parse';
+        }
+        const isDefined = checked.pieces.map(pieces =>
+          defined.has(
+            pieces
+              .map(piece =>
+                piece.offset >= 0 && isEdit(piece.offset)
+                  ? normalizeIdentifier(
+                      writeReference(markdown.codePointAt(piece.offset)!),
+                    )
+                  : piece.text,
+              )
+              .join(''),
+          ),
+        );
+        if (
+          isLabelLink(checked.after, isDefined[0], Boolean(isDefined[1])) !==
+          checked.end.isOk
+        ) {
+          result = 'changed';
+        }
+      }
+    }
+    return result;
   };
   const searchOf = new Map<CmarkSubject, SubjectSearch>();
   for (const search of searches) {
@@ -2839,13 +2958,21 @@ function toCmarkGfmCompatible(
       const proposed = getProposed(search);
       const verdict = judge.judge(subject, accepted, proposed);
       if (oracle.kind !== 'probe') {
-        return verdict === null || readsForeign(subject, accepted, proposed)
+        if (verdict === null || readsForeign(search, proposed)) {
+          return readsByParse(subject);
+        }
+        const labelsRead = readLabels(accepted, proposed);
+        return labelsRead === 'parse'
           ? readsByParse(subject)
-          : verdict;
+          : verdict && labelsRead === 'same';
       }
       const isKept = readsByParse(subject);
       const whole = judge.judgeWhole(subject, accepted, proposed);
-      if (verdict !== null && (verdict !== isKept || whole !== isKept)) {
+      if (
+        verdict !== null &&
+        readLabels(accepted, proposed) === 'same' &&
+        (verdict !== isKept || whole !== isKept)
+      ) {
         oracle.differences.push(
           `verdict on ${JSON.stringify(
             markdown.slice(subject.start, subject.end),
@@ -3121,6 +3248,8 @@ function toCmarkGfmCompatible(
     for (const [search, edits] of batches) {
       if (isKept(search.subject)) {
         search.edits = edits;
+        search.hasReadEdit = [...edits].some(isReadEdit);
+        search.hasReadStartEdit = search.hasReadEdit;
         search.start = new Set(edits);
       }
     }
@@ -3214,6 +3343,7 @@ function toCmarkGfmCompatible(
             search.blocked.add(pair);
           }
           search.edits = new Set(search.start);
+          search.hasReadEdit = search.hasReadStartEdit;
           search.attempts = null;
           again.push(search);
           continue;
@@ -3253,6 +3383,7 @@ function toCmarkGfmCompatible(
       if (isKept(search.subject)) {
         for (const offset of proposal.flat()) {
           search.edits.add(offset);
+          search.hasReadEdit ||= isReadEdit(offset);
         }
         search.hasAccepted = true;
         search.groups.shift();

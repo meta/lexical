@@ -11,6 +11,7 @@ import type {
   Effects,
   Event,
   Extension as MicromarkExtension,
+  ParseContext,
   Point,
   TokenizeContext,
 } from 'micromark-util-types';
@@ -180,13 +181,14 @@ function trackExtension(extension: MicromarkExtension): MicromarkExtension {
 /**
  * micromark's reading of `markdown` with `extensions`, and what the
  * constructs of the foreign syntax among them read; null where there is
- * none.
+ * none. `prepare` is `parseEvents`'.
  *
  * @internal
  */
 export function parseRecordingForeignReads(
   markdown: string,
   extensions: MicromarkExtension[],
+  prepare?: (parser: ParseContext) => void,
 ): ForeignReads | null {
   trackedSyntax ||= new WeakMap();
   let syntax = trackedSyntax.get(extensions);
@@ -204,7 +206,7 @@ export function parseRecordingForeignReads(
   reads = [];
   resolved = [];
   try {
-    const events = parseEvents(markdown, syntax);
+    const events = parseEvents(markdown, syntax, prepare);
     // Each span adds one at its start and takes one off after its end.
     const depth = new Int32Array(markdown.length + 1);
     for (const [start, end] of reads) {

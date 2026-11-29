@@ -1,0 +1,300 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import type {Construct, ParseContext, Point} from 'micromark-util-types';
+
+import {normalizeIdentifier} from 'micromark-util-normalize-identifier';
+
+// What a reading of a document matched against its definitions, so that the
+// pairing model of the cmark-gfm pass may judge an edit in brackets. At each
+// `]` with an opening bracket before it, micromark's `labelEnd` matches the
+// label between them (and, for a full reference, `referenceFull` the second
+// label), and makes a link or image of the brackets by what follows the `]`
+// and by those matches alone (micromark-core-commonmark 2.0.4
+// `label-end.js`): a resource link whatever the label matches; a full
+// reference where its second label is defined; a collapsed reference (`[]`)
+// or a shortcut, or after a resource that does not parse, where the label
+// is. An edit writes no bracket, and no character of a resource or of the
+// second label of a full reference that the export would edit; so where it
+// matches each label as before, or makes each `]` a link where it was one,
+// the brackets read as before, and otherwise not.
+
+/** A label that a reading matched against the definitions. */
+interface LabelText {
+  /** The offsets of its source text, without its brackets. */
+  readonly start: number;
+  readonly end: number;
+  /**
+   * The text micromark matched, which leaves out what a container takes
+   * from the start of each line.
+   */
+  readonly text: string;
+  /** Whether a definition had its identifier. */
+  readonly isDefined: boolean;
+}
+
+/** A `]` that micromark matched a label before. */
+export interface LabelEnd {
+  readonly label: LabelText;
+  /** The second label of a full reference after it. */
+  readonly reference: LabelText | null;
+  /** Whether the brackets made a link or image. */
+  readonly isOk: boolean;
+}
+
+/** What a reading of a document matched against its definitions. */
+export interface LabelLookups {
+  readonly ends: LabelEnd[];
+  /** The parser that read the document. */
+  parser: ParseContext | null;
+}
+
+/**
+ * Lookups to fill with {@link recordLabelLookups}.
+ *
+ * @internal
+ */
+export function createLabelLookups(): LabelLookups {
+  return {ends: [], parser: null};
+}
+
+/**
+ * A `prepare` for `parseEvents` that records in `into` each label that the
+ * reading matches against the definitions.
+ *
+ * @internal
+ */
+export function recordLabelLookups(
+  into: LabelLookups,
+): (parser: ParseContext) => void {
+  return parser => {
+    into.parser = parser;
+    const {defined} = parser;
+    // The labels that the attempt under way matched, and the range it
+    // serialized last, which the next match is of.
+    let matched: LabelText[] | null = null;
+    let serialized: {end: Point; start: Point; text: string} | null = null;
+    const {includes} = defined;
+    defined.includes = function (id: string) {
+      const isDefined = includes.call(this, id);
+      if (matched && serialized) {
+        const {end, start, text} = serialized;
+        // The second label of a full reference is serialized with its
+        // brackets.
+        const isReference = matched.length > 0;
+        matched.push({
+          end: end.offset - (isReference ? 1 : 0),
+          isDefined,
+          start: start.offset + (isReference ? 1 : 0),
+          text: isReference ? text.slice(1, -1) : text,
+        });
+      }
+      serialized = null;
+      return isDefined;
+    };
+    const constructs = parser.constructs.text[93];
+    const list: Construct[] = Array.isArray(constructs)
+      ? constructs
+      : constructs
+        ? [constructs]
+        : [];
+    parser.constructs.text[93] = list.map(construct =>
+      construct.name === 'labelEnd'
+        ? {
+            ...construct,
+            tokenize(effects, ok, nok) {
+              // The attempts inside it serialize with this context too.
+              const {sliceSerialize} = this;
+              const labels: LabelText[] = [];
+              matched = labels;
+              this.sliceSerialize = (token, expandTabs) => {
+                const text = sliceSerialize(token, expandTabs);
+                serialized = {end: token.end, start: token.start, text};
+                return text;
+              };
+              const end = (isOk: boolean) => {
+                this.sliceSerialize = sliceSerialize;
+                matched = null;
+                if (labels.length > 0) {
+                  into.ends.push({
+                    isOk,
+                    label: labels[0],
+                    reference: labels[1] || null,
+                  });
+                }
+              };
+              return construct.tokenize.call(
+                this,
+                effects,
+                code => {
+                  end(true);
+                  return ok(code);
+                },
+                code => {
+                  end(false);
+                  return nok(code);
+                },
+              );
+            },
+          }
+        : construct,
+    );
+  };
+}
+
+/**
+ * Each piece of a label's identifier (`normalizeIdentifier`), with the
+ * offset of the character it is of, or -1 for a run of whitespace: so that
+ * the identifier with a character written as a reference is the pieces with
+ * that one replaced. null where the label's text is not its source text
+ * less what a container takes, or where the pieces do not make the
+ * identifier.
+ */
+export function readPieces(
+  markdown: string,
+  label: LabelText,
+): {offset: number; text: string}[] | null {
+  const {start, end, text} = label;
+  // The offset of each character of the text. A container takes only from
+  // the start of a line, so each line of the text ends its line of the
+  // source.
+  const offsets: number[] = [];
+  const sourceLines = markdown.slice(start, end).split('\n');
+  const textLines = text.split('\n');
+  if (sourceLines.length !== textLines.length) {
+    return null;
+  }
+  let lineStart = start;
+  for (let line = 0; line < textLines.length; line++) {
+    const source = sourceLines[line];
+    const own = textLines[line];
+    if (!source.endsWith(own)) {
+      return null;
+    }
+    const from = lineStart + source.length - own.length;
+    for (let i = 0; i <= own.length; i++) {
+      // The line ending too, but after the last line.
+      if (i < own.length || line < textLines.length - 1) {
+        offsets.push(from + i);
+      }
+    }
+    lineStart += source.length + 1;
+  }
+  const pieces: {offset: number; text: string}[] = [];
+  for (let i = 0; i < text.length; ) {
+    if (/[\t\n\r ]/.test(text[i])) {
+      while (i < text.length && /[\t\n\r ]/.test(text[i])) {
+        i++;
+      }
+      if (pieces.length > 0 && i < text.length) {
+        pieces.push({offset: -1, text: ' '});
+      }
+      continue;
+    }
+    const code = text.codePointAt(i)!;
+    const character = String.fromCodePoint(code);
+    pieces.push({
+      offset: offsets[i],
+      text: character.toLowerCase().toUpperCase(),
+    });
+    i += character.length;
+  }
+  return pieces.map(piece => piece.text).join('') === normalizeIdentifier(text)
+    ? pieces
+    : null;
+}
+
+/**
+ * What follows the `]` of `end`, where a resource that micromark read
+ * starts at one of `resourceStarts`, which decides
+ * with the matches whether the brackets make a link: a resource that
+ * parsed, a collapsed reference, the second label of a full reference, or
+ * else nothing that reads apart from the matches.
+ */
+export function readAfterLabel(
+  markdown: string,
+  end: LabelEnd,
+  resourceStarts: ReadonlySet<number>,
+): LabelAfter {
+  const after = end.label.end + 1;
+  if (resourceStarts.has(after)) {
+    return 'resource';
+  }
+  if (end.reference) {
+    return 'full';
+  }
+  // A collapsed reference matches the label; another `[` that does not
+  // make a full reference makes no link.
+  return markdown[after] === '[' && markdown[after + 1] !== ']'
+    ? 'none'
+    : 'label';
+}
+
+/**
+ * Whether the brackets of a `]` make a link, by what follows it and whether
+ * its labels are defined.
+ */
+export function isLabelLink(
+  after: LabelAfter,
+  isLabelDefined: boolean,
+  isReferenceDefined: boolean,
+): boolean {
+  switch (after) {
+    case 'resource':
+      return true;
+    case 'full':
+      return isReferenceDefined;
+    case 'label':
+      return isLabelDefined;
+    default:
+      return false;
+  }
+}
+
+/** What follows a `]`, as far as whether it makes a link goes. */
+type LabelAfter = 'resource' | 'full' | 'label' | 'none';
+
+/** A `]` that an edit of its labels may make read otherwise. */
+export interface CheckedEnd {
+  readonly after: LabelAfter;
+  readonly end: LabelEnd;
+  /**
+   * The pieces of the identifier of each label, or null where those, or
+   * what follows the `]`, do not tell what micromark made of it.
+   */
+  readonly pieces: {offset: number; text: string}[][] | null;
+}
+
+/**
+ * What `end` is to a check of its labels, where a resource that micromark
+ * read starts at one of `resourceStarts`.
+ *
+ * @internal
+ */
+export function checkLabelEnd(
+  markdown: string,
+  end: LabelEnd,
+  resourceStarts: ReadonlySet<number>,
+): CheckedEnd {
+  const after = readAfterLabel(markdown, end, resourceStarts);
+  const texts = end.reference ? [end.label, end.reference] : [end.label];
+  const pieces = texts.map(text => readPieces(markdown, text));
+  return {
+    after,
+    end,
+    pieces:
+      pieces.every(Boolean) &&
+      isLabelLink(
+        after,
+        end.label.isDefined,
+        Boolean(end.reference && end.reference.isDefined),
+      ) === end.isOk
+        ? (pieces as {offset: number; text: string}[][])
+        : null,
+  };
+}

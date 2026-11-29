@@ -1020,6 +1020,8 @@ interface AcceptedEdits {
  * configuration that {@link isModelConfiguration} accepts, which holds
  * lexical's strikethrough syntax if `hasStrikethrough`: without it, a `~` is
  * text, and a `*` or `_` run beside one reads it as any other character.
+ * With `judgesLabels`, the caller checks what an edit in brackets matches
+ * of the definitions, and the model judges it as any other.
  *
  * Items are the maximal runs of markers in the text of a subject outside
  * code, links' destinations, references, escapes and autolinks; a character
@@ -1048,6 +1050,7 @@ export function createCmarkGfmModel(
   markdown: string,
   events: readonly Event[],
   hasStrikethrough: boolean,
+  judgesLabels: boolean,
 ): CmarkGfmModel {
   const {length} = markdown;
   // The characters that may be markers, and those in the text of a subject,
@@ -1926,7 +1929,7 @@ export function createCmarkGfmModel(
     for (const offset of proposed) {
       if (
         needsParse(subject, offset) ||
-        (hasDefinitions && isInBrackets(subject, offset))
+        (hasDefinitions && !judgesLabels && isInBrackets(subject, offset))
       ) {
         return null;
       }

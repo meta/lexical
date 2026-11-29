@@ -60,6 +60,7 @@ import {
   MdastExtension,
   MdastGfmExtension,
 } from '../../index';
+import {checkLabelEnd} from '../../labelLookups';
 import {CMARK_GFM_PARSE_BUDGET, probeCmarkGfmModel} from '../../MdastExport';
 
 declare module 'micromark-util-types' {
@@ -360,7 +361,7 @@ function readModel(
       });
     }
   }
-  return {model: createCmarkGfmModel(markdown, events, true), subjects};
+  return {model: createCmarkGfmModel(markdown, events, true, false), subjects};
 }
 
 /**
@@ -450,11 +451,13 @@ const COUNTEREXAMPLES = [
 
 // Labels that a reference in them may make match a definition, where a
 // parse judges the edit.
+// Labels that a reference makes match a definition, or match none.
 const BRACKETED = [
   '[\\[©_a_]\n\n[\\[&#xA9;_a_]: /url',
   '[©_a_\\]]\n\n[&#xA9;_a_\\]]: /url',
   '> [©_a_\n> b]\n>\n> [&#xA9;_a_ b]: /url',
   '[©_a_' + ' '.repeat(1000) + 'b]\n\n[&#xA9;_a_ b]: /url',
+  '[x][©_a_]\n\n[&#xA9;_a_]: /url',
 ];
 
 /** The generated corpus: `count` short inputs over {@link ALPHABET}. */
@@ -1034,24 +1037,46 @@ describe('the model of the cmark-gfm pass', () => {
       expect(countParsesWith(editor, twenty)).toBe(3);
     });
 
+    // At `%`, reads the rest of its line and fails: a parse judges every
+    // edit there.
+    const readsLine: Construct = {
+      name: 'readsLine',
+      tokenize(effects, _ok, nok) {
+        const rest: State = code => {
+          if (code === null || code < -2) {
+            return nok(code);
+          }
+          effects.consume(code);
+          return rest;
+        };
+        return code => {
+          effects.enter('markSequence');
+          return rest(code);
+        };
+      },
+    };
+    const readingLines = () =>
+      createModelEditor(true, [MdastGfmExtension], {
+        micromarkExtensions: [{text: {37: readsLine}}],
+      });
+
     it('goes on with model verdicts once spent', () => {
-      // Each proposal in the brackets parses, as a definition may match
-      // them; the paragraph after them is the model's to judge.
-      const editor = createModelEditor();
-      const markdown = `[${twenty}]\n\n[x]: /u\n\n${twenty}`;
+      // Each proposal after the `%` parses; the paragraph after it is the
+      // model's to judge.
+      const editor = readingLines();
+      const markdown = `%${twenty}\n\n${twenty}`;
       setBudget(2 * markdown.length);
-      const out = exportWith(editor, markdown);
-      const [brackets, , after] = out.split('\n\n');
-      expect(count(brackets)).toBeLessThan(20);
+      const [read, after] = exportWith(editor, markdown).split('\n\n');
+      expect(count(read)).toBeLessThan(20);
       expect(count(after)).toBe(20);
     });
 
     it('shares what is left with the search again', () => {
-      // The edit in the brackets takes a verdict parse; then a model that
+      // The edit after the `%` takes a verdict parse; then a model that
       // keeps every proposal fails the final check, and the search again
       // with parse verdicts has too little left for one.
-      const editor = createModelEditor();
-      const markdown = `[©_a_]\n\n[x]: /u\n\n${SPLITS}`;
+      const editor = readingLines();
+      const markdown = `%©_a_\n\n${SPLITS}`;
       setBudget(1.5 * markdown.length);
       let parses = 0;
       wrapModels(
@@ -1138,21 +1163,95 @@ describe('the model of the cmark-gfm pass', () => {
     });
 
     it.each(BRACKETED)(
-      'judges an edit in brackets by parsing with a definition: %j',
+      'judges an edit that makes a label match otherwise as changing the reading: %j',
       markdown => {
         const editor = createModelEditor();
-        const symbol = markdown.indexOf('©');
-        const verdicts = recordVerdicts(() => exportWith(editor, markdown));
-        for (const {proposed, verdict} of verdicts) {
-          if (proposed.includes(symbol)) {
-            expect(verdict).toBe(null);
-          }
-        }
+        // The reading alone: the brackets read otherwise, without a parse.
+        expect(countParsesWith(editor, markdown)).toBe(1);
         expect(exportWith(editor, markdown)).toBe(
           exportWith(createModelEditor(false), markdown),
         );
       },
     );
+
+    it('judges an edit in brackets with the model where no label changes what it matches', () => {
+      const editor = createModelEditor();
+      const parsing = createModelEditor(false);
+      for (const markdown of [
+        // A resource link, whose label micromark matches but does not use:
+        // a parse judges it, and keeps it.
+        '[©_a_](u)\n\n[©_a_]: /unused',
+        '[©_a_]\n\n[x]: /url',
+        '[©_a_][x]\n\n[x]: /url',
+        '[©_a_](u)\n\n[x]: /url',
+        `[${SPLITS}]\n\n[x]: /url`,
+      ]) {
+        expect(countParsesWith(editor, markdown)).toBeLessThanOrEqual(2);
+        expect(exportWith(editor, markdown)).toBe(
+          exportWith(parsing, markdown),
+        );
+      }
+      // However long the label: one longer than every definition matches
+      // none.
+      expect(
+        countParsesWith(
+          editor,
+          `[${Array(200).fill(SPLITS).join(' ')}]\n\n[x]: /url`,
+        ),
+      ).toBe(2);
+    });
+
+    it('judges each edit in brackets without a parse where a label decides nothing new', () => {
+      // A full reference's second label decides the first brackets, which
+      // the `©` makes match a definition of their own; the `€` makes the
+      // second brackets a shortcut link.
+      const {allowance} = CMARK_GFM_PARSE_BUDGET;
+      CMARK_GFM_PARSE_BUDGET.allowance = Infinity;
+      onTestFinished(() => {
+        CMARK_GFM_PARSE_BUDGET.allowance = allowance;
+      });
+      const markdown =
+        '[©_a_][x] [€_a_] '.repeat(32) +
+        '\n\n[&#xA9;_a_]: /other\n[x]: /url\n[&#x20AC;_a_]: /reject';
+      const editor = createModelEditor();
+      expect(exportWith(editor, markdown)).toBe(
+        exportWith(createModelEditor(false), markdown),
+      );
+      expect(countParsesWith(editor, markdown)).toBe(2);
+    });
+
+    it('reads a label with the edits it accepted', () => {
+      // Each reference alone matches no definition, both together one.
+      const {allowance} = CMARK_GFM_PARSE_BUDGET;
+      CMARK_GFM_PARSE_BUDGET.allowance = Infinity;
+      onTestFinished(() => {
+        CMARK_GFM_PARSE_BUDGET.allowance = allowance;
+      });
+      const markdown = '[©_a_ ©_b_]\n\n[&#xA9;_a_ &#xA9;_b_]: /url';
+      const editor = createModelEditor();
+      const out = exportWith(editor, markdown);
+      expect(out).toBe(exportWith(createModelEditor(false), markdown));
+      // The second reads otherwise with the first, without a parse.
+      expect(out).toBe('[&#xA9;_a_ ©_b_]\n\n[&#xA9;_a_ &#xA9;_b_]: /url');
+      expect(countParsesWith(editor, markdown)).toBe(2);
+    });
+
+    it('checks that what follows a `]` tells what micromark made of it', () => {
+      const label = {end: 5, isDefined: false, start: 1, text: '©_a_'};
+      const markdown = '[©_a_]';
+      // A shortcut whose label is defined nowhere makes no link.
+      expect(
+        checkLabelEnd(
+          markdown,
+          {isOk: false, label, reference: null},
+          new Set(),
+        ).pieces,
+      ).not.toBe(null);
+      expect(
+        checkLabelEnd(markdown, {isOk: true, label, reference: null}, new Set())
+          .pieces,
+      ).toBe(null);
+    });
 
     it('stays fast after an opener left over before a long paragraph', () => {
       // Every window may reach back to the opener: the window ends at the
