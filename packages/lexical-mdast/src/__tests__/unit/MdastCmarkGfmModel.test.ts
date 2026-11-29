@@ -11,6 +11,7 @@
 import type {MdastConfig} from '../../index';
 import type {
   Construct,
+  Event,
   Extension as MicromarkExtension,
   Point,
   State,
@@ -325,11 +326,13 @@ function countMoves(fn: () => void): {filled: number; spliced: number} {
   return counts;
 }
 
-/** A `==mark==` syntax, unknown to the model. */
-function createMark(): Construct {
+/** A `==mark==` syntax, unknown to the model, with a resolver of its own. */
+function createMark(
+  resolver: 'resolveAll' | 'resolveTo' = 'resolveAll',
+): Construct {
   return {
     name: 'mark',
-    resolveAll: events => events,
+    [resolver]: (events: Event[]) => events,
     tokenize(effects, ok, nok) {
       const second: State = code => {
         if (code !== 61) {
@@ -821,41 +824,44 @@ describe('the model of the cmark-gfm pass', () => {
         ]);
       });
 
-      it('reads what it serializes', () => {
-        // `#` leaves where it is in the parser, and `%` serializes from there
-        // to itself, without the events.
-        const parser: {hash?: Point} = {};
-        const hash: Construct = {
-          name: 'hash',
-          tokenize(effects, ok) {
-            parser.hash = this.now();
-            return code => {
-              effects.enter('markSequence');
-              effects.consume(code);
-              effects.exit('markSequence');
-              return ok;
-            };
-          },
-        };
-        const serializing: Construct = {
-          name: 'serializing',
-          tokenize(effects, ok) {
-            const text = parser.hash
-              ? this.sliceSerialize({end: this.now(), start: parser.hash})
-              : '';
-            return code => {
-              effects.enter(text ? 'markSequence' : 'thematicBreak');
-              effects.consume(code);
-              effects.exit(text ? 'markSequence' : 'thematicBreak');
-              return ok;
-            };
-          },
-        };
-        // `a#b` for the `#`, `bcd` for the slice, `d%e` for the `%`.
-        expect(readOf('a#bcd%e', {text: {35: hash, 37: serializing}})).toEqual([
-          0, 1, 2, 3, 4, 5, 6,
-        ]);
-      });
+      it.each(['sliceSerialize', 'sliceStream'] as const)(
+        'reads what it serializes (%s)',
+        method => {
+          // `#` leaves where it is in the parser, and `%` serializes from there
+          // to itself, without the events.
+          const parser: {hash?: Point} = {};
+          const hash: Construct = {
+            name: 'hash',
+            tokenize(effects, ok) {
+              parser.hash = this.now();
+              return code => {
+                effects.enter('markSequence');
+                effects.consume(code);
+                effects.exit('markSequence');
+                return ok;
+              };
+            },
+          };
+          const serializing: Construct = {
+            name: 'serializing',
+            tokenize(effects, ok) {
+              const text = parser.hash
+                ? this[method]({end: this.now(), start: parser.hash}).length
+                : 0;
+              return code => {
+                effects.enter(text ? 'markSequence' : 'thematicBreak');
+                effects.consume(code);
+                effects.exit(text ? 'markSequence' : 'thematicBreak');
+                return ok;
+              };
+            },
+          };
+          // `a#b` for the `#`, `bcd` for the slice, `d%e` for the `%`.
+          expect(
+            readOf('a#bcd%e', {text: {35: hash, 37: serializing}}),
+          ).toEqual([0, 1, 2, 3, 4, 5, 6]);
+        },
+      );
 
       it('reads the character before it where its check lets no attempt start', () => {
         const never: Construct = {
@@ -1036,14 +1042,77 @@ describe('the model of the cmark-gfm pass', () => {
       expect(countParsesWith(editor, `x ${twenty}`)).toBe(2);
     });
 
-    it('judges by parsing in a subject where a construct with a resolver ran', () => {
-      // The mark resolves all of the content it is in.
-      const editor = expectAsParsing(
-        [{text: {61: createMark()}}],
-        [`==${SPLITS}`, `${SPLITS}==`],
-      );
-      expect(countParsesWith(editor, `==${twenty}`)).toBeGreaterThan(2);
-      expect(countParsesWith(editor, twenty)).toBe(2);
+    it.each(['resolveAll', 'resolveTo'] as const)(
+      'judges by parsing in a subject where a construct with a resolver ran (%s)',
+      resolver => {
+        // The mark resolves all of the content it is in.
+        const editor = expectAsParsing(
+          [{text: {61: createMark(resolver)}}],
+          [`==${SPLITS}`, `${SPLITS}==`],
+        );
+        expect(countParsesWith(editor, `==${twenty}`)).toBeGreaterThan(2);
+        expect(countParsesWith(editor, twenty)).toBe(2);
+      },
+    );
+
+    it('judges by parsing once the first batch accepts an edit that a construct read', () => {
+      // `#` and the letters and digits after it, which reads the character
+      // before it: the `©` before `#` is kept by a parse in the first batch.
+      const hashtag: Construct = {
+        name: 'hashtag',
+        tokenize(effects, ok, nok) {
+          let size = 0;
+          const rest: State = code => {
+            if (code !== null && /[\dA-Za-z]/.test(String.fromCharCode(code))) {
+              size++;
+              effects.consume(code);
+              return rest;
+            }
+            if (size === 0) {
+              return nok(code);
+            }
+            effects.exit('markSequence');
+            return ok(code);
+          };
+          return code => {
+            effects.enter('markSequence');
+            effects.consume(code);
+            return rest;
+          };
+        },
+      };
+      const markdown = '©*©_a_©_*©#';
+      const editor = expectAsParsing([{text: {35: hashtag}}], [markdown]);
+      expect(countParsesWith(editor, markdown)).toBe(4);
+    });
+
+    it('judges with the model again once a search starts over without the edit that a construct read', () => {
+      // `%`, then ASCII but whitespace, to the next `%`.
+      const ascii: Construct = {
+        name: 'ascii',
+        tokenize(effects, ok, nok) {
+          const rest: State = code => {
+            if (code === 37) {
+              effects.consume(code);
+              effects.exit('markSequence');
+              return ok;
+            }
+            if (code === null || code <= 32 || code > 126) {
+              return nok(code);
+            }
+            effects.consume(code);
+            return rest;
+          };
+          return code => {
+            effects.enter('markSequence');
+            effects.consume(code);
+            return rest;
+          };
+        },
+      };
+      const markdown = '#ab%*_~~€_b_€_#*b*€ ©%©__a__©*a*#©';
+      const editor = expectAsParsing([{text: {37: ascii}}], [markdown]);
+      expect(countParsesWith(editor, markdown)).toBe(4);
     });
   });
 

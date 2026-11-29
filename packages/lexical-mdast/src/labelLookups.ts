@@ -321,6 +321,49 @@ export function checkLabelEnd(
   };
 }
 
+/** An attempt of a construct under way, with the last offset it read. */
+export interface AttemptRead {
+  max: number;
+}
+
+/**
+ * Records that the parse read `at` inside `attempts`, those under way in
+ * the order they started: an attempt reads what the attempts inside it
+ * read, so the innermost keeps it and hands it on as it ends (see
+ * {@link endAttempt}), and a read costs the same however deep they are.
+ *
+ * @internal
+ */
+export function readInAttempts(attempts: AttemptRead[], at: number): void {
+  const innermost = attempts[attempts.length - 1];
+  if (innermost) {
+    innermost.max = Math.max(innermost.max, at);
+  }
+}
+
+/**
+ * Ends `attempt` of `attempts` (see {@link readInAttempts}), and returns
+ * the last offset it read, with what the attempts that started inside it
+ * and are still under way read; the attempt around it takes that in.
+ *
+ * @internal
+ */
+export function endAttempt(
+  attempts: AttemptRead[],
+  attempt: AttemptRead,
+): number {
+  const index = attempts.lastIndexOf(attempt);
+  let {max} = attempt;
+  for (let i = index + 1; i < attempts.length; i++) {
+    max = Math.max(max, attempts[i].max);
+  }
+  attempts.splice(index, 1);
+  if (index > 0) {
+    attempts[index - 1].max = Math.max(attempts[index - 1].max, max);
+  }
+  return max;
+}
+
 /** What the literal autolinks of a reading of a document read. */
 export interface LiteralReads {
   /** 1 at each offset that an attempt read. */
@@ -392,7 +435,7 @@ export function recordLiteralReads(
     }
     into.isKnown = isKnown;
     const tracked = new WeakSet<Effects>();
-    const attempts: {max: number}[] = [];
+    const attempts: AttemptRead[] = [];
     const track = (construct: Construct): Construct =>
       isRecordedLiteral(construct.name)
         ? {
@@ -403,10 +446,7 @@ export function recordLiteralReads(
                 tracked.add(effects);
                 const {consume} = effects;
                 effects.consume = code => {
-                  const at = now();
-                  for (const attempt of attempts) {
-                    attempt.max = Math.max(attempt.max, at);
-                  }
+                  readInAttempts(attempts, now());
                   consume(code);
                 };
               }
@@ -414,11 +454,11 @@ export function recordLiteralReads(
               const attempt = {max: start - 1};
               attempts.push(attempt);
               const end = () => {
-                attempts.splice(attempts.indexOf(attempt), 1);
+                const max = endAttempt(attempts, attempt);
                 reads.fill(
                   1,
                   Math.max(0, start),
-                  Math.min(reads.length, Math.max(attempt.max + 1, now()) + 1),
+                  Math.min(reads.length, Math.max(max + 1, now()) + 1),
                 );
               };
               return construct.tokenize.call(

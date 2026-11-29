@@ -18,6 +18,7 @@ import type {
 
 import {parseEvents} from './cjkFriendly';
 import {isForeignSyntax} from './cmarkGfmModel';
+import {type AttemptRead, endAttempt, readInAttempts} from './labelLookups';
 
 // A parse that records what the constructs of syntax the pairing model of
 // the cmark-gfm pass does not read (see `isForeignSyntax`) read, so that the
@@ -44,7 +45,7 @@ export interface ForeignReads {
 // What the parse under way records, and the attempts it is inside of.
 let reads: [start: number, end: number][] | null = null;
 let resolved: [start: number, end: number][] | null = null;
-const attempts: {max: number}[] = [];
+const attempts: AttemptRead[] = [];
 // The effects of each tokenizer whose `consume` records the attempts.
 let trackedEffects: WeakSet<Effects> | null = null;
 // Each strict extension list, with the constructs of foreign syntax tracked,
@@ -113,10 +114,7 @@ function trackConstruct(construct: Construct): Construct {
         trackedEffects.add(effects);
         const {consume} = effects;
         effects.consume = code => {
-          const at = now();
-          for (const attempt of attempts) {
-            attempt.max = Math.max(attempt.max, at);
-          }
+          readInAttempts(attempts, now());
           consume(code);
         };
       }
@@ -124,10 +122,9 @@ function trackConstruct(construct: Construct): Construct {
       const attempt = {max: start - 1};
       attempts.push(attempt);
       const end = (isOk: boolean) => {
-        attempts.splice(attempts.indexOf(attempt), 1);
         const span: [number, number] = [
           start - 1,
-          Math.max(attempt.max + 1, now()),
+          Math.max(endAttempt(attempts, attempt) + 1, now()),
         ];
         record(span[0], span[1]);
         if (isOk && hasResolver && resolved) {
