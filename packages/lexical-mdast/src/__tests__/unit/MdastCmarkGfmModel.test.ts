@@ -12,6 +12,7 @@ import type {MdastConfig} from '../../index';
 import type {
   Construct,
   Extension as MicromarkExtension,
+  Point,
   State,
 } from 'micromark-util-types';
 
@@ -27,6 +28,7 @@ import {
   configExtension,
   defineExtension,
   type LexicalEditor,
+  ParagraphNode,
   TextNode,
 } from 'lexical';
 import {attention} from 'micromark-core-commonmark';
@@ -37,6 +39,7 @@ import {
   CMARK_GFM_MODEL_FIXTURES,
   type CmarkGfmModel,
   createCmarkGfmModel,
+  isForeignSyntax,
   isModelConfiguration,
   keyConfiguration,
   type ModelSubject,
@@ -50,13 +53,14 @@ import {
   referenceAgnostic,
   referenceNeutral,
 } from '../../compile';
+import {parseRecordingForeignReads} from '../../foreignReads';
 import {
   $convertToMarkdownString,
   MdastCommonMarkExtension,
   MdastExtension,
   MdastGfmExtension,
 } from '../../index';
-import {probeCmarkGfmModel} from '../../MdastExport';
+import {CMARK_GFM_PARSE_BUDGET, probeCmarkGfmModel} from '../../MdastExport';
 
 declare module 'micromark-util-types' {
   interface TokenTypeMap {
@@ -175,8 +179,8 @@ function wrapModels(
 ): CmarkGfmModel[] {
   const original = vi.mocked(createCmarkGfmModel).getMockImplementation()!;
   const models: CmarkGfmModel[] = [];
-  vi.mocked(createCmarkGfmModel).mockImplementation((markdown, events) => {
-    const model = original(markdown, events);
+  vi.mocked(createCmarkGfmModel).mockImplementation((markdown, ...rest) => {
+    const model = original(markdown, ...rest);
     models.push(model);
     return wrap(model, markdown);
   });
@@ -356,7 +360,7 @@ function readModel(
       });
     }
   }
-  return {model: createCmarkGfmModel(markdown, events), subjects};
+  return {model: createCmarkGfmModel(markdown, events, true), subjects};
 }
 
 /**
@@ -546,21 +550,78 @@ describe('the model of the cmark-gfm pass', () => {
 
   describe('configuration', () => {
     const mark = createMark();
+    const long = Array(200).fill(SPLITS).join(' ');
 
     it.each<[string, () => LexicalEditor]>([
       ['without GFM strikethrough', () => createModelEditor(true, [])],
       [
-        'with a syntax that disables a construct',
+        'with a syntax that disables only constructs it does not read',
         () =>
           createModelEditor(true, [MdastGfmExtension], {
-            micromarkExtensions: [{disable: {null: ['codeIndented']}}],
+            micromarkExtensions: [
+              {
+                disable: {
+                  null: ['autolink', 'codeIndented', 'htmlFlow', 'htmlText'],
+                },
+              },
+            ],
+          }),
+      ],
+    ])('judges with the model %s', (_, create) => {
+      const editor = create();
+      expect(isModelConfiguration(getSyntax(editor))).toBe(true);
+      vi.mocked(createCmarkGfmModel).mockClear();
+      expect(exportWith(editor, '©_a_')).toBe('&#xA9;_a_');
+      expect(createCmarkGfmModel).toHaveBeenCalledTimes(1);
+      // The reading and the final check, however long the paragraph.
+      expect(countParsesWith(editor, long)).toBe(2);
+    });
+
+    it('reads `~` as text without GFM strikethrough', () => {
+      const editor = createModelEditor(true, []);
+      const parsing = createModelEditor(false, []);
+      // micromark pairs no `~`, and a `*` or `_` beside one reads it as a
+      // character: `~*a*~` and `a~_b_~` are emphasis, `~~_a_~~` too.
+      for (const markdown of [
+        SPLITS,
+        '~*a*~©_b_',
+        '©~_a_~',
+        '*~*a~~©_b_~~',
+        '~~_a_~~©',
+        'a~_b_~©*c*',
+      ]) {
+        expect(exportWith(editor, markdown)).toBe(
+          exportWith(parsing, markdown),
+        );
+      }
+      // A `*` or `_` run before a `~` reads it as punctuation.
+      expect(
+        probeCmarkGfmModel(['a**~aba*~b*~_', '*😀a**~'], [strictEmphasis()]),
+      ).toEqual([]);
+    });
+
+    it.each<[string, () => LexicalEditor]>([
+      [
+        'with a syntax that disables a construct it reads',
+        () =>
+          createModelEditor(true, [MdastGfmExtension], {
+            micromarkExtensions: [
+              {disable: {null: ['codeIndented', 'labelStartLink']}},
+            ],
           }),
       ],
       [
-        'with an unknown text construct',
+        'with a construct at a marker',
         () =>
           createModelEditor(true, [MdastGfmExtension], {
-            micromarkExtensions: [{text: {61: mark}}],
+            micromarkExtensions: [{text: {42: mark}}],
+          }),
+      ],
+      [
+        'with a construct at the `&` of a reference',
+        () =>
+          createModelEditor(true, [MdastGfmExtension], {
+            micromarkExtensions: [{text: {38: mark}}],
           }),
       ],
     ])('judges by parsing %s', (_, create) => {
@@ -578,6 +639,492 @@ describe('the model of the cmark-gfm pass', () => {
       expect(exportWith(editor, '©_a_')).toBe('&#xA9;_a_');
       expect(createCmarkGfmModel).toHaveBeenCalledTimes(1);
       expect(countParsesWith(editor, SPLITS)).toBe(2);
+    });
+  });
+
+  describe('syntax it does not know', () => {
+    // `$` up to the next `$` on its line as one token, like inline math.
+    const dollar: Construct = {
+      name: 'dollar',
+      tokenize(effects, ok, nok) {
+        const inside: State = code => {
+          if (code === null || code < -2) {
+            return nok(code);
+          }
+          effects.consume(code);
+          if (code === 36) {
+            effects.exit('markSequence');
+            return ok;
+          }
+          return inside;
+        };
+        return code => {
+          effects.enter('markSequence');
+          effects.consume(code);
+          return inside;
+        };
+      },
+    };
+    const long = Array(200).fill(SPLITS).join(' ');
+    const twenty = Array(20).fill(SPLITS).join(' ');
+    // Exports with the model and with parse verdicts alike, whatever the
+    // parses read.
+    const expectAsParsing = (
+      micromarkExtensions: MicromarkExtension[],
+      inputs: string[],
+    ) => {
+      const {allowance} = CMARK_GFM_PARSE_BUDGET;
+      CMARK_GFM_PARSE_BUDGET.allowance = Infinity;
+      onTestFinished(() => {
+        CMARK_GFM_PARSE_BUDGET.allowance = allowance;
+      });
+      const config = {micromarkExtensions};
+      const editor = createModelEditor(true, [MdastGfmExtension], config);
+      const parsing = createModelEditor(false, [MdastGfmExtension], config);
+      for (const markdown of inputs) {
+        vi.mocked(createCmarkGfmModel).mockClear();
+        expect(exportWith(editor, markdown)).toBe(
+          exportWith(parsing, markdown),
+        );
+      }
+      return editor;
+    };
+
+    describe('records what each attempt read', () => {
+      // The offsets of `markdown` that the constructs of `extension` read.
+      const readOf = (markdown: string, extension: MicromarkExtension) => {
+        const reads = parseRecordingForeignReads(markdown, [
+          strictEmphasis(),
+          getStrikethroughSyntax(),
+          extension,
+        ])!;
+        return [...reads.isRead]
+          .map((isRead, offset) => (isRead ? offset : -1))
+          .filter(offset => offset >= 0);
+      };
+      // At `%`, consumes it and the character after it.
+      const two: Construct = {
+        name: 'two',
+        tokenize(effects, ok) {
+          return code => {
+            effects.enter('markSequence');
+            effects.consume(code);
+            return next => {
+              effects.consume(next);
+              effects.exit('markSequence');
+              return ok;
+            };
+          };
+        },
+      };
+
+      it('reads the character before it, what it consumes, and the next', () => {
+        // `b`, `%`, `c`, and `d`, which it looked at to return.
+        expect(readOf('ab%cde', {text: {37: two}})).toEqual([1, 2, 3, 4]);
+      });
+
+      it('reads what an attempt inside it consumes', () => {
+        // Checks for `%` and the character after it at `!`, then consumes
+        // only the `!`.
+        const checking: Construct = {
+          name: 'checking',
+          tokenize(effects, ok, nok) {
+            return code => {
+              effects.enter('thematicBreakSequence');
+              effects.consume(code);
+              return effects.check(
+                {tokenize: two.tokenize},
+                next => {
+                  effects.exit('thematicBreakSequence');
+                  return ok(next);
+                },
+                nok,
+              );
+            };
+          },
+        };
+        expect(readOf('a!%bcd', {text: {33: checking}})).toEqual([
+          0, 1, 2, 3, 4,
+        ]);
+      });
+
+      it('reads the content before it where it reads the events', () => {
+        const peeking: Construct = {
+          name: 'peeking',
+          tokenize(effects, ok) {
+            const hasEvents = this.events.length > 0;
+            return code => {
+              effects.enter(hasEvents ? 'markSequence' : 'thematicBreak');
+              effects.consume(code);
+              effects.exit(hasEvents ? 'markSequence' : 'thematicBreak');
+              return ok;
+            };
+          },
+        };
+        expect(readOf('ab cd%e', {text: {37: peeking}})).toEqual([
+          0, 1, 2, 3, 4, 5, 6,
+        ]);
+      });
+
+      it('reads what it serializes', () => {
+        // `#` leaves where it is in the parser, and `%` serializes from there
+        // to itself, without the events.
+        const parser: {hash?: Point} = {};
+        const hash: Construct = {
+          name: 'hash',
+          tokenize(effects, ok) {
+            parser.hash = this.now();
+            return code => {
+              effects.enter('markSequence');
+              effects.consume(code);
+              effects.exit('markSequence');
+              return ok;
+            };
+          },
+        };
+        const serializing: Construct = {
+          name: 'serializing',
+          tokenize(effects, ok) {
+            const text = parser.hash
+              ? this.sliceSerialize({end: this.now(), start: parser.hash})
+              : '';
+            return code => {
+              effects.enter(text ? 'markSequence' : 'thematicBreak');
+              effects.consume(code);
+              effects.exit(text ? 'markSequence' : 'thematicBreak');
+              return ok;
+            };
+          },
+        };
+        // `a#b` for the `#`, `bcd` for the slice, `d%e` for the `%`.
+        expect(readOf('a#bcd%e', {text: {35: hash, 37: serializing}})).toEqual([
+          0, 1, 2, 3, 4, 5, 6,
+        ]);
+      });
+
+      it('reads the character before it where its check lets no attempt start', () => {
+        const never: Construct = {
+          name: 'never',
+          previous: () => false,
+          tokenize: (_effects, _ok, nok) => nok,
+        };
+        expect(readOf('ab%c', {text: {37: never}})).toEqual([1, 2]);
+      });
+    });
+
+    it('judges with the model where none of its constructs read an edit', () => {
+      const editor = expectAsParsing(
+        [{text: {36: dollar}}],
+        [`$a$${SPLITS}`, `${SPLITS} $`, '$©$_a_', '$a ©_a_', '©_a_ $b$ ©_c_'],
+      );
+      expect(createCmarkGfmModel).toHaveBeenCalled();
+      // The reading and the final check, however long the paragraph.
+      expect(countParsesWith(editor, long)).toBe(2);
+    });
+
+    // An odd number of references on a line that says `REVIEW` makes it a
+    // thematic break; no line of the drift probe does.
+    const oddReferences: Construct = {
+      name: 'oddReferences',
+      tokenize(effects, ok, nok) {
+        let line = '';
+        const inside: State = code => {
+          if (code === null || code < 0) {
+            if (
+              !line.includes('REVIEW') ||
+              (line.match(/&#x/g) || []).length % 2 === 0
+            ) {
+              return nok(code);
+            }
+            effects.exit('thematicBreak');
+            return ok(code);
+          }
+          line += String.fromCharCode(code);
+          effects.consume(code);
+          return inside;
+        };
+        return code => {
+          effects.enter('thematicBreak');
+          return inside(code);
+        };
+      },
+    };
+    // A tab, then a backslash, as data.
+    const tabBackslash: Construct = {
+      name: 'tabBackslash',
+      tokenize(effects, ok, nok) {
+        const after: State = code => {
+          if (code === -1) {
+            effects.consume(code);
+            return after;
+          }
+          if (code !== 92) {
+            return nok(code);
+          }
+          effects.consume(code);
+          effects.exit('data');
+          return ok;
+        };
+        return code => {
+          effects.enter('data');
+          effects.consume(code);
+          return after;
+        };
+      },
+    };
+    // At `%` that starts a line, the backslash after it as data and the
+    // rest of the line as the text of a paragraph.
+    const flowPrefix: Construct = {
+      name: 'flowPrefix',
+      tokenize(effects, ok, nok) {
+        const rest: State = code => {
+          if (code === null || code < 0) {
+            effects.exit('chunkText');
+            effects.exit('paragraph');
+            return ok(code);
+          }
+          effects.consume(code);
+          return rest;
+        };
+        const backslash: State = code => {
+          if (code !== 92) {
+            return nok(code);
+          }
+          effects.enter('paragraph');
+          effects.enter('data');
+          effects.consume(code);
+          effects.exit('data');
+          effects.enter('chunkText', {contentType: 'text'});
+          return rest;
+        };
+        return code => {
+          effects.enter('markSequence');
+          effects.consume(code);
+          effects.exit('markSequence');
+          return backslash;
+        };
+      },
+    };
+    // At `%`, a token of one type after a reference in the content, and of
+    // another before one.
+    const afterReference: Construct = {
+      name: 'afterReference',
+      tokenize(effects, ok) {
+        const type = this.events.some(
+          ([, token]) => token.type === 'characterReference',
+        )
+          ? 'markSequence'
+          : 'thematicBreakSequence';
+        return code => {
+          effects.enter(type);
+          effects.consume(code);
+          effects.exit(type);
+          return ok;
+        };
+      },
+    };
+    // At `%` that does not follow a `;`.
+    const notAfterSemicolon: Construct = {
+      name: 'notAfterSemicolon',
+      previous: code => code !== 59,
+      tokenize(effects, ok) {
+        return code => {
+          effects.enter('markSequence');
+          effects.consume(code);
+          effects.exit('markSequence');
+          return ok;
+        };
+      },
+    };
+
+    it.each<[string, MicromarkExtension, string[]]>([
+      [
+        'consumed (a line)',
+        {flow: {null: oddReferences}},
+        [`REVIEW ${SPLITS} ${SPLITS}`, `REVIEW ©_a_ ${SPLITS}`],
+      ],
+      ['started at (a tab)', {text: {[-2]: tabBackslash}}, ['x\t\\©_a_']],
+      [
+        'consumed outside the text (a backslash)',
+        {flow: {37: flowPrefix}},
+        ['%\\©_a_', `%\\©_a_ ${SPLITS}`],
+      ],
+      [
+        'read as events before it',
+        {text: {37: afterReference}},
+        ['z ©_a_ z % tail', `${SPLITS} % ${SPLITS}`],
+      ],
+      [
+        'read as the character before it',
+        {text: {37: notAfterSemicolon}},
+        ['x_a_©% tail', `${SPLITS}©% x_a_©%`],
+      ],
+    ])(
+      'judges by parsing an edit that a construct %s',
+      (_, extension, inputs) => {
+        expectAsParsing([extension], inputs);
+        expect(createCmarkGfmModel).toHaveBeenCalled();
+      },
+    );
+
+    it('judges by parsing once it accepts an edit that a construct read', () => {
+      // Tried at `©` and failing there: the reference in its place is
+      // judged by a parse and kept. What the construct reads with that edit
+      // is not recorded, so every later verdict of the paragraph parses too.
+      const peek: Construct = {
+        name: 'peek',
+        tokenize: (_effects, _ok, nok) => nok,
+      };
+      const markdown = `©_a_ ${twenty}`;
+      const editor = expectAsParsing([{text: {169: peek}}], [markdown]);
+      expect(countParsesWith(editor, markdown)).toBe(121);
+      expect(countParsesWith(editor, `x ${twenty}`)).toBe(2);
+    });
+
+    it('judges by parsing in a subject where a construct with a resolver ran', () => {
+      // The mark resolves all of the content it is in.
+      const editor = expectAsParsing(
+        [{text: {61: createMark()}}],
+        [`==${SPLITS}`, `${SPLITS}==`],
+      );
+      expect(countParsesWith(editor, `==${twenty}`)).toBeGreaterThan(2);
+      expect(countParsesWith(editor, twenty)).toBe(2);
+    });
+  });
+
+  describe('parse budget', () => {
+    // A budget of `allowance` characters for each export and `perLength`
+    // times the length of each document searched.
+    const setBudget = (allowance: number, perLength = 0) => {
+      const saved = {...CMARK_GFM_PARSE_BUDGET};
+      onTestFinished(() => {
+        Object.assign(CMARK_GFM_PARSE_BUDGET, saved);
+      });
+      Object.assign(CMARK_GFM_PARSE_BUDGET, {allowance, perLength});
+    };
+    const twenty = Array(20).fill(SPLITS).join(' ');
+    const count = (markdown: string) => markdown.split('&#x').length - 1;
+
+    it('stops parsing for verdicts once spent, and keeps what it found', () => {
+      const editor = createModelEditor(false);
+      expect(count(exportWith(editor, twenty))).toBe(20);
+      // The first twelve verdicts read 9,435 characters, the edits in them
+      // too, and the first seven split the batch down to one reference.
+      setBudget(9435);
+      // The reading, twelve verdicts, and the final check.
+      expect(countParsesWith(editor, twenty)).toBe(14);
+      const bounded = exportWith(editor, twenty);
+      expect(count(bounded)).toBe(2);
+      expect(bounded.replaceAll('&#x20AC;', '€')).toBe(twenty);
+      setBudget(9434);
+      expect(countParsesWith(editor, twenty)).toBe(13);
+      // Once a parse does not fit, none does: the sixth, of 731 characters,
+      // leaves the seventh, of 726, out too.
+      setBudget(5016);
+      expect(countParsesWith(editor, twenty)).toBe(6);
+    });
+
+    it('grows by its share for each document', () => {
+      const editor = createModelEditor(false);
+      setBudget(0);
+      // The reading alone: no verdict parses, and so no references.
+      expect(countParsesWith(editor, twenty)).toBe(1);
+      // Three times the length reads two verdicts, of 959 characters each.
+      setBudget(0, 3);
+      expect(countParsesWith(editor, twenty)).toBe(3);
+    });
+
+    it('goes on with model verdicts once spent', () => {
+      // Each proposal in the brackets parses, as a definition may match
+      // them; the paragraph after them is the model's to judge.
+      const editor = createModelEditor();
+      const markdown = `[${twenty}]\n\n[x]: /u\n\n${twenty}`;
+      setBudget(2 * markdown.length);
+      const out = exportWith(editor, markdown);
+      const [brackets, , after] = out.split('\n\n');
+      expect(count(brackets)).toBeLessThan(20);
+      expect(count(after)).toBe(20);
+    });
+
+    it('shares what is left with the search again', () => {
+      // The edit in the brackets takes a verdict parse; then a model that
+      // keeps every proposal fails the final check, and the search again
+      // with parse verdicts has too little left for one.
+      const editor = createModelEditor();
+      const markdown = `[©_a_]\n\n[x]: /u\n\n${SPLITS}`;
+      setBudget(1.5 * markdown.length);
+      let parses = 0;
+      wrapModels(
+        () => {
+          parses = countParsesWith(editor, markdown);
+        },
+        model => ({
+          ...model,
+          judge: (subject, accepted, proposed) =>
+            model.judge(subject, accepted, proposed) === null ? null : true,
+        }),
+      );
+      // The reading, and the verdict, whose reading the final check takes.
+      expect(parses).toBe(2);
+    });
+
+    it('is one for every table of an export', () => {
+      const editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            MdastGfmExtension,
+            configExtension(MdastExtension, {
+              exportRules: [
+                {
+                  // A table with a cell that cmark-gfm needs a reference in.
+                  $export: () => ({
+                    align: [null],
+                    children: [['x'], [SPLITS]].map(([value]) => ({
+                      children: [
+                        {children: [{type: 'html', value}], type: 'tableCell'},
+                      ],
+                      type: 'tableRow',
+                    })),
+                    type: 'table',
+                  }),
+                  type: ParagraphNode,
+                },
+              ],
+            }),
+          ],
+          name: '[root]',
+        }),
+      );
+      onTestFinished(() => editor.dispose());
+      vi.mocked(isModelConfiguration).mockReturnValueOnce(false);
+      const exportTables = () => {
+        editor.update(
+          () =>
+            $getRoot()
+              .clear()
+              .append(...Array.from({length: 3}, () => $createParagraphNode())),
+          {discrete: true},
+        );
+        vi.mocked(parseEvents).mockClear();
+        const out = editor.read('latest', () => $convertToMarkdownString());
+        const verdicts = vi
+          .mocked(parseEvents)
+          .mock.calls.filter(([text]) => text.includes('&#x'));
+        return {
+          cellVerdicts: verdicts.filter(([text]) => text.startsWith('a x'))
+            .length,
+          out,
+          verdicts: verdicts.length,
+        };
+      };
+      expect(count(exportTables().out)).toBe(3);
+      // Enough for three verdict parses of the cells of a table, in all:
+      // the first table takes them.
+      setBudget(160);
+      expect(exportTables().verdicts).toBe(3);
+      // Each table's cells take their share too, before the document's.
+      setBudget(0, 4);
+      expect(exportTables().cellVerdicts).toBeGreaterThan(0);
     });
   });
 
@@ -1119,23 +1666,28 @@ describe('the model of the cmark-gfm pass', () => {
         isAutolinkLiteralSyntax,
       )!;
       expect(
-        isModelConfiguration([
-          strictEmphasis(),
-          getStrikethroughSyntax(),
+        isForeignSyntax(
           Object.assign(Object.create(literals), {text: {61: createMark()}}),
-        ]),
-      ).toBe(false);
+        ),
+      ).toBe(true);
       // A spread of the table syntax, which the mark does not reach, as it
       // is not enumerable.
       const spread: MicromarkExtension = {...table, flow: {8364: flow}};
       for (const extension of [derived, spread]) {
-        const editor = createModelEditor(true, [MdastGfmExtension], {
-          micromarkExtensions: [extension],
-        });
-        expect(isModelConfiguration(getSyntax(editor))).toBe(false);
+        // Foreign, not neutral: the model judges beside a record of what
+        // the flow construct read, which holds the `€` it starts at.
+        expect(isForeignSyntax(extension)).toBe(true);
+        const config = {micromarkExtensions: [extension]};
+        const editor = createModelEditor(true, [MdastGfmExtension], config);
         vi.mocked(createCmarkGfmModel).mockClear();
         expect(exportWith(editor, '€_a_')).toBe('€_a_');
-        expect(createCmarkGfmModel).not.toHaveBeenCalled();
+        expect(createCmarkGfmModel).toHaveBeenCalled();
+        expect(exportWith(editor, `€_a_ ${SPLITS}`)).toBe(
+          exportWith(
+            createModelEditor(false, [MdastGfmExtension], config),
+            `€_a_ ${SPLITS}`,
+          ),
+        );
       }
     });
 
@@ -1356,20 +1908,23 @@ describe('the model of the cmark-gfm pass', () => {
       expect(isModelConfiguration([strictEmphasis(), strikethrough])).toBe(
         false,
       );
-      expect(
-        isModelConfiguration([
-          strictEmphasis(),
-          getStrikethroughSyntax(),
-          inherited,
-        ]),
-      ).toBe(false);
-      expect(
-        isModelConfiguration([
-          strictEmphasis(),
-          getStrikethroughSyntax(),
-          inheritedHook,
-        ]),
-      ).toBe(false);
+      // An inherited construct is one micromark reads too: foreign, and its
+      // reads are recorded as an own construct's.
+      for (const extension of [inherited, inheritedHook]) {
+        expect(isForeignSyntax(extension)).toBe(true);
+        const foreign = {micromarkExtensions: [extension]};
+        expect(
+          exportWith(
+            createModelEditor(true, [MdastGfmExtension], foreign),
+            '*~*a==©b==',
+          ),
+        ).toBe(
+          exportWith(
+            createModelEditor(false, [MdastGfmExtension], foreign),
+            '*~*a==©b==',
+          ),
+        );
+      }
       const config = {micromarkExtensions: [combined()]};
       const editor = createModelEditor(true, [MdastGfmExtension], config);
       expect(isModelConfiguration(getSyntax(editor))).toBe(false);
@@ -1418,7 +1973,7 @@ describe('the model of the cmark-gfm pass', () => {
       expect(parses).toBe(2);
     });
 
-    it('reads every hook of an extension it does not know as unknown', () => {
+    it('reads every hook of an extension it does not know as foreign', () => {
       // A flow construct that a reference at the start of a line turns off.
       const flow: Construct = {
         name: 'euro',
@@ -1446,10 +2001,12 @@ describe('the model of the cmark-gfm pass', () => {
       };
       const config = {micromarkExtensions: [{flow: {8364: flow}}]};
       const editor = createModelEditor(true, [MdastGfmExtension], config);
-      expect(isModelConfiguration(getSyntax(editor))).toBe(false);
+      expect(isModelConfiguration(getSyntax(editor))).toBe(true);
+      expect(isForeignSyntax(config.micromarkExtensions[0])).toBe(true);
+      // The construct read the `€`: a parse judges its reference.
       vi.mocked(createCmarkGfmModel).mockClear();
       expect(exportWith(editor, '€_a_')).toBe('€_a_');
-      expect(createCmarkGfmModel).not.toHaveBeenCalled();
+      expect(createCmarkGfmModel).toHaveBeenCalled();
       // The stock syntax, tables too, keeps the model.
       const stock = createModelEditor(true, [
         MdastCommonMarkExtension,

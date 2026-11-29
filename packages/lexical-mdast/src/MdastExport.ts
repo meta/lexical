@@ -76,6 +76,7 @@ import {
   type CmarkGfmModel,
   createCmarkGfmModel,
   type Edits,
+  hasStrikethroughSyntax,
   isModelConfiguration,
   keyConfiguration,
   PAIR_TYPES,
@@ -84,6 +85,7 @@ import {
   withEdits,
 } from './cmarkGfmModel';
 import {getStrictMicromarkExtensions, isReferenceAgnostic} from './compile';
+import {parseRecordingForeignReads} from './foreignReads';
 import {
   $exportLineBreak,
   $isBlockLevelNode,
@@ -2557,6 +2559,28 @@ let probedConfigurations: Map<string, boolean> | null = null;
 const MAX_PROBED_CONFIGURATIONS = 16;
 
 /**
+ * What the verdict parses of a strict export's cmark-gfm pass may read, in
+ * characters of the documents they parse: an allowance for each export, and
+ * for each document that the pass searches (the export, and the cells of a
+ * table), `perLength` times its length. Past it, a proposal that only a parse
+ * judges reads as changing micromark's reading, and the search goes on with
+ * the pairing model's verdicts. The model judges most proposals; parses judge
+ * a reference in place of ASCII punctuation, a space or a tab, where a
+ * literal autolink may be, in brackets where a definition may match them, or
+ * where a construct of syntax that the model does not read read it, so that
+ * a long document where many of those fail parses a few times its length at
+ * most, at the cost of the references that later parses would have found.
+ *
+ * @internal
+ */
+export const CMARK_GFM_PARSE_BUDGET = {allowance: 65536, perLength: 4};
+
+/** What the verdict parses of an export may still read. */
+interface ParseBudget {
+  remaining: number;
+}
+
+/**
  * Whether the pairing model judges the proposals of a search with
  * `extensions`: it reads their configuration, and the drift probe finds it
  * reading {@link CMARK_GFM_MODEL_FIXTURES} as micromark does. The probe runs
@@ -2603,7 +2627,7 @@ export function probeCmarkGfmModel(
 ): string[] {
   const differences: string[] = [];
   for (const document of documents) {
-    toCmarkGfmCompatible(document, extensions, false, {
+    toCmarkGfmCompatible(document, extensions, null, false, {
       differences,
       kind: 'probe',
     });
@@ -2654,13 +2678,16 @@ interface SubjectSearch {
  * those it reads, and one parse checks the rest of a round, so the parses
  * stay few. A document that micromark reads otherwise after all is searched
  * again with parse verdicts if the pairing model judged, and otherwise
- * returned as it is. `areCells` reads each subject as a table cell, which a
- * table measures its cells as; `baseEvents` are micromark's reading of
- * `markdown`, where a search already has them.
+ * returned as it is. The verdict parses read what `budget` holds, and the
+ * search again shares it; a proposal that only a parse judges past it reads
+ * as changing the reading. `areCells` reads each subject as a table cell,
+ * which a table measures its cells as; `baseEvents` are micromark's
+ * reading of `markdown`, where a search already has them.
  */
 function toCmarkGfmCompatible(
   markdown: string,
   extensions: MicromarkExtension[],
+  budget: ParseBudget | null,
   areCells = false,
   oracle: CmarkOracle = MODEL_ORACLE,
   baseEvents?: Event[],
@@ -2670,7 +2697,16 @@ function toCmarkGfmCompatible(
   if (!isProbe && !CMARK_GFM_GATE.test(markdown)) {
     return markdown;
   }
-  const events = baseEvents || parseEvents(markdown, extensions);
+  // With syntax that the pairing model does not read, the reading records
+  // what its constructs read, so that the model judges where none of them
+  // read an edit.
+  const foreign =
+    isProbe || baseEvents
+      ? null
+      : parseRecordingForeignReads(markdown, extensions);
+  const events = foreign
+    ? foreign.events
+    : baseEvents || parseEvents(markdown, extensions);
   const {excluded, parentPairs, roles, runsBeside, runsNear, subjects} =
     analyzeForCmarkGfm(markdown, events, areCells);
   const searches: SubjectSearch[] = subjects
@@ -2701,7 +2737,11 @@ function toCmarkGfmCompatible(
     if (pairingModel === undefined) {
       pairingModel =
         isProbe || (oracle.kind === 'model' && hasCmarkGfmModel(extensions))
-          ? createCmarkGfmModel(markdown, events)
+          ? createCmarkGfmModel(
+              markdown,
+              events,
+              hasStrikethroughSyntax(extensions),
+            )
           : null;
     }
     return pairingModel;
@@ -2715,6 +2755,40 @@ function toCmarkGfmCompatible(
       }
     }
   }
+  // The subjects that a construct of foreign syntax with a resolver of its
+  // own succeeded in; and whether such a construct read an edit of `subject`,
+  // or ran its resolver there, where a parse judges it.
+  const resolvedSubjects = new Set<CmarkSubject>();
+  for (const [start, end] of foreign ? foreign.resolved : []) {
+    for (const subject of subjects) {
+      if (start < subject.end && end >= subject.start) {
+        resolvedSubjects.add(subject);
+      }
+    }
+  }
+  const readsForeign = (
+    subject: CmarkSubject,
+    edits: Iterable<number>,
+    proposed: readonly number[],
+  ) => {
+    if (!foreign) {
+      return false;
+    }
+    if (resolvedSubjects.has(subject)) {
+      return true;
+    }
+    for (const offset of proposed) {
+      if (foreign.isRead[offset]) {
+        return true;
+      }
+    }
+    for (const offset of edits) {
+      if (foreign.isRead[offset]) {
+        return true;
+      }
+    }
+    return false;
+  };
   const searchOf = new Map<CmarkSubject, SubjectSearch>();
   for (const search of searches) {
     searchOf.set(search.subject, search);
@@ -2731,9 +2805,20 @@ function toCmarkGfmCompatible(
     let read: string[] | null = null;
     const readsByParse = (subject: CmarkSubject) => {
       if (!read) {
+        if (budget && budget.remaining < markdown.length) {
+          return false;
+        }
         // Read only now, after earlier subjects of the round have taken in
         // their proposals, which the edits then hold twice.
         const edited = writeReferences(markdown, new Set(getEdits()));
+        if (budget) {
+          if (budget.remaining < edited.length) {
+            // Spent: what is left reads no document.
+            budget.remaining = 0;
+            return false;
+          }
+          budget.remaining -= edited.length;
+        }
         const parsed = readForCmarkGfm(edited, parseEvents(edited, extensions));
         lastParsed = edited;
         lastDocument = parsed.document;
@@ -2754,7 +2839,9 @@ function toCmarkGfmCompatible(
       const proposed = getProposed(search);
       const verdict = judge.judge(subject, accepted, proposed);
       if (oracle.kind !== 'probe') {
-        return verdict === null ? readsByParse(subject) : verdict;
+        return verdict === null || readsForeign(subject, accepted, proposed)
+          ? readsByParse(subject)
+          : verdict;
       }
       const isKept = readsByParse(subject);
       const whole = judge.judgeWhole(subject, accepted, proposed);
@@ -3200,7 +3287,14 @@ function toCmarkGfmCompatible(
   }
   // The pairing model kept a proposal that micromark reads otherwise.
   return pairingModel && oracle.kind === 'model'
-    ? toCmarkGfmCompatible(markdown, extensions, areCells, PARSE_ORACLE, events)
+    ? toCmarkGfmCompatible(
+        markdown,
+        extensions,
+        budget,
+        areCells,
+        PARSE_ORACLE,
+        events,
+      )
     : markdown;
 }
 
@@ -3212,16 +3306,33 @@ function toCmarkGfmCompatible(
 function toCmarkGfmCompatibleCells(
   values: string[],
   extensions: MicromarkExtension[],
+  budget: ParseBudget,
 ): string[] {
   return values.some(value => CMARK_GFM_GATE.test(value))
-    ? toCmarkGfmCompatible(
+    ? searchForCmarkGfm(
         values.map(value => `a ${value}`).join('\n\n'),
         extensions,
+        budget,
         true,
       )
         .split('\n\n')
         .map(value => value.slice(2))
     : values;
+}
+
+/**
+ * {@link toCmarkGfmCompatible} of `markdown`, a document of an export that
+ * `budget` is for, which grows by its share of {@link CMARK_GFM_PARSE_BUDGET}
+ * for it.
+ */
+function searchForCmarkGfm(
+  markdown: string,
+  extensions: MicromarkExtension[],
+  budget: ParseBudget,
+  areCells = false,
+): string {
+  budget.remaining += CMARK_GFM_PARSE_BUDGET.perLength * markdown.length;
+  return toCmarkGfmCompatible(markdown, extensions, budget, areCells);
 }
 
 /**
@@ -3552,6 +3663,10 @@ export function createMdastExport(compiled: CompiledMdast): {
     // Breaks are collected from the tree as it is written: joining deletes
     // can drop an empty text that stood between two breaks.
     const joined = joinForMarkdown(tree, deleteJoin);
+    // What the verdict parses of the cmark-gfm pass may read in this export.
+    const parseBudget: ParseBudget = {
+      remaining: CMARK_GFM_PARSE_BUDGET.allowance,
+    };
     extensions.push(
       syntaxToMarkdown(
         collectHardBreaks(joined),
@@ -3582,7 +3697,8 @@ export function createMdastExport(compiled: CompiledMdast): {
                   .map(value => value.slice(2))
               : values
         : strictSyntax
-          ? values => toCmarkGfmCompatibleCells(values, strictSyntax)
+          ? values =>
+              toCmarkGfmCompatibleCells(values, strictSyntax, parseBudget)
           : undefined,
     ).replace(/\n$/, '');
     if (isDocumentExport) {
@@ -3591,7 +3707,7 @@ export function createMdastExport(compiled: CompiledMdast): {
     return isCjkFriendly
       ? toCjkFriendly(markdown, compiled)
       : strictSyntax
-        ? toCmarkGfmCompatible(markdown, strictSyntax)
+        ? searchForCmarkGfm(markdown, strictSyntax, parseBudget)
         : markdown;
   };
 

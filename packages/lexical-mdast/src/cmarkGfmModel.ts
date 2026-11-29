@@ -544,10 +544,25 @@ function hasEntries(
   );
 }
 
+// The constructs that a syntax may disable beside the model, as MDX does:
+// none starts at a character that an edit writes, `&`, or writes a token that
+// the model reads. Without one, micromark reads `<` and an indented line
+// otherwise, which the reading the model starts from already holds, and
+// which no edit changes, as an edit writes no `<` and no indent.
+const DISABLES_BESIDE_MODEL = new Set([
+  'autolink',
+  'codeIndented',
+  'htmlFlow',
+  'htmlText',
+]);
+
 // What an extension is to the model.
 const EMPHASIS = 'emphasis';
 const STRIKETHROUGH_SYNTAX = 'strikethrough';
 const NEUTRAL = 'neutral';
+// Syntax that the model does not read but may judge beside, where a parse of
+// the document records what each of its constructs read.
+const FOREIGN = 'foreign';
 
 /**
  * What the model reads `extension` as, by every construct it holds: the
@@ -556,17 +571,25 @@ const NEUTRAL = 'neutral';
  * strikethrough syntax (from `getStrikethroughSyntax`, with its tokenizer at
  * `~` and as its span resolver, `~` as an attention marker, and nothing
  * else), or syntax that does not change how attention pairs: no construct
- * at a marker, no attention marker, no span resolver, text constructs only
- * if marked by `referenceAgnostic` (GFM literals, whose email literal
- * starts at `_`, and task list items), and other constructs only if marked
- * by `referenceNeutral` (GFM tables): a flow construct may read a line
- * otherwise once its first character is a reference. null for anything
- * else, which turns the model off, as does an extension that disables a
- * construct.
+ * at a marker or at the `&` that an edit writes, no attention marker, no
+ * span resolver, and a disable of only the constructs in
+ * {@link DISABLES_BESIDE_MODEL}. Such syntax is neutral where its text
+ * constructs are marked by `referenceAgnostic` (GFM literals, whose email
+ * literal starts at `_`, and task list items) and its other constructs by
+ * `referenceNeutral` (GFM tables: a flow construct may read a line
+ * otherwise once its first character is a reference), and foreign
+ * otherwise: a parse then records what its constructs read (see
+ * `parseRecordingForeignReads`). null for anything else, which turns the
+ * model off.
  */
 function classifyExtension(
   extension: MicromarkExtension,
-): typeof EMPHASIS | typeof STRIKETHROUGH_SYNTAX | typeof NEUTRAL | null {
+):
+  | typeof EMPHASIS
+  | typeof STRIKETHROUGH_SYNTAX
+  | typeof NEUTRAL
+  | typeof FOREIGN
+  | null {
   const entries = readEntries(extension);
   if (
     hasEntries(entries, [
@@ -591,26 +614,50 @@ function classifyExtension(
       ? STRIKETHROUGH_SYNTAX
       : null;
   }
-  for (const [hook, code] of entries) {
+  let kind: typeof NEUTRAL | typeof FOREIGN = NEUTRAL;
+  for (const [hook, code, values] of entries) {
     if (
-      hook === 'disable' ||
+      (hook === 'disable' &&
+        !values.every(name => DISABLES_BESIDE_MODEL.has(name as string))) ||
       hook === 'attentionMarkers' ||
       hook === 'insideSpan' ||
-      (hook === 'text'
-        ? code === '42' || code === '126' || !isOwnReferenceAgnostic(extension)
-        : !isReferenceNeutral(extension))
+      // A construct at a marker, or at the `&` that an edit writes.
+      (hook === 'text' &&
+        (code === '42' ||
+          code === '126' ||
+          code === '38' ||
+          (code === '95' && !isOwnReferenceAgnostic(extension))))
     ) {
       return null;
     }
+    if (
+      hook !== 'disable' &&
+      !(hook === 'text'
+        ? isOwnReferenceAgnostic(extension)
+        : isReferenceNeutral(extension))
+    ) {
+      kind = FOREIGN;
+    }
   }
-  return NEUTRAL;
+  return kind;
+}
+
+/**
+ * Whether the model reads `extension` only beside a record of what its
+ * constructs read (see `parseRecordingForeignReads`): syntax that does not
+ * change how attention pairs, but whose constructs it does not know.
+ *
+ * @internal
+ */
+export function isForeignSyntax(extension: MicromarkExtension): boolean {
+  return classifyExtension(extension) === FOREIGN;
 }
 
 /**
  * Whether the model reads micromark with `extensions`, a strict import's, as
- * micromark does: they hold the strict emphasis and lexical's strikethrough
- * syntax, and otherwise only syntax that {@link classifyExtension} finds
- * neutral.
+ * micromark does: they hold the strict emphasis, and otherwise only
+ * lexical's strikethrough syntax and syntax that {@link classifyExtension}
+ * finds neutral.
  *
  * @internal
  */
@@ -618,16 +665,28 @@ export function isModelConfiguration(
   extensions: readonly MicromarkExtension[],
 ): boolean {
   let hasEmphasis = false;
-  let hasStrikethrough = false;
   for (const extension of extensions) {
     const kind = classifyExtension(extension);
     if (kind === null) {
       return false;
     }
     hasEmphasis ||= kind === EMPHASIS;
-    hasStrikethrough ||= kind === STRIKETHROUGH_SYNTAX;
   }
-  return hasEmphasis && hasStrikethrough;
+  return hasEmphasis;
+}
+
+/**
+ * Whether `extensions` hold lexical's strikethrough syntax, without which
+ * micromark reads every `~` as text.
+ *
+ * @internal
+ */
+export function hasStrikethroughSyntax(
+  extensions: readonly MicromarkExtension[],
+): boolean {
+  return extensions.some(
+    extension => classifyExtension(extension) === STRIKETHROUGH_SYNTAX,
+  );
 }
 
 // A number for each construct that a configuration holds, so that a key of
@@ -958,7 +1017,9 @@ interface AcceptedEdits {
 
 /**
  * The model of `markdown`, from `events`, micromark's reading of it with a
- * configuration that {@link isModelConfiguration} accepts.
+ * configuration that {@link isModelConfiguration} accepts, which holds
+ * lexical's strikethrough syntax if `hasStrikethrough`: without it, a `~` is
+ * text, and a `*` or `_` run beside one reads it as any other character.
  *
  * Items are the maximal runs of markers in the text of a subject outside
  * code, links' destinations, references, escapes and autolinks; a character
@@ -986,6 +1047,7 @@ interface AcceptedEdits {
 export function createCmarkGfmModel(
   markdown: string,
   events: readonly Event[],
+  hasStrikethrough: boolean,
 ): CmarkGfmModel {
   const {length} = markdown;
   // The characters that may be markers, and those in the text of a subject,
@@ -1125,7 +1187,7 @@ export function createCmarkGfmModel(
       const after = classifyCode(code);
       if (marker === '~') {
         // micromark reads a run of three or more as text.
-        if (j - i <= 2) {
+        if (hasStrikethrough && j - i <= 2) {
           items.push({
             canClose: !before || (before === PUNCTUATION && Boolean(after)),
             canOpen: !after || (after === PUNCTUATION && Boolean(before)),
@@ -1138,11 +1200,13 @@ export function createCmarkGfmModel(
       } else {
         // Beside a `~`, an attention marker of the strikethrough syntax.
         const open =
-          !after || (after === PUNCTUATION && Boolean(before)) || code === 126;
+          !after ||
+          (after === PUNCTUATION && Boolean(before)) ||
+          (hasStrikethrough && code === 126);
         const close =
           !before ||
           (before === PUNCTUATION && Boolean(after)) ||
-          previous === 126;
+          (hasStrikethrough && previous === 126);
         items.push({
           canClose: marker === '*' ? close : close && (Boolean(after) || !open),
           canOpen: marker === '*' ? open : open && (Boolean(before) || !close),

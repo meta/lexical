@@ -279,7 +279,15 @@ space other than an ASCII space, tab or line ending, such as U+3000, in a
 paragraph with a backtick or a marker beside it that micromark does not read
 as syntax (``a`b ©_a_``), where cmark-gfm pairs markers that micromark leaves
 literal (`**a©**x`, which only an export rule writes), and where the export's
-bounded search finds no repair.
+bounded search finds no repair. With syntax in `micromarkExtensions` that
+the search does not know, it records what that syntax reads, and judges
+each repair beside it as without it. It judges a repair by parsing the
+document again where a reference takes the place of ASCII punctuation, a
+space or a tab, may change a literal autolink, is in brackets where the
+document has a definition, or is in what that syntax read. These parses
+read at most 65,536 characters and four times the length of the document
+and of the cells of each table, so a long document where many such repairs
+fail may keep some runs as they are.
 
 ### Raw HTML (`MdastHtmlExtension`)
 
