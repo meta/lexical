@@ -66,6 +66,7 @@ import {
   createLabelLookups,
   createLiteralReads,
   endAttempt,
+  inheriting,
   readInAttempts,
   readPieces,
   recordLabelLookups,
@@ -1155,6 +1156,49 @@ describe('the model of the cmark-gfm pass', () => {
       },
     );
 
+    it('reads with a construct as micromark does where it inherits what it holds', () => {
+      // `[[…]]`, after the stock constructs at `[` as its prototype says: a
+      // copy that drops `add` reads `[[x]]` first, and judges otherwise.
+      const wiki: Construct = {
+        name: 'wiki',
+        tokenize(effects, ok, nok) {
+          let ends = 0;
+          const inside: State = code => {
+            if (code === null || code < -2) {
+              return nok(code);
+            }
+            effects.consume(code);
+            ends = code === 93 ? ends + 1 : 0;
+            if (ends === 2) {
+              effects.exit('markSequence');
+              return ok;
+            }
+            return inside;
+          };
+          return code => {
+            effects.enter('markSequence');
+            effects.consume(code);
+            return next => {
+              if (next !== 91) {
+                return nok(next);
+              }
+              effects.consume(next);
+              return inside;
+            };
+          };
+        },
+      };
+      const editor = createModelEditor(true, [MdastGfmExtension], {
+        micromarkExtensions: [
+          {text: {91: Object.create({...wiki, add: 'after'}) as Construct}},
+        ],
+      });
+      expect(exportWith(editor, '[[x]] ©_a_')).toBe('[[x]] &#xA9;_a_');
+      expect(
+        inheriting(Object.create({add: 'after', name: 'a'}), {name: 'b'}),
+      ).toMatchObject({add: 'after', name: 'b'});
+    });
+
     it('judges by parsing once the first batch accepts an edit that a construct read', () => {
       // `#` and the letters and digits after it, which reads the character
       // before it: the `©` before `#` is kept by a parse in the first batch.
@@ -1487,10 +1531,14 @@ describe('the model of the cmark-gfm pass', () => {
       const read = (markdown: string) => {
         const labels = createLabelLookups();
         parseEvents(markdown, syntax, recordLabelLookups(labels));
-        return labels.ends.map(end => ({
-          after: checkLabelEnd(markdown, end, new Set()).after,
-          pieces: readPieces(markdown, end.label),
-        }));
+        return labels.ends.map(end => {
+          const checked = checkLabelEnd(markdown, end, new Set());
+          return {
+            after: checked.after,
+            isReadable: checked.pieces !== null,
+            pieces: readPieces(markdown, end.label),
+          };
+        });
       };
       // A container's prefix before each later line.
       expect(read('> [a\n> b]\n\n[x]: /u')[0].pieces).toEqual([
@@ -1505,6 +1553,11 @@ describe('the model of the cmark-gfm pass', () => {
       // reference, no link.
       expect(read('[a][]\n\n[x]: /u')[0].after).toBe('label');
       expect(read('[a][b\n\n[x]: /u')[0].after).toBe('none');
+      // Which makes no link with the label defined either.
+      expect(read('[a][b\n\n[a]: /u')[0]).toMatchObject({
+        after: 'none',
+        isReadable: true,
+      });
       // A carriage return, which the identifier collapses with the other
       // whitespace.
       expect(read('[a\rb]\n\n[x]: /u')[0].pieces).toEqual([
@@ -2151,6 +2204,8 @@ describe('the model of the cmark-gfm pass', () => {
       );
       expect(isKnownWith([...syntax, {text: {119: other()}}])).toBe(false);
       expect(isKnownWith([...syntax, {text: {72: other('h')}}])).toBe(false);
+      expect(isKnownWith([...syntax, {text: {87: other('w')}}])).toBe(false);
+      expect(isKnownWith([...syntax, {text: {104: other('H')}}])).toBe(false);
       // With one of them named otherwise, as a later version may.
       renameLiterals(syntax, ['wwwAutolink']);
       expect(isKnownWith(syntax)).toBe(false);
@@ -2637,6 +2692,8 @@ describe('the model of the cmark-gfm pass', () => {
           getStrikethroughSyntax(),
           referenceAgnostic(() => ({text: {126: mark}})),
         ],
+        // A construct at `_` that is not marked: a marker there too.
+        [strictEmphasis(), getStrikethroughSyntax(), {text: {95: other}}],
         // A construct disabled, even in syntax marked as one the model may
         // judge beside.
         [

@@ -285,8 +285,9 @@ each repair beside it as without it. It judges a repair by parsing the
 document again where a reference takes the place of ASCII punctuation, a
 space or a tab, may change a literal autolink, or is in what that syntax
 read; and every repair of a paragraph where such syntax with a resolver of
-its own succeeded, or after a repair there of ASCII punctuation or
-whitespace that a parse kept. These parses
+its own succeeded, or after a repair that a parse kept of ASCII punctuation
+other than `&`, a space or a tab, or whitespace where a literal autolink may
+be. These parses
 read at most 65,536 characters and four times the length of the document
 and of the cells of each table, so a long document where many such repairs
 fail may keep some runs as they are.

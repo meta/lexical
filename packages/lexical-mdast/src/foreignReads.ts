@@ -18,7 +18,12 @@ import type {
 
 import {parseEvents} from './cjkFriendly';
 import {isForeignSyntax} from './cmarkGfmModel';
-import {type AttemptRead, endAttempt, readInAttempts} from './labelLookups';
+import {
+  type AttemptRead,
+  endAttempt,
+  inheriting,
+  readInAttempts,
+} from './labelLookups';
 
 // A parse that records what the constructs of syntax the pairing model of
 // the cmark-gfm pass does not read (see `isForeignSyntax`) read, so that the
@@ -94,8 +99,7 @@ function trackConstruct(construct: Construct): Construct {
     return construct;
   }
   const hasResolver = Boolean(construct.resolveAll || construct.resolveTo);
-  return {
-    ...construct,
+  return inheriting(construct, {
     // The check before an attempt reads the character before it, even where
     // it lets no attempt start.
     ...(previous && {
@@ -147,7 +151,7 @@ function trackConstruct(construct: Construct): Construct {
         },
       );
     },
-  };
+  });
 }
 
 /** `extension`, with each of its constructs tracked. */

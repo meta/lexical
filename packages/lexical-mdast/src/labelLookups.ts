@@ -110,8 +110,7 @@ export function recordLabelLookups(
         : [];
     parser.constructs.text[93] = list.map(construct =>
       construct.name === 'labelEnd'
-        ? {
-            ...construct,
+        ? inheriting(construct, {
             tokenize(effects, ok, nok) {
               // The attempts inside it serialize with this context too.
               const {sliceSerialize} = this;
@@ -146,7 +145,7 @@ export function recordLabelLookups(
                 },
               );
             },
-          }
+          })
         : construct,
     );
   };
@@ -321,6 +320,20 @@ export function checkLabelEnd(
   };
 }
 
+/**
+ * `construct` with `own` in place of what it holds of those: what else it
+ * holds, including what it inherits (such as `add` or a resolver), is the
+ * copy's by inheritance too, as micromark reads them.
+ *
+ * @internal
+ */
+export function inheriting(
+  construct: Construct,
+  own: Partial<Construct>,
+): Construct {
+  return Object.assign(Object.create(construct) as Construct, own);
+}
+
 /** An attempt of a construct under way, with the last offset it read. */
 export interface AttemptRead {
   max: number;
@@ -468,8 +481,7 @@ export function recordLiteralReads(
     const attempts: AttemptRead[] = [];
     const track = (construct: Construct): Construct =>
       isRecordedLiteral(construct.name)
-        ? {
-            ...construct,
+        ? inheriting(construct, {
             tokenize(effects, ok, nok) {
               const now = () => this.now().offset;
               if (!tracked.has(effects)) {
@@ -504,7 +516,7 @@ export function recordLiteralReads(
                 },
               );
             },
-          }
+          })
         : construct;
     for (const code in text) {
       const value = text[code];
