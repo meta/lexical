@@ -80,6 +80,7 @@ import {
   type Edits,
   hasStrikethroughSyntax,
   isForeignSyntax,
+  isKnownSyntax,
   isModelConfiguration,
   keyConfiguration,
   PAIR_TYPES,
@@ -2802,14 +2803,14 @@ function toCmarkGfmCompatible(
   if (!isProbe && !CMARK_GFM_GATE.test(markdown)) {
     return markdown;
   }
-  // Without syntax of your own, the reading records what it looked up of the
-  // definitions, so that the model judges an edit in brackets that matches
-  // no label otherwise than before, and what its literal autolinks read:
-  // only micromark's constructs and lexical's read, and none tells the
-  // records apart. Beside such syntax, which may, a parse of their own
-  // records them, after the reading (see `recordReads`).
-  const hasForeign = !baseEvents && extensions.some(isForeignSyntax);
-  const plainReads = baseEvents || hasForeign ? null : createReads(markdown);
+  // With syntax that lexical knows alone, the reading records what it looked
+  // up of the definitions, so that the model judges an edit in brackets
+  // that matches no label otherwise than before, and what its literal
+  // autolinks read: only micromark's constructs and lexical's read, and none
+  // tells the records apart. Beside syntax of your own, which may, the
+  // reading records nothing (see `recordReads` below).
+  const plainReads =
+    baseEvents || !isKnownSyntax(extensions) ? null : createReads(markdown);
   const events =
     baseEvents ||
     parseEvents(
@@ -2837,16 +2838,21 @@ function toCmarkGfmCompatible(
     return markdown;
   }
   const base = readForCmarkGfm(markdown, events);
-  // With syntax that the pairing model does not read, what its constructs
-  // read too, so that the model judges where none of them read an edit. The
-  // search again reads none of them.
-  const {foreign, labels, literalReads}: DocumentReads = hasForeign
-    ? recordReads(markdown, extensions, base.document)
-    : {
-        foreign: null,
-        labels: plainReads && plainReads.labels,
-        literalReads: plainReads && plainReads.literalReads,
-      };
+  // Whether the pairing model judges proposals; otherwise parses judge each.
+  const isModeled =
+    isProbe || (oracle.kind === 'model' && hasCmarkGfmModel(extensions));
+  // Beside foreign syntax, which the model judges beside, a parse of their
+  // own records the labels and literals and what its constructs read, so
+  // that the model judges where none of them read an edit. The search again
+  // reads none of them.
+  const {foreign, labels, literalReads}: DocumentReads =
+    isModeled && !baseEvents && extensions.some(isForeignSyntax)
+      ? recordReads(markdown, extensions, base.document)
+      : {
+          foreign: null,
+          labels: plainReads && plainReads.labels,
+          literalReads: plainReads && plainReads.literalReads,
+        };
   // The last text parsed and how micromark reads it as a document, which
   // the final check takes as it is when the edits it checks are those.
   let lastParsed = markdown;
@@ -2857,17 +2863,14 @@ function toCmarkGfmCompatible(
   let pairingModel: CmarkGfmModel | null | undefined;
   const getPairingModel = () => {
     if (pairingModel === undefined) {
-      pairingModel =
-        isProbe || (oracle.kind === 'model' && hasCmarkGfmModel(extensions))
-          ? createCmarkGfmModel(markdown, events, {
-              hasStrikethrough: hasStrikethroughSyntax(extensions),
-              judgesLabels: labels !== null,
-              literalReads:
-                literalReads && literalReads.isKnown
-                  ? literalReads.reads
-                  : null,
-            })
-          : null;
+      pairingModel = isModeled
+        ? createCmarkGfmModel(markdown, events, {
+            hasStrikethrough: hasStrikethroughSyntax(extensions),
+            judgesLabels: labels !== null,
+            literalReads:
+              literalReads && literalReads.isKnown ? literalReads.reads : null,
+          })
+        : null;
     }
     return pairingModel;
   };

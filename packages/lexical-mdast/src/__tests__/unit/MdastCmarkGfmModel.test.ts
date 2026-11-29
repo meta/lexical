@@ -1329,6 +1329,22 @@ describe('the model of the cmark-gfm pass', () => {
           };
         },
       });
+      // Consumes one character, and throws where the definitions are not
+      // as micromark has them.
+      const checkingDefinitions = (): Construct => ({
+        ...percent(),
+        tokenize(effects, ok, nok) {
+          if (
+            Object.prototype.hasOwnProperty.call(
+              this.parser.defined,
+              'includes',
+            )
+          ) {
+            throw new Error('Not the definitions as micromark has them');
+          }
+          return percent().tokenize.call(this, effects, ok, nok);
+        },
+      });
       const exportBeside = (construct: Construct) =>
         exportWith(
           createModelEditor(true, [MdastGfmExtension], {
@@ -1571,6 +1587,48 @@ describe('the model of the cmark-gfm pass', () => {
           micromarkExtensions: [{text: {[code]: construct}}],
         });
         expect(exportWith(editor, markdown)).toBe(expected);
+      });
+
+      it.each<[string, MicromarkExtension, string, string]>([
+        ['at `&`', {text: {38: checkingDefinitions()}}, '& ©_a_', '& ©_a_'],
+        [
+          'at `*`',
+          {text: {42: checkingDefinitions()}},
+          'x * ©_a_',
+          'x * &#xA9;_a_',
+        ],
+        ['at `_`', {text: {95: checkingDefinitions()}}, 'x _ ©_a_', 'x _ ©_a_'],
+        [
+          'beside a disable the model does not allow',
+          {disable: {null: ['codeText']}, text: {37: checkingDefinitions()}},
+          '% ©_a_',
+          '% &#xA9;_a_',
+        ],
+      ])(
+        'where it turns the model off %s and sees the definitions',
+        (_name, extension, markdown, expected) => {
+          // Nothing records what the reading looks up then.
+          const editor = createModelEditor(true, [MdastGfmExtension], {
+            micromarkExtensions: [extension],
+          });
+          expect(exportWith(editor, markdown)).toBe(expected);
+        },
+      );
+
+      it('records nothing beside syntax that turns the model off', () => {
+        // Foreign syntax at `%` takes no parse of its own then: parses judge
+        // every proposal, as with the syntax at `&` alone.
+        const countWith = (extensions: MicromarkExtension[]) =>
+          countParsesWith(
+            createModelEditor(true, [MdastGfmExtension], {
+              micromarkExtensions: extensions,
+            }),
+            `% ${SPLITS}`,
+          );
+        const off = {text: {38: percent()}};
+        expect(countWith([off, {text: {37: percent()}}])).toBe(
+          countWith([off]),
+        );
       });
 
       it('where its context gives it as the construct under way', () => {

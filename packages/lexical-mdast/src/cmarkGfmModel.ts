@@ -654,6 +654,22 @@ export function isForeignSyntax(extension: MicromarkExtension): boolean {
 }
 
 /**
+ * Whether `extensions` hold only syntax that {@link classifyExtension} knows
+ * and that is not foreign: micromark's constructs and lexical's alone read,
+ * none of which tells apart what records what they read.
+ *
+ * @internal
+ */
+export function isKnownSyntax(
+  extensions: readonly MicromarkExtension[],
+): boolean {
+  return extensions.every(extension => {
+    const kind = classifyExtension(extension);
+    return kind !== null && kind !== FOREIGN;
+  });
+}
+
+/**
  * Whether the model reads micromark with `extensions`, a strict import's, as
  * micromark does: they hold the strict emphasis, and otherwise only
  * lexical's strikethrough syntax and syntax that {@link classifyExtension}
