@@ -499,8 +499,6 @@ const COUNTEREXAMPLES = [
   '©*a**😀__._😀___',
 ];
 
-// Labels that a reference in them may make match a definition, where a
-// parse judges the edit.
 // Labels that a reference makes match a definition, or match none.
 const BRACKETED = [
   '[\\[©_a_]\n\n[\\[&#xA9;_a_]: /url',
@@ -508,6 +506,10 @@ const BRACKETED = [
   '> [©_a_\n> b]\n>\n> [&#xA9;_a_ b]: /url',
   '[©_a_' + ' '.repeat(1000) + 'b]\n\n[&#xA9;_a_ b]: /url',
   '[x][©_a_]\n\n[&#xA9;_a_]: /url',
+  // The second label of a full reference, a resource link of its own,
+  // holds the edit; the first decides nothing, however long.
+  '[x][©_a_](u)\n\n[&#xA9;_a_]: /url',
+  '[' + 'x'.repeat(30) + '][©_a_](u)\n\n[&#xA9;_a_]: /url',
 ];
 
 /** The generated corpus: `count` short inputs over {@link ALPHABET}. */
