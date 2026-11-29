@@ -2545,6 +2545,24 @@ function writeReferences(markdown: string, edits: Iterable<number>): string {
   return out + markdown.slice(last);
 }
 
+/**
+ * The index of the first of `sorted`, in ascending order, that is at least
+ * `value`.
+ */
+function findFirstAtLeast(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle] < value) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
+}
+
 /** The reference that the pass writes for the character of `code`. */
 function writeReference(code: number): string {
   return `&#x${code.toString(16).toUpperCase()};`;
@@ -2862,11 +2880,18 @@ function toCmarkGfmCompatible(
       const ids = labels && labels.parser ? labels.parser.defined : [];
       defined = new Set(ids);
       let longest = 0;
-      let shortest = Infinity;
       for (const id of ids) {
         longest = Math.max(longest, id.length);
-        shortest = Math.min(shortest, id.length);
       }
+      // The lengths of the identifiers defined, in order, and whether one
+      // is at least `from` and at most `to`.
+      const definedLengths = [...new Set(ids.map(id => id.length))].sort(
+        (a, b) => a - b,
+      );
+      const isLengthDefined = (from: number, to: number) => {
+        const at = findFirstAtLeast(definedLengths, from);
+        return at < definedLengths.length && definedLengths[at] <= to;
+      };
       // The offsets that a proposal may edit, in order: the characters
       // beside the runs of the subjects searched.
       const candidates = [
@@ -2877,18 +2902,12 @@ function toCmarkGfmCompatible(
         ),
       ].sort((a, b) => a - b);
       const candidatesIn = (from: number, to: number) => {
-        let low = 0;
-        let high = candidates.length;
-        while (low < high) {
-          const middle = (low + high) >> 1;
-          if (candidates[middle] < from) {
-            low = middle + 1;
-          } else {
-            high = middle;
-          }
-        }
         const inside: number[] = [];
-        for (let i = low; i < candidates.length && candidates[i] < to; i++) {
+        for (
+          let i = findFirstAtLeast(candidates, from);
+          i < candidates.length && candidates[i] < to;
+          i++
+        ) {
           inside.push(candidates[i]);
         }
         return inside;
@@ -2913,11 +2932,12 @@ function toCmarkGfmCompatible(
         if (inside.every(edits => edits.length === 0)) {
           continue;
         }
-        // Where the labels that decide whether the brackets make a link stay
-        // shorter than every identifier defined whatever the search writes
-        // in them, which also says they are defined nowhere, they make none
-        // either way: an edit lengthens an identifier by at most its
-        // reference and a space.
+        // Where the labels that decide whether the brackets make a link have
+        // no length that an identifier defined has, from theirs to theirs
+        // with every edit the search may make in them written, the brackets
+        // make a link, or none, either way: an edit only lengthens an
+        // identifier, by at most its reference and a space. Neither is a
+        // label defined, as its length is one defined.
         const after = readAfterLabel(markdown, end, resourceStarts);
         const deciding = after === 'label' ? [0] : after === 'full' ? [1] : [];
         if (
@@ -2928,10 +2948,13 @@ function toCmarkGfmCompatible(
           ) === end.isOk &&
           deciding.every(
             label =>
-              inside[label].reduce(
-                (length, edit) => length + getWritten(edit).length + 1,
+              !isLengthDefined(
                 lengths[label],
-              ) < shortest,
+                inside[label].reduce(
+                  (length, edit) => length + getWritten(edit).length + 1,
+                  lengths[label],
+                ),
+              ),
           )
         ) {
           continue;

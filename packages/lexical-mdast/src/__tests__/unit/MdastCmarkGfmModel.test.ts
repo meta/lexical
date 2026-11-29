@@ -1334,6 +1334,13 @@ describe('the model of the cmark-gfm pass', () => {
       // reference, no link.
       expect(read('[a][]\n\n[x]: /u')[0].after).toBe('label');
       expect(read('[a][b\n\n[x]: /u')[0].after).toBe('none');
+      // A carriage return, which the identifier collapses with the other
+      // whitespace.
+      expect(read('[a\rb]\n\n[x]: /u')[0].pieces).toEqual([
+        {offset: 1, text: 'A'},
+        {offset: -1, text: ' '},
+        {offset: 3, text: 'B'},
+      ]);
       // A character outside the Basic Multilingual Plane is one piece.
       expect(read('[😀b]\n\n[x]: /u')[0].pieces).toEqual([
         {offset: 1, text: '😀'},
@@ -1349,11 +1356,16 @@ describe('the model of the cmark-gfm pass', () => {
       // The label is shorter than the definition before the edit, which
       // makes it match.
       const editor = createModelEditor();
-      const markdown = '[xxxxxxxx©_a_]\n\n[xxxxxxxx&#xA9;_a_]: /url';
-      expect(countParsesWith(editor, markdown)).toBe(1);
-      expect(exportWith(editor, markdown)).toBe(
-        exportWith(createModelEditor(false), markdown),
-      );
+      for (const markdown of [
+        '[xxxxxxxx©_a_]\n\n[xxxxxxxx&#xA9;_a_]: /url',
+        // Beside a definition shorter, and one longer than it may become.
+        '[©_a_]\n\n[x]: /x\n[&#xA9;_a_]: /url\n[' + 'x'.repeat(20) + ']: /long',
+      ]) {
+        expect(countParsesWith(editor, markdown)).toBe(1);
+        expect(exportWith(editor, markdown)).toBe(
+          exportWith(createModelEditor(false), markdown),
+        );
+      }
     });
 
     it('judges by parsing an edit in a label it cannot read', () => {
