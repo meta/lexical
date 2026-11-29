@@ -30,6 +30,7 @@ import type {
 import type {
   Event,
   Extension as MicromarkExtension,
+  ParseContext,
 } from 'micromark-util-types';
 
 import {
@@ -99,8 +100,10 @@ import {
   type CheckedEnd,
   checkLabelEnd,
   createLabelLookups,
+  createLiteralReads,
   isLabelLink,
   recordLabelLookups,
+  recordLiteralReads,
 } from './labelLookups';
 import {
   emphasisMarkerState,
@@ -2721,8 +2724,16 @@ function toCmarkGfmCompatible(
   // read an edit.
   // And what it looked up of the definitions, so that the model judges an
   // edit in brackets that matches no label otherwise than before.
+  // And what its literal autolinks read.
   const labels = baseEvents ? null : createLabelLookups();
-  const prepare = labels ? recordLabelLookups(labels) : undefined;
+  const literalReads = baseEvents ? null : createLiteralReads(markdown.length);
+  const prepare =
+    labels && literalReads
+      ? (parser: ParseContext) => {
+          recordLabelLookups(labels)(parser);
+          recordLiteralReads(literalReads)(parser);
+        }
+      : undefined;
   const foreign =
     isProbe || baseEvents
       ? null
@@ -2762,12 +2773,14 @@ function toCmarkGfmCompatible(
     if (pairingModel === undefined) {
       pairingModel =
         isProbe || (oracle.kind === 'model' && hasCmarkGfmModel(extensions))
-          ? createCmarkGfmModel(
-              markdown,
-              events,
-              hasStrikethroughSyntax(extensions),
-              labels !== null,
-            )
+          ? createCmarkGfmModel(markdown, events, {
+              hasStrikethrough: hasStrikethroughSyntax(extensions),
+              judgesLabels: labels !== null,
+              literalReads:
+                literalReads && literalReads.isKnown
+                  ? literalReads.reads
+                  : null,
+            })
           : null;
     }
     return pairingModel;

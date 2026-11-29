@@ -60,7 +60,11 @@ import {
   MdastExtension,
   MdastGfmExtension,
 } from '../../index';
-import {checkLabelEnd} from '../../labelLookups';
+import {
+  checkLabelEnd,
+  createLiteralReads,
+  recordLiteralReads,
+} from '../../labelLookups';
 import {CMARK_GFM_PARSE_BUDGET, probeCmarkGfmModel} from '../../MdastExport';
 
 declare module 'micromark-util-types' {
@@ -149,6 +153,36 @@ function getSyntax(editor: LexicalEditor): MicromarkExtension[] {
     MdastExtension,
   ).output;
   return getStrictMicromarkExtensions(registry)!;
+}
+
+/**
+ * Names the literals of `syntax` called `names` otherwise until the test
+ * finishes, as a later version of their syntax may.
+ */
+function renameLiterals(
+  syntax: MicromarkExtension[],
+  names: readonly string[] = ['wwwAutolink', 'protocolAutolink'],
+): void {
+  const renamed = new Map<Construct, string>();
+  for (const extension of syntax) {
+    for (const value of Object.values(extension.text || {})) {
+      for (const construct of Array.isArray(value) ? value : [value]) {
+        const name = construct && construct.name;
+        if (construct && name !== undefined && names.includes(name)) {
+          renamed.set(construct, name);
+        }
+      }
+    }
+  }
+  expect(renamed.size).toBe(names.length);
+  for (const [construct, name] of renamed) {
+    construct.name = `literal${name}`;
+  }
+  onTestFinished(() => {
+    for (const [construct, name] of renamed) {
+      construct.name = name;
+    }
+  });
 }
 
 /** How `editor` exports `markdown`, written as raw HTML. */
@@ -361,7 +395,14 @@ function readModel(
       });
     }
   }
-  return {model: createCmarkGfmModel(markdown, events, true, false), subjects};
+  return {
+    model: createCmarkGfmModel(markdown, events, {
+      hasStrikethrough: true,
+      judgesLabels: false,
+      literalReads: null,
+    }),
+    subjects,
+  };
 }
 
 /**
@@ -1697,7 +1738,6 @@ describe('the model of the cmark-gfm pass', () => {
     it.each([
       ['ASCII punctuation', '\\©_a_ b', [0, 6], 1],
       ['whitespace', 'www.a \\©_a_ b', [5, 12], 7],
-      ['a literal run', 'www.ab \\©_a_ b', [4, 13], 8],
     ])(
       'keeps the parse guard after a later accepted text edit (%s)',
       (_name, markdown, accepted, proposed) => {
@@ -1709,6 +1749,107 @@ describe('the model of the cmark-gfm pass', () => {
         );
       },
     );
+
+    it('judges with the model after an accepted edit in another literal run', () => {
+      // The `a` of `www.ab` needs a parse, which keeps it; the literal reads
+      // its run alone, so the `©` of the next run is the model's again.
+      const syntax = getSyntax(createModelEditor());
+      const markdown = 'www.ab \\©_a_ b';
+      const {model, subjects} = readModel(markdown, syntax);
+      expect(model.judge(subjects[0], new Set(), [4])).toBe(null);
+      expect(model.judge(subjects[0], new Set([4]), [8])).not.toBe(null);
+    });
+
+    it('judges with the model after an accepted `&`', () => {
+      // The `&` needs a parse, which keeps it: it starts no reference, and
+      // the `©` after the next run is the model's again.
+      const syntax = getSyntax(createModelEditor());
+      const markdown = '&*a* ©_a_';
+      const {model, subjects} = readModel(markdown, syntax);
+      expect(model.judge(subjects[0], new Set(), [0])).toBe(null);
+      expect(
+        model.judge(subjects[0], new Set([0]), [markdown.indexOf('©')]),
+      ).not.toBe(null);
+    });
+
+    it('reads what a literal autolink read', () => {
+      const syntax = getSyntax(createModelEditor());
+      const readOf = (markdown: string) => {
+        const literalReads = createLiteralReads(markdown.length);
+        parseEvents(markdown, syntax, recordLiteralReads(literalReads));
+        expect(literalReads.isKnown).toBe(true);
+        return [...literalReads.reads]
+          .map((isRead, offset) => (isRead ? offset : -1))
+          .filter(offset => offset >= 0);
+      };
+      // The literal and the space after it, which ends its path.
+      expect(readOf('x www.a©b.c y')).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+      // A protocol that fails at the `y` it looked at.
+      expect(readOf('x http:/y')).toEqual([2, 3, 4, 5, 6, 7, 8]);
+      // An email consumes only ASCII, which is judged by a parse anyway.
+      expect(readOf('©_a_ a@b.co')).toEqual([]);
+    });
+
+    // A generated paragraph whose runs hold `www.a.b` and `a@b.co`: the
+    // literals read none of the characters its repairs replace.
+    const LITERAL_RUNS =
+      '\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac *`b`*~~a~~\u00a9~~a~~__x_\u00a9`c`a*`b`***&\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac)\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac[\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac \u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac \u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac. *`b`*~~a~~\u00a9~~a~~__x_\u00a9`c`a*`b`***\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac*`b`*~~a~~\u00a9~~a~~__x_\u00a9`c`a*`b`***+*`b`*~~a~~\u00a9~~a~~__x_\u00a9`c`a*`b`***\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac*`b`*~~a~~\u00a9~~a~~__x_\u00a9`c`a*`b`***www.a.b\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac \u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20aca@b.co \u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac#';
+
+    it('judges with the model an edit in a run that no literal read', () => {
+      // A literal elsewhere, and none in the run of the edits.
+      const editor = createModelEditor();
+      const markdown = `www.a.b ${Array(20).fill(SPLITS).join('')}`;
+      expect(countParsesWith(editor, markdown)).toBe(2);
+      expect(countParsesWith(editor, LITERAL_RUNS)).toBe(2);
+      const {allowance} = CMARK_GFM_PARSE_BUDGET;
+      CMARK_GFM_PARSE_BUDGET.allowance = Infinity;
+      onTestFinished(() => {
+        CMARK_GFM_PARSE_BUDGET.allowance = allowance;
+      });
+      expect(exportWith(editor, LITERAL_RUNS)).toBe(
+        exportWith(createModelEditor(false), LITERAL_RUNS),
+      );
+    });
+
+    it('reads the literals only where it knows them', () => {
+      const syntax = getSyntax(createModelEditor());
+      const isKnownWith = (extensions: MicromarkExtension[]) => {
+        const literalReads = createLiteralReads(9);
+        parseEvents('x www.a y', extensions, recordLiteralReads(literalReads));
+        return literalReads.isKnown;
+      };
+      expect(isKnownWith(syntax)).toBe(true);
+      // Without literals, which reads none.
+      expect(isKnownWith(getSyntax(createModelEditor(true, [])))).toBe(true);
+      // Beside another literal, or syntax where one starts.
+      const other = (name?: string): Construct => ({
+        name,
+        tokenize: (_effects, _ok, nok) => nok,
+      });
+      expect(isKnownWith([...syntax, {text: {120: other('xAutolink')}}])).toBe(
+        false,
+      );
+      expect(isKnownWith([...syntax, {text: {119: other()}}])).toBe(false);
+      expect(isKnownWith([...syntax, {text: {72: other('h')}}])).toBe(false);
+      // With one of them named otherwise, as a later version may.
+      renameLiterals(syntax, ['wwwAutolink']);
+      expect(isKnownWith(syntax)).toBe(false);
+    });
+
+    it('judges by parsing in a run that may hold a literal it does not know', () => {
+      const editor = createModelEditor();
+      renameLiterals(getSyntax(editor));
+      const {allowance} = CMARK_GFM_PARSE_BUDGET;
+      CMARK_GFM_PARSE_BUDGET.allowance = Infinity;
+      onTestFinished(() => {
+        CMARK_GFM_PARSE_BUDGET.allowance = allowance;
+      });
+      // Two parses where it knows them (above).
+      expect(countParsesWith(editor, LITERAL_RUNS)).toBeGreaterThan(2);
+      expect(exportWith(editor, LITERAL_RUNS)).toBe(
+        exportWith(createModelEditor(false), LITERAL_RUNS),
+      );
+    });
 
     it('reads an ASCII punctuation edit that joins the same set', () => {
       // The search takes in the first `©` that the model kept, then the `.`

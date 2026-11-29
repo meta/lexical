@@ -1021,7 +1021,10 @@ interface AcceptedEdits {
  * lexical's strikethrough syntax if `hasStrikethrough`: without it, a `~` is
  * text, and a `*` or `_` run beside one reads it as any other character.
  * With `judgesLabels`, the caller checks what an edit in brackets matches
- * of the definitions, and the model judges it as any other.
+ * of the definitions, and the model judges it as any other. With
+ * `literalReads`, what the literal autolinks of the reading read (see
+ * `recordLiteralReads`), a parse judges an edit there rather than in any
+ * run that may hold a literal.
  *
  * Items are the maximal runs of markers in the text of a subject outside
  * code, links' destinations, references, escapes and autolinks; a character
@@ -1049,8 +1052,15 @@ interface AcceptedEdits {
 export function createCmarkGfmModel(
   markdown: string,
   events: readonly Event[],
-  hasStrikethrough: boolean,
-  judgesLabels: boolean,
+  {
+    hasStrikethrough,
+    judgesLabels,
+    literalReads,
+  }: {
+    readonly hasStrikethrough: boolean;
+    readonly judgesLabels: boolean;
+    readonly literalReads: Uint8Array | null;
+  },
 ): CmarkGfmModel {
   const {length} = markdown;
   // The characters that may be markers, and those in the text of a subject,
@@ -1865,19 +1875,36 @@ export function createCmarkGfmModel(
     return marks[offset - subject.start] === 1;
   };
   // Whether a reference at `offset` may change what the model does not read:
-  // ASCII punctuation; a space or a tab, which ends an autolink (`<ab:c d>`)
-  // and a link destination (`[a](b c)`); or, where a literal autolink may
-  // be, whitespace, which ends such a literal and may precede `www.`, or a
-  // character of a run that may hold one. Control characters end them too,
-  // but have no lossless reference, so the search never proposes them.
-  const needsParse = (subject: ModelSubject, offset: number): boolean =>
+  // ASCII punctuation; or a space or a tab, which ends an autolink
+  // (`<ab:c d>`) and a link destination (`[a](b c)`). Control characters end
+  // them too, but have no lossless reference, so the search never proposes
+  // them.
+  const needsParse = (offset: number): boolean =>
     ASCII_PUNCTUATION.test(markdown[offset]) ||
     markdown[offset] === ' ' ||
-    markdown[offset] === '\t' ||
+    markdown[offset] === '\t';
+  // Or, where a literal autolink may be, whitespace, which ends such a
+  // literal and may precede `www.`, or a character of a run that may hold
+  // one. A literal reads only its run and the character before it, and a
+  // run without a trigger makes none: an edit in a run, once a parse keeps
+  // it, leaves the edits of other runs to the model, but one of whitespace
+  // joins two runs, and a parse judges from then on.
+  const isLiteralBreak = (offset: number) =>
+    hasLiterals &&
+    (classifyCjkCode(markdown.codePointAt(offset) ?? null) & WHITESPACE) !== 0;
+  // Whether an edit that a parse kept leaves a parse to judge the subject
+  // from then on: one of ASCII punctuation may start or end other syntax
+  // anywhere after it, and one of whitespace joins two runs. A `&` that a
+  // parse kept started no reference, and a reference after it, which ends
+  // itself, starts none with it.
+  const isParsedAccepted = (offset: number) =>
+    (needsParse(offset) && markdown[offset] !== '&') || isLiteralBreak(offset);
+  const needsLiteralParse = (subject: ModelSubject, offset: number) =>
+    isLiteralBreak(offset) ||
     (hasLiterals &&
-      ((classifyCjkCode(markdown.codePointAt(offset) ?? null) & WHITESPACE) !==
-        0 ||
-        isInLiteralRun(subject, offset)));
+      (literalReads
+        ? literalReads[offset] === 1
+        : isInLiteralRun(subject, offset)));
   const readAccepted = (
     subject: ModelSubject,
     accepted: ReadonlySet<number>,
@@ -1902,7 +1929,7 @@ export function createCmarkGfmModel(
       let hasParsedEdit = false;
       stateWork += accepted.size;
       for (const offset of accepted) {
-        hasParsedEdit ||= needsParse(subject, offset);
+        hasParsedEdit ||= isParsedAccepted(offset);
       }
       known = {edits: accepted, hasParsedEdit, size: accepted.size};
     }
@@ -1928,7 +1955,8 @@ export function createCmarkGfmModel(
     }
     for (const offset of proposed) {
       if (
-        needsParse(subject, offset) ||
+        needsParse(offset) ||
+        needsLiteralParse(subject, offset) ||
         (hasDefinitions && !judgesLabels && isInBrackets(subject, offset))
       ) {
         return null;

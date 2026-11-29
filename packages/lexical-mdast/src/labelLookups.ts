@@ -6,7 +6,12 @@
  *
  */
 
-import type {Construct, ParseContext, Point} from 'micromark-util-types';
+import type {
+  Construct,
+  Effects,
+  ParseContext,
+  Point,
+} from 'micromark-util-types';
 
 import {normalizeIdentifier} from 'micromark-util-normalize-identifier';
 
@@ -296,5 +301,130 @@ export function checkLabelEnd(
       ) === end.isOk
         ? (pieces as {offset: number; text: string}[][])
         : null,
+  };
+}
+
+/** What the literal autolinks of a reading of a document read. */
+export interface LiteralReads {
+  /** 1 at each offset that an attempt read. */
+  readonly reads: Uint8Array;
+  /**
+   * Whether the literals that the text constructs may hold are GFM's, as
+   * this records them, or none: otherwise `reads` may miss what one read.
+   */
+  isKnown: boolean;
+}
+
+/**
+ * Literal reads of a document of `length` to fill with
+ * {@link recordLiteralReads}.
+ *
+ * @internal
+ */
+export function createLiteralReads(length: number): LiteralReads {
+  return {isKnown: false, reads: new Uint8Array(length)};
+}
+
+// The literal autolinks of GFM's syntax, by name: those that this records,
+// and the email literal, which consumes only ASCII.
+const isRecordedLiteral = (name: string | undefined) =>
+  name === 'wwwAutolink' || name === 'protocolAutolink';
+const isKnownLiteral = (name: string | undefined) =>
+  isRecordedLiteral(name) || name === 'emailAutolink';
+// The codes that a `www.` or protocol literal starts at (`H`, `W`, `h`,
+// `w`), where CommonMark has no text construct.
+const LITERAL_STARTS = [72, 87, 104, 119];
+
+/**
+ * A `prepare` for `parseEvents` that marks in `into` each offset that an
+ * attempt of a `www.` or protocol literal autolink of GFM's syntax consumed,
+ * and the character after, which it looked at: a reference in place of a
+ * character there may end the literal's domain or path. An email literal
+ * consumes only ASCII, and a literal tests the character before it only for
+ * whether it is ASCII and of which kind, which a reference in place of any
+ * other character leaves as it is.
+ *
+ * Literals are found by name, so `into` is known only where each text
+ * construct at a code that a literal starts at, and each one named as an
+ * autolink but CommonMark's, is a literal of GFM's: one that is not there
+ * reads nothing.
+ *
+ * @internal
+ */
+export function recordLiteralReads(
+  into: LiteralReads,
+): (parser: ParseContext) => void {
+  const {reads} = into;
+  return parser => {
+    const {text} = parser.constructs;
+    let isKnown = true;
+    for (const code in text) {
+      const value = text[code];
+      for (const construct of Array.isArray(value) ? value : [value]) {
+        const name = construct && construct.name;
+        // CommonMark's `autolink` is the one in angle brackets.
+        if (
+          construct &&
+          (LITERAL_STARTS.includes(Number(code)) ||
+            (name !== 'autolink' && /autolink/i.test(name || '')))
+        ) {
+          isKnown &&= isKnownLiteral(name);
+        }
+      }
+    }
+    into.isKnown = isKnown;
+    const tracked = new WeakSet<Effects>();
+    const attempts: {max: number}[] = [];
+    const track = (construct: Construct): Construct =>
+      isRecordedLiteral(construct.name)
+        ? {
+            ...construct,
+            tokenize(effects, ok, nok) {
+              const now = () => this.now().offset;
+              if (!tracked.has(effects)) {
+                tracked.add(effects);
+                const {consume} = effects;
+                effects.consume = code => {
+                  const at = now();
+                  for (const attempt of attempts) {
+                    attempt.max = Math.max(attempt.max, at);
+                  }
+                  consume(code);
+                };
+              }
+              const start = now();
+              const attempt = {max: start - 1};
+              attempts.push(attempt);
+              const end = () => {
+                attempts.splice(attempts.indexOf(attempt), 1);
+                reads.fill(
+                  1,
+                  Math.max(0, start),
+                  Math.min(reads.length, Math.max(attempt.max + 1, now()) + 1),
+                );
+              };
+              return construct.tokenize.call(
+                this,
+                effects,
+                code => {
+                  end();
+                  return ok(code);
+                },
+                code => {
+                  end();
+                  return nok(code);
+                },
+              );
+            },
+          }
+        : construct;
+    for (const code in text) {
+      const value = text[code];
+      text[code] = Array.isArray(value)
+        ? value.map(track)
+        : value
+          ? track(value)
+          : value;
+    }
   };
 }
