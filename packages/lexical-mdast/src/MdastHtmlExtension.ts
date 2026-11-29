@@ -11,6 +11,7 @@ import type {
   BlockContent,
   HtmlBlock,
   HtmlInline,
+  HtmlInlineRun,
   Nodes,
   Parent,
   PhrasingContent,
@@ -76,10 +77,25 @@ declare module 'mdast' {
     type: 'htmlInline';
     /**
      * The reassembled raw tag run, with a `data-mdast-child="i"`
-     * placeholder element standing in for each interleaved phrasing child
-     * (`children[i]`).
+     * placeholder element standing in for each child (`children[i]`).
      */
     value: string;
+    /**
+     * One {@link HtmlInlineRun} for each stretch of phrasing between two
+     * tags, so a transform that runs later and splits a text inside it
+     * (an autolink) keeps the pieces at that placeholder. A phrasing child
+     * that is not a run imports as itself.
+     */
+    children: (HtmlInlineRun | PhrasingContent)[];
+  }
+  /**
+   * The phrasing between two tags of an {@link HtmlInline}. It only
+   * appears as a child of an `htmlInline`, and the import takes its
+   * children in its place. Like `htmlInline` it is import-only: Markdown
+   * export does not know it, so an export rule must not return it.
+   */
+  interface HtmlInlineRun extends Parent {
+    type: 'htmlInlineRun';
     children: PhrasingContent[];
   }
   interface BlockContentMap {
@@ -91,6 +107,7 @@ declare module 'mdast' {
   interface RootContentMap {
     htmlBlock: HtmlBlock;
     htmlInline: HtmlInline;
+    htmlInlineRun: HtmlInlineRun;
   }
 }
 
@@ -225,7 +242,8 @@ function tryBuildHtmlBlock(parent: Parent, index: number): HtmlBlock | null {
  * paragraph) into one `htmlInline` node. Unlike the block case there is no
  * embedded raw text to re-parse — micromark already parsed the content
  * between the tags as Markdown phrasing — so the interleaved children ride
- * as inline placeholders directly.
+ * as inline placeholders directly, one `htmlInlineRun` for each stretch
+ * between two tags.
  */
 function tryBuildHtmlInline(parent: Parent, index: number): HtmlInline | null {
   const opener = parent.children[index];
@@ -233,7 +251,7 @@ function tryBuildHtmlInline(parent: Parent, index: number): HtmlInline | null {
     return null;
   }
   let value = opener.value;
-  const children: PhrasingContent[] = [];
+  const children: HtmlInlineRun[] = [];
   let deleteCount = 1;
   let balance = tagBalanceDelta(opener.value);
   if (balance > 0) {
@@ -242,11 +260,14 @@ function tryBuildHtmlInline(parent: Parent, index: number): HtmlInline | null {
     for (let j = index + 1; j < parent.children.length; j++) {
       const sibling = parent.children[j];
       if (sibling.type === 'html') {
-        for (const child of pending) {
+        if (pending.length > 0) {
           // Inline placeholders are non-empty inline elements so the
           // whitespace collapser treats them like the text they stand for.
           value += `<span data-mdast-child="${children.length}">&#8203;</span>`;
-          children.push(child as PhrasingContent);
+          children.push({
+            children: pending as PhrasingContent[],
+            type: 'htmlInlineRun',
+          });
         }
         pending = [];
         value += sibling.value;
@@ -621,7 +642,11 @@ const $importHtmlInline: MdastImportHandler<HtmlInline> = (node, ctx) => {
   // keeps parsing between inline tags), so unlike the block case there is no
   // embedded raw text to re-parse — pre-import them and let the placeholder
   // rule splice them back in with the surrounding formatting context.
-  const batches = node.children.map(child => ctx.importNode(child));
+  const batches = node.children.map(child =>
+    child.type === 'htmlInlineRun'
+      ? ctx.importChildren(child)
+      : ctx.importNode(child),
+  );
   const holder: {nodes: LexicalNode[] | null} = {nodes: null};
   const dom = new DOMParser().parseFromString(
     `<span data-mdast-inline-root="true">${node.value}</span>`,
