@@ -2844,6 +2844,8 @@ interface CmarkSearchOptions {
    * is.
    */
   readonly checked?: string;
+  /** How micromark reads `events`, where it was read already. */
+  readonly read?: {document: string; subjects: string[]};
   /**
    * Whether the document is a part of the export, which syntax of your own
    * may read otherwise in the whole: the whole check is then the caller's.
@@ -2943,7 +2945,7 @@ function searchCmarkGfm(
         }
       : unsearched(markdown);
   }
-  const base = readForCmarkGfm(markdown, events);
+  const base = options.read || readForCmarkGfm(markdown, events);
   // Whether the pairing model judges proposals; otherwise parses judge each.
   const isModeled =
     isProbe || (oracle.kind === 'model' && hasCmarkGfmModel(extensions));
@@ -3970,7 +3972,6 @@ function acceptByHalves<T extends {readonly key: number}>(
       rejected.delete(key);
       for (const entry of stack) {
         entry[0] = entry[0].filter(unit => unit.key !== key);
-        entry[1] = false;
       }
     } else {
       dropped.add(key);
@@ -4046,13 +4047,15 @@ function repairOtherwise(
  * The search of the whole `markdown` on from `seed`, edits that read as
  * `original`, which reads with records made before its third parse verdict,
  * as {@link repairOtherwise} ends; `checked` is `markdown` with `seed`
- * written, parsed already.
+ * written, parsed already. With no edit in `seed`, it is a search of the
+ * whole of its own: it tries the plain edits of every subject at once first,
+ * and repairs otherwise where its output does not read as the original.
  */
 function searchOnWhole(
   markdown: string,
   extensions: MicromarkExtension[],
   seed: readonly number[],
-  original: {document: string; events: Event[]},
+  original: {document: string; events: Event[]; subjects: string[]},
   checked: string,
 ): CmarkSearch {
   let documentReads: DocumentReads | null = null;
@@ -4067,8 +4070,9 @@ function searchOnWhole(
       documentReads = recordReads(markdown, extensions, original.document);
       return documentReads;
     },
+    read: original,
     reads: unknownReads(markdown),
-    seed,
+    seed: seed.length > 0 ? seed : undefined,
   });
 }
 
@@ -4130,7 +4134,9 @@ const BLOCK_SEPARATOR = /\n{2,}(?:<!---->\n{2,})?/y;
  * is not the blocks joined, a block after the first starts with a byte
  * order mark (micromark drops one at the start), or the blocks read are
  * more than half of it, as a block that is all of it is where it is not cut.
- * Empty where none passes the gate.
+ * Where the whole passes the gate, a block does: what the gate finds is on
+ * one line, and the lines between the blocks are only blank, a comment, or
+ * `>` in a block quote.
  */
 function splitBlocks(
   markdown: string,
@@ -4221,18 +4227,13 @@ function splitBlocks(
     }
   }
   const read: number[] = [];
-  let hasCandidate = false;
   for (let i = 0; i < spans.length; i++) {
-    const isCandidate = CMARK_GFM_GATE.test(
-      markdown.slice(spans[i][0], spans[i][1]),
-    );
-    hasCandidate ||= isCandidate;
-    if (isCandidate || definitions[i]) {
+    if (
+      definitions[i] ||
+      CMARK_GFM_GATE.test(markdown.slice(spans[i][0], spans[i][1]))
+    ) {
       read.push(i);
     }
-  }
-  if (!hasCandidate) {
-    return {map: () => [], small: ''};
   }
   let small = '';
   const pieces: {length: number; small: number; start: number}[] = [];
@@ -4345,9 +4346,6 @@ function searchForCmarkGfm(
   if (!split) {
     return searchCmarkGfm(markdown, extensions).markdown;
   }
-  if (split.small === '') {
-    return markdown;
-  }
   const isOwn = !isKnownSyntax(extensions);
   const found = searchCmarkGfm(split.small, extensions, {isPart: isOwn});
   const edits = found.edits.length > 0 ? split.map(found.edits) : [];
@@ -4365,13 +4363,8 @@ function searchForCmarkGfm(
     readForCmarkGfm(out, parseEvents(out, extensions)).document ===
       original.document;
   return readsAsOriginal
-    ? searchOnWhole(
-        markdown,
-        extensions,
-        edits,
-        {document: original.document, events},
-        out,
-      ).markdown
+    ? searchOnWhole(markdown, extensions, edits, {...original, events}, out)
+        .markdown
     : repairOtherwise(markdown, extensions, found, split.map, {
         document: original.document,
         events,

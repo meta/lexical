@@ -1298,6 +1298,34 @@ const OFF_LAST =
 const turningOffAt = (at: number): Partial<MdastConfig> => ({
   micromarkExtensions: [{text: {37: turningOff, [at]: ownCharacter}}],
 });
+// At `&`, counts it once, and fails.
+const countingAmpersand: Construct = {
+  name: 'countingAmpersand',
+  tokenize(_effects, _ok, nok) {
+    const parser = this.parser as {ampersands?: Set<number>};
+    (parser.ampersands ||= new Set()).add(this.now().offset);
+    return nok;
+  },
+};
+// After an odd count of `&` in the document, one character of its own.
+const afterOddAmpersands: Construct = {
+  name: 'afterOddAmpersands',
+  tokenize(effects, ok, nok) {
+    const at = this.now().offset;
+    const {ampersands = new Set<number>()} = this.parser as {
+      ampersands?: Set<number>;
+    };
+    if ([...ampersands].filter(offset => offset < at).length % 2 === 0) {
+      return nok;
+    }
+    return character => {
+      effects.enter('own' as never);
+      effects.consume(character);
+      effects.exit('own' as never);
+      return ok;
+    };
+  },
+};
 
 describe('the cmark-gfm pass beside syntax of your own that reads across blocks', () => {
   it.each([
@@ -1347,6 +1375,43 @@ describe('the cmark-gfm pass beside syntax of your own that reads across blocks'
     },
   );
 
+  it('tries the edits of every run at once where the blocks wrote nothing', () => {
+    // R3: after the one `&` of the blocks the gate passes, `_` is a
+    // character of its own, so the blocks read no run and write nothing.
+    // After the four of the whole, `_` is a marker again: the search of the
+    // whole tries the edits of both its runs at once first, as a search of
+    // its own does, and keeps the one that cmark-gfm needs.
+    const markdown =
+      '*~*&\n\n&&&\n\nplain words here\n\nmore words here\n\n©_a_™\n\n_b_©';
+    const write = (extra: Partial<MdastConfig>) => {
+      const editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            MdastGfmExtension,
+            configExtension(MdastExtension, {
+              micromarkExtensions: [
+                {text: {38: countingAmpersand, 95: afterOddAmpersands}},
+              ],
+              ...extra,
+            }),
+          ],
+          name: '[root]',
+        }),
+      );
+      onTestFinished(() => editor.dispose());
+      editor.update(() => $convertFromMarkdownString(markdown), {
+        discrete: true,
+      });
+      const out = editor.read('latest', () => $convertToMarkdownString());
+      expect(readsAs(editor, out, out.replace(/&#xA9;/g, '©'))).toBe(true);
+      return out;
+    };
+    const out = write({});
+    expect(out.endsWith('\n\n_b_&#xA9;')).toBe(true);
+    expect(countReferences(out)).toBe(1);
+    expect(out).toBe(write(WHOLE));
+  });
+
   it('reads the whole original once where the blocks wrote nothing', () => {
     // The search of the whole on from no edits parses only the output it
     // repaired; the original it read already is not parsed again.
@@ -1354,6 +1419,33 @@ describe('the cmark-gfm pass beside syntax of your own that reads across blocks'
     const {out, parses} = wholeParses(editor, [OFF_FIRST, 'x ©_a_', OFF_LAST]);
     expect(countReferences(out)).toBe(1);
     expect(parses).toBe('PP');
+  });
+
+  it('reads the events of the whole original once where the blocks wrote nothing', () => {
+    // The search of the whole takes how micromark reads the original from
+    // the check of the whole, and does not read its events again for it.
+    const editor = createEditor(turningOffAt(169));
+    const blocks = [OFF_FIRST, 'x ©_a_', OFF_LAST];
+    const whole = blocks.join('\n\n');
+    const plain = vi.mocked(parseEvents).getMockImplementation()!;
+    onTestFinished(() => {
+      vi.mocked(parseEvents).mockImplementation(plain);
+    });
+    // Each read of the events from the start reads the first.
+    let reads = 0;
+    vi.mocked(parseEvents).mockImplementation((document, ...rest) => {
+      const events = plain(document, ...rest);
+      return document !== whole
+        ? events
+        : new Proxy(events, {
+            get(target, key, receiver) {
+              reads += key === '0' ? 1 : 0;
+              return Reflect.get(target, key, receiver);
+            },
+          });
+    });
+    exportBlocks(editor, blocks);
+    expect(reads).toBe(3);
   });
 
   it('searches on from the edits of the blocks, and records once, after its second parse verdict', () => {
