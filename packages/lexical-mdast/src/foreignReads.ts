@@ -42,6 +42,13 @@ export interface ForeignReads {
   /** Whether such a construct read the character at each offset. */
   readonly isRead: Uint8Array;
   /**
+   * For each offset, one more than where the latest attempt that read it
+   * started, or 0 where none read it: which construct start an edit there
+   * tells apart, for learning per construct start what parses find; null
+   * where the records are not known.
+   */
+  readonly readBy: Int32Array | null;
+  /**
    * The spans of the attempts that succeeded with a resolver of their own,
    * which may change the events of more than they read.
    */
@@ -52,9 +59,9 @@ export interface ForeignReads {
 // many resolvers of foreign syntax run, whose reads it does not record. A
 // parse that starts inside another, from a construct of syntax of your own,
 // keeps the other's to give back as it ends.
-let reads: [start: number, end: number][] | null = null;
+let reads: [start: number, end: number, owner: number][] | null = null;
 let resolved: [start: number, end: number][] | null = null;
-const attempts: AttemptRead[] = [];
+const attempts: (AttemptRead & {start: number})[] = [];
 let resolving = 0;
 // The context that foreign syntax is given for each of micromark's, so that
 // its tokenizer, its check before an attempt and its resolvers are given the
@@ -76,10 +83,22 @@ let trackedSyntax: WeakMap<
   MicromarkExtension[] | null
 > | null = null;
 
-/** Records that the parse under way read from `start` to `end`. */
-function record(start: number, end: number): void {
+/**
+ * Records that the parse under way read from `start` to `end`, for the
+ * attempt that started at `owner`: by default the innermost attempt under
+ * way, or `start` outside any.
+ */
+function record(start: number, end: number, owner?: number): void {
   if (reads) {
-    reads.push([start, end]);
+    reads.push([
+      start,
+      end,
+      owner !== undefined
+        ? owner
+        : attempts.length > 0
+          ? attempts[attempts.length - 1].start
+          : start,
+    ]);
   }
 }
 
@@ -193,14 +212,14 @@ function trackConstruct(construct: Construct): Construct {
         };
       }
       const start = now();
-      const attempt = {max: start - 1};
+      const attempt = {max: start - 1, start};
       attempts.push(attempt);
       const end = (isOk: boolean) => {
         const span: [number, number] = [
           start - 1,
           Math.max(endAttempt(attempts, attempt) + 1, now()),
         ];
-        record(span[0], span[1]);
+        record(span[0], span[1], start);
         if (isOk && hasResolver && resolved) {
           resolved.push(span);
         }
@@ -278,7 +297,7 @@ export function parseRecordingForeignReads(
     return null;
   }
   const outer = {attempts: attempts.splice(0), reads, resolved, resolving};
-  const own: [number, number][] = [];
+  const own: [number, number, number][] = [];
   const ownResolved: [number, number][] = [];
   reads = own;
   resolved = ownResolved;
@@ -296,7 +315,39 @@ export function parseRecordingForeignReads(
       held += depth[i];
       isRead[i] = held > 0 ? 1 : 0;
     }
-    return {events, isRead, resolved: ownResolved};
+    // The latest attempt start that read each offset: the spans by their
+    // attempt's start, latest first, each marking only what no later one
+    // marked; `next` skips what is marked, so that each offset is marked
+    // once.
+    const readBy = new Int32Array(markdown.length);
+    const next = new Int32Array(markdown.length + 1);
+    for (let i = 0; i <= markdown.length; i++) {
+      next[i] = i;
+    }
+    const findUnmarked = (offset: number) => {
+      let found = offset;
+      while (next[found] !== found) {
+        found = next[found];
+      }
+      while (next[offset] !== found) {
+        const up = next[offset];
+        next[offset] = found;
+        offset = up;
+      }
+      return found;
+    };
+    for (const [start, end, owner] of own.sort((a, b) => b[2] - a[2])) {
+      const last = Math.min(markdown.length - 1, end);
+      for (
+        let i = findUnmarked(Math.max(0, start));
+        i <= last;
+        i = findUnmarked(i)
+      ) {
+        readBy[i] = Math.max(0, owner) + 1;
+        next[i] = i + 1;
+      }
+    }
+    return {events, isRead, readBy, resolved: ownResolved};
   } finally {
     ({reads, resolved, resolving} = outer);
     attempts.length = 0;

@@ -33,6 +33,7 @@ import {
   ParagraphNode,
   TextNode,
 } from 'lexical';
+import {micromark} from 'micromark';
 import {attention, labelEnd} from 'micromark-core-commonmark';
 import {afterEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 
@@ -78,7 +79,7 @@ import {
   recordLabelLookups,
   recordLiteralReads,
 } from '../../labelLookups';
-import {CMARK_GFM_PARSE_BUDGET, probeCmarkGfmModel} from '../../MdastExport';
+import {probeCmarkGfmModel} from '../../MdastExport';
 
 declare module 'micromark-util-types' {
   interface TokenTypeMap {
@@ -208,6 +209,11 @@ function exportWith(editor: LexicalEditor, markdown: string): string {
     {discrete: true},
   );
   return editor.read('latest', () => $convertToMarkdownString());
+}
+
+/** How many references `markdown` holds. */
+function countReferences(markdown: string): number {
+  return markdown.split('&#x').length - 1;
 }
 
 /** How often `editor` parses as it exports `markdown`. */
@@ -735,24 +741,30 @@ describe('the model of the cmark-gfm pass', () => {
     const long = Array(200).fill(SPLITS).join(' ');
     const twenty = Array(20).fill(SPLITS).join(' ');
     // Exports with the model and with parse verdicts alike, whatever the
-    // parses read.
+    // parses read; or, for those of `writingMore`, with more references than
+    // parse verdicts find, read as micromark reads the input.
     const expectAsParsing = (
       micromarkExtensions: MicromarkExtension[],
       inputs: string[],
+      writingMore: string[] = [],
     ) => {
-      const {allowance} = CMARK_GFM_PARSE_BUDGET;
-      CMARK_GFM_PARSE_BUDGET.allowance = Infinity;
-      onTestFinished(() => {
-        CMARK_GFM_PARSE_BUDGET.allowance = allowance;
-      });
       const config = {micromarkExtensions};
       const editor = createModelEditor(true, [MdastGfmExtension], config);
       const parsing = createModelEditor(false, [MdastGfmExtension], config);
       for (const markdown of inputs) {
         vi.mocked(createCmarkGfmModel).mockClear();
-        expect(exportWith(editor, markdown)).toBe(
-          exportWith(parsing, markdown),
-        );
+        const out = exportWith(editor, markdown);
+        if (writingMore.includes(markdown)) {
+          const syntax = getSyntax(editor);
+          expect(countReferences(out)).toBeGreaterThan(
+            countReferences(exportWith(parsing, markdown)),
+          );
+          expect(micromark(out, {extensions: syntax})).toBe(
+            micromark(markdown, {extensions: syntax}),
+          );
+        } else {
+          expect(out).toBe(exportWith(parsing, markdown));
+        }
       }
       return editor;
     };
@@ -1273,10 +1285,14 @@ describe('the model of the cmark-gfm pass', () => {
       },
     };
 
-    it.each<[string, MicromarkExtension, string[]]>([
+    it.each<[string, MicromarkExtension, string[], string[]?]>([
       [
         'consumed (a line)',
         {flow: {null: oddReferences}},
+        [`REVIEW ${SPLITS} ${SPLITS}`, `REVIEW ©_a_ ${SPLITS}`],
+        // Each reference alone makes the line a thematic break, which parse
+        // verdicts reject one at a time; the model's yes is taken for both,
+        // which the final check reads as the input.
         [`REVIEW ${SPLITS} ${SPLITS}`, `REVIEW ©_a_ ${SPLITS}`],
       ],
       ['started at (a tab)', {text: {[-2]: tabBackslash}}, ['x\t\\©_a_']],
@@ -1297,23 +1313,29 @@ describe('the model of the cmark-gfm pass', () => {
       ],
     ])(
       'judges by parsing an edit that a construct %s',
-      (_, extension, inputs) => {
-        expectAsParsing([extension], inputs);
+      (_, extension, inputs, writingMore) => {
+        expectAsParsing([extension], inputs, writingMore);
         expect(createCmarkGfmModel).toHaveBeenCalled();
       },
     );
 
     it('judges by parsing once it accepts an edit that a construct read', () => {
       // Tried at `©` and failing there: the reference in its place is
-      // judged by a parse and kept. What the construct reads with that edit
-      // is not recorded, so every later verdict of the paragraph parses too.
+      // taken on the model's yes. What the construct reads with that edit
+      // is not recorded, so every later no of the paragraph parses, until
+      // three parses in a row found it right: the reading, the records,
+      // those of the first batch and of the rounds, and the final check.
+      // Without the edit read, the model judges all: 3.
       const peek: Construct = {
         name: 'peek',
         tokenize: (_effects, _ok, nok) => nok,
       };
       const markdown = `©_a_ ${twenty}`;
       const editor = expectAsParsing([{text: {169: peek}}], [markdown]);
-      expect(countParsesWith(editor, markdown)).toBe(122);
+      const verdicts = recordVerdicts(() => {
+        expect(countParsesWith(editor, markdown)).toBe(9);
+      });
+      expect(verdicts.some(({verdict}) => verdict === false)).toBe(true);
       expect(countParsesWith(editor, `x ${twenty}`)).toBe(3);
     });
 
@@ -1536,13 +1558,18 @@ describe('the model of the cmark-gfm pass', () => {
           };
         }
         expect(exportBeside(construct)).toBe('% &#xA9;_a_');
-        // Without the records, or where the construct resolved, a parse
-        // judges every repair: 14 parses, against 3 with them.
+        // Without the records, a parse judges every repair: 14 parses;
+        // where the construct resolved, the model's yes is taken and its no
+        // parsed until three parses found it right: 6; with the records, 3.
         const editor = createModelEditor(true, [MdastGfmExtension], {
           micromarkExtensions: [{text: {37: construct}}],
         });
         expect(countParsesWith(editor, `% ${SPLITS} ${SPLITS}`)).toBe(
-          check === 'its construct to its resolver' ? 3 : 14,
+          check === 'its construct to its resolver'
+            ? 3
+            : check === 'its construct to its resolver at the end'
+              ? 6
+              : 14,
         );
       });
 
@@ -1852,7 +1879,9 @@ describe('the model of the cmark-gfm pass', () => {
       };
       const markdown = '©*©_a_©_*©#';
       const editor = expectAsParsing([{text: {35: hashtag}}], [markdown]);
-      expect(countParsesWith(editor, markdown)).toBe(5);
+      // The reading, the records, and the final check: the model's yes is
+      // taken on the batch, and on the rounds after it.
+      expect(countParsesWith(editor, markdown)).toBe(3);
     });
 
     it('judges with the model again once a search starts over without the edit that a construct read', () => {
@@ -1881,54 +1910,14 @@ describe('the model of the cmark-gfm pass', () => {
       };
       const markdown = '#ab%*_~~€_b_€_#*b*€ ©%©__a__©*a*#©';
       const editor = expectAsParsing([{text: {37: ascii}}], [markdown]);
-      expect(countParsesWith(editor, markdown)).toBe(5);
+      expect(countParsesWith(editor, markdown)).toBe(4);
     });
   });
 
-  describe('parse budget', () => {
-    // A budget of `allowance` characters for each export and `perLength`
-    // times the length of each document searched.
-    const setBudget = (allowance: number, perLength = 0) => {
-      const saved = {...CMARK_GFM_PARSE_BUDGET};
-      onTestFinished(() => {
-        Object.assign(CMARK_GFM_PARSE_BUDGET, saved);
-      });
-      Object.assign(CMARK_GFM_PARSE_BUDGET, {allowance, perLength});
-    };
+  describe('without a parse budget', () => {
     const twenty = Array(20).fill(SPLITS).join(' ');
-    const count = (markdown: string) => markdown.split('&#x').length - 1;
-
-    it('stops parsing for verdicts once spent, and keeps what it found', () => {
-      const editor = createModelEditor(false);
-      expect(count(exportWith(editor, twenty))).toBe(20);
-      // The first twelve verdicts read 9,435 characters, the edits in them
-      // too, and the first seven split the batch down to one reference.
-      setBudget(9435);
-      // The reading, twelve verdicts, and the final check.
-      expect(countParsesWith(editor, twenty)).toBe(14);
-      const bounded = exportWith(editor, twenty);
-      expect(count(bounded)).toBe(2);
-      expect(bounded.replaceAll('&#x20AC;', '€')).toBe(twenty);
-      setBudget(9434);
-      expect(countParsesWith(editor, twenty)).toBe(13);
-      // Once a parse does not fit, none does: the sixth, of 731 characters,
-      // leaves the seventh, of 726, out too.
-      setBudget(5016);
-      expect(countParsesWith(editor, twenty)).toBe(6);
-    });
-
-    it('grows by its share for each document', () => {
-      const editor = createModelEditor(false);
-      setBudget(0);
-      // The reading alone: no verdict parses, and so no references.
-      expect(countParsesWith(editor, twenty)).toBe(1);
-      // Three times the length reads two verdicts, of 959 characters each.
-      setBudget(0, 3);
-      expect(countParsesWith(editor, twenty)).toBe(3);
-    });
-
     // At `%`, reads the rest of its line and fails: a parse judges every
-    // edit there.
+    // no of the model there.
     const readsLine: Construct = {
       name: 'readsLine',
       tokenize(effects, _ok, nok) {
@@ -1950,28 +1939,35 @@ describe('the model of the cmark-gfm pass', () => {
         micromarkExtensions: [{text: {37: readsLine}}],
       });
 
-    it('goes on with model verdicts once spent', () => {
-      // Each proposal after the `%` parses; the paragraph after it is the
-      // model's to judge.
-      const editor = readingLines();
-      const markdown = `%${twenty}\n\n${twenty}`;
-      setBudget(2 * markdown.length);
-      const [read, after] = exportWith(editor, markdown).split('\n\n');
-      expect(count(read)).toBeLessThan(20);
-      expect(count(after)).toBe(20);
+    it('decides every candidate with parse verdicts alone', () => {
+      // Once guarded by 'stops parsing for verdicts once spent': now every
+      // proposal is parsed, and all twenty are repaired.
+      const editor = createModelEditor(false);
+      const out = exportWith(editor, twenty);
+      expect(countReferences(out)).toBe(20);
+      expect(out.replaceAll('&#x20AC;', '€')).toBe(twenty);
     });
 
-    it('shares what is left with the search again', () => {
-      // The edit after the `%` takes a verdict parse; then a model that
-      // keeps every proposal fails the final check, and the search again
-      // with parse verdicts has too little left for one.
+    it('repairs a paragraph that a construct read, and the one after it', () => {
+      // Once 'goes on with model verdicts once spent': the paragraph that
+      // the construct read is judged by parses, the other by the model.
+      const editor = readingLines();
+      const markdown = `%${twenty}\n\n${twenty}`;
+      const [read, after] = exportWith(editor, markdown).split('\n\n');
+      expect(countReferences(read)).toBe(20);
+      expect(countReferences(after)).toBe(20);
+    });
+
+    it('keeps what reads as before where the model keeps every proposal', () => {
+      // Once 'shares what is left with the search again': the model's yes
+      // on everything fails the final check, and the fallback keeps the
+      // edits that read as before, by parses.
       const editor = readingLines();
       const markdown = `%©_a_\n\n${SPLITS}`;
-      setBudget(1.5 * markdown.length);
-      let parses = 0;
+      let out = '';
       wrapModels(
         () => {
-          parses = countParsesWith(editor, markdown);
+          out = exportWith(editor, markdown);
         },
         model => ({
           ...model,
@@ -1979,12 +1975,17 @@ describe('the model of the cmark-gfm pass', () => {
             model.judge(subject, accepted, proposed) === null ? null : true,
         }),
       );
-      // The reading, the records of the syntax, and the verdict, whose
-      // reading the final check takes.
-      expect(parses).toBe(3);
+      // The attempts are kept by halves where they read as before, and the
+      // search on from them parses the model's yes where the syntax read.
+      expect(out).toBe(exportWith(readingLines(), markdown));
+      const syntax = getSyntax(editor);
+      expect(micromark(out, {extensions: syntax})).toBe(
+        micromark(markdown, {extensions: syntax}),
+      );
     });
 
-    it('is one for every table of an export', () => {
+    it('searches the cells of every table of an export', () => {
+      // Once 'is one for every table of an export'.
       const editor = buildEditorFromExtensions(
         defineExtension({
           dependencies: [
@@ -2013,34 +2014,15 @@ describe('the model of the cmark-gfm pass', () => {
       );
       onTestFinished(() => editor.dispose());
       vi.mocked(isModelConfiguration).mockReturnValueOnce(false);
-      const exportTables = () => {
-        editor.update(
-          () =>
-            $getRoot()
-              .clear()
-              .append(...Array.from({length: 3}, () => $createParagraphNode())),
-          {discrete: true},
-        );
-        vi.mocked(parseEvents).mockClear();
-        const out = editor.read('latest', () => $convertToMarkdownString());
-        const verdicts = vi
-          .mocked(parseEvents)
-          .mock.calls.filter(([text]) => text.includes('&#x'));
-        return {
-          cellVerdicts: verdicts.filter(([text]) => text.startsWith('a x'))
-            .length,
-          out,
-          verdicts: verdicts.length,
-        };
-      };
-      expect(count(exportTables().out)).toBe(3);
-      // Enough for three verdict parses of the cells of a table, in all:
-      // the first table takes them.
-      setBudget(160);
-      expect(exportTables().verdicts).toBe(3);
-      // Each table's cells take their share too, before the document's.
-      setBudget(0, 4);
-      expect(exportTables().cellVerdicts).toBeGreaterThan(0);
+      editor.update(
+        () =>
+          $getRoot()
+            .clear()
+            .append(...Array.from({length: 3}, () => $createParagraphNode())),
+        {discrete: true},
+      );
+      const out = editor.read('latest', () => $convertToMarkdownString());
+      expect(countReferences(out)).toBe(3);
     });
   });
 
@@ -2104,11 +2086,6 @@ describe('the model of the cmark-gfm pass', () => {
       // A full reference's second label decides the first brackets, which
       // the `©` makes match a definition of their own; the `€` makes the
       // second brackets a shortcut link.
-      const {allowance} = CMARK_GFM_PARSE_BUDGET;
-      CMARK_GFM_PARSE_BUDGET.allowance = Infinity;
-      onTestFinished(() => {
-        CMARK_GFM_PARSE_BUDGET.allowance = allowance;
-      });
       const markdown =
         '[©_a_][x] [€_a_] '.repeat(32) +
         '\n\n[&#xA9;_a_]: /other\n[x]: /url\n[&#x20AC;_a_]: /reject';
@@ -2121,11 +2098,6 @@ describe('the model of the cmark-gfm pass', () => {
 
     it('reads a label with the edits it accepted', () => {
       // Each reference alone matches no definition, both together one.
-      const {allowance} = CMARK_GFM_PARSE_BUDGET;
-      CMARK_GFM_PARSE_BUDGET.allowance = Infinity;
-      onTestFinished(() => {
-        CMARK_GFM_PARSE_BUDGET.allowance = allowance;
-      });
       const markdown = '[©_a_ ©_b_]\n\n[&#xA9;_a_ &#xA9;_b_]: /url';
       const editor = createModelEditor();
       const out = exportWith(editor, markdown);
@@ -2800,11 +2772,6 @@ describe('the model of the cmark-gfm pass', () => {
       const markdown = `www.a.b ${Array(20).fill(SPLITS).join('')}`;
       expect(countParsesWith(editor, markdown)).toBe(2);
       expect(countParsesWith(editor, LITERAL_RUNS)).toBe(2);
-      const {allowance} = CMARK_GFM_PARSE_BUDGET;
-      CMARK_GFM_PARSE_BUDGET.allowance = Infinity;
-      onTestFinished(() => {
-        CMARK_GFM_PARSE_BUDGET.allowance = allowance;
-      });
       expect(exportWith(editor, LITERAL_RUNS)).toBe(
         exportWith(createModelEditor(false), LITERAL_RUNS),
       );
@@ -2843,11 +2810,6 @@ describe('the model of the cmark-gfm pass', () => {
     it('judges by parsing in a run that may hold a literal it does not know', () => {
       const editor = createModelEditor();
       renameLiterals(getSyntax(editor));
-      const {allowance} = CMARK_GFM_PARSE_BUDGET;
-      CMARK_GFM_PARSE_BUDGET.allowance = Infinity;
-      onTestFinished(() => {
-        CMARK_GFM_PARSE_BUDGET.allowance = allowance;
-      });
       // Two parses where it knows them (above).
       expect(countParsesWith(editor, LITERAL_RUNS)).toBeGreaterThan(2);
       expect(exportWith(editor, LITERAL_RUNS)).toBe(

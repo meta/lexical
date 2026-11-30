@@ -55,6 +55,7 @@ import {
 } from 'lexical';
 import {fromMarkdown} from 'mdast-util-from-markdown';
 
+import {registerLexicalWriters} from './MdastExport';
 import {MdastExtension} from './MdastExtension';
 
 // The mdast nodes raw HTML is normalized into — one for a block-level tag
@@ -947,39 +948,49 @@ export const $exportViaDOM: MdastExportHandler = (node, ctx) => {
 // segments are raw HTML, odd segments are indices.
 const PLACEHOLDER_SPLIT_RE = /<template data-mdast-child="(\d+)"><\/template>/;
 
-// Serializes an `htmlBlock`: raw segments verbatim, each placeholder through
-// the regular handler for its child so the embedded Markdown gets correct
-// escaping and syntax.
-const htmlBlockToMarkdown: ToMarkdownExtension = {
-  handlers: {
-    htmlBlock: ((node: HtmlBlock, _parent, state, info) => {
-      const tracker = state.createTracker(info);
-      const segments = node.value.split(PLACEHOLDER_SPLIT_RE);
-      let value = '';
-      for (let i = 0; i < segments.length; i++) {
-        if (i % 2 === 0) {
-          if (segments[i] !== '') {
-            value += tracker.move(segments[i]);
+/**
+ * Serializes an `htmlBlock`: raw segments verbatim, each placeholder through
+ * the regular handler for its child so the embedded Markdown gets correct
+ * escaping and syntax. Its handler is recorded with `registerLexicalWriters`,
+ * so that a strict export searches the blocks of a document with an HTML
+ * block one by one.
+ *
+ * @__NO_SIDE_EFFECTS__
+ */
+function createHtmlBlockToMarkdown(): ToMarkdownExtension {
+  const extension: ToMarkdownExtension = {
+    handlers: {
+      htmlBlock: ((node: HtmlBlock, _parent, state, info) => {
+        const tracker = state.createTracker(info);
+        const segments = node.value.split(PLACEHOLDER_SPLIT_RE);
+        let value = '';
+        for (let i = 0; i < segments.length; i++) {
+          if (i % 2 === 0) {
+            if (segments[i] !== '') {
+              value += tracker.move(segments[i]);
+            }
+            continue;
           }
-          continue;
+          const child = node.children[Number(segments[i])];
+          if (child !== undefined) {
+            // The before/after characters drive the escaping of the embedded
+            // Markdown's edges; they are whatever raw HTML surrounds it.
+            value += tracker.move(
+              state.handle(child, node, state, {
+                ...tracker.current(),
+                after: (segments[i + 1] || '\n')[0],
+                before: value === '' ? '\n' : value[value.length - 1],
+              }),
+            );
+          }
         }
-        const child = node.children[Number(segments[i])];
-        if (child !== undefined) {
-          // The before/after characters drive the escaping of the embedded
-          // Markdown's edges; they are whatever raw HTML surrounds it.
-          value += tracker.move(
-            state.handle(child, node, state, {
-              ...tracker.current(),
-              after: (segments[i + 1] || '\n')[0],
-              before: value === '' ? '\n' : value[value.length - 1],
-            }),
-          );
-        }
-      }
-      return value;
-    }) as Handle,
-  },
-};
+        return value;
+      }) as Handle,
+    },
+  };
+  registerLexicalWriters(extension.handlers!);
+  return extension;
+}
 
 /**
  * Opt-in: connects raw HTML in Markdown to the editor's `@lexical/html`
@@ -1027,7 +1038,7 @@ export const MdastHtmlExtension = defineExtension({
         {$import: $importHtmlInline, type: 'htmlInline'},
       ],
       mdastExtensions: [rawHtmlFromMarkdown],
-      toMarkdownExtensions: [htmlBlockToMarkdown],
+      toMarkdownExtensions: [createHtmlBlockToMarkdown()],
     }),
   ],
   name: '@lexical/mdast/Html',
