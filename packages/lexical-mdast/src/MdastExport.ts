@@ -2839,6 +2839,12 @@ interface CmarkSearchOptions {
   /** The edits kept already, which a search on from them starts from. */
   readonly seed?: readonly number[];
   /**
+   * The document with the edits of `seed` written, which micromark was
+   * found to read as the original already: the final check takes it as it
+   * is.
+   */
+  readonly checked?: string;
+  /**
    * Whether the document is a part of the export, which syntax of your own
    * may read otherwise in the whole: the whole check is then the caller's.
    */
@@ -2957,7 +2963,7 @@ function searchCmarkGfm(
         };
   // The last text parsed and how micromark reads it as a document, which
   // the final check takes as it is when the edits it checks are those.
-  let lastParsed = markdown;
+  let lastParsed = options.checked ?? markdown;
   let lastDocument = base.document;
   // The pairing model, made when a proposal is first judged; null where parses
   // judge every proposal. After a byte order mark at the start, which
@@ -4037,6 +4043,36 @@ function repairOtherwise(
 }
 
 /**
+ * The search of the whole `markdown` on from `seed`, edits that read as
+ * `original`, which reads with records made before its third parse verdict,
+ * as {@link repairOtherwise} ends; `checked` is `markdown` with `seed`
+ * written, parsed already.
+ */
+function searchOnWhole(
+  markdown: string,
+  extensions: MicromarkExtension[],
+  seed: readonly number[],
+  original: {document: string; events: Event[]},
+  checked: string,
+): CmarkSearch {
+  let documentReads: DocumentReads | null = null;
+  let parses = 0;
+  return searchCmarkGfm(markdown, extensions, {
+    checked,
+    events: original.events,
+    knowReads: () => {
+      if (documentReads || parses++ < 2) {
+        return null;
+      }
+      documentReads = recordReads(markdown, extensions, original.document);
+      return documentReads;
+    },
+    reads: unknownReads(markdown),
+    seed,
+  });
+}
+
+/**
  * How the root of an export wrote its children (see `writeRoot`), for
  * searching only the blocks that need it.
  */
@@ -4289,9 +4325,13 @@ function cutBlock(
  * {@link splitBlocks} allows. With syntax that lexical knows, nothing reads
  * across blocks but definitions, which are searched too, so the search's
  * final check of those blocks is the whole truth. Syntax of your own may
- * read across blocks: where the search of the blocks wrote references, the
- * whole original and the whole output are read once each and compared, and
- * where they differ, {@link repairOtherwise} keeps what reads as before.
+ * read across blocks, so that the whole reads an edit otherwise than the
+ * blocks do, or reads a run that they do not see fail: the whole original
+ * is read, and the whole output where the search of the blocks wrote
+ * references. Where the output reads as the original, the whole is searched
+ * on from those edits (see {@link searchOnWhole}), with the output parsed
+ * already; where it does not, {@link repairOtherwise} keeps what reads as
+ * before and searches on from that.
  */
 function searchForCmarkGfm(
   markdown: string,
@@ -4314,18 +4354,24 @@ function searchForCmarkGfm(
   if (edits === null) {
     return searchCmarkGfm(markdown, extensions).markdown;
   }
-  if (edits.length === 0) {
-    return markdown;
-  }
   const out = writeReferences(markdown, edits);
   if (!isOwn) {
     return out;
   }
   const events = parseEvents(markdown, extensions);
   const original = readForCmarkGfm(markdown, events);
-  return readForCmarkGfm(out, parseEvents(out, extensions)).document ===
-    original.document
-    ? out
+  const readsAsOriginal =
+    edits.length === 0 ||
+    readForCmarkGfm(out, parseEvents(out, extensions)).document ===
+      original.document;
+  return readsAsOriginal
+    ? searchOnWhole(
+        markdown,
+        extensions,
+        edits,
+        {document: original.document, events},
+        out,
+      ).markdown
     : repairOtherwise(markdown, extensions, found, split.map, {
         document: original.document,
         events,
