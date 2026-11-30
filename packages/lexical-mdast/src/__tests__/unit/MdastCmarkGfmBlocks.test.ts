@@ -48,6 +48,7 @@ import {createCmarkGfmModel, isModelConfiguration} from '../../cmarkGfmModel';
 import {getStrictMicromarkExtensions} from '../../compile';
 import {parseRecordingForeignReads} from '../../foreignReads';
 import {
+  $convertFromMarkdownString,
   $convertToMarkdownString,
   MdastExtension,
   MdastGfmExtension,
@@ -425,6 +426,14 @@ describe('the cmark-gfm pass, block by block', () => {
     );
   });
 
+  it('searches the whole where the blocks it reads are more than half', () => {
+    const editor = createEditor();
+    const blocks = ['x ©_a_', 'y ©_b_', 'fill.'];
+    const out = exportBlocks(editor, blocks);
+    expect(out).toBe('x &#xA9;_a_\n\ny &#xA9;_b_\n\nfill.');
+    expect(Math.max(...parseLengths(editor, blocks))).toBe(out.length);
+  });
+
   it('searches the whole where an HTML block is left open', () => {
     const editor = createEditor();
     const blocks = ['<!-- open', ...FILLER, 'x ©_a_', '-->'];
@@ -467,6 +476,14 @@ describe('the cmark-gfm pass, block by block', () => {
   it.each<[string, Partial<MdastConfig>]>([
     ['escapes', {toMarkdownExtensions: [{unsafe: [{character: 'q'}]}]}],
     ['joins', WHOLE],
+    [
+      'a root handler',
+      {
+        toMarkdownExtensions: [
+          {handlers: {root: (...args) => defaultHandlers.root(...args)}},
+        ],
+      },
+    ],
     [
       'a handler',
       {
@@ -564,6 +581,31 @@ describe('the cmark-gfm pass beside syntax of your own', () => {
     const out = exportBlocks(editor, blocks);
     expect(out).toBe(blocks.join('\n\n'));
   });
+
+  it.each([38, 42, 95, 126])(
+    'keeps no such edit beside a text construct of your own at %s',
+    code => {
+      // Codex's repro: the construct at `code` turns the model off, and the
+      // syntax is not lexical's, so the search of the blocks is checked
+      // against the whole too.
+      const fail: Construct = {
+        name: 'fail',
+        tokenize: (_effects, _ok, nok) => nok,
+      };
+      const config = {
+        micromarkExtensions: [
+          {flow: {37: marking}, text: {169: marked, [code]: fail}},
+        ],
+      };
+      const blocks = ['%', 'abcdefghijklmnopqrstuvwx', 'x ©_a_'];
+      const editor = createEditor(config);
+      const out = exportBlocks(editor, blocks);
+      expect(readsAs(editor, out, blocks.join('\n\n'))).toBe(true);
+      expect(out).toBe(
+        exportBlocks(createEditor({...config, ...WHOLE}), blocks),
+      );
+    },
+  );
 
   it('keeps a repair that the model reads as changing and a parse does not', () => {
     // Codex's repro: the model's no where the construct read the edit is
@@ -929,6 +971,8 @@ const forty = (at: (i: number) => BlockContent | null = () => null) =>
     (_, i) =>
       at(i) || text(i === 5 || i === 25 ? `x ©_a_ ${i}` : `Text ${i} here.`),
   );
+// For {@link forty}: one `©` to repair, at 5.
+const oneRepair = (i: number) => (i === 25 ? text('Text 25 here.') : null);
 const LARGE: [string, BlockContent][] = [
   ['a tight list', list(forty().map(child => item(child)))],
   [
@@ -1054,6 +1098,43 @@ describe('the cmark-gfm pass in a list or block quote larger than half', () => {
     );
   });
 
+  it.each([
+    ['a tight list', list(forty(oneRepair).map(child => item(child)))],
+    ['a block quote', quote(...forty(oneRepair))],
+  ])(
+    'searches only the parts the gate passes where %s is the export',
+    (_, block) => {
+      const editor = createBlockEditor(() => block);
+      const out = exportBlocks(editor, ['BLOCK']);
+      expect(countReferences(out)).toBe(1);
+      expect(out).toBe(
+        exportBlocks(
+          createBlockEditor(() => block, WHOLE),
+          ['BLOCK'],
+        ),
+      );
+      const lengths = parseLengths(editor, ['BLOCK']);
+      expect(lengths.length).toBeGreaterThan(0);
+      expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
+    },
+  );
+
+  it.each([
+    [
+      'a tight list',
+      (children: BlockContent[]) => list(children.map(child => item(child))),
+    ],
+    ['a block quote', (children: BlockContent[]) => quote(...children)],
+  ])('repairs a part that starts with a byte order mark in %s', (_, make) => {
+    // Codex's input: the part starts with its marker or `> `, and not with
+    // the byte order mark, which micromark drops at the start of a document.
+    const block = make(forty(i => (i === 5 ? text('﻿x ©_a_') : null)));
+    const editor = createBlockEditor(() => block);
+    const out = exportBlocks(editor, ['Intro.', 'BLOCK']);
+    expect(countReferences(out)).toBe(2);
+    expect(readsAs(editor, out, out.replace(/&#xA9;/g, '©'))).toBe(true);
+  });
+
   it('repairs the items of a tight list beside a fence in an item', () => {
     // The region check of the whole reads the lines of a tight list
     // together, the backticks of the fence among them, and the search of the
@@ -1096,4 +1177,61 @@ describe('the cmark-gfm pass in a list or block quote larger than half', () => {
       expect(Math.max(...parseLengths(editor, blocks))).toBe(out.length);
     },
   );
+});
+
+// `$` up to the next `$` on its line as a token of its own, which the text
+// of the export does not read as data.
+const dollarToken: Construct = {
+  name: 'dollarToken',
+  tokenize(effects, ok, nok) {
+    const inside: State = c => {
+      if (c === null || c < -2) {
+        return nok(c);
+      }
+      effects.consume(c);
+      if (c === 36) {
+        effects.exit('dollarToken' as never);
+        return ok;
+      }
+      return inside;
+    };
+    return c => {
+      effects.enter('dollarToken' as never);
+      effects.consume(c);
+      return inside;
+    };
+  },
+};
+
+describe('the cmark-gfm pass, where it keeps parts apart', () => {
+  it.each([
+    // The export has fewer lines than the original, so that the lines of
+    // the parts do not add up to those of the original.
+    [
+      'the lines of the export are fewer',
+      '- -`\n- ©_a_\n$$',
+      {micromarkExtensions: [{text: {36: dollarToken}}]},
+    ],
+    // Two parts that are not next to each other: without the comment between
+    // them, the search writes a reference that the whole does not.
+    ['two parts are not next to each other', 'here.\n- ©_a_\n-\n- ~™\n- `', {}],
+  ])('writes as for the whole where %s', (_, markdown, config) => {
+    const write = (extra: Partial<MdastConfig>) => {
+      const editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            MdastGfmExtension,
+            configExtension(MdastExtension, {...config, ...extra}),
+          ],
+          name: '[root]',
+        }),
+      );
+      onTestFinished(() => editor.dispose());
+      editor.update(() => $convertFromMarkdownString(markdown), {
+        discrete: true,
+      });
+      return editor.read('latest', () => $convertToMarkdownString());
+    };
+    expect(write({})).toBe(write(WHOLE));
+  });
 });

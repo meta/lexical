@@ -3222,13 +3222,13 @@ function searchCmarkGfm(
   const searchOf = new Map<CmarkSubject, SubjectSearch>();
   // Where the records were not known (see `CmarkSearchOptions.knowReads`):
   // once they are, the search reads with them from the next verdict on, as
-  // it would have from the start. What it accepted was judged by parses, or
-  // by the model with less known, so it holds either way.
-  const READS_KNOWN = {};
+  // it would have from the start; the verdict that made them is a parse.
+  // What it accepted was judged by parses, or by the model with less known,
+  // so it holds either way.
   const knowReadsNow = () => {
     const known = options.knowReads ? options.knowReads() : null;
     if (!known || !known.foreign || !known.foreign.readBy) {
-      return false;
+      return;
     }
     ({foreign, labels, literalReads} = known);
     pairingModel = undefined;
@@ -3239,7 +3239,6 @@ function searchCmarkGfm(
       search.hasReadEdit = [...search.edits].some(isReadEdit);
       search.hasReadStartEdit = [...search.start].some(isReadEdit);
     }
-    return true;
   };
   for (const search of searches) {
     searchOf.set(search.subject, search);
@@ -3256,8 +3255,8 @@ function searchCmarkGfm(
     let read: string[] | null = null;
     const readsByParse = (subject: CmarkSubject) => {
       if (!read) {
-        if (isModeled && knowReadsNow()) {
-          throw READS_KNOWN;
+        if (isModeled) {
+          knowReadsNow();
         }
         // Read only now, after earlier subjects of the round have taken in
         // their proposals, which the edits then hold twice.
@@ -3336,16 +3335,7 @@ function searchCmarkGfm(
       }
       return isKept;
     };
-    return (subject: CmarkSubject) => {
-      try {
-        return decide(subject);
-      } catch (error) {
-        if (error !== READS_KNOWN) {
-          throw error;
-        }
-        return decide(subject);
-      }
-    };
+    return decide;
   };
 
   // The word guard: linkify-it may start a link from the word that holds a
@@ -4100,10 +4090,11 @@ const BLOCK_SEPARATOR = /\n{2,}(?:<!---->\n{2,})?/y;
  * those that touched with the separator between them and others apart by a
  * comment, which ends a list as a paragraph between them did; and how an
  * offset in them maps back. `null` where the whole is searched: a handler or
- * configuration of your own wrote it, raw HTML may open a block, there is
- * one block, the output is not the blocks joined, a block after the first
- * starts with a byte order mark (micromark drops one at the start), or the
- * blocks read are more than half of it. Empty where none passes the gate.
+ * configuration of your own wrote it, raw HTML may open a block, the output
+ * is not the blocks joined, a block after the first starts with a byte
+ * order mark (micromark drops one at the start), or the blocks read are
+ * more than half of it, as a block that is all of it is where it is not cut.
+ * Empty where none passes the gate.
  */
 function splitBlocks(
   markdown: string,
@@ -4113,7 +4104,7 @@ function splitBlocks(
   small: string;
 } | null {
   const {blocks, value} = written;
-  if (!written.isDefault || written.isOpen || blocks.length < 2) {
+  if (!written.isDefault || written.isOpen) {
     return null;
   }
   const starts: number[] = [];
@@ -4317,7 +4308,7 @@ function searchForCmarkGfm(
   if (split.small === '') {
     return markdown;
   }
-  const isOwn = extensions.some(isForeignSyntax);
+  const isOwn = !isKnownSyntax(extensions);
   const found = searchCmarkGfm(split.small, extensions, {isPart: isOwn});
   const edits = found.edits.length > 0 ? split.map(found.edits) : [];
   if (edits === null) {
