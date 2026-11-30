@@ -610,7 +610,11 @@ const cellLine = (value: string) =>
  * autolinks, which `gfmTableToMarkdown` writes as their handlers do
  * (percent-encoding a pipe in an autolink) or splits the cell in. A
  * backslash before a pipe in code or raw HTML has no form in a cell (GFM
- * reads the pair as a pipe whatever is written), so it is lost.
+ * reads the pair as a pipe whatever is written), so it is lost. An autolink
+ * that cannot read back in a cell (an email with a pipe, which the escape
+ * breaks, or a URL with an odd run of backslashes before a pipe, the last
+ * of which GFM reads with the pipe as a pipe) is written in resource form,
+ * as the `link` handler finds `lexicalTableCell` on the stack.
  *
  * Its inline code handler is recorded with `registerTableCellCodeHandler`,
  * so that the export joins code in a joined delete in a cell. A call whose
@@ -628,6 +632,9 @@ function gfmTableCellsToMarkdown(): ToMarkdownExtension {
   }
   const table: Handle = (node: Table, parent, state, info) => {
     const exit = state.enter('phrasing');
+    // For the `link` handler, which writes in resource form an autolink that
+    // cannot read back in a cell.
+    const exitCell = state.enter('lexicalTableCell');
     const lines: string[] = [];
     const children = node.children.map(row => ({
       ...row,
@@ -668,6 +675,7 @@ function gfmTableCellsToMarkdown(): ToMarkdownExtension {
         return {...cell, children: [cellLine(line)]};
       }),
     }));
+    exitCell();
     exit();
     // Measured all at once, which is cheaper than one at a time.
     const lengths = getExportedLengths(lines);
