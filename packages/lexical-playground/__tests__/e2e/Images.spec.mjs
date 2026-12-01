@@ -857,6 +857,24 @@ test.describe('Images', () => {
       });
     }
 
+    test('Image resize handles disable touch gestures before resizing', async ({
+      page,
+    }) => {
+      await focusEditor(page);
+      await insertSampleImage(page);
+      const image = page.locator('.editor-image');
+      await image.locator('img').click();
+      const handles = image.locator('.image-resizer');
+      await expect(handles).toHaveCount(8);
+      await expect(
+        image.locator('.image-control-wrapper--resizing'),
+      ).toHaveCount(0);
+      for (let i = 0; i < 8; i++) {
+        await expect(handles.nth(i)).toHaveCSS('touch-action', 'none');
+      }
+      await expect(image).toHaveCSS('touch-action', 'auto');
+    });
+
     test('Dimensionless SVG renders with a visible bounding box instead of collapsing', async ({
       page,
     }) => {
