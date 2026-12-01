@@ -31,7 +31,10 @@ import {$createListNode, type ListNode} from './LexicalListNode';
 // The paragraph classes Word emits for list items. The import rule's `match`
 // selector and `isWordListParagraph` must test the SAME thing — a class token,
 // via `classList.contains` — so that every element the selector matches is
-// recognized by the collection walk. Keep both driven by this one list.
+// recognized by the collection walk. `match` spells the classes out as literal
+// `classAny` arguments (a spread of this array at module scope would pin the
+// whole module against tree-shaking, see AGENTS.md), so keep the two lists in
+// step by hand.
 const WORD_LIST_CLASSES = [
   'MsoListParagraph',
   'MsoListParagraphCxSpFirst',
@@ -191,7 +194,14 @@ const WordListParagraphRule = defineImportRule({
     }
     return [$buildWordListTree(ctx, items)];
   },
-  match: sel.tag('p').classAny(...WORD_LIST_CLASSES),
+  match: sel
+    .tag('p')
+    .classAny(
+      'MsoListParagraph',
+      'MsoListParagraphCxSpFirst',
+      'MsoListParagraphCxSpMiddle',
+      'MsoListParagraphCxSpLast',
+    ),
   name: '@lexical/list/word-list-paragraph',
 });
 
