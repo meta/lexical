@@ -137,11 +137,17 @@ async function typeTime(time: string): Promise<void> {
   });
 }
 
-// Clicks a day other than the selected one and returns it as YYYY-MM-DD
+// Clicks a day other than the selected one and returns it as YYYY-MM-DD.
+// The days of the months around it have no button, and on the first days of
+// a month the calendar starts with some.
 async function pickOtherDay(): Promise<string> {
   const day = Array.from(
     document.querySelectorAll('.dateTimePicker [data-day]'),
-  ).find(cell => cell.getAttribute('aria-selected') !== 'true');
+  ).find(
+    cell =>
+      cell.getAttribute('aria-selected') !== 'true' &&
+      cell.querySelector('button') !== null,
+  );
   const button = day?.querySelector('button');
   assert(day && button, 'expected a day to pick');
   await act(async () => button.click());
