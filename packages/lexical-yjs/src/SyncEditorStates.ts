@@ -13,12 +13,10 @@ import invariant from '@lexical/internal/invariant';
 import {
   $addUpdateTag,
   $createParagraphNode,
-  $getNodeByKey,
   $getRoot,
   $getSelection,
   $getWritableNodeState,
   $isRangeSelection,
-  $isTextNode,
   COLLABORATION_TAG,
   type EditorState,
   HISTORIC_TAG,
@@ -299,50 +297,40 @@ function $handleNormalizationMergeConflicts(
   binding: Binding,
   normalizedNodes: Set<NodeKey>,
 ): void {
-  // We handle the merge operations here
-  const normalizedNodesKeys = Array.from(normalizedNodes);
-  const collabNodeMap = binding.collabNodeMap;
-  const mergedNodes: [CollabTextNode, string][] = [];
-  const removedNodes: CollabTextNode[] = [];
-
-  for (let i = 0; i < normalizedNodesKeys.length; i++) {
-    const nodeKey = normalizedNodesKeys[i];
-    const lexicalNode = $getNodeByKey(nodeKey);
-    const collabNode = collabNodeMap.get(nodeKey);
-
-    if (collabNode instanceof CollabTextNode) {
-      if ($isTextNode(lexicalNode)) {
-        // We mutate the text collab nodes after removing
-        // all the dead nodes first, otherwise offsets break.
-        mergedNodes.push([collabNode, lexicalNode.__text]);
-      } else {
-        const offset = collabNode.getOffset();
-
-        if (offset === -1) {
-          continue;
-        }
-
-        const parent = collabNode._parent;
-        collabNode._normalized = true;
-        parent._xmlText.delete(offset, 1);
-
-        removedNodes.push(collabNode);
-      }
+  const parents = new Set<CollabElementNode>();
+  for (const key of normalizedNodes) {
+    const node = binding.collabNodeMap.get(key);
+    if (node instanceof CollabTextNode) {
+      parents.add(node._parent);
     }
   }
 
-  for (let i = 0; i < removedNodes.length; i++) {
-    const collabNode = removedNodes[i];
-    const nodeKey = collabNode.getKey();
-    collabNodeMap.delete(nodeKey);
-    const parentChildren = collabNode._parent._children;
-    const index = parentChildren.indexOf(collabNode);
-    parentChildren.splice(index, 1);
-  }
-
-  for (let i = 0; i < mergedNodes.length; i++) {
-    const [collabNode, text] = mergedNodes[i];
-    collabNode._text = text;
+  for (const parent of parents) {
+    const children = [];
+    let offset = 0;
+    for (const child of parent._children) {
+      // Offsets still refer to the text runs before Lexical merged them.
+      const size = child.getSize();
+      if (
+        child instanceof CollabTextNode &&
+        (normalizedNodes.has(child.getKey()) || child._text === '')
+      ) {
+        const node = child.getNode();
+        if (node === null) {
+          // An empty text node removed between merged siblings is absent
+          // from normalizedNodes. Its map would format the following text.
+          parent._xmlText.delete(offset, 1);
+          child._normalized = true;
+          child.destroy(binding);
+          offset += size - 1;
+          continue;
+        }
+        child._text = node.__text;
+      }
+      offset += size;
+      children.push(child);
+    }
+    parent._children = children;
   }
 }
 

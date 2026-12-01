@@ -1,0 +1,7 @@
+---
+'@lexical/yjs': patch
+---
+
+[fix] Keep the surrounding text's format when collaborators delete a formatted word in the v1 binding
+
+Verify: Have two editors delete opposite halves of a bold word, then reload the document. The text that followed the word keeps its original formatting.
