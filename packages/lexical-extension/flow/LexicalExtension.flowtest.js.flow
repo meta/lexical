@@ -23,12 +23,15 @@
  */
 
 import type {LexicalEditor, LexicalEditorWithDispose} from 'lexical';
+import type {Signal} from '@lexical/extension';
 
 import {
   buildEditorFromExtensions,
   configExtension,
   defineExtension,
+  effect,
   NestedEditorExtension,
+  signal,
 } from '@lexical/extension';
 import {ReactExtension} from '@lexical/react/ReactExtension';
 import {ReactProviderExtension} from '@lexical/react/ReactProviderExtension';
@@ -42,10 +45,7 @@ const dependsOnAnExtension = defineExtension({
   name: '@lexical/flow-smoke-test/DependsOnAnExtension',
 });
 
-// A dependency carrying a config override. `configExtension` returns the
-// `[extension, ...Partial<Config>[]]` tuple type, whose trailing array spread
-// Flow rejects outright ("Cannot spread non-tuple into tuple type"), so the
-// call could not be written at all.
+// A dependency carrying a config override.
 const configuresItsDependency = defineExtension({
   dependencies: [configExtension(ReactExtension, {contentEditable: null})],
   name: '@lexical/flow-smoke-test/ConfiguresItsDependency',
@@ -86,6 +86,16 @@ export function flowBuildsFromArguments(): LexicalEditorWithDispose {
     ReactProviderExtension,
     configExtension(ReactExtension, {contentEditable: null}),
   );
+}
+
+// `Signal` is imported as a type, and `signal` and `effect` as values.
+export function flowWatchesASignal(): Signal<number> {
+  const count = signal(0);
+  const dispose = effect(() => {
+    count.peek();
+  });
+  dispose();
+  return count;
 }
 
 export function flowExtensionNames(): string {
