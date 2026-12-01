@@ -385,6 +385,31 @@ describe('MS Word paste — preprocess-installed overlay', () => {
       expect($getRoot().getChildren().some($isListNode)).toBe(false);
     });
   });
+
+  test('does not throw on a MsoListParagraph element with an extra class', () => {
+    // The `match` selector matches by class token (`classAny`), but
+    // `isWordListParagraph` tests an anchored regex against the whole
+    // `className`. An extra class (or stray whitespace) satisfies the selector
+    // yet fails the regex, leaving the collected item list empty. The rule must
+    // defer to the normal pipeline instead of handing an empty list to
+    // `$buildWordListTree`, which read `items[0].marker` and threw, aborting the
+    // entire HTML import.
+    using editor = buildWordPasteEditor();
+    const html = `<!doctype html>
+<html><head>
+  <meta name="Generator" content="Microsoft Word 15">
+</head><body>
+  <p class="MsoListParagraphCxSpFirst someExtraClass" style="mso-list:l0 level1 lfo1">
+    <span><span style="mso-list:Ignore">1.</span></span>
+    Item text<o:p></o:p>
+  </p>
+</body></html>`;
+    expect(() => importHTMLDocument(editor, html)).not.toThrow();
+    editor.read(() => {
+      // The paragraph falls through to normal handling, so its text survives.
+      expect($getRoot().getTextContent()).toContain('Item text');
+    });
+  });
 });
 
 describe('ListItemNode block flattening', () => {

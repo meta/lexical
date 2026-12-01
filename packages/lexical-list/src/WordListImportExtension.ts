@@ -139,7 +139,7 @@ const WordListConsumed = createImportState<WeakSet<Element> | null>(
 );
 
 const WordListParagraphRule = defineImportRule({
-  $import: (ctx, el) => {
+  $import: (ctx, el, $next) => {
     let consumed = ctx.session.get(WordListConsumed);
     if (consumed === null) {
       consumed = new WeakSet();
@@ -165,6 +165,17 @@ const WordListParagraphRule = defineImportRule({
         break;
       }
       cur = cur.nextElementSibling;
+    }
+    if (items.length === 0) {
+      // The `match` selector uses `classAny` (a `classList.contains` token
+      // test), but `isWordListParagraph` tests an anchored regex against the
+      // whole `className`. An element with an extra class or stray whitespace
+      // (e.g. `<p class=" MsoListParagraph">`) satisfies the selector yet
+      // fails `isWordListParagraph`, so the loop above never runs and `items`
+      // is empty. Defer to the normal import pipeline instead of handing an
+      // empty list to `$buildWordListTree`, which would read `items[0].marker`
+      // and throw, aborting the whole HTML import.
+      return $next();
     }
     return [$buildWordListTree(ctx, items)];
   },
