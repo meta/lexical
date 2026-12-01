@@ -201,8 +201,8 @@ importers:
         specifier: ^4.10.2
         version: 4.10.2
       flow-bin:
-        specifier: ^0.333.0
-        version: 0.333.0
+        specifier: ^0.342.0
+        version: 0.342.0
       flow-typed:
         specifier: ^4.1.1
         version: 4.1.1(supports-color@10.2.2)
@@ -8530,8 +8530,8 @@ packages:
   flatted@3.4.4:
     resolution: {integrity: sha512-5+ybhBZANEJxaH3X5evAFatUxLfEHSr7n6kYJ+1Qd0mUqr4eu9gIf6GDbWHf8RJijHrjjO8G+la14SlL2SeS1Q==}
 
-  flow-bin@0.333.0:
-    resolution: {integrity: sha512-cDI5lcb0mbWUmkKs09hTaPEprQzrV+XKp1YzBLgNG13uzr1kM3qhYxZFx766f3an7LmD2lD9BzNbNu+hw4YHew==}
+  flow-bin@0.342.0:
+    resolution: {integrity: sha512-/ha9+RAUGF+G9o5hnBzpKCP5iZXzms0tMVi1Dp4zNvPfWo3dUF6qE8S0Q2zJMugX3f5DPqE4h3BaFSpWYQjhUA==}
     engines: {node: '>=0.10.0'}
     hasBin: true
 
@@ -22539,7 +22539,7 @@ snapshots:
 
   flatted@3.4.4: {}
 
-  flow-bin@0.333.0: {}
+  flow-bin@0.342.0: {}
 
   flow-enums-runtime@0.0.6: {}
 
