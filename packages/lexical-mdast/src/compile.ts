@@ -27,136 +27,154 @@ import {
 // not read it as a hook.
 const CJK_FRIENDLY_VARIANT = '__lexicalCjkFriendlyVariant';
 
-// The constructs of each extension that lexical marks, by hook and code, as
-// they were when it marked it: a mark tells what lexical's own syntax reads,
-// which syntax put into the extension later is not.
-let markedConstructs: WeakMap<
-  MicromarkExtension,
-  Map<string, unknown[]>
-> | null = null;
+// What each extension that lexical marks held when it marked it, in the
+// order that {@link readSyntax} reads it: a mark tells what lexical's own
+// syntax reads, which syntax put into the extension later is not.
+let markedSyntax: WeakMap<MicromarkExtension, unknown[]> | null = null;
 
 /**
- * `value`, a construct or the `continuation` of one, into `into`: the value
- * itself and, for an object, its prototype, which micromark reads fields
- * through, and the number of its own fields, those not enumerable among
- * them, and each by key with what its descriptor holds (the value, or the
- * getter and setter), once each. No getter is called. The `continuation` of
- * a construct, the one construct micromark reads in a construct, is read so
- * too, one level only, as micromark reads it: an object in any other field,
- * or in a field of the continuation (its own `continuation` among them), is
- * held as itself.
+ * Passes to `visit` what `construct` holds, where it is an object that
+ * `visit` took, and stops where `visit` returns false: its prototype, which
+ * micromark reads fields through, the number of its own fields, those not
+ * enumerable among them, and each by key with what its descriptor holds
+ * (the getter, the setter, and the value). No getter is called. The
+ * `continuation` of a construct, the one construct micromark reads in a
+ * construct, is read so too, one level only, as micromark reads it, and
+ * only once `visit` took it: an object in any other field, or in a field of
+ * the continuation (its own `continuation` among them), is passed as itself.
  */
 function readConstruct(
-  value: unknown,
-  seen: Set<object>,
-  into: unknown[],
+  construct: unknown,
+  visit: (value: unknown) => boolean,
   isContinuation = false,
-): void {
-  into.push(value);
-  if (typeof value !== 'object' || value === null || seen.has(value)) {
-    return;
+): boolean {
+  if (typeof construct !== 'object' || construct === null) {
+    return true;
   }
-  seen.add(value);
-  into.push(Object.getPrototypeOf(value));
-  const keys = Reflect.ownKeys(value);
-  into.push(keys.length);
+  const keys = Reflect.ownKeys(construct);
+  if (!visit(Object.getPrototypeOf(construct)) || !visit(keys.length)) {
+    return false;
+  }
   for (const key of keys) {
-    const field = Object.getOwnPropertyDescriptor(value, key)!;
-    into.push(key, field.get, field.set);
-    if (key === 'continuation' && !isContinuation) {
-      readConstruct(field.value, seen, into, true);
-    } else {
-      into.push(field.value);
+    const field = Object.getOwnPropertyDescriptor(construct, key)!;
+    if (
+      !visit(key) ||
+      !visit(field.get) ||
+      !visit(field.set) ||
+      !visit(field.value) ||
+      (key === 'continuation' &&
+        !isContinuation &&
+        !readConstruct(field.value, visit, true))
+    ) {
+      return false;
     }
   }
+  return true;
 }
 
 /**
- * The constructs of `extension`, by hook and code, but for empty hooks,
- * which micromark does not read, each with its prototype and its own fields
- * (`tokenize`, `resolveAll`, `previous`, …), enumerable or not, so that a
- * construct of a marked extension whose fields are replaced later, or whose
- * prototype is, is told apart too. Fields are compared by identity, getters
- * too, without being called; the `continuation` of a construct is read as
- * the construct is, one level only. What a function holds in its closure (a
- * getter's among them) or as its own properties (such as a replaced
- * `call`), what a prototype holds, what an object in a field other than
- * `continuation` holds, and what the continuation holds below its own
- * fields, are not read.
+ * Passes to `visit` what `extension` holds, and stops where `visit` returns
+ * false: each hook but empty ones, which micromark does not read, with what
+ * it holds; each code of a hook with what it holds, a construct or a list
+ * of them, the list with its length and each construct; and what each
+ * construct holds, as {@link readConstruct} reads it. An object is read
+ * into only once `visit` took it, so that where `visit` takes only what it
+ * took when lexical marked the extension, nothing else is read into.
  */
-function readConstructs(extension: MicromarkExtension): Map<string, unknown[]> {
-  const constructs = new Map<string, unknown[]>();
-  const seen = new Set<object>();
+function readSyntax(
+  extension: MicromarkExtension,
+  visit: (value: unknown) => boolean,
+): boolean {
   for (const hook in extension) {
     const record: unknown = Reflect.get(extension, hook);
     if (record === null || record === undefined) {
       continue;
     }
-    if (typeof record === 'object') {
-      for (const code in record) {
-        const value: unknown = Reflect.get(record, code);
-        const values = Array.isArray(value) ? value : [value];
-        const held: unknown[] = [values.length];
-        for (const construct of values) {
-          readConstruct(construct, seen, held);
-        }
-        constructs.set(`${hook} ${code}`, held);
+    if (!visit(hook) || !visit(record)) {
+      return false;
+    }
+    if (typeof record !== 'object') {
+      continue;
+    }
+    for (const code in record) {
+      const value: unknown = Reflect.get(record, code);
+      if (!visit(code) || !visit(value)) {
+        return false;
       }
-    } else {
-      const held: unknown[] = [];
-      readConstruct(record, seen, held);
-      constructs.set(hook, held);
+      if (!Array.isArray(value)) {
+        if (!readConstruct(value, visit)) {
+          return false;
+        }
+        continue;
+      }
+      if (!visit(value.length)) {
+        return false;
+      }
+      for (let i = 0; i < value.length; i++) {
+        const construct: unknown = value[i];
+        if (!visit(construct) || !readConstruct(construct, visit)) {
+          return false;
+        }
+      }
     }
   }
-  return constructs;
+  return true;
 }
 
-/** `extension` with `key` defined as `value`, and its constructs kept. */
+/** `extension` with `key` defined as `value`, and what it holds kept. */
 function mark(
   extension: MicromarkExtension,
   key: string,
   value: unknown,
 ): MicromarkExtension {
   Object.defineProperty(extension, key, {value});
-  markedConstructs ||= new WeakMap();
-  markedConstructs.set(extension, readConstructs(extension));
+  const held: unknown[] = [];
+  readSyntax(extension, item => {
+    held.push(item);
+    return true;
+  });
+  markedSyntax ||= new WeakMap();
+  markedSyntax.set(extension, held);
   return extension;
 }
 
 /**
- * Whether `extension`, which lexical marked, holds the constructs it held
- * when lexical marked it, with the prototypes and the own fields, enumerable
- * or not, they held then, each field's value or getter and setter the same
- * by identity, and the `continuation` of each, one level only, compared
- * so too. A field put into a prototype they held then, such as
- * `Object.prototype`, is not told apart, nor is a function (a getter among
- * them) that reads state of its closure otherwise than before, nor a
- * property of a function object (such as a replaced `call`), nor a change
- * inside an object a field other than `continuation` holds, nor a change in
- * the continuation below its own fields.
+ * Whether `extension`, which lexical marked, holds what it held when
+ * lexical marked it. Changing lexical's syntax objects in place after
+ * lexical marked them is not supported; this check finds such a change
+ * where it can, and turns the cmark-gfm pass off there. It compares, by
+ * identity and in order: each hook but empty ones, and the object it
+ * holds; each code of a hook, and the construct or list it holds, the
+ * list's length and each construct; each construct's prototype, the number
+ * of its own fields, enumerable or not, and each field's key, getter,
+ * setter and value; and the `continuation` of a construct so too, one level
+ * only. A value other than the one lexical marked is not read into, and no
+ * getter of a construct is called. The check never throws: where reading
+ * throws (as a getter of a hook may), the extension is not as marked.
+ * Not found: a field put into a prototype the construct held then, such as
+ * `Object.prototype`, state a function (a getter among them) holds in its
+ * closure, a property of a function object (such as a replaced `call`), a
+ * change inside an object a field other than `continuation` holds, and a
+ * change in the continuation below its own fields.
  *
  * @internal
  */
 export function isAsMarked(extension: MicromarkExtension): boolean {
-  const marked = markedConstructs && markedConstructs.get(extension);
+  const marked = markedSyntax && markedSyntax.get(extension);
   if (!marked) {
     return false;
   }
-  const constructs = readConstructs(extension);
-  if (constructs.size !== marked.size) {
+  let i = 0;
+  try {
+    return (
+      readSyntax(
+        extension,
+        value => i < marked.length && value === marked[i++],
+      ) && i === marked.length
+    );
+  } catch {
     return false;
   }
-  for (const [key, values] of marked) {
-    const held = constructs.get(key);
-    if (
-      !held ||
-      held.length !== values.length ||
-      held.some((value, i) => value !== values[i])
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 /**

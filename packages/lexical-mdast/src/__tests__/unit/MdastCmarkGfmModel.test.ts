@@ -965,15 +965,155 @@ describe('the model of the cmark-gfm pass', () => {
     });
 
     it("skips the pass where a construct of lexical's syntax refers to itself", () => {
-      // Claude's repro: the fields of a construct are read once each, so
-      // that a cycle among them ends.
+      // Its continuation is read one level only, and any other field holds
+      // it as itself, so the check ends.
       const construct: Construct = unused();
+      construct.continuation = construct;
       const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
       expect(isKnownSyntax([syntax])).toBe(true);
+      expect(exportWith(createOwnEditor([syntax]), 'x ©_a_')).toBe(
+        'x &#xA9;_a_',
+      );
       Reflect.set(construct, 'self', construct);
       expect(() =>
         expectSkipped(createOwnEditor([syntax]), 'x ©_a_'),
       ).not.toThrow();
+    });
+
+    it("reads the continuation of each construct of lexical's syntax, whatever construct holds it too", () => {
+      // Claude's repro: `x` is the continuation of `y` too, which is read
+      // first, and micromark reads the continuation of `x` as well.
+      const z = unused();
+      const x: Construct = {...unused(), continuation: z, exit() {}};
+      const y: Construct = {...unused(), continuation: x};
+      const syntax = referenceNeutral(() => ({document: {63: y, 64: x}}));
+      expect(isKnownSyntax([syntax])).toBe(true);
+      z.tokenize = (_effects, ok) => ok;
+      expect(isKnownSyntax([syntax])).toBe(false);
+    });
+
+    /**
+     * An object whose every trap counts and throws, as a value the check
+     * must not read into.
+     */
+    const createTrap = () => {
+      const trap = {count: 0, proxy: {}};
+      const read = () => {
+        trap.count++;
+        throw new Error('the check read into it');
+      };
+      trap.proxy = new Proxy(
+        {},
+        {
+          get: read,
+          getOwnPropertyDescriptor: read,
+          getPrototypeOf: read,
+          has: read,
+          ownKeys: read,
+        },
+      );
+      return trap;
+    };
+
+    it("skips the pass, without reading into it, where a construct of lexical's syntax has a continuation added since lexical marked it", () => {
+      // Codex's repro: micromark never reads the continuation of this flow
+      // construct, nor may the check read into it.
+      const editor = createModelEditor(true, [MdastGfmExtension], {}, false);
+      const syntax = getSyntax(editor).find(
+        extension => isReferenceNeutral(extension) && extension.flow?.null,
+      )!;
+      const construct = syntax.flow!.null as Construct;
+      const trap = createTrap();
+      Reflect.set(construct, 'continuation', trap.proxy);
+      onTestFinished(() => {
+        Reflect.deleteProperty(construct, 'continuation');
+      });
+      expect(() => parseEvents('x ©_a_', getSyntax(editor))).not.toThrow();
+      expect(() => expectSkipped(editor, 'x ©_a_')).not.toThrow();
+      expect(trap.count).toBe(0);
+    });
+
+    it("skips the pass, without reading into it, where a construct of lexical's syntax has its continuation replaced since lexical marked it", () => {
+      // The same fields, but a value other than the one marked.
+      const construct: Construct = {...unused(), continuation: unused()};
+      const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
+      expect(isKnownSyntax([syntax])).toBe(true);
+      const trap = createTrap();
+      Reflect.set(construct, 'continuation', trap.proxy);
+      expect(() =>
+        expectSkipped(createOwnEditor([syntax]), 'x ©_a_'),
+      ).not.toThrow();
+      expect(trap.count).toBe(0);
+    });
+
+    it.each<[string, (syntax: MicromarkExtension) => void]>([
+      [
+        'a hook',
+        syntax => {
+          syntax.flow = {...syntax.flow};
+        },
+      ],
+      [
+        'a code',
+        syntax => {
+          const {flow} = syntax;
+          Reflect.set(flow!, 9731, [...(flow![9731] as Construct[])]);
+        },
+      ],
+    ])(
+      "skips the pass where %s of lexical's syntax holds a copy of what it held since lexical marked it",
+      (_, change) => {
+        // A value other than the one marked is not read into, even where
+        // it holds the same.
+        const flow = {9731: [unused()]};
+        const syntax = referenceNeutral(() => ({flow}));
+        expect(isKnownSyntax([syntax])).toBe(true);
+        change(syntax);
+        expect(isKnownSyntax([syntax])).toBe(false);
+      },
+    );
+
+    it('skips the pass where reading the continuation lexical marked throws', () => {
+      // The continuation is the one marked, and so is read; it throws only
+      // now, which turns the pass off instead of the export.
+      let isThrowing = false;
+      const continuation = new Proxy(unused(), {
+        ownKeys(target) {
+          if (isThrowing) {
+            throw new Error('the continuation throws');
+          }
+          return Reflect.ownKeys(target);
+        },
+      });
+      const construct: Construct = {...unused(), continuation};
+      const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
+      expect(isKnownSyntax([syntax])).toBe(true);
+      isThrowing = true;
+      expect(() =>
+        expectSkipped(createOwnEditor([syntax]), 'x ©_a_'),
+      ).not.toThrow();
+    });
+
+    it("skips the pass where reading a hook of lexical's syntax throws", () => {
+      // The getter gives the construct to the first read, which tells the
+      // hook lexical's, and throws for the check.
+      const construct = unused();
+      const flow: Record<number, Construct> = {9731: construct};
+      const syntax = referenceNeutral(() => ({flow}));
+      expect(isKnownSyntax([syntax])).toBe(true);
+      let count = 0;
+      Object.defineProperty(flow, 9731, {
+        enumerable: true,
+        get() {
+          if (++count > 1) {
+            throw new Error('the hook throws');
+          }
+          return construct;
+        },
+      });
+      // micromark reads the hook too, so the export itself is not run.
+      expect(isKnownSyntax([syntax])).toBe(false);
+      expect(count).toBe(2);
     });
 
     it("skips the pass, without calling it, where a construct of lexical's syntax has a getter added since lexical marked it", () => {
@@ -1077,9 +1217,14 @@ describe('the model of the cmark-gfm pass', () => {
         ...unused(),
         continuation: {...unused(), continuation: unused()},
       };
+      const meta = {next: {}};
+      Reflect.set(construct, 'meta', meta);
       const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
       expect(isKnownSyntax([syntax])).toBe(true);
       construct.continuation!.continuation!.tokenize = (_effects, ok) => ok;
+      expect(isKnownSyntax([syntax])).toBe(true);
+      // An object in another field is not read into.
+      meta.next = {};
       expect(isKnownSyntax([syntax])).toBe(true);
       construct.continuation!.resolveAll = events => events;
       expect(isKnownSyntax([syntax])).toBe(false);
