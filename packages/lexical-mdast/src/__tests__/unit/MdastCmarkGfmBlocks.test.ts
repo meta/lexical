@@ -596,6 +596,37 @@ describe('the cmark-gfm pass, block by block', () => {
     expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
   });
 
+  it('searches only the blocks the gate passes beside struck text', () => {
+    // Text that the editor strikes through is written as a `delete` node.
+    const editor = createEditor(
+      {
+        exportRules: [
+          {
+            $export: (node: TextNode) =>
+              node.getTextContent().startsWith('raw:')
+                ? {type: 'html', value: node.getTextContent().slice(4)}
+                : null,
+            type: TextNode,
+          },
+        ],
+      },
+      {asText: true},
+    );
+    const blocks = ['raw:x ©_a_', ...FILLER];
+    const $struck = () => [
+      $createParagraphNode().append(
+        $createTextNode('struck').toggleFormat('strikethrough'),
+        $createTextNode(' and '),
+        $createTextNode('bold').toggleFormat('bold'),
+      ),
+    ];
+    const out = exportBlocks(editor, blocks, $struck);
+    expect(out.startsWith('~~struck~~ and **bold**\n\nx &#xA9;_a_')).toBe(true);
+    const lengths = parseLengths(editor, blocks, $struck);
+    expect(lengths.length).toBeGreaterThan(0);
+    expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
+  });
+
   it('searches only the blocks the gate passes after a byte order mark at the start', () => {
     // micromark drops one at the start of the export, and the search reads
     // the blocks after it alone.
