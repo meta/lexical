@@ -296,12 +296,31 @@ function $syncCursorFromYjs(
 function $handleNormalizationMergeConflicts(
   binding: Binding,
   normalizedNodes: Set<NodeKey>,
+  dirtyElements: Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
 ): void {
   const parents = new Set<CollabElementNode>();
   for (const key of normalizedNodes) {
     const node = binding.collabNodeMap.get(key);
     if (node instanceof CollabTextNode) {
       parents.add(node._parent);
+    }
+  }
+
+  // Removing an empty run need not merge its neighbors. This also covers a
+  // run created and removed in one update, whose key is absent from dirtyLeaves.
+  for (const [key, intentionallyDirty] of dirtyElements) {
+    if (!intentionallyDirty) {
+      continue;
+    }
+    const parent = binding.collabNodeMap.get(key);
+    if (parent instanceof CollabElementNode) {
+      const element = parent.getNode();
+      if (
+        element !== null &&
+        element.getChildrenSize() < parent._children.length
+      ) {
+        parents.add(parent);
+      }
     }
   }
 
@@ -365,9 +384,11 @@ export function syncLexicalUpdateToYjs(
       // the same character again. The exception to this heuristic is
       // when we need to handle normalization merge conflicts.
       if (tags.has(COLLABORATION_TAG) || tags.has(HISTORIC_TAG)) {
-        if (normalizedNodes.size > 0) {
-          $handleNormalizationMergeConflicts(binding, normalizedNodes);
-        }
+        $handleNormalizationMergeConflicts(
+          binding,
+          normalizedNodes,
+          dirtyElements,
+        );
 
         return null;
       }
