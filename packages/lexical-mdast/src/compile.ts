@@ -27,154 +27,81 @@ import {
 // not read it as a hook.
 const CJK_FRIENDLY_VARIANT = '__lexicalCjkFriendlyVariant';
 
-// What each extension that lexical marks held when it marked it, in the
-// order that {@link readSyntax} reads it: a mark tells what lexical's own
-// syntax reads, which syntax put into the extension later is not.
-let markedSyntax: WeakMap<MicromarkExtension, unknown[]> | null = null;
+// The extensions that lexical marked: frozen copies of its syntax, which
+// hold frozen copies of their hooks and constructs. The micromark objects
+// that the copies are made from are not touched, and the marked syntax cannot
+// be changed in place: a write to it throws.
+let markedSyntax: WeakSet<MicromarkExtension> | null = null;
 
 /**
- * Passes to `visit` what `construct` holds, where it is an object that
- * `visit` took, and stops where `visit` returns false: its prototype, which
- * micromark reads fields through, the number of its own fields, those not
- * enumerable among them, and each by key with what its descriptor holds
- * (the getter, the setter, and the value). No getter is called. The
- * `continuation` of a construct, the one construct micromark reads in a
- * construct, is read so too, one level only, as micromark reads it, and
- * only once `visit` took it: an object in any other field, or in a field of
- * the continuation (its own `continuation` among them), is passed as itself.
+ * A frozen copy of `construct`, an object in a hook, once each: its own
+ * enumerable fields, with its `continuation`, which micromark reads as a
+ * construct, copied so too, one level only. Anything else, functions and any
+ * other object among it, is held as it is.
  */
-function readConstruct(
+function freezeConstruct(
   construct: unknown,
-  visit: (value: unknown) => boolean,
-  isContinuation = false,
-): boolean {
+  copies: Map<object, object>,
+): unknown {
   if (typeof construct !== 'object' || construct === null) {
-    return true;
+    return construct;
   }
-  const keys = Reflect.ownKeys(construct);
-  if (!visit(Object.getPrototypeOf(construct)) || !visit(keys.length)) {
-    return false;
-  }
-  for (const key of keys) {
-    const field = Object.getOwnPropertyDescriptor(construct, key)!;
-    if (
-      !visit(key) ||
-      !visit(field.get) ||
-      !visit(field.set) ||
-      !visit(field.value) ||
-      (key === 'continuation' &&
-        !isContinuation &&
-        !readConstruct(field.value, visit, true))
-    ) {
-      return false;
+  let copy = copies.get(construct);
+  if (!copy) {
+    const fields: Record<string, unknown> = {...construct};
+    const {continuation} = fields;
+    if (typeof continuation === 'object' && continuation !== null) {
+      fields.continuation = Object.freeze({...continuation});
     }
+    copy = Object.freeze(fields);
+    copies.set(construct, copy);
   }
-  return true;
+  return copy;
 }
 
 /**
- * Passes to `visit` what `extension` holds, and stops where `visit` returns
- * false: each hook but empty ones, which micromark does not read, with what
- * it holds; each code of a hook with what it holds, a construct or a list
- * of them, the list with its length and each construct; and what each
- * construct holds, as {@link readConstruct} reads it. An object is read
- * into only once `visit` took it, so that where `visit` takes only what it
- * took when lexical marked the extension, nothing else is read into.
+ * A frozen copy of `extension`, with its hooks and constructs copied and
+ * frozen too, and `key` defined as what `value` makes of the copy. Lexical
+ * marks the copy, so the micromark objects that `extension` holds, which
+ * other code may share, are not touched.
  */
-function readSyntax(
-  extension: MicromarkExtension,
-  visit: (value: unknown) => boolean,
-): boolean {
-  for (const hook in extension) {
-    const record: unknown = Reflect.get(extension, hook);
-    if (record === null || record === undefined) {
-      continue;
-    }
-    if (!visit(hook) || !visit(record)) {
-      return false;
-    }
-    if (typeof record !== 'object') {
-      continue;
-    }
-    for (const code in record) {
-      const value: unknown = Reflect.get(record, code);
-      if (!visit(code) || !visit(value)) {
-        return false;
-      }
-      if (!Array.isArray(value)) {
-        if (!readConstruct(value, visit)) {
-          return false;
-        }
-        continue;
-      }
-      if (!visit(value.length)) {
-        return false;
-      }
-      for (let i = 0; i < value.length; i++) {
-        const construct: unknown = value[i];
-        if (!visit(construct) || !readConstruct(construct, visit)) {
-          return false;
-        }
-      }
-    }
-  }
-  return true;
-}
-
-/** `extension` with `key` defined as `value`, and what it holds kept. */
 function mark(
   extension: MicromarkExtension,
   key: string,
-  value: unknown,
+  value: (copy: MicromarkExtension) => unknown,
 ): MicromarkExtension {
-  Object.defineProperty(extension, key, {value});
-  const held: unknown[] = [];
-  readSyntax(extension, item => {
-    held.push(item);
-    return true;
-  });
-  markedSyntax ||= new WeakMap();
-  markedSyntax.set(extension, held);
-  return extension;
+  const copies = new Map<object, object>();
+  const copy: MicromarkExtension = {};
+  for (const [hook, record] of Object.entries(extension)) {
+    let held: unknown = record;
+    if (typeof record === 'object' && record !== null) {
+      const codes: Record<string, unknown> = {};
+      for (const [code, constructs] of Object.entries(record)) {
+        codes[code] = Array.isArray(constructs)
+          ? Object.freeze(constructs.map(item => freezeConstruct(item, copies)))
+          : freezeConstruct(constructs, copies);
+      }
+      held = Object.freeze(codes);
+    }
+    (copy as Record<string, unknown>)[hook] = held;
+  }
+  Object.defineProperty(copy, key, {value: value(copy)});
+  markedSyntax ||= new WeakSet();
+  markedSyntax.add(Object.freeze(copy));
+  return copy;
 }
 
 /**
- * Whether `extension`, which lexical marked, holds what it held when
- * lexical marked it. Changing lexical's syntax objects in place after
- * lexical marked them is not supported; this check finds such a change
- * where it can, and turns the cmark-gfm pass off there. It compares, by
- * identity and in order: each hook but empty ones, and the object it
- * holds; each code of a hook, and the construct or list it holds, the
- * list's length and each construct; each construct's prototype, the number
- * of its own fields, enumerable or not, and each field's key, getter,
- * setter and value; and the `continuation` of a construct so too, one level
- * only. A value other than the one lexical marked is not read into, and no
- * getter of a construct is called. The check never throws: where reading
- * throws (as a getter of a hook may), the extension is not as marked.
- * Not found: a field put into a prototype the construct held then, such as
- * `Object.prototype`, state a function (a getter among them) holds in its
- * closure, a property of a function object (such as a replaced `call`), a
- * change inside an object a field other than `continuation` holds, and a
- * change in the continuation below its own fields.
+ * Whether `extension` is one that lexical marked, and so holds the hooks and
+ * constructs it held then: they are frozen, so no write changes them. A copy
+ * of it, such as a spread, is not one that lexical marked. A field put into a
+ * prototype they hold, such as `Object.prototype`, is not told apart, nor is
+ * a function that reads state of its closure otherwise than before.
  *
  * @internal
  */
 export function isAsMarked(extension: MicromarkExtension): boolean {
-  const marked = markedSyntax && markedSyntax.get(extension);
-  if (!marked) {
-    return false;
-  }
-  let i = 0;
-  try {
-    return (
-      readSyntax(
-        extension,
-        value => i < marked.length && value === marked[i++],
-      ) && i === marked.length
-    );
-  } catch {
-    return false;
-  }
+  return markedSyntax !== null && markedSyntax.has(extension);
 }
 
 /**
@@ -185,9 +112,10 @@ export function isAsMarked(extension: MicromarkExtension): boolean {
  * @__NO_SIDE_EFFECTS__
  */
 export function getStrikethroughSyntax(): MicromarkExtension {
-  const syntax = gfmStrikethrough();
-  return mark(syntax, CJK_FRIENDLY_VARIANT, () =>
-    cjkFriendlyStrikethrough(syntax),
+  return mark(
+    gfmStrikethrough(),
+    CJK_FRIENDLY_VARIANT,
+    syntax => () => cjkFriendlyStrikethrough(syntax),
   );
 }
 
@@ -220,7 +148,7 @@ const REFERENCE_AGNOSTIC = '__lexicalReferenceAgnostic';
 export function referenceAgnostic(
   factory: () => MicromarkExtension,
 ): MicromarkExtension {
-  return mark(factory(), REFERENCE_AGNOSTIC, true);
+  return mark(factory(), REFERENCE_AGNOSTIC, () => true);
 }
 
 /** Whether {@link referenceAgnostic} marked `extension`. */
@@ -259,7 +187,7 @@ const REFERENCE_NEUTRAL = '__lexicalReferenceNeutral';
 export function referenceNeutral(
   factory: () => MicromarkExtension,
 ): MicromarkExtension {
-  return mark(factory(), REFERENCE_NEUTRAL, true);
+  return mark(factory(), REFERENCE_NEUTRAL, () => true);
 }
 
 /**
