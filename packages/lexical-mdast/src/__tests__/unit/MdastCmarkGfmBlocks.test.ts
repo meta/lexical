@@ -755,6 +755,49 @@ const LEXICAL_BLOCKS = [
   ],
 ] as const;
 
+// At `©`, records where it is, and fails.
+const recordingCopyright: Construct = {
+  name: 'recordingCopyright',
+  tokenize(_effects, _ok, nok) {
+    const parser = this.parser as {copyrights?: number[]};
+    (parser.copyrights ||= []).push(this.now().offset);
+    return nok;
+  },
+};
+// Where no `©` came before it in the document, `%` up to the next `%` on
+// its line as one token.
+const percentsBeforeCopyright: Construct = {
+  name: 'percentsBeforeCopyright',
+  tokenize(effects, ok, nok) {
+    const at = this.now().offset;
+    const {copyrights = []} = this.parser as {copyrights?: number[]};
+    if (copyrights.some(offset => offset < at)) {
+      return nok;
+    }
+    const inside: State = code => {
+      if (code === null || code < -2) {
+        return nok(code);
+      }
+      effects.consume(code);
+      if (code === 37) {
+        effects.exit('percents' as never);
+        return ok;
+      }
+      return inside;
+    };
+    return code => {
+      effects.enter('percents' as never);
+      effects.consume(code);
+      return inside;
+    };
+  },
+};
+const COPYRIGHT_FIRST: Partial<MdastConfig> = {
+  micromarkExtensions: [
+    {text: {169: recordingCopyright, 37: percentsBeforeCopyright}},
+  ],
+};
+
 describe('the fallback of the cmark-gfm pass', () => {
   it.each([
     ['before another block', [ADVERSARY, LOREM], 1],
@@ -814,6 +857,44 @@ describe('the fallback of the cmark-gfm pass', () => {
     expect(readsAs(editor, out, markdown)).toBe(true);
   });
 
+  it.each([
+    // Both `©` written as references make `%x%` a token: one is kept.
+    ['two blocks', ['©_a_€d', '©__g__%x%'], 2, 'PRPPPPPP'],
+    [
+      'blocks of every kind',
+      [
+        '©_a_€word',
+        '> ©__g__%x%',
+        'fill',
+        '| a | b |\n| - | - |\n| _b_©_b_© | x |',
+        '## %x%©__g__©',
+        '- fill\n- ©*c*%x%~x~™',
+      ],
+      7,
+      'PRPPPPPPPP',
+    ],
+  ])(
+    'searches again by parses where the model misled the search on from kept edits, in %s',
+    (_, blocks, references, plan) => {
+      // The search on from the kept edits takes the model's yes on an edit
+      // of a `©`, which the final check finds read otherwise. Parse verdicts
+      // alone search the whole again, on the events of the original, and
+      // repair more than the kept edits do.
+      const editor = createEditor(COPYRIGHT_FIRST);
+      const {out, parses} = wholeParses(editor, blocks);
+      expect(parses).toBe(plan);
+      expect(countReferences(out)).toBe(references);
+      expect(countReferences(out)).toBe(
+        countReferences(
+          exportBlocks(createEditor(COPYRIGHT_FIRST, {withModel: false}), [
+            ...blocks,
+          ]),
+        ),
+      );
+      expect(readsAs(editor, out, blocks.join('\n\n'))).toBe(true);
+    },
+  );
+
   // The parses of the whole: the original, the output, then the fallback's.
   const GATE = {micromarkExtensions: [{text: {37: gate}}]};
 
@@ -841,6 +922,18 @@ describe('the fallback of the cmark-gfm pass', () => {
     expect(parses).toMatch(/^PPPPRP+$/);
     expect(countReferences(out)).toBe(1);
     expect(out).toBe(exportBlocks(createEditor({...GATE, ...WHOLE}), blocks));
+  });
+
+  it('tries the rest of the attempts at once that a construct read, after it rejected three of them', () => {
+    // Every `©` is near enough `%` to make it a token as a reference. By
+    // halves: the first two, each of them, then the last three, the third,
+    // then the fourth and fifth at once (six parses), where a fourth
+    // rejection of one would come first (eight).
+    const blocks = ['% ©_a_ ©_a_ ©_a_ ©_a_ ©_a_', LOREM];
+    const editor = createEditor(GATE);
+    const {out, parses} = wholeParses(editor, blocks);
+    expect(parses).toBe('PPPPRPPPPPPP');
+    expect(out).toBe(blocks.join('\n\n'));
   });
 
   // Three runs that the model and the parses reject, at three places, then

@@ -2887,8 +2887,10 @@ function unsearched(markdown: string): CmarkSearch {
  * times in a row where that construct started. A document that micromark
  * reads otherwise after all is searched again with parse verdicts if the
  * pairing model judged; beside syntax of your own, it goes to
- * `repairOtherwise`; otherwise it is returned as it is. See
- * {@link CmarkSearchOptions} for the rest.
+ * `repairOtherwise`; otherwise it is returned as it is. A search on from
+ * kept edits that reads otherwise returns them, unless a search again with
+ * parse verdicts and none kept repairs more. See {@link CmarkSearchOptions}
+ * for the rest.
  */
 function searchCmarkGfm(
   markdown: string,
@@ -3855,11 +3857,16 @@ function searchCmarkGfm(
     return unsearched(markdown);
   }
   if (seed) {
-    // What was kept already reads as before: no search again (I4).
-    return {
-      ...unsearched(writeReferences(markdown, seed)),
-      edits: [...seed],
-    };
+    // What was kept already reads as before (I4). The model misled the
+    // search on from it: parses alone search the whole again, as without
+    // kept edits, and their output goes out where it repairs more.
+    const again = searchCmarkGfm(markdown, extensions, {
+      events,
+      oracle: PARSE_ORACLE,
+    });
+    return again.edits.length > seed.length
+      ? again
+      : {...unsearched(writeReferences(markdown, seed)), edits: [...seed]};
   }
   if (
     oracle.kind === 'model' &&
@@ -3997,8 +4004,9 @@ function acceptByHalves<T extends {readonly key: number}>(
  * of the whole does.
  *
  * The search on from kept edits judges by parses (see
- * {@link searchCmarkGfm}) and returns the kept edits as they are where its
- * output reads otherwise.
+ * {@link searchCmarkGfm}); where its output reads otherwise, it returns the
+ * kept edits as they are, or the search again of the whole by parse
+ * verdicts alone where that repairs more.
  */
 function repairOtherwise(
   markdown: string,
