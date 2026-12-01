@@ -37,6 +37,7 @@ import {
   defineExtension,
   type LexicalEditor,
   type LexicalNode,
+  ParagraphNode,
   TextNode,
 } from 'lexical';
 import {gfmStrikethroughToMarkdown} from 'mdast-util-gfm-strikethrough';
@@ -324,6 +325,30 @@ describe('the cmark-gfm pass, block by block', () => {
     expect(out.startsWith('x [©_a_]')).toBe(true);
   });
 
+  it('reads the definitions that an export rule writes', () => {
+    // A definition node, which no import makes, written for a paragraph.
+    const config: Partial<MdastConfig> = {
+      exportRules: [
+        {
+          $export: (node: ParagraphNode) =>
+            node.getTextContent() === 'DEF'
+              ? {
+                  identifier: '&#xA9;_a_',
+                  label: '&#xA9;_a_',
+                  type: 'definition',
+                  url: '/u',
+                }
+              : null,
+          type: ParagraphNode,
+        },
+      ],
+    };
+    const blocks = ['x [©_a_]', ...FILLER, 'DEF'];
+    const out = exportBlocks(createEditor(config), blocks);
+    expect(out).toBe(exportBlocks(createEditor({...config, ...WHOLE}), blocks));
+    expect(out.startsWith('x [©_a_]')).toBe(true);
+  });
+
   it.each([
     ['a line ending of its own', ['a\r\nb ©_a_', ...FILLER, 'c\r\n©_b_']],
     ['a byte order mark at the start of a block', ['a', '﻿©_a_', ...FILLER]],
@@ -339,6 +364,13 @@ describe('the cmark-gfm pass, block by block', () => {
     [
       'a definition in an ordered list item',
       ['x [©_a_]', ...FILLER, '1. [&#xA9;_a_]: /u'],
+    ],
+    // An indented definition, and one in a block quote, are the
+    // document's too.
+    ['an indented definition', ['x [©_a_]', ...FILLER, '  [&#xA9;_a_]: /u']],
+    [
+      'a definition in a block quote',
+      ['x [©_a_]', ...FILLER, '> [&#xA9;_a_]: /u'],
     ],
     ['one block', ['x ©_a_']],
   ])('writes as for the whole with %s', (_, blocks) => {
@@ -369,6 +401,11 @@ describe('the cmark-gfm pass, block by block', () => {
     ['<!-- open', '-->'],
     ['<script>', '</script>'],
     ['<pre>', '</pre>'],
+    ['```', '```'],
+    ['~~~', '~~~'],
+    ['<?php', '?>'],
+    // An indented line opens all the same.
+    ['  <!-- open', '-->'],
   ])('searches the whole where %s is left open', (open, close) => {
     // The text in it is raw HTML, which a reference would change.
     const editor = createEditor();
