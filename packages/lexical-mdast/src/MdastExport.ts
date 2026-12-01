@@ -3817,8 +3817,10 @@ function searchForCmarkGfm(
   return writeReferences(markdown, edits);
 }
 
-// The handlers that write as to-markdown's own do: its own, and those of
-// mdast-util-gfm that lexical writes with. Made on first use.
+// The handlers that write as to-markdown's own do: its own, and the task
+// list item's of mdast-util-gfm. A delete, which the mdast types allow only
+// in phrasing, to-markdown writes as attention without the handle that the
+// pass reads, so none is needed for it. Made on first use.
 let defaultWriters: WeakSet<Handle> | null = null;
 // What the serializer configuration of lexical's extensions holds beside
 // handlers, as JSON. Made on first use.
@@ -3834,11 +3836,9 @@ function isDefaultWriter(
 ): boolean {
   if (!defaultWriters) {
     defaultWriters = new WeakSet(
-      [
-        defaultHandlers,
-        gfmStrikethroughToMarkdown().handlers,
-        gfmTaskListItemToMarkdown().handlers,
-      ].flatMap(handlers => Object.values(handlers || {}) as Handle[]),
+      [defaultHandlers, gfmTaskListItemToMarkdown().handlers].flatMap(
+        handlers => Object.values(handlers || {}) as Handle[],
+      ),
     );
   }
   return (

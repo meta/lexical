@@ -888,6 +888,20 @@ describe('the model of the cmark-gfm pass', () => {
           construct.continuation!.tokenize = (_effects, _ok, nok) => nok;
         },
       ],
+      [
+        'a field set to null',
+        construct => {
+          Reflect.set(construct, 'resolveAll', null);
+        },
+      ],
+      [
+        'a field renamed',
+        construct => {
+          const {continuation} = construct;
+          Reflect.deleteProperty(construct, 'continuation');
+          Reflect.set(construct, 'continuations', continuation);
+        },
+      ],
     ])(
       "skips the pass where a construct of lexical's syntax has %s since lexical marked it",
       (_, change) => {
@@ -906,6 +920,22 @@ describe('the model of the cmark-gfm pass', () => {
         expectSkipped(createOwnEditor([syntax]), 'x ©_a_');
       },
     );
+
+    it("skips the pass where a field of a construct of lexical's syntax moves to the construct", () => {
+      // The same keys and values in the same order, held otherwise.
+      const exit = () => undefined;
+      const construct: Construct = {
+        ...unused(),
+        continuation: {tokenize: unused().tokenize},
+      };
+      // Last, after the tokenizer.
+      Reflect.set(construct.continuation!, 'exit', exit);
+      const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
+      expect(isKnownSyntax([syntax])).toBe(true);
+      Reflect.deleteProperty(construct.continuation!, 'exit');
+      Reflect.set(construct, 'exit', exit);
+      expectSkipped(createOwnEditor([syntax]), 'x ©_a_');
+    });
 
     it("skips the pass where a construct of lexical's syntax refers to itself", () => {
       // Claude's repro: the fields of a construct are read once each, so

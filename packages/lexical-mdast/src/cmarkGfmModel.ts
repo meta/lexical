@@ -611,12 +611,10 @@ function classifyExtension(
         !values.every(name => DISABLES_BESIDE_MODEL.has(name as string))) ||
       hook === 'attentionMarkers' ||
       hook === 'insideSpan' ||
-      // A construct at a marker, or at the `&` that an edit writes.
-      (hook === 'text' &&
-        (code === '42' ||
-          code === '126' ||
-          code === '38' ||
-          (code === '95' && !isOwnReferenceAgnostic(extension))))
+      // A construct at a marker, or at the `&` that an edit writes. One at
+      // `_`, where GFM's email literal starts, is told as any other text
+      // construct is, below.
+      (hook === 'text' && (code === '42' || code === '126' || code === '38'))
     ) {
       return null;
     }

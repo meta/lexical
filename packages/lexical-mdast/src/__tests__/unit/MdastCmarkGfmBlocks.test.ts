@@ -376,6 +376,14 @@ describe('the cmark-gfm pass, block by block', () => {
     ),
     // An indented definition, and one in a block quote, are the
     // document's too.
+    // A tab after the marker, and the longest number a marker has.
+    ...['-\t', '1.\t', '123456789. '].map(
+      marker =>
+        [
+          `a definition after ${JSON.stringify(marker)}`,
+          ['x [©_a_]', ...FILLER, `${marker}[&#xA9;_a_]: /u`],
+        ] as [string, string[]],
+    ),
     ['an indented definition', ['x [©_a_]', ...FILLER, '  [&#xA9;_a_]: /u']],
     [
       'a definition in a block quote',
@@ -419,6 +427,8 @@ describe('the cmark-gfm pass, block by block', () => {
     ['```', '```'],
     ['~~~', '~~~'],
     ['<?php', '?>'],
+    // A declaration, as a comment, is left open across blank lines.
+    ['<!DOCTYPE foo', '>'],
     ['<style>', '</style>'],
     ['<textarea>', '</textarea>'],
     // CommonMark reads the name of a tag in any case.
@@ -586,6 +596,29 @@ describe('the cmark-gfm pass, block by block', () => {
     expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
   });
 
+  it('searches only the blocks the gate passes after a byte order mark at the start', () => {
+    // micromark drops one at the start of the export, and the search reads
+    // the blocks after it alone.
+    const editor = createEditor();
+    const blocks = ['\ufeffa', ...FILLER, 'x ©_a_'];
+    const out = exportBlocks(editor, blocks);
+    expect(out.endsWith('\n\nx &#xA9;_a_')).toBe(true);
+    const lengths = parseLengths(editor, blocks);
+    expect(lengths.length).toBeGreaterThan(0);
+    expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
+  });
+
+  it('searches only the blocks the gate passes beside brackets that start no line', () => {
+    // A definition starts its line.
+    const editor = createEditor();
+    const blocks = [...FILLER.map(line => `${line} [x]`), 'x ©_a_'];
+    const out = exportBlocks(editor, blocks);
+    expect(out.endsWith('\n\nx &#xA9;_a_')).toBe(true);
+    const lengths = parseLengths(editor, blocks);
+    expect(lengths.length).toBeGreaterThan(0);
+    expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
+  });
+
   it('searches only the blocks the gate passes with no joins of your own', () => {
     const config = {toMarkdownExtensions: [{join: []}]};
     const blocks = ['x ©_a_', ...FILLER];
@@ -600,45 +633,29 @@ describe('the cmark-gfm pass, block by block', () => {
   it.each([
     // Only an opening tag of these names starts an HTML block of kind 1.
     '</script>',
-    // A name that starts as one of them is another.
+    // A name that starts as one of them is another, with a letter or a
+    // dash after it.
     '<scripture>',
+    '<script-x>',
+    // Not a fence: fewer than three backticks or tildes.
+    '``x``',
+    '~~x',
+    // Not a list item: no space after the marker, no digit before it, or
+    // a number of ten digits.
+    '-x',
+    '1.x',
+    '. a',
+    '1234567890. a',
+    // Not indented code: three spaces.
+    '   a',
+    // Only an HTML block of lexical's holds Markdown at its edge.
+    '<template data-mdast-child="0"></template>',
   ])('searches only the blocks the gate passes after %s', open => {
     const editor = createEditor();
     const blocks = [open, ...FILLER, 'x ©_a_'];
     const out = exportBlocks(editor, blocks);
     expect(out.endsWith('\n\nx &#xA9;_a_')).toBe(true);
     expect(out).toBe(exportBlocks(createEditor(WHOLE), blocks));
-    const lengths = parseLengths(editor, blocks);
-    expect(lengths.length).toBeGreaterThan(0);
-    expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
-  });
-
-  it('searches only the blocks the gate passes after a delete in a block quote', () => {
-    // to-markdown writes a delete in text as attention, without the handle
-    // that the pass reads, and the root as text where a delete is among its
-    // children; a block quote writes one in it with the handle, and the
-    // handler of mdast-util-gfm.
-    const config: Partial<MdastConfig> = {
-      exportRules: [
-        {
-          $export: (node: ParagraphNode) =>
-            node.getTextContent() === 'DEL'
-              ? ({
-                  children: [
-                    {children: [{type: 'text', value: 'gone'}], type: 'delete'},
-                  ],
-                  type: 'blockquote',
-                } as unknown as BlockContent)
-              : null,
-          type: ParagraphNode,
-        },
-      ],
-    };
-    const editor = createEditor(config);
-    const blocks = ['DEL', ...FILLER, 'x ©_a_'];
-    const out = exportBlocks(editor, blocks);
-    expect(out.startsWith('> ~~gone~~\n\n')).toBe(true);
-    expect(out).toBe(exportBlocks(createEditor({...config, ...WHOLE}), blocks));
     const lengths = parseLengths(editor, blocks);
     expect(lengths.length).toBeGreaterThan(0);
     expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
@@ -1103,6 +1120,32 @@ describe('the cmark-gfm pass in a list or block quote larger than half', () => {
       '- x &#xA9;_a_\n- item one\n- item two',
     );
     expect(parseLengths(editor, blocks)).toContain(listLength);
+  });
+
+  it('reads a list of more than a third, and no more than half, whole', () => {
+    const long = 'item ' + 'z'.repeat(150);
+    const block = list(['x ©_a_', long, long].map(value => item(text(value))));
+    const editor = createBlockEditor(() => block);
+    const blocks = ['BLOCK', ...FILLER];
+    const out = exportBlocks(editor, blocks);
+    const listLength = out.indexOf('\n\nfill 0.');
+    expect(listLength * 3).toBeGreaterThan(out.length);
+    expect(listLength * 2).toBeLessThan(out.length);
+    expect(out.startsWith('- x &#xA9;_a_\n')).toBe(true);
+    expect(parseLengths(editor, blocks)).toContain(listLength);
+  });
+
+  it('cuts a list of two items larger than half', () => {
+    const block = list(
+      ['x ©_a_', 'item ' + 'z'.repeat(600)].map(value => item(text(value))),
+    );
+    const editor = createBlockEditor(() => block);
+    const blocks = ['BLOCK', 'fill.'];
+    const out = exportBlocks(editor, blocks);
+    expect(out.startsWith('- x &#xA9;_a_\n')).toBe(true);
+    const lengths = parseLengths(editor, blocks);
+    expect(lengths.length).toBeGreaterThan(0);
+    expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
   });
 
   it.each(LARGE)('writes as for the whole in %s', (_, block) => {
