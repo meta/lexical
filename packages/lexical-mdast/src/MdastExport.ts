@@ -3577,7 +3577,7 @@ interface WrittenBlock {
 // fence, an HTML block of kinds 1 to 5), or join a list with a block after
 // it; and one that may be a definition.
 const RAW_OPEN =
-  /^[ \t>]*(?:`{3}|~{3}|<!|<\?|<\/?(?:script|pre|style|textarea)(?![\w-])|[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)| {4}|\t)/im;
+  /^[ \t>]*(?:`{3}|~{3}|<!|<\?|<(?:script|pre|style|textarea)(?![\w-])|[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)| {4}|\t)/im;
 const RAW_DEFINITION = /^[ \t>]*\[/m;
 // An HTML block of lexical's whose first or last part is the Markdown it
 // holds, and not raw HTML: a list there may join one in the block next to it.
@@ -3845,7 +3845,6 @@ function isDefaultWriter(
     handler !== undefined &&
     (defaultWriters.has(handler) ||
       own.has(handler) ||
-      Boolean(tableCellCodeHandlers && tableCellCodeHandlers.has(handler)) ||
       Boolean(lexicalWriters && lexicalWriters.has(handler)))
   );
 }
