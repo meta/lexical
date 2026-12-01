@@ -328,11 +328,33 @@ describe('the cmark-gfm pass, block by block', () => {
     ['a line ending of its own', ['a\r\nb ©_a_', ...FILLER, 'c\r\n©_b_']],
     ['a byte order mark at the start of a block', ['a', '﻿©_a_', ...FILLER]],
     ['an HTML block left open', ['<!-- open', ...FILLER, 'x ©_a_', '-->']],
+    ['a script left open', ['<script>', ...FILLER, 'x ©_a_', '</script>']],
+    ['a pre left open', ['<pre>', ...FILLER, 'x ©_a_', '</pre>']],
+    // A definition in a list item is the document's, though its line starts
+    // with a list marker.
+    [
+      'a definition in a list item',
+      ['x [©_a_]', ...FILLER, '- [&#xA9;_a_]: /u'],
+    ],
+    [
+      'a definition in an ordered list item',
+      ['x [©_a_]', ...FILLER, '1. [&#xA9;_a_]: /u'],
+    ],
     ['one block', ['x ©_a_']],
   ])('writes as for the whole with %s', (_, blocks) => {
     expect(exportBlocks(createEditor(), blocks)).toBe(
       exportBlocks(createEditor(WHOLE), blocks),
     );
+  });
+
+  it('writes as for the whole with an indented line after a list', () => {
+    // The line continues the item of the list before it; alone, it is
+    // indented code.
+    const blocks = ['    x ©_a_', ...FILLER];
+    const $first = () => [$list()];
+    const out = exportBlocks(createEditor(), blocks, $first);
+    expect(out).toBe(exportBlocks(createEditor(WHOLE), blocks, $first));
+    expect(countReferences(out)).toBe(1);
   });
 
   it('searches the whole where the blocks it reads are more than half', () => {
@@ -343,9 +365,14 @@ describe('the cmark-gfm pass, block by block', () => {
     expect(Math.max(...parseLengths(editor, blocks))).toBe(out.length);
   });
 
-  it('searches the whole where an HTML block is left open', () => {
+  it.each([
+    ['<!-- open', '-->'],
+    ['<script>', '</script>'],
+    ['<pre>', '</pre>'],
+  ])('searches the whole where %s is left open', (open, close) => {
+    // The text in it is raw HTML, which a reference would change.
     const editor = createEditor();
-    const blocks = ['<!-- open', ...FILLER, 'x ©_a_', '-->'];
+    const blocks = [open, ...FILLER, 'x ©_a_', close];
     expect(exportBlocks(editor, blocks)).toBe(blocks.join('\n\n'));
   });
 
@@ -412,29 +439,42 @@ describe('the cmark-gfm pass, block by block', () => {
     expect(Math.max(...parseLengths(editor, blocks))).toBe(out.length);
   });
 
-  it('searches the whole with an escape that differs from one of lexical in a field', () => {
-    // The serializer reads `beforeNode` of an escape, so that this one is
-    // not the one of lexical that it copies.
-    const [copy] = gfmStrikethroughToMarkdown().unsafe!;
-    const config: Partial<MdastConfig> = {
-      toMarkdownExtensions: [{unsafe: [{...copy, beforeNode: 'text'}]}],
-    };
-    const blocks = ['x ©_a_', ...FILLER];
-    const editor = createEditor(config);
-    const out = exportBlocks(editor, blocks);
-    expect(Math.max(...parseLengths(editor, blocks))).toBe(out.length);
-    expect(out).toBe(
-      exportBlocks(
-        createEditor({
-          toMarkdownExtensions: [
-            ...config.toMarkdownExtensions!,
-            ...WHOLE.toMarkdownExtensions!,
-          ],
-        }),
-        blocks,
-      ),
-    );
-  });
+  it.each<[string, unknown]>([
+    ['character', '%'],
+    ['inConstruct', 'heading'],
+    ['notInConstruct', ['phrasing']],
+    ['before', 'a'],
+    ['after', 'a'],
+    ['atBreak', true],
+    ['beforeNode', 'text'],
+    ['afterNode', 'text'],
+    ['unicode', true],
+  ])(
+    'searches the whole with an escape of lexical with %s of your own',
+    (field, value) => {
+      // The serializer reads every field of an escape, so that this one is
+      // not the one of lexical that it copies.
+      const [copy] = gfmStrikethroughToMarkdown().unsafe!;
+      const config: Partial<MdastConfig> = {
+        toMarkdownExtensions: [{unsafe: [{...copy, [field]: value}]}],
+      };
+      const blocks = ['x ©_a_', ...FILLER];
+      const editor = createEditor(config);
+      const out = exportBlocks(editor, blocks);
+      expect(Math.max(...parseLengths(editor, blocks))).toBe(out.length);
+      expect(out).toBe(
+        exportBlocks(
+          createEditor({
+            toMarkdownExtensions: [
+              ...config.toMarkdownExtensions!,
+              ...WHOLE.toMarkdownExtensions!,
+            ],
+          }),
+          blocks,
+        ),
+      );
+    },
+  );
 
   it.each<[string, ToMarkdownExtension]>([
     ['escapes', {unsafe: [{character: 'q'}]}],
@@ -462,6 +502,31 @@ describe('the cmark-gfm pass, block by block', () => {
       );
     },
   );
+
+  it("searches only the blocks the gate passes with lexical's escapes in an extension of one", () => {
+    const config = {
+      toMarkdownExtensions: [
+        {extensions: [{unsafe: gfmStrikethroughToMarkdown().unsafe}]},
+      ],
+    };
+    const blocks = ['x ©_a_', ...FILLER];
+    const editor = createEditor(config);
+    const out = exportBlocks(editor, blocks);
+    expect(out).toBe(
+      exportBlocks(
+        createEditor({
+          toMarkdownExtensions: [
+            ...config.toMarkdownExtensions,
+            ...WHOLE.toMarkdownExtensions!,
+          ],
+        }),
+        blocks,
+      ),
+    );
+    const lengths = parseLengths(editor, blocks);
+    expect(lengths.length).toBeGreaterThan(0);
+    expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
+  });
 });
 
 describe('the cmark-gfm pass with a model that keeps every proposal', () => {
@@ -483,6 +548,46 @@ describe('the cmark-gfm pass with a model that keeps every proposal', () => {
     } finally {
       vi.mocked(createCmarkGfmModel).mockImplementation(original);
     }
+  });
+
+  it('searches the cells of a table again by parses as cells', () => {
+    // A cell with a bracket outside the label of an inline link is left as
+    // it is, by the search again too.
+    const $cells = () => [
+      $createTableNode().append(
+        ...['a', SPLITS, '[x] ©_a_'].map(text =>
+          $createTableRowNode().append(
+            $createTableCellNode().append(
+              $createParagraphNode().append($createTextNode(text)),
+            ),
+          ),
+        ),
+      ),
+    ];
+    const options = {extensions: [MdastTableExtension]};
+    const expected = exportBlocks(createEditor({}, options), ['y'], $cells);
+    expect(expected).toContain('| [x] ©_a_ ');
+    const editor = createEditor({}, options);
+    const original = vi.mocked(createCmarkGfmModel).getMockImplementation()!;
+    let judged = 0;
+    vi.mocked(createCmarkGfmModel).mockImplementation((...args) => {
+      const model = original(...args);
+      return {
+        ...model,
+        judge: (subject, accepted, proposed) => {
+          judged++;
+          return model.judge(subject, accepted, proposed) === null
+            ? null
+            : true;
+        },
+      };
+    });
+    try {
+      expect(exportBlocks(editor, ['y'], $cells)).toBe(expected);
+    } finally {
+      vi.mocked(createCmarkGfmModel).mockImplementation(original);
+    }
+    expect(judged).toBeGreaterThan(0);
   });
 });
 

@@ -3573,20 +3573,20 @@ interface WrittenBlock {
   value: string;
 }
 
-// The types that hold a definition, which every block may read.
-const DEFINITION_TYPES = /^(?:definition|footnoteDefinition)$/;
 // A line of raw HTML that may open what a blank line does not close (a
-// fence, an HTML block of kinds 1 to 5, math), or join a list with a block
-// after it; and one that may be a definition.
+// fence, an HTML block of kinds 1 to 5), or join a list with a block after
+// it; and one that may be a definition.
 const RAW_OPEN =
-  /^[ \t>]*(?:`{3}|~{3}|<!|<\?|<\/?(?:script|pre|style|textarea)(?![\w-])|\$\$|[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)| {4}|\t)/im;
+  /^[ \t>]*(?:`{3}|~{3}|<!|<\?|<\/?(?:script|pre|style|textarea)(?![\w-])|[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)| {4}|\t)/im;
 const RAW_DEFINITION = /^[ \t>]*\[/m;
 // An HTML block of lexical's whose first or last part is the Markdown it
 // holds, and not raw HTML: a list there may join one in the block next to it.
 const HOLDS_EDGE =
   /^\s*<template data-mdast-child="\d+"><\/template>|<template data-mdast-child="\d+"><\/template>\s*$/;
-// What the root writes between two children.
-const BLOCK_SEPARATOR = /\n{2,}(?:<!---->\n{2,})?/y;
+// What the root writes between two children: to-markdown writes a comment
+// between them only for a join of your own or with `fences: false`, either
+// of which searches the whole (see `isDefaultConfiguration`).
+const BLOCK_SEPARATOR = /\n{2,}/y;
 
 /**
  * The blocks of `markdown`, the export that `written` wrote, that the search
@@ -4277,7 +4277,9 @@ export function createMdastExport(compiled: CompiledMdast): {
             current.hasDefinition = true;
           }
         }
-        if (current && DEFINITION_TYPES.test(child.type)) {
+        // A footnote definition has no handler of to-markdown or of
+        // lexical's, so one of your own writes it, and the whole is searched.
+        if (current && child.type === 'definition') {
           current.hasDefinition = true;
         }
         try {
