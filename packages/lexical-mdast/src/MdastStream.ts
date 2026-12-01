@@ -57,30 +57,43 @@ function contentStartOffset(node: MdastNode, line: string): number {
 }
 
 // Scripts written without spaces between words, beside the CJK of the
-// CJK-friendly amendment.
+// CJK-friendly amendment: those Unicode breaks into words by dictionary
+// (Line_Break=SA).
 const UNSPACED_SCRIPT =
-  /[\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}]/u;
-const WORD_CHARACTER = /[\p{L}\p{N}\p{M}]/u;
+  /[\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\p{scx=Tai_Le}\p{scx=New_Tai_Lue}\p{scx=Tai_Tham}\p{scx=Tai_Viet}\p{scx=Ahom}]/u;
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+const MARK = /\p{M}/u;
+// An emoji presentation selector or an enclosing mark (a keycap) makes the
+// character before it a symbol.
+const SYMBOL_MARK = /[\uFE0F\p{Me}]/u;
 
 /**
  * Whether the character before `offset` in `value` is inside a word of a
- * script written with spaces between words: a letter, digit or mark of any
- * script but CJK, Thai, Lao, Khmer and Myanmar.
+ * script written with spaces between words: a letter or digit of any script
+ * but CJK and those Unicode breaks by dictionary (Thai, Lao, Khmer, Myanmar
+ * and the other Tai scripts), with any marks after it. A character that an
+ * emoji presentation selector or a keycap follows is a symbol instead.
  */
 function followsWordCharacter(value: string, offset: number): boolean {
-  if (offset === 0) {
-    return false;
+  let end = offset;
+  while (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    const start =
+      code >= 0xdc00 && code <= 0xdfff && end > 1 ? end - 2 : end - 1;
+    const character = value.slice(start, end);
+    if (!MARK.test(character)) {
+      return (
+        WORD_CHARACTER.test(character) &&
+        !isCjkCharacter(character) &&
+        !UNSPACED_SCRIPT.test(character)
+      );
+    }
+    if (SYMBOL_MARK.test(character)) {
+      return false;
+    }
+    end = start;
   }
-  const code = value.charCodeAt(offset - 1);
-  const character =
-    code >= 0xdc00 && code <= 0xdfff && offset > 1
-      ? value.slice(offset - 2, offset)
-      : value[offset - 1];
-  return (
-    WORD_CHARACTER.test(character) &&
-    !isCjkCharacter(character) &&
-    !UNSPACED_SCRIPT.test(character)
-  );
+  return false;
 }
 
 /**
@@ -262,10 +275,10 @@ export class MarkdownStreamScanner {
     // CommonMark also opens a `*` or `~` run inside a word, so `2*3*4` and
     // `x*y*z` read as emphasis. Typed, they are math or names, so emphasis,
     // strong and strikethrough convert only at the start of a word. (`_` runs
-    // never open inside a word.) A letter, digit or mark of any script counts
-    // (`café*x*`, `слово*курсив*`), except in scripts written without spaces
-    // between words, such as Chinese, Japanese or Thai, where it still
-    // converts.
+    // never open inside a word.) A letter or digit of any script counts, with
+    // any marks after it (`café*x*`, `слово*курсив*`), except in scripts
+    // written without spaces between words, such as Chinese, Japanese or
+    // Thai, where it still converts.
     if (
       (last.type === 'emphasis' ||
         last.type === 'strong' ||

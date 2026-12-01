@@ -496,7 +496,10 @@ describe('@lexical/mdast streaming shortcuts', () => {
 
     // Text written without spaces between words has no word boundary to
     // wait for: Chinese, Japanese and Korean (as the CJK-friendly amendment
-    // reads them), Thai, Lao, Khmer and Myanmar.
+    // reads them), and the scripts Unicode breaks into words by dictionary
+    // (Thai, Lao, Khmer, Myanmar and the other Tai scripts). A symbol is not
+    // in a word either, with a variation selector or a keycap after it, and
+    // neither is an ideograph with an ideographic variation selector.
     it.each([
       ['a *b*', 'a b'],
       ['(*b*', '(b'],
@@ -506,8 +509,20 @@ describe('@lexical/mdast streaming shortcuts', () => {
       ['カタカナー*強調*', 'カタカナー強調'],
       ['단어*기울임*', '단어기울임'],
       ['ภาษาไทย*เอียง*', 'ภาษาไทยเอียง'],
+      ['ที่*เน้น*', 'ที่เน้น'],
+      ['ພາສາລາວ*ຕົວ*', 'ພາສາລາວຕົວ'],
+      ['ភាសាខ្មែរ*ទ្រេត*', 'ភាសាខ្មែរទ្រេត'],
+      ['မြန်မာ*စာ*', 'မြန်မာစာ'],
+      ['ᨠ*ᨡ*', 'ᨠᨡ'],
+      ['ᦂ*ᦃ*', 'ᦂᦃ'],
+      ['ᥐ*ᥑ*', 'ᥐᥑ'],
+      ['ꪀ*ꪁ*', 'ꪀꪁ'],
+      ['\u{11700}*\u{11701}*', '\u{11700}\u{11701}'],
+      ['\u2764\uFE0F*x*', '\u2764\uFE0Fx'],
+      ['1\uFE0F\u20E3*x*', '1\uFE0F\u20E3x'],
+      ['\u845B\u{E0100}*強調*', '\u845B\u{E0100}強調'],
     ])(
-      'still applies emphasis after a space, punctuation or text written without spaces: %s',
+      'still applies emphasis after a space, punctuation, a symbol or text written without spaces: %s',
       (text, result) => {
         using editor = createEditor();
         type(editor, [text.slice(0, -1), text.slice(-1)]);
