@@ -907,6 +907,18 @@ describe('the model of the cmark-gfm pass', () => {
       },
     );
 
+    it("skips the pass where a construct of lexical's syntax refers to itself", () => {
+      // Claude's repro: the fields of a construct are read once each, so
+      // that a cycle among them ends.
+      const construct: Construct = unused();
+      const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
+      expect(isKnownSyntax([syntax])).toBe(true);
+      Reflect.set(construct, 'self', construct);
+      expect(() =>
+        expectSkipped(createOwnEditor([syntax]), 'x ©_a_'),
+      ).not.toThrow();
+    });
+
     it('keeps the syntax lexical marked where a hook of it is empty', () => {
       // micromark reads no construct from an empty hook.
       const syntax = getSyntax(createModelEditor()).find(

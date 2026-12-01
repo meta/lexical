@@ -39,6 +39,7 @@ import {
   type LexicalNode,
   TextNode,
 } from 'lexical';
+import {gfmStrikethroughToMarkdown} from 'mdast-util-gfm-strikethrough';
 import {
   defaultHandlers,
   type Handle,
@@ -409,6 +410,30 @@ describe('the cmark-gfm pass, block by block', () => {
     const editor = createEditor(config);
     const out = exportBlocks(editor, blocks);
     expect(Math.max(...parseLengths(editor, blocks))).toBe(out.length);
+  });
+
+  it('searches the whole with an escape that differs from one of lexical in a field', () => {
+    // The serializer reads `beforeNode` of an escape, so that this one is
+    // not the one of lexical that it copies.
+    const [copy] = gfmStrikethroughToMarkdown().unsafe!;
+    const config: Partial<MdastConfig> = {
+      toMarkdownExtensions: [{unsafe: [{...copy, beforeNode: 'text'}]}],
+    };
+    const blocks = ['x ©_a_', ...FILLER];
+    const editor = createEditor(config);
+    const out = exportBlocks(editor, blocks);
+    expect(Math.max(...parseLengths(editor, blocks))).toBe(out.length);
+    expect(out).toBe(
+      exportBlocks(
+        createEditor({
+          toMarkdownExtensions: [
+            ...config.toMarkdownExtensions!,
+            ...WHOLE.toMarkdownExtensions!,
+          ],
+        }),
+        blocks,
+      ),
+    );
   });
 
   it.each<[string, ToMarkdownExtension]>([
