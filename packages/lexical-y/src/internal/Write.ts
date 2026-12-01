@@ -975,7 +975,7 @@ export class Writer {
       if (node === undefined || !$isElementNode(node)) {
         return;
       }
-      for (let c = node.__first; c !== null; ) {
+      for (let c = node.__first; c !== null;) {
         const child = map.get(c);
         if (child === undefined) {
           break;
@@ -1031,7 +1031,7 @@ export class Writer {
       if (node === undefined || !$isElementNode(node)) {
         return;
       }
-      for (let c = node.__first; c !== null; ) {
+      for (let c = node.__first; c !== null;) {
         const child = map.get(c);
         if (child === undefined) {
           break;
@@ -2532,7 +2532,7 @@ export class Writer {
       return false;
     }
     let a = before.__first;
-    for (let b = now.getLatest().__first; b !== null; ) {
+    for (let b = now.getLatest().__first; b !== null;) {
       while (a !== null && a !== b) {
         if (!this.$removedFromDocument(a)) {
           return false;
@@ -2571,7 +2571,7 @@ export class Writer {
       }
       const prev = prevMap.get(k);
       if ($isElementNode(prev)) {
-        for (let c = prev.__first; c !== null; ) {
+        for (let c = prev.__first; c !== null;) {
           stack.push(c);
           const pc = prevMap.get(c);
           c = pc === undefined ? null : pc.__next;
@@ -3221,7 +3221,7 @@ export class Writer {
   /** Whether every inline node of a run left the document. */
   private $runRemoved(u: Unit): boolean {
     const prevMap = this.prevState._nodeMap;
-    for (let k = u.first; k !== null; ) {
+    for (let k = u.first; k !== null;) {
       if (!this.$removedFromDocument(k)) {
         return false;
       }
@@ -5477,7 +5477,7 @@ export class Writer {
    */
   private $outerLevels(line: LexicalNode): OuterLevel[] {
     const levels: OuterLevel[] = [];
-    for (let g = line.getParent(); g !== null; ) {
+    for (let g = line.getParent(); g !== null;) {
       const levelItem = g.getParent();
       if (levelItem === null || this.roles.$role(levelItem) !== 'level') {
         break;
@@ -5504,7 +5504,7 @@ export class Writer {
     const parentOf = (n: LexicalNode) =>
       n.__parent === null ? undefined : map.get(n.__parent);
     const levels: OuterLevel[] = [];
-    for (let g = parentOf(node); g !== undefined; ) {
+    for (let g = parentOf(node); g !== undefined;) {
       const levelItem = parentOf(g) as ElementNode | undefined;
       const outer = levelItem === undefined ? undefined : parentOf(levelItem);
       const spec = outer === undefined ? null : getGroupSpec(klassOf(outer));
@@ -6178,7 +6178,7 @@ function codePointHunks(
     return out;
   };
   let out = join(hunks.slice());
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false;
     out = out.map(([at, del, from, to], k) => {
       // The kept atoms around the hunk: up to the hunks before and after.

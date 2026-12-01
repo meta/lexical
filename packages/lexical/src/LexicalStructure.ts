@@ -850,7 +850,7 @@ function $mergeChildren(
   all = false,
 ): void {
   if (all || ctx.full) {
-    for (let c = parent.getFirstChild(); c !== null; ) {
+    for (let c = parent.getFirstChild(); c !== null;) {
       c = $mergeRun(c, ctx).getNextSibling();
     }
     return;
@@ -1690,8 +1690,7 @@ interface StructureRegistration {
 }
 
 let structureRegistrations:
-  | WeakMap<LexicalEditor, StructureRegistration>
-  | undefined;
+  WeakMap<LexicalEditor, StructureRegistration> | undefined;
 
 /**
  * @internal For `@lexical/extension`'s `NodeStructureExtension` and

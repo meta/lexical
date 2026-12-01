@@ -569,20 +569,18 @@ const $exportTable: MdastExportHandler = (node, ctx) => {
         return header ? gfmAlign($cellFormat(header.cell)) : null;
       }),
       children: written.map(cells => ({
-        children: columns(
-          (column): TableCell => ({
-            children:
-              cells[column] && cells[column].origin
-                ? // The lines of the cell, separated by breaks (which the
-                  // cell writer below writes as `<br>`).
-                  $linesOf(cells[column].cell).flatMap(
-                    (line, i): PhrasingContent[] =>
-                      i > 0 ? [{type: 'break'}, ...line] : line,
-                  )
-                : [],
-            type: 'tableCell',
-          }),
-        ),
+        children: columns((column): TableCell => ({
+          children:
+            cells[column] && cells[column].origin
+              ? // The lines of the cell, separated by breaks (which the
+                // cell writer below writes as `<br>`).
+                $linesOf(cells[column].cell).flatMap(
+                  (line, i): PhrasingContent[] =>
+                    i > 0 ? [{type: 'break'}, ...line] : line,
+                )
+              : [],
+          type: 'tableCell',
+        })),
         type: 'tableRow',
       })),
       type: 'table',

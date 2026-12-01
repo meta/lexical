@@ -2157,19 +2157,17 @@ function replayWithIds(input: YReplayInput, preset: string[]): YReplayResult {
   // The ids minted for what was written; positions in an editor without
   // block ids.
   const written = editor.read('latest', () =>
-    places.map(
-      (place): YLeftoversInserted => ({
-        after: place.after,
-        blocks: place.blocks.map(block => block.id),
-        fallback: place.fallback,
-        inserted: place.keys.flatMap(key => {
-          const node = $getNodeByKey(key);
-          return node === null
-            ? []
-            : [$storedBlockId(node) ?? `#${node.getIndexWithinParent()}`];
-        }),
+    places.map((place): YLeftoversInserted => ({
+      after: place.after,
+      blocks: place.blocks.map(block => block.id),
+      fallback: place.fallback,
+      inserted: place.keys.flatMap(key => {
+        const node = $getNodeByKey(key);
+        return node === null
+          ? []
+          : [$storedBlockId(node) ?? `#${node.getIndexWithinParent()}`];
       }),
-    ),
+    })),
   );
   return {
     applied,

@@ -92,8 +92,7 @@ export type ImportMimeTypeFunction = (
 
 export type ImportMimeTypeConfig = {
   [key in keyof LexicalClipboardData | (string & {})]?:
-    | ImportMimeTypeFunction[]
-    | undefined;
+    ImportMimeTypeFunction[] | undefined;
 };
 
 /**
@@ -114,8 +113,7 @@ export type ImportMimeTypeConfig = {
  */
 export type ImportMimeTypePriority = {
   readonly [key in keyof LexicalClipboardData | (string & {})]?:
-    | number
-    | undefined;
+    number | undefined;
 };
 
 /**

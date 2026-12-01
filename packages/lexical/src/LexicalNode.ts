@@ -134,9 +134,7 @@ export type SerializedLexicalNode = {
  * What an element may hold; see {@link StaticNodeConfigValue.children}.
  */
 export type NodeChildrenConfig =
-  | 'inline'
-  | 'block'
-  | readonly ('inline' | Klass<LexicalNode>)[];
+  'inline' | 'block' | readonly ('inline' | Klass<LexicalNode>)[];
 
 /**
  * @experimental node-structure
@@ -382,8 +380,7 @@ export interface StaticNodeConfigValue<
  */
 export type BaseStaticNodeConfig = {
   readonly [K in string | symbol]?:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, K>;
+    undefined | StaticNodeConfigValue<LexicalNode, K>;
 };
 
 /**
@@ -782,10 +779,12 @@ export type LexicalParseJSON<S extends SerializedLexicalNode> = Pick<
   SerializedPartial<S>,
   Extract<keyof SerializedPartial<S>, typeof NODE_STATE_KEY | '$slots'>
 > & {
-  [K in keyof Omit<
-    SerializedPartial<S>,
-    '$slots' | 'children' | 'type' | typeof NODE_STATE_KEY | 'version'
-  >]?: unknown;
+  [
+    K in keyof Omit<
+      SerializedPartial<S>,
+      '$slots' | 'children' | 'type' | typeof NODE_STATE_KEY | 'version'
+    >
+  ]?: unknown;
 };
 
 /** @internal */
@@ -820,11 +819,7 @@ export interface LexicalPrivateDOM {
    * `removeManagedLineBreak`.
    */
   __lexicalLastChildKind?:
-    | 'line-break'
-    | 'decorator'
-    | 'empty'
-    | null
-    | undefined;
+    'line-break' | 'decorator' | 'empty' | null | undefined;
   __lexicalDir?: 'ltr' | 'rtl' | null | undefined;
   __lexicalUnmanaged?: boolean | undefined;
   /**

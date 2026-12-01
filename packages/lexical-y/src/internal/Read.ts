@@ -392,8 +392,8 @@ export class Reader {
    * (set by the binding, see Hidden#marker).
    */
   attrsBefore:
-    | ((y: YNode, keys: ReadonlySet<string>) => Map<string, unknown>)
-    | null = null;
+    ((y: YNode, keys: ReadonlySet<string>) => Map<string, unknown>) | null =
+    null;
   /**
    * The transaction being read (set by the binding for a remote change):
    * the format items it inserted and deleted were never shown (see $hold).
@@ -2090,7 +2090,7 @@ export class Reader {
     }
     // Tops: consecutive group items form groups.
     const tops: LexicalNode[] = [];
-    for (let k = 0; k < entries.length; ) {
+    for (let k = 0; k < entries.length;) {
       const e = entries[k];
       if (e.group === null) {
         for (const n of e.nodes) {

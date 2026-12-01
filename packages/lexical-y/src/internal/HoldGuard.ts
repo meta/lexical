@@ -102,7 +102,7 @@ export function $endangeredBy(
     // Enter before it), and writes it anew where it moves into another line
     // that was there before (a line joined into another one included).
     const lineOf = (roles: Roles) => {
-      for (let n = $getNodeByKey(key); n !== null; ) {
+      for (let n = $getNodeByKey(key); n !== null;) {
         const parent: LexicalNode | null = n.getParent();
         if (parent === null || storedIn(roles)(parent)) {
           return null;
@@ -931,7 +931,7 @@ function $frameOf(
 function $slotsKeep(prev: EditorState, key: NodeKey): boolean {
   const slots = $readPrev(prev, () => {
     const out: [NodeKey, string, NodeKey][] = [];
-    for (let n = $getNodeByKey(key); n !== null && !$isRootNode(n); ) {
+    for (let n = $getNodeByKey(key); n !== null && !$isRootNode(n);) {
       const parent: LexicalNode | null = n.getParent();
       if (parent !== null) {
         n = parent;
@@ -1007,7 +1007,7 @@ function reordered(
     const out: NodeKey[] = [];
     const node = map.get(parent) as {__first?: NodeKey | null} | undefined;
     const first = node === undefined ? null : node.__first;
-    for (let k = first === undefined ? null : first; k !== null; ) {
+    for (let k = first === undefined ? null : first; k !== null;) {
       const child = map.get(k);
       if (child === undefined) {
         break;
@@ -1020,7 +1020,7 @@ function reordered(
     }
     return out;
   };
-  for (let n = nextMap.get(key); n !== undefined && n.__parent !== null; ) {
+  for (let n = nextMap.get(key); n !== undefined && n.__parent !== null;) {
     const parent = n.__parent;
     const was = prevMap.get(n.__key);
     if (was === undefined || was.__parent !== parent) {
@@ -1043,7 +1043,7 @@ function reordered(
  */
 function placeOf(map: Map<NodeKey, LexicalNode>, key: NodeKey): string {
   const up: string[] = [];
-  for (let n = map.get(key); n !== undefined; ) {
+  for (let n = map.get(key); n !== undefined;) {
     const parent = n.__parent;
     if (parent !== null) {
       up.push(parent);

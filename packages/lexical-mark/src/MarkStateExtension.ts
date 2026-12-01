@@ -99,8 +99,7 @@ export const MARK_STATE_KEY = 'markIds';
  * @experimental
  */
 export type MarkableNodeMatch =
-  | Klass<LexicalNode>
-  | ((node: LexicalNode) => boolean);
+  Klass<LexicalNode> | ((node: LexicalNode) => boolean);
 
 /**
  * The attribute that {@link MarkStateExtension} renders on the element of each
@@ -536,8 +535,7 @@ export function $addMarkID(
 export function $addMarkID(id: string, selection: BaseSelection): LexicalNode[];
 export function $addMarkID(
   ...args:
-    | [string, BaseSelection]
-    | [AnyMarkFlavorExtension, string, BaseSelection]
+    [string, BaseSelection] | [AnyMarkFlavorExtension, string, BaseSelection]
 ): LexicalNode[] {
   const [flavor, id, selection] =
     splitFlavorArgs<[string, BaseSelection]>(args);
@@ -1906,7 +1904,7 @@ function flattenSide(
       push(code, kind, node, 0, ids, position++);
       continue;
     }
-    for (let offset = 0; offset < text.length; ) {
+    for (let offset = 0; offset < text.length;) {
       const at = position + offset;
       if (at < prefix || at >= suffixStart) {
         while (cuts[cut] <= at) {
@@ -2018,7 +2016,7 @@ function matchUnits(
     }
   }
   const pairs: [number, number][] = [];
-  for (let i = 0, j = 0; i < n && j < m; ) {
+  for (let i = 0, j = 0; i < n && j < m;) {
     if (a[a0 + i] === b[b0 + j]) {
       pairs.push([a0 + i, b0 + j]);
       i++;
@@ -2705,7 +2703,7 @@ function $applyInsertedTextMarkIDs(
     }
     // Each run of inserted units between kept ones (the whole gap, when it
     // holds none) is an insertion
-    for (let start = g0; start < g1; ) {
+    for (let start = g0; start < g1;) {
       if (kept[start - g0]) {
         start++;
         continue;
@@ -2735,7 +2733,7 @@ function $applyInsertedTextMarkIDs(
       start = end;
     }
   }
-  for (let i = 0; i < n; ) {
+  for (let i = 0; i < n;) {
     let end = i + 1;
     while (end < n && after.nodes[end] === after.nodes[i]) {
       end++;

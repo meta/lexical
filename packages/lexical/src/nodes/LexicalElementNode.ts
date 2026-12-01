@@ -203,13 +203,7 @@ const elementNodeSchema = nodeSchema<ElementNode>()({
 });
 
 export type ElementFormatType =
-  | 'left'
-  | 'start'
-  | 'center'
-  | 'right'
-  | 'end'
-  | 'justify'
-  | '';
+  'left' | 'start' | 'center' | 'right' | 'end' | 'justify' | '';
 
 /**
  * Wrap any shadow-root child of `node` that is neither an ElementNode nor a

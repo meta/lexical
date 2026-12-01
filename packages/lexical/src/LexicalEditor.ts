@@ -791,13 +791,15 @@ export interface Listeners {
 }
 
 export type MapListeners = {
-  [K in keyof Listeners as Listeners[K] extends Map<
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (...args: any[]) => void | undefined | (() => void),
-    undefined | (() => void)
-  >
-    ? K
-    : never]: Listeners[K] extends Map<
+  [
+    K in keyof Listeners as Listeners[K] extends Map<
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (...args: any[]) => void | undefined | (() => void),
+      undefined | (() => void)
+    >
+      ? K
+      : never
+  ]: Listeners[K] extends Map<
     (...args: infer Args) => void | undefined | (() => void),
     undefined | (() => void)
   >

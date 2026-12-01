@@ -1223,9 +1223,7 @@ export type KeyboardEventModifiers = Pick<
  */
 export type KeyboardEventModifierMask = {
   [K in Exclude<keyof KeyboardEventModifiers, 'key' | 'code'>]?:
-    | boolean
-    | undefined
-    | 'any';
+    boolean | undefined | 'any';
 };
 
 export {CONTROL_OR_OTHER_KEY};
@@ -1549,8 +1547,7 @@ export function $nodesOfType<T extends LexicalNode>(klass: Klass<T>): T[] {
   const editorState = getActiveEditorState();
   if (editorState._readOnly) {
     const nodes = getCachedTypeToNodeMap(editorState).get(klassType) as
-      | undefined
-      | Map<string, T>;
+      undefined | Map<string, T>;
     return nodes ? Array.from(nodes.values()) : [];
   }
   const nodes = editorState._nodeMap;
@@ -2048,8 +2045,7 @@ const InlineNodeBrand: unique symbol = Symbol.for('@lexical/InlineNodeBrand');
 
 /** Returns true if the given node is an inline ElementNode or an inline DecoratorNode. */
 export function $isInlineElementOrDecoratorNode<T>(node: LexicalNode): node is (
-  | ElementNode
-  | DecoratorNode<T>
+  ElementNode | DecoratorNode<T>
 ) & {
   isInline(): true;
   [InlineNodeBrand]: never;
@@ -3683,8 +3679,7 @@ export interface OwnStaticNodeConfig {
   klass: Klass<LexicalNode>;
   ownNodeType: undefined | string;
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>;
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>;
   /**
    * Whether `klass` declared `$config()` itself.
    *
@@ -4723,8 +4718,7 @@ function compileSetters(klass: Klass<LexicalNode>): readonly CompiledSetter[] {
 function resolveGenerated(
   klass: Klass<LexicalNode>,
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>,
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>,
   tables: Pick<CompiledNodeClass, 'getters' | 'setters'>,
 ): null | GeneratedJSONFactory {
   // The nearest declaration up the chain. A class with no `$config` of its own
@@ -5220,8 +5214,7 @@ function buildNodeClassRecord(klass: Klass<LexicalNode>): NodeClassRecord {
       ? ownGetType.call(klass)
       : undefined;
   let ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>;
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>;
   let ownNodeType = nodeType;
   if (nodeConfigRecord) {
     if (nodeType) {
@@ -5349,8 +5342,7 @@ export function isSynthesizedIsInline(isInline: unknown): boolean {
 function injectDeclaredIsInline(
   klass: Klass<LexicalNode>,
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>,
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>,
 ): void {
   if (
     !ownNodeConfig ||
@@ -5379,8 +5371,7 @@ function injectSynthesizedStatics(
   isAbstract: boolean,
   ownNodeType: undefined | string,
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>,
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>,
 ): void {
   if (!isAbstract && ownNodeType) {
     if (!hasOwnStaticMethod(klass, 'getType')) {

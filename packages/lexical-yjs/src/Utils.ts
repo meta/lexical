@@ -476,10 +476,8 @@ export function createLexicalNodeFromCollabNode(
   const nodeInfo = registeredNodes.get(type);
   invariant(nodeInfo !== undefined, 'Node %s is not registered', type);
   const lexicalNode:
-    | DecoratorNode<unknown>
-    | TextNode
-    | ElementNode
-    | LexicalNode = new nodeInfo.klass();
+    DecoratorNode<unknown> | TextNode | ElementNode | LexicalNode =
+    new nodeInfo.klass();
   lexicalNode.__parent = parentKey;
   collabNode._key = lexicalNode.__key;
 
@@ -920,13 +918,11 @@ export function $syncSlotsFromYjsShared(
     if (isReservedSlotName(name)) {
       continue;
     }
-    if (
-      !(
-        slotSharedType instanceof XmlText ||
-        slotSharedType instanceof XmlElement ||
-        slotSharedType instanceof YMap
-      )
-    ) {
+    if (!(
+      slotSharedType instanceof XmlText ||
+      slotSharedType instanceof XmlElement ||
+      slotSharedType instanceof YMap
+    )) {
       continue;
     }
     const existingSlot = $getSlot(lexicalNode, name);
