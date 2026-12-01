@@ -64,13 +64,13 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit;" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -134,25 +134,25 @@ test.describe('Images', () => {
                 class="editor-image"
                 contenteditable="false"
                 data-lexical-decorator="true">
-                <div draggable="true">
+                <span draggable="true">
                   <img
                     class="focused draggable"
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
                     style="height: inherit; max-width: 500px; width: inherit;" />
-                </div>
-                <div>
+                </span>
+                <span>
                   <button class="image-caption-button">Add Caption</button>
-                  <div class="image-resizer image-resizer-n"></div>
-                  <div class="image-resizer image-resizer-ne"></div>
-                  <div class="image-resizer image-resizer-e"></div>
-                  <div class="image-resizer image-resizer-se"></div>
-                  <div class="image-resizer image-resizer-s"></div>
-                  <div class="image-resizer image-resizer-sw"></div>
-                  <div class="image-resizer image-resizer-w"></div>
-                  <div class="image-resizer image-resizer-nw"></div>
-                </div>
+                  <span class="image-resizer image-resizer-n"></span>
+                  <span class="image-resizer image-resizer-ne"></span>
+                  <span class="image-resizer image-resizer-e"></span>
+                  <span class="image-resizer image-resizer-se"></span>
+                  <span class="image-resizer image-resizer-s"></span>
+                  <span class="image-resizer image-resizer-sw"></span>
+                  <span class="image-resizer image-resizer-w"></span>
+                  <span class="image-resizer image-resizer-nw"></span>
+                </span>
               </span>
               <br data-lexical-managed-linebreak="true" />
             </p>
@@ -188,13 +188,13 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit;" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -247,25 +247,25 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit;" />
-              </div>
+              </span>
             </span>
             <span
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit;" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -287,13 +287,13 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit;" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -338,25 +338,25 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit;" />
-              </div>
+              </span>
             </span>
             <span
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit;" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -378,13 +378,13 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit;" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -423,25 +423,25 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="lexical logo"
                   draggable="false"
                   src="${SAMPLE_SVG_URL}"
                   style="height: 112px; max-width: 500px; width: 500px" />
-              </div>
+              </span>
             </span>
             <span
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="a pretty yellow flower :)"
                   draggable="false"
                   src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAASABIAAD/4QCMRXhpZgAATU0AKgAAAAgABQESAAMAAAABAAEAAAEaAAUAAAABAAAASgEbAAUAAAABAAAAUgEoAAMAAAABAAIAAIdpAAQAAAABAAAAWgAAAAAAAABIAAAAAQAAAEgAAAABAAOgAQADAAAAAQABAACgAgAEAAAAAQAAAAagAwAEAAAAAQAAAAcAAAAA/8IAEQgABwAGAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAMCBAEFAAYHCAkKC//EAMMQAAEDAwIEAwQGBAcGBAgGcwECAAMRBBIhBTETIhAGQVEyFGFxIweBIJFCFaFSM7EkYjAWwXLRQ5I0ggjhU0AlYxc18JNzolBEsoPxJlQ2ZJR0wmDShKMYcOInRTdls1V1pJXDhfLTRnaA40dWZrQJChkaKCkqODk6SElKV1hZWmdoaWp3eHl6hoeIiYqQlpeYmZqgpaanqKmqsLW2t7i5usDExcbHyMnK0NTV1tfY2drg5OXm5+jp6vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAQIAAwQFBgcICQoL/8QAwxEAAgIBAwMDAgMFAgUCBASHAQACEQMQEiEEIDFBEwUwIjJRFEAGMyNhQhVxUjSBUCSRoUOxFgdiNVPw0SVgwUThcvEXgmM2cCZFVJInotIICQoYGRooKSo3ODk6RkdISUpVVldYWVpkZWZnaGlqc3R1dnd4eXqAg4SFhoeIiYqQk5SVlpeYmZqgo6SlpqeoqaqwsrO0tba3uLm6wMLDxMXGx8jJytDT1NXW19jZ2uDi4+Tl5ufo6ery8/T19vf4+fr/2wBDAAIDAwMEAwQFBQQGBgYGBggIBwcICA0JCgkKCQ0TDA4MDA4MExEUEQ8RFBEeGBUVGB4jHRwdIyolJSo1MjVFRVz/2wBDAQIDAwMEAwQFBQQGBgYGBggIBwcICA0JCgkKCQ0TDA4MDA4MExEUEQ8RFBEeGBUVGB4jHRwdIyolJSo1MjVFRVz/2gAMAwEAAhEDEQAAAfBeXfV/i9n/2gAIAQEAAQUCmlT7p//aAAgBAxEBPwGWbIKo/wBmP+0f/9oACAECEQE/AYYoHddn7pf7V//aAAgBAQAGPwKFaUpWtZJJVUl//8QAMxABAAMAAgICAgIDAQEAAAILAREAITFBUWFxgZGhscHw0RDh8SAwQFBgcICQoLDA0OD/2gAIAQEAAT8hFyPFTveHPBl//9oADAMBAAIRAxEAABCL/8QAMxEBAQEAAwABAgUFAQEAAQEJAQARITEQQVFhIHHwkYGhsdHB4fEwQFBgcICQoLDA0OD/2gAIAQMRAT8QYOAdB9nP5t//2gAIAQIRAT8QEWh51X58fxf/2gAIAQEAAT8QJfU4BLBcKyeUzf/Z"
                   style="height: inherit; max-width: 500px; width: inherit;" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -500,13 +500,13 @@ test.describe('Images', () => {
                 class="editor-image"
                 contenteditable="false"
                 data-lexical-decorator="true">
-                <div draggable="false">
+                <span draggable="false">
                   <img
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
                     style="height: inherit; max-width: 500px; width: inherit" />
-                </div>
+                </span>
               </span>
               <br data-lexical-managed-linebreak="true" />
             </p>
@@ -534,13 +534,13 @@ test.describe('Images', () => {
                 class="editor-image"
                 contenteditable="false"
                 data-lexical-decorator="true">
-                <div draggable="false">
+                <span draggable="false">
                   <img
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
                     style="height: inherit; max-width: 500px; width: inherit" />
-                </div>
+                </span>
               </span>
               <span data-lexical-text="true">World</span>
             </p>
@@ -578,13 +578,13 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -653,13 +653,13 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -671,13 +671,13 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Daylight fir trees forest glacier green high ice landscape"
                   draggable="false"
                   src="${SAMPLE_LANDSCAPE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -718,13 +718,13 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit" />
-              </div>
+              </span>
             </span>
             <span data-lexical-text="true">&lt;- it works!</span>
           </p>
@@ -763,13 +763,13 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -803,25 +803,25 @@ test.describe('Images', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="lexical logo"
                   draggable="false"
                   src="${SAMPLE_SVG_URL}"
                   style="height: 112px; max-width: 500px; width: 500px" />
-              </div>
+              </span>
             </span>
             <span
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="sample image"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit;" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -832,6 +832,31 @@ test.describe('Images', () => {
 
   test.describe(() => {
     test.skip(({isCollab, isRichText}) => !isRichText || isCollab);
+    for (const selected of [false, true]) {
+      test(`Captionless images have valid paragraph nesting (${selected ? 'selected' : 'unselected'})`, async ({
+        page,
+      }) => {
+        await focusEditor(page);
+        await insertSampleImage(page);
+        const image = page.locator('.editor-image');
+        await expect(image.locator('img')).toBeVisible();
+        if (selected) {
+          await image.locator('img').click();
+          await expect(image.locator('.image-resizer')).toHaveCount(8);
+        }
+
+        const markup = await image.evaluate(element => {
+          const original = element.closest('p').outerHTML;
+          const reparsed = new DOMParser().parseFromString(
+            original,
+            'text/html',
+          ).body.innerHTML;
+          return {original, reparsed};
+        });
+        expect(markup.reparsed).toBe(markup.original);
+      });
+    }
+
     test('Dimensionless SVG renders with a visible bounding box instead of collapsing', async ({
       page,
     }) => {
