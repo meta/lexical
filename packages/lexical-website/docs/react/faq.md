@@ -107,6 +107,12 @@ editor in a positioned container and lay the placeholder over the first line:
   padding: 8px 12px;
 }
 
+/* Without a theme, paragraphs are bare <p> elements with a default top margin
+   that would push the caret below the placeholder */
+.editor-input p {
+  margin: 0;
+}
+
 .editor-placeholder {
   position: absolute;
   /* Match the padding of .editor-input so the text lines up with the caret */
