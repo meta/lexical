@@ -895,6 +895,14 @@ describe('the model of the cmark-gfm pass', () => {
         },
       ],
       [
+        'a field added that is not enumerable',
+        construct => {
+          Object.defineProperty(construct, 'resolveAll', {
+            value: (events: Event[]) => events,
+          });
+        },
+      ],
+      [
         'a field renamed',
         construct => {
           const {continuation} = construct;
@@ -934,6 +942,25 @@ describe('the model of the cmark-gfm pass', () => {
       expect(isKnownSyntax([syntax])).toBe(true);
       Reflect.deleteProperty(construct.continuation!, 'exit');
       Reflect.set(construct, 'exit', exit);
+      expectSkipped(createOwnEditor([syntax]), 'x ©_a_');
+    });
+
+    it("skips the pass where a construct of lexical's syntax has a resolver put into its prototype since lexical marked it", () => {
+      // Codex's repro: micromark reads `resolveTo` through the prototype, and
+      // this one holds state from one parse to the next.
+      const syntax = referenceNeutral(gfmTable);
+      const construct = syntax.flow!.null as Construct;
+      let count = 0;
+      expect(isKnownSyntax([syntax])).toBe(true);
+      Object.setPrototypeOf(construct, {
+        resolveTo(events: Event[]) {
+          if (++count > 2) {
+            throw new Error('state crossed parses');
+          }
+          return events;
+        },
+      });
+      expect(isKnownSyntax([syntax])).toBe(false);
       expectSkipped(createOwnEditor([syntax]), 'x ©_a_');
     });
 
