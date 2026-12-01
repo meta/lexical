@@ -976,6 +976,80 @@ describe('the model of the cmark-gfm pass', () => {
       ).not.toThrow();
     });
 
+    it("skips the pass, without calling it, where a construct of lexical's syntax has a getter added since lexical marked it", () => {
+      // Codex's repro: micromark never reads a symbol key, so the getter is
+      // not called, nor may lexical call it.
+      const editor = createModelEditor(true, [MdastGfmExtension], {}, false);
+      const syntax = getSyntax(editor).find(
+        extension => isReferenceNeutral(extension) && extension.flow?.null,
+      )!;
+      const construct = syntax.flow!.null as Construct;
+      const key = Symbol('metadata');
+      Object.defineProperty(construct, key, {
+        configurable: true,
+        get() {
+          throw new Error('metadata was read');
+        },
+      });
+      onTestFinished(() => {
+        Reflect.deleteProperty(construct, key);
+      });
+      expect(() => expectSkipped(editor, 'x ©_a_')).not.toThrow();
+    });
+
+    it("runs the pass, without calling it, where a construct of lexical's syntax had a getter when lexical marked it", () => {
+      const withGetter = unused();
+      Object.defineProperty(withGetter, Symbol('metadata'), {
+        get() {
+          throw new Error('metadata was read');
+        },
+      });
+      const exportWithConstruct = (construct: Construct) => {
+        const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
+        expect(isKnownSyntax([syntax])).toBe(true);
+        return exportWith(createOwnEditor([syntax]), 'x ©_a_');
+      };
+      expect(exportWithConstruct(withGetter)).toBe(
+        exportWithConstruct(unused()),
+      );
+    });
+
+    it("skips the pass where a construct of lexical's syntax has its getter replaced since lexical marked it", () => {
+      // The getters are told apart by identity, as functions are.
+      const construct = unused();
+      Object.defineProperty(construct, 'meta', {
+        configurable: true,
+        get: () => 1,
+      });
+      const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
+      expect(isKnownSyntax([syntax])).toBe(true);
+      Object.defineProperty(construct, 'meta', {get: () => 1});
+      expectSkipped(createOwnEditor([syntax]), 'x ©_a_');
+    });
+
+    it("reads no deeper than the continuation of a construct of lexical's syntax", () => {
+      // Claude's repro: micromark reads no other object in a construct, and
+      // one deep enough overflows the stack where it is read.
+      const createChain = () => {
+        let chain: object = {};
+        for (let i = 0; i < 20000; i++) {
+          chain = {next: chain};
+        }
+        return chain;
+      };
+      const construct = unused();
+      Reflect.set(construct, 'meta', createChain());
+      const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
+      expect(isKnownSyntax([syntax])).toBe(true);
+      expect(exportWith(createOwnEditor([syntax]), 'x ©_a_')).toBe(
+        'x &#xA9;_a_',
+      );
+      Reflect.set(construct, 'meta', createChain());
+      expect(() =>
+        expectSkipped(createOwnEditor([syntax]), 'x ©_a_'),
+      ).not.toThrow();
+    });
+
     it('keeps the syntax lexical marked where a hook of it is empty', () => {
       // micromark reads no construct from an empty hook.
       const syntax = getSyntax(createModelEditor()).find(
