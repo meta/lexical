@@ -807,12 +807,7 @@ describe('the model of the cmark-gfm pass', () => {
               expect(() => {
                 (construct as Construct).tokenize = unused().tokenize;
               }).toThrow(TypeError);
-              const {continuation} = construct as Construct;
-              if (continuation) {
-                expect(() => {
-                  continuation.tokenize = unused().tokenize;
-                }).toThrow(TypeError);
-              }
+              expect((construct as Construct).continuation).toBeUndefined();
             }
           }
         }

@@ -30,14 +30,14 @@ const CJK_FRIENDLY_VARIANT = '__lexicalCjkFriendlyVariant';
 // The extensions that lexical marked: frozen copies of its syntax, which
 // hold frozen copies of their hooks and constructs. The micromark objects
 // that the copies are made from are not touched, and the marked syntax cannot
-// be changed in place: a write to it throws.
+// be changed in place: a write to it throws in strict mode code and is
+// ignored elsewhere.
 let markedSyntax: WeakSet<MicromarkExtension> | null = null;
 
 /**
  * A frozen copy of `construct`, an object in a hook, once each: its own
- * enumerable fields, with its `continuation`, which micromark reads as a
- * construct, copied so too, one level only. Anything else, functions and any
- * other object among it, is held as it is.
+ * enumerable fields. Functions and any object among them are held as they
+ * are; lexical's syntax has no container construct, so no `continuation`.
  */
 function freezeConstruct(
   construct: unknown,
@@ -48,12 +48,7 @@ function freezeConstruct(
   }
   let copy = copies.get(construct);
   if (!copy) {
-    const fields: Record<string, unknown> = {...construct};
-    const {continuation} = fields;
-    if (typeof continuation === 'object' && continuation !== null) {
-      fields.continuation = Object.freeze({...continuation});
-    }
-    copy = Object.freeze(fields);
+    copy = Object.freeze({...construct});
     copies.set(construct, copy);
   }
   return copy;
