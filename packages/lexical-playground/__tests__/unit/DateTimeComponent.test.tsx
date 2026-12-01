@@ -19,7 +19,16 @@ import {
 import * as React from 'react';
 import {act} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
-import {afterEach, assert, beforeAll, describe, expect, it, vi} from 'vitest';
+import {
+  afterEach,
+  assert,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 
 import {
   $createDateTimeNodeFromValue,
@@ -79,9 +88,17 @@ beforeAll(async () => {
   await import('../../src/nodes/DateTimeNode/DateTimeComponent');
 });
 
+// The picker opens on the current month, so every run sees the same one:
+// December 2026, whose grid starts with hidden days of November
+beforeEach(() => {
+  vi.useFakeTimers({toFake: ['Date']});
+  vi.setSystemTime(new Date(2026, 11, 15));
+});
+
 afterEach(async () => {
   await act(async () => reactRoot.unmount());
   container.remove();
+  vi.useRealTimers();
 });
 
 function getChip(): HTMLElement | null {
@@ -138,8 +155,8 @@ async function typeTime(time: string): Promise<void> {
 }
 
 // Clicks a day other than the selected one and returns it as YYYY-MM-DD.
-// The days of the months around it have no button, and on the first days of
-// a month the calendar starts with some.
+// The picker hides the days of the months around it, which have no button;
+// most months start with some.
 async function pickOtherDay(): Promise<string> {
   const day = Array.from(
     document.querySelectorAll('.dateTimePicker [data-day]'),
