@@ -2186,9 +2186,12 @@ function analyzeForCmarkGfm(
   // syntax: a sequence, code, or an escaped character; or BLOCK_SYNTAX.
   const accountedIn = new Int32Array(length).fill(-1);
   const subjects: CmarkSubject[] = [];
-  // The containers that hold the token at hand, and the innermost one that
-  // holds each subject.
+  // The containers that hold the token at hand, a list as its item at hand,
+  // and the innermost one that holds each subject. Readers split the items
+  // of a list alike, so the region of a subject in a list is its item.
   const containers: [start: number, end: number][] = [];
+  // Whether each of `containers` is a list.
+  const areLists: boolean[] = [];
   const containerOf: [start: number, end: number][] = [];
   const pairs: {id: number; seen: number}[] = [];
   const parentPairs: number[] = [];
@@ -2211,6 +2214,7 @@ function analyzeForCmarkGfm(
         pairs.pop();
       } else if (CONTAINER_TYPES.test(type)) {
         containers.pop();
+        areLists.pop();
       } else if (type === 'link' || type === 'image') {
         const link = links.pop()!;
         if (link.label && (link.isImage || !(link.isInline || link.isFull))) {
@@ -2262,8 +2266,18 @@ function analyzeForCmarkGfm(
       accountedIn[end - 1] = current;
     } else if (PREFIX_TYPES.test(type)) {
       accountedIn.fill(BLOCK_SYNTAX, start, end);
+      const top = containers.length - 1;
+      if (type === 'listItemPrefix' && top >= 0 && areLists[top]) {
+        // The item at hand ends where the next starts, which ends with the
+        // list.
+        const item = containers[top];
+        const listEnd = item[1];
+        item[1] = Math.max(item[0], start);
+        containers[top] = [start, listEnd];
+      }
     } else if (CONTAINER_TYPES.test(type)) {
       containers.push([start, end]);
+      areLists.push(type !== 'blockQuote');
     } else if (type === 'link' || type === 'image') {
       links.push({
         isFull: false,
@@ -2503,7 +2517,8 @@ function indexRegions(markdown: string, accountedIn: Int32Array): RegionIndex {
 
 /**
  * The region check: other readers may read the lines of `subject`, and the
- * lines touching them in `container`, otherwise than micromark, as text
+ * lines touching them in its container (its list item, or the block quote
+ * or document that holds it), otherwise than micromark, as text
  * where micromark reads a definition, raw HTML or a link destination, so a
  * marker or a backtick there that micromark does not read as syntax inside
  * `subject` is one they might pair across. A table cell, which readers parse
@@ -3276,11 +3291,7 @@ function searchCmarkGfm(
   };
   // The pairs with a member that `edits` repairs and a member that still
   // fails, which cannot be repaired.
-  const getPartialPairs = (
-    search: SubjectSearch,
-    edits: Edits,
-    from: Edits = search.start,
-  ) => {
+  const getPartialPairs = (search: SubjectSearch, edits: Edits) => {
     const partial = new Set<number>();
     for (const run of search.subject.runs) {
       if (!isFailing(run, edits)) {
@@ -3291,7 +3302,10 @@ function searchCmarkGfm(
           !search.blocked.has(pair) &&
           members
             .get(pair)!
-            .some(other => isFailing(other, from) && !isFailing(other, edits))
+            .some(
+              other =>
+                isFailing(other, search.start) && !isFailing(other, edits),
+            )
         ) {
           partial.add(pair);
         }

@@ -1008,15 +1008,11 @@ const LARGE: [string, BlockContent][] = [
     ),
   ],
   [
-    // Loose, as the region check reads the lines of a tight list whole
-    // (see below).
     'a code block with a blank line in an item',
     list(
-      forty().map((child, i) => ({
-        ...item(child, ...(i === 10 ? [code('a\n\nx ©_a_ in code\n\nb')] : [])),
-        spread: true,
-      })),
-      {spread: true},
+      forty().map((child, i) =>
+        item(child, ...(i === 10 ? [code('a\n\nx ©_a_ in code\n\nb')] : [])),
+      ),
     ),
   ],
   [
@@ -1200,19 +1196,43 @@ describe('the cmark-gfm pass in a list or block quote larger than half', () => {
   });
 
   it('repairs the items of a tight list beside a fence in an item', () => {
-    // The region check of the whole reads the lines of a tight list
-    // together, the backticks of the fence among them, and the search of the
-    // whole repairs nothing there; that of the items reads each item alone.
+    // The region check reads the lines of an item alone, without the
+    // backticks of the fence in another, whether the search reads the list
+    // whole or item by item.
     const block = list(
       forty().map((child, i) =>
         i === 10 ? item(child, code('a\n\nb')) : item(child),
       ),
     );
+    const blocks = ['Intro.', 'BLOCK'];
     const editor = createBlockEditor(() => block);
-    const out = exportBlocks(editor, ['Intro.', 'BLOCK']);
+    const out = exportBlocks(editor, blocks);
     expect(countReferences(out)).toBe(2);
+    expect(out).toBe(
+      exportBlocks(
+        createBlockEditor(() => block, WHOLE),
+        blocks,
+      ),
+    );
     expect(readsAs(editor, out, out.replace(/&#xA9;/g, '©'))).toBe(true);
   });
+
+  it.each([
+    // cmark-gfm reads `©_a_` in the last item without emphasis, and
+    // `&#xA9;_a_` with it.
+    ['- x\n- ```\n  a\n  ```\n- ©_a_', '- x\n- ```\n  a\n  ```\n- &#xA9;_a_'],
+    ['- `\n- x ©_a_', '- `\n- x &#xA9;_a_'],
+  ])(
+    'repairs an item of a tight list read whole beside a backtick in another in %j',
+    (markdown, expected) => {
+      for (const config of [{}, WHOLE]) {
+        const editor = createEditor(config);
+        const out = exportBlocks(editor, [markdown]);
+        expect(out).toBe(expected);
+        expect(readsAs(editor, out, markdown)).toBe(true);
+      }
+    },
+  );
 
   // lexical's own handler writes every list.
   it.each(['listItem', 'blockquote'])(
