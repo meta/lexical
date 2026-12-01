@@ -1050,6 +1050,42 @@ describe('the model of the cmark-gfm pass', () => {
       ).not.toThrow();
     });
 
+    it("skips the pass where a construct of lexical's syntax has a deep continuation added since lexical marked it", () => {
+      // Claude's repro: micromark reads the continuation of a construct, but
+      // not the continuation of that, and a chain of them deep enough
+      // overflows the stack where it is read.
+      const editor = createModelEditor(true, [MdastGfmExtension], {}, false);
+      const syntax = getSyntax(editor).find(
+        extension => isReferenceNeutral(extension) && extension.flow?.null,
+      )!;
+      const construct = syntax.flow!.null as Construct;
+      let chain: Construct = unused();
+      for (let i = 0; i < 100000; i++) {
+        chain = {...unused(), continuation: chain};
+      }
+      Reflect.set(construct, 'continuation', chain);
+      onTestFinished(() => {
+        Reflect.deleteProperty(construct, 'continuation');
+      });
+      expect(() => expectSkipped(editor, 'x ©_a_')).not.toThrow();
+    });
+
+    it("compares the continuation of a construct of lexical's syntax one level only", () => {
+      // As micromark reads it: the fields of the continuation, but not what
+      // they hold.
+      const construct: Construct = {
+        ...unused(),
+        continuation: {...unused(), continuation: unused()},
+      };
+      const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
+      expect(isKnownSyntax([syntax])).toBe(true);
+      construct.continuation!.continuation!.tokenize = (_effects, ok) => ok;
+      expect(isKnownSyntax([syntax])).toBe(true);
+      construct.continuation!.resolveAll = events => events;
+      expect(isKnownSyntax([syntax])).toBe(false);
+      expectSkipped(createOwnEditor([syntax]), 'x ©_a_');
+    });
+
     it('keeps the syntax lexical marked where a hook of it is empty', () => {
       // micromark reads no construct from an empty hook.
       const syntax = getSyntax(createModelEditor()).find(

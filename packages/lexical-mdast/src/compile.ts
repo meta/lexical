@@ -40,14 +40,17 @@ let markedConstructs: WeakMap<
  * itself and, for an object, its prototype, which micromark reads fields
  * through, and the number of its own fields, those not enumerable among
  * them, and each by key with what its descriptor holds (the value, or the
- * getter and setter), once each. No getter is called, and no field but
- * `continuation`, the one construct micromark reads in a construct, is read
- * deeper: an object in any other field is held as itself.
+ * getter and setter), once each. No getter is called. The `continuation` of
+ * a construct, the one construct micromark reads in a construct, is read so
+ * too, one level only, as micromark reads it: an object in any other field,
+ * or in a field of the continuation (its own `continuation` among them), is
+ * held as itself.
  */
 function readConstruct(
   value: unknown,
   seen: Set<object>,
   into: unknown[],
+  isContinuation = false,
 ): void {
   into.push(value);
   if (typeof value !== 'object' || value === null || seen.has(value)) {
@@ -60,8 +63,8 @@ function readConstruct(
   for (const key of keys) {
     const field = Object.getOwnPropertyDescriptor(value, key)!;
     into.push(key, field.get, field.set);
-    if (key === 'continuation' && !field.get) {
-      readConstruct(field.value, seen, into);
+    if (key === 'continuation' && !isContinuation) {
+      readConstruct(field.value, seen, into, true);
     } else {
       into.push(field.value);
     }
@@ -74,9 +77,12 @@ function readConstruct(
  * (`tokenize`, `resolveAll`, `previous`, …), enumerable or not, so that a
  * construct of a marked extension whose fields are replaced later, or whose
  * prototype is, is told apart too. Fields are compared by identity, getters
- * too, without being called. What a function holds in its closure (a
- * getter's among them), what a prototype holds, and what an object in a
- * field other than `continuation` holds, are not read.
+ * too, without being called; the `continuation` of a construct is read as
+ * the construct is, one level only. What a function holds in its closure (a
+ * getter's among them) or as its own properties (such as a replaced
+ * `call`), what a prototype holds, what an object in a field other than
+ * `continuation` holds, and what the continuation holds below its own
+ * fields, are not read.
  */
 function readConstructs(extension: MicromarkExtension): Map<string, unknown[]> {
   const constructs = new Map<string, unknown[]>();
@@ -121,10 +127,13 @@ function mark(
  * Whether `extension`, which lexical marked, holds the constructs it held
  * when lexical marked it, with the prototypes and the own fields, enumerable
  * or not, they held then, each field's value or getter and setter the same
- * by identity. A field put into a prototype they held then, such as
+ * by identity, and the `continuation` of each, one level only, compared
+ * so too. A field put into a prototype they held then, such as
  * `Object.prototype`, is not told apart, nor is a function (a getter among
- * them) that reads state of its closure otherwise than before, nor a change
- * inside an object a field other than `continuation` holds.
+ * them) that reads state of its closure otherwise than before, nor a
+ * property of a function object (such as a replaced `call`), nor a change
+ * inside an object a field other than `continuation` holds, nor a change in
+ * the continuation below its own fields.
  *
  * @internal
  */
