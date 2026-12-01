@@ -7,17 +7,13 @@
  * @flow strict
  */
 
-import type {
-  ElementFormatType,
-  LexicalEditor,
-  EditorThemeClasses,
-  LexicalNode,
-  NodeKey,
-} from 'lexical';
+import type {ElementFormatType, NodeKey} from 'lexical';
+
+import * as React from 'react';
 
 type Props = Readonly<{
   children: React.Node,
-  format: ?ElementFormatType,
+  format?: ElementFormatType | null,
   nodeKey: NodeKey,
   className: Readonly<{
     base: string,
@@ -25,4 +21,6 @@ type Props = Readonly<{
   }>,
 }>;
 
-declare export function BlockWithAlignableContents(v: Props): React.Node;
+declare export function BlockWithAlignableContents(
+  props: Props,
+): React.JSX.Element;
