@@ -773,6 +773,19 @@ describe('the model of the cmark-gfm pass', () => {
         },
         'x ©_a_',
       ],
+      [
+        'a copy of the syntax lexical has for strikethrough, with its marks',
+        () => {
+          const syntax = getMarkedSyntax(MdastStrikethroughExtension);
+          return [
+            Object.create(
+              Object.getPrototypeOf(syntax),
+              Object.getOwnPropertyDescriptors(syntax),
+            ) as MicromarkExtension,
+          ];
+        },
+        'x ©_a_',
+      ],
     ])('skips the pass beside %s', (_, getExtensions, markdown) => {
       expectSkipped(createOwnEditor(getExtensions()), markdown);
       // The stock syntax repairs it.
@@ -802,6 +815,7 @@ describe('the model of the cmark-gfm pass', () => {
             (record as Record<string, unknown>).x = null;
           }).toThrow(TypeError);
           for (const value of Object.values(record as object)) {
+            expect(Object.isFrozen(value)).toBe(true);
             for (const construct of Array.isArray(value) ? value : [value]) {
               expect(Object.isFrozen(construct)).toBe(true);
               expect(() => {
