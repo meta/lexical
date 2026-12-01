@@ -77,8 +77,10 @@ it goes in an `aria-hidden` `<div>` right after the editable `<div>`:
 </div>
 ```
 
-This lets the placeholder be any JSX: several lines, links, or different
-content when the editor is read-only (pass a function of `isEditable`). Screen
+This lets the placeholder be any JSX: several lines, formatted text, or
+different content when the editor is read-only (pass a function of
+`isEditable`). Keep it free of links and other focusable elements: it is
+hidden from screen readers and, with the recipe below, cannot be clicked. Screen
 readers get the text from `aria-placeholder` on the editable element, which is
 why `ContentEditable` requires `aria-placeholder` whenever you pass
 `placeholder`. That works while the element has a role: when the editor is
@@ -137,6 +139,10 @@ editor in a positioned container and lay the placeholder over the first line:
   pointer-events: none;
 }
 ```
+
+The recipe keeps a one-line placeholder on one line and ends it with an
+ellipsis when it is too long. For a placeholder of several lines, leave out
+`white-space: nowrap` and `text-overflow: ellipsis` (and `overflow: hidden`).
 
 As with a native `<input>`, the placeholder stays visible while the empty editor
 has focus and goes away as soon as there is content. It is only shown while the

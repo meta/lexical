@@ -35,7 +35,9 @@ export {ContentEditableElement, type ContentEditableElementProps};
  * `position: absolute` with the editor's padding as its offset, and
  * `pointer-events: none` so clicks on it reach the editor. The offset must also
  * account for the first paragraph's top margin, which is 1em on a bare `<p>`
- * when no theme resets it (the React FAQ's recipe sets it to 0). Assistive
+ * when no theme resets it (the recipe in the
+ * [React FAQ](https://lexical.dev/docs/react/faq#why-does-my-placeholder-show-up-below-the-editor)
+ * sets it to 0). Assistive
  * technology reads `aria-placeholder` from the editable element while it has a
  * role: when the editor is editable, has an accessible name (`aria-label`,
  * `aria-labelledby` or `title`), or is given a `role`.
