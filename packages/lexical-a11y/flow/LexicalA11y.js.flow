@@ -58,7 +58,7 @@ declare export var HistoryAnnounceExtension: LexicalExtension<
   HistoryAnnounceExtensionConfig,
   '@lexical/a11y/HistoryAnnounce',
   NamedSignalsOutput<HistoryAnnounceExtensionConfig>,
-  void,
+  unknown,
 >;
 
 export type EditorModeAnnounceExtensionConfig = {
@@ -70,7 +70,7 @@ declare export var EditorModeAnnounceExtension: LexicalExtension<
   EditorModeAnnounceExtensionConfig,
   '@lexical/a11y/EditorModeAnnounce',
   NamedSignalsOutput<EditorModeAnnounceExtensionConfig>,
-  void,
+  unknown,
 >;
 
 export type ContainerRegistry<Options> = RefCountedRegistry<
@@ -82,19 +82,19 @@ declare export var FocusTrapExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/a11y/FocusTrap',
   ContainerRegistry<FocusTrapOptions>,
-  void,
+  unknown,
 >;
 
 declare export var RovingTabIndexExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/a11y/RovingTabIndex',
   ContainerRegistry<RovingTabIndexOptions>,
-  void,
+  unknown,
 >;
 
 declare export var FocusManagerExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/a11y/FocusManager',
   ContainerRegistry<FocusManagerOptions>,
-  void,
+  unknown,
 >;

@@ -8,22 +8,28 @@
  */
 
 import type {
+  BaseStaticNodeConfig,
+  DOMConversionOutput,
+  DOMExportOutput,
   EditorConfig,
-  LexicalNode,
+  ExtensionConfigBase,
+  GeneratedJSONFactory,
+  LexicalEditor,
+  LexicalExtension,
+  LexicalParseJSON,
+  LineBreakNode,
   NodeKey,
+  NodeSerializationSchema,
   ParagraphNode,
   RangeSelection,
-  EditorThemeClasses,
-  LexicalEditor,
-  LineBreakNode,
   SerializedElementNode,
-  SerializedTabNode,
+  SerializedTextNode,
   TabNode,
-  LexicalExtension,
-  ExtensionConfigBase,
 } from 'lexical';
+import type {NamedSignalsOutput} from '@lexical/extension';
+import type {DOMImportRule, ElementSelectorBuilder} from '@lexical/html';
 
-import {ElementNode, TextNode} from 'lexical';
+import {ElementNode, LexicalNode, TextNode} from 'lexical';
 
 /**
  *  CodeHighlighter
@@ -39,13 +45,25 @@ declare export function $getStartOfCodeInLine(
   node: CodeHighlightNode | TabNode | LineBreakNode,
   offset: number,
 };
+
+declare export function $getCodeLineDirection(
+  anchor: CodeHighlightNode | TabNode | LineBreakNode,
+): 'ltr' | 'rtl' | null;
+
 /**
  * CodeHighlightNode
  */
 
+// TS: `Spread<...>`; `lexical`'s Flow types do not declare `Spread`.
+type SerializedCodeHighlightNode = {
+  ...SerializedTextNode,
+  highlightType: string | null | void,
+  ...
+};
+
 declare export function $createCodeHighlightNode(
-  text: string,
-  highlightType?: string,
+  text?: string,
+  highlightType?: ?string,
 ): CodeHighlightNode;
 
 declare export function $isCodeHighlightNode(
@@ -54,22 +72,105 @@ declare export function $isCodeHighlightNode(
 
 declare export class CodeHighlightNode extends TextNode {
   __highlightType: ?string;
-  constructor(text?: string, highlightType?: string, key?: NodeKey): void;
+  constructor(text?: string, highlightType?: ?string, key?: NodeKey): void;
+  // TS also intersects `StaticNodeTypeAccessor` and `StaticNodeConfigAccessor`,
+  // which `lexical`'s Flow types do not declare.
+  $config(): BaseStaticNodeConfig & {
+    readonly text?: {
+      readonly extends: typeof LexicalNode,
+      readonly generated: GeneratedJSONFactory,
+      readonly importDOM: {
+        readonly '#text': () => {
+          conversion: (domNode: Node) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly b: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly code: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly em: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly i: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly mark: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly s: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly span: () => {
+          conversion: (domNode: HTMLSpanElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly strong: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly sub: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly sup: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly u: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+      },
+      readonly json: NodeSerializationSchema,
+    } | void,
+  } & {
+    readonly 'code-highlight'?: {
+      readonly extends: typeof TextNode,
+      readonly generated: GeneratedJSONFactory,
+      readonly json: NodeSerializationSchema,
+    } | void,
+  };
+  getHighlightType(): ?string;
+  setHighlightType(highlightType?: ?string): this;
+  canHaveFormat(): boolean;
   createDOM(config: EditorConfig): HTMLElement;
+  updateDOM(
+    prevNode: CodeHighlightNode,
+    dom: HTMLElement,
+    config: EditorConfig,
+  ): boolean;
   setFormat(format: number): this;
+  isParentRequired(): true;
+  createParentElementNode(): ElementNode;
+  exportJSON(compact?: false): SerializedCodeHighlightNode;
+  updateFromJSON(
+    serializedNode: LexicalParseJSON<SerializedCodeHighlightNode>,
+  ): this;
 }
 
-declare export var DEFAULT_CODE_LANGUAGE: string;
+declare export var DEFAULT_CODE_LANGUAGE: 'javascript';
 
 declare export var getDefaultCodeLanguage: () => string;
 
-declare export function $getFirstCodeNodeOfLine(
-  anchor: CodeHighlightNode | TabNode | LineBreakNode,
-): CodeHighlightNode | TabNode | LineBreakNode;
+declare export function $getFirstCodeNodeOfLine<
+  T extends TextNode | LineBreakNode,
+>(
+  anchor: T,
+): T | CodeHighlightNode | TabNode;
 
-declare export function $getLastCodeNodeOfLine(
-  anchor: CodeHighlightNode | TabNode | LineBreakNode,
-): CodeHighlightNode | TabNode | LineBreakNode;
+declare export function $getLastCodeNodeOfLine<
+  T extends TextNode | LineBreakNode,
+>(
+  anchor: T,
+): T | CodeHighlightNode | TabNode;
 
 declare export function $outdentLeadingSpaces(
   node: CodeHighlightNode,
@@ -95,29 +196,84 @@ declare export function $replaceCodeTokensAddedTo(
  * CodeNode
  */
 
+// TS: `Spread<...>`; `lexical`'s Flow types do not declare `Spread`.
 export type SerializedCodeNode = {
   ...SerializedElementNode,
   language: string | null | void,
+  theme?: string | void,
   ...
 };
 
-declare export function $createCodeNode(language: ?string): CodeNode;
+declare export function $createCodeNode(
+  language?: ?string,
+  theme?: ?string,
+): CodeNode;
 
-declare export function $isCodeNode(
-  node: ?LexicalNode,
-): node is CodeNode;
+declare export function $isCodeNode(node: ?LexicalNode): node is CodeNode;
 
 declare export class CodeNode extends ElementNode {
   __language: string | null | void;
+  __theme: string | void;
+  __isSyntaxHighlightSupported: boolean;
+  // TS also intersects `StaticNodeTypeAccessor` and `StaticNodeConfigAccessor`,
+  // which `lexical`'s Flow types do not declare.
+  $config(): BaseStaticNodeConfig & {
+    readonly code?: {
+      readonly children: 'inline',
+      readonly extends: typeof ElementNode,
+      readonly generated: GeneratedJSONFactory,
+      readonly importDOM: {
+        readonly code: (node: Node) => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 1,
+        } | null,
+        readonly div: () => {
+          conversion: (domNode: Node) => DOMConversionOutput,
+          priority: 1,
+        },
+        readonly pre: () => {
+          conversion: (domNode: HTMLElement) => DOMConversionOutput,
+          priority: 0,
+        },
+        readonly table: (node: Node) => {
+          conversion: () => DOMConversionOutput,
+          priority: 3,
+        } | null,
+        readonly td: (node: Node) => {
+          conversion: () => DOMConversionOutput,
+          priority: 3,
+        } | null,
+        readonly tr: (node: Node) => {
+          conversion: () => DOMConversionOutput,
+          priority: 3,
+        } | null,
+      },
+      readonly json: NodeSerializationSchema,
+    } | void,
+  };
   constructor(language?: ?string, key?: NodeKey): void;
+  afterCloneFrom(prevNode: CodeNode): void;
   createDOM(config: EditorConfig): HTMLElement;
+  updateDOM(
+    prevNode: CodeNode,
+    dom: HTMLElement,
+    config: EditorConfig,
+  ): boolean;
+  exportDOM(editor: LexicalEditor): DOMExportOutput;
   insertNewAfter(
     selection: RangeSelection,
     restoreSelection?: boolean,
   ): null | ParagraphNode | CodeHighlightNode | TabNode;
-  collapseAtStart(): true;
-  setLanguage(language: string): void;
-  getLanguage(): string | void;
+  canIndent(): false;
+  collapseAtStart(): boolean;
+  setLanguage(language: ?string): this;
+  getLanguage(): ?string;
+  setIsSyntaxHighlightSupported(isSupported: boolean): this;
+  getIsSyntaxHighlightSupported(): boolean;
+  setTheme(theme: ?string): this;
+  getTheme(): string | void;
+  exportJSON(compact?: false): SerializedCodeNode;
+  updateFromJSON(serializedNode: LexicalParseJSON<SerializedCodeNode>): this;
 }
 
 /**
@@ -126,16 +282,32 @@ declare export class CodeNode extends ElementNode {
 
 declare export function registerCodeGutter(editor: LexicalEditor): () => void;
 
-declare export var CodeExtension: LexicalExtension<ExtensionConfigBase, "@lexical/code", unknown, unknown>;
+declare export var CodeExtension: LexicalExtension<
+  ExtensionConfigBase,
+  '@lexical/code',
+  unknown,
+  unknown,
+>;
+
+declare export var CodeImportRules: Array<
+  DOMImportRule<ElementSelectorBuilder<HTMLElement, Record<string, empty>>>,
+>;
 
 export type CodeIndentConfig = {
   disabled: boolean,
   tabSize: number | void,
+  escapeWithArrows: boolean,
 };
 
 declare export function registerCodeIndentation(
   editor: LexicalEditor,
   tabSize?: number,
+  escapeWithArrows?: boolean,
 ): () => void;
 
-declare export var CodeIndentExtension: LexicalExtension<CodeIndentConfig, "@lexical/code-indent", unknown, unknown>;
+declare export var CodeIndentExtension: LexicalExtension<
+  CodeIndentConfig,
+  '@lexical/code-indent',
+  NamedSignalsOutput<CodeIndentConfig>,
+  unknown,
+>;

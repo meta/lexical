@@ -23,11 +23,12 @@ export type Transformer =
   | TextMatchTransformer;
 
 export type ElementTransformer = {
+  // TS: `Klass<LexicalNode>[]`; `lexical`'s Flow types do not declare `Klass`.
   dependencies: Class<LexicalNode>[],
   export: (
     node: LexicalNode,
     traverseChildren: (node: ElementNode) => string,
-    selection?: ?BaseSelection,
+    selection?: BaseSelection | null,
     traverseBlocks?: (node: ElementNode) => string,
   ) => string | null,
   regExp: RegExp,
@@ -42,27 +43,28 @@ export type ElementTransformer = {
 };
 
 export type MultilineElementTransformer = {
-  dependencies: Class<LexicalNode>[];
+  handleImportAfterStartMatch?: (args: {
+    lines: string[],
+    rootNode: ElementNode,
+    startLineIndex: number,
+    startMatch: RegExpMatchArray,
+    transformer: MultilineElementTransformer,
+  }) => [boolean, number] | null | void,
+  // TS: `Klass<LexicalNode>[]`; `lexical`'s Flow types do not declare `Klass`.
+  dependencies: Class<LexicalNode>[],
   export?: (
     node: LexicalNode,
     traverseChildren: (node: ElementNode) => string,
-    selection?: ?BaseSelection,
+    selection?: BaseSelection | null,
     traverseBlocks?: (node: ElementNode) => string,
-  ) => string | null;
-  handleImportAfterStartMatch?: (args: {
-    lines: string[];
-    rootNode: ElementNode;
-    startLineIndex: number;
-    startMatch: RegExp$matchResult;
-    transformer: MultilineElementTransformer;
-  }) => [boolean, number] | null | void;
-  regExpStart: RegExp;
+  ) => string | null,
+  regExpStart: RegExp,
   regExpEnd?:
     | RegExp
     | {
-        optional?: true;
-        regExp: RegExp;
-      };
+        optional?: true,
+        regExp: RegExp,
+      },
   replace: (
     rootNode: ElementNode,
     children: LexicalNode[] | null,
@@ -70,8 +72,8 @@ export type MultilineElementTransformer = {
     endMatch: string[] | null,
     linesInBetween: string[] | null,
     isImport: boolean,
-  ) => boolean | void;
-  type: 'multiline-element';
+  ) => boolean | void,
+  type: 'multiline-element',
 };
 
 export type TextFormatTransformer = Readonly<{
@@ -82,19 +84,22 @@ export type TextFormatTransformer = Readonly<{
 }>;
 
 export type TextMatchTransformer = Readonly<{
+  // TS: `Klass<LexicalNode>[]`; `lexical`'s Flow types do not declare `Klass`.
   dependencies: Class<LexicalNode>[],
   export?: (
     node: LexicalNode,
     exportChildren: (node: ElementNode) => string,
     exportFormat: (node: TextNode, textContent: string) => string,
   ) => string | null,
-  getEndIndex?: (node: TextNode, match: RegExp$matchResult) => number | false;
   importRegExp?: RegExp,
   regExp: RegExp,
-  replace?: (node: TextNode, match: RegExp$matchResult) => void | TextNode,
+  replace?: (node: TextNode, match: RegExpMatchArray) => void | TextNode,
+  getEndIndex?: (node: TextNode, match: RegExpMatchArray) => number | false,
   trigger?: string,
   type: 'text-match',
 }>;
+
+declare export function isTableRowDivider(line: string): boolean;
 
 declare export function registerMarkdownShortcuts(
   editor: LexicalEditor,
@@ -127,13 +132,7 @@ declare export function $generateNodesFromMarkdownString(
   transformers?: Transformer[],
   shouldPreserveNewLines?: boolean | MarkdownImportOptions,
   shouldMergeAdjacentLines?: boolean,
-): Array<LexicalNode>;
-
-declare export function $convertSelectionToMarkdownString(
-  transformers?: Transformer[],
-  selection: BaseSelection | null,
-  shouldPreserveNewLines?: boolean | MarkdownExportOptions,
-): string;
+): LexicalNode[];
 
 declare export function $convertToMarkdownString(
   transformers?: Transformer[],
@@ -141,28 +140,34 @@ declare export function $convertToMarkdownString(
   shouldPreserveNewLines?: boolean | MarkdownExportOptions,
 ): string;
 
-declare export var INLINE_CODE: TextFormatTransformer;
-declare export var HIGHLIGHT: TextFormatTransformer;
-declare export var BOLD_ITALIC_STAR: TextFormatTransformer;
-declare export var BOLD_ITALIC_UNDERSCORE: TextFormatTransformer;
-declare export var BOLD_STAR: TextFormatTransformer;
-declare export var BOLD_UNDERSCORE: TextFormatTransformer;
-declare export var STRIKETHROUGH: TextFormatTransformer;
-declare export var ITALIC_STAR: TextFormatTransformer;
-declare export var ITALIC_UNDERSCORE: TextFormatTransformer;
+declare export function $convertSelectionToMarkdownString(
+  transformers: Transformer[] | void,
+  selection: BaseSelection | null,
+  shouldPreserveNewLines?: boolean | MarkdownExportOptions,
+): string;
 
-declare export var HEADING: ElementTransformer;
-declare export var QUOTE: ElementTransformer;
-declare export var QUOTE_CONTAINER: ElementTransformer;
-declare export var CODE: MultilineElementTransformer;
-declare export var UNORDERED_LIST: ElementTransformer;
-declare export var CHECK_LIST: ElementTransformer;
-declare export var ORDERED_LIST: ElementTransformer;
+declare export const HEADING: ElementTransformer;
+declare export const QUOTE: ElementTransformer;
+declare export const QUOTE_CONTAINER: ElementTransformer;
+declare export const CODE: MultilineElementTransformer;
+declare export const UNORDERED_LIST: ElementTransformer;
+declare export const CHECK_LIST: ElementTransformer;
+declare export const ORDERED_LIST: ElementTransformer;
 
-declare export var LINK: TextMatchTransformer;
+declare export const INLINE_CODE: TextFormatTransformer;
+declare export const HIGHLIGHT: TextFormatTransformer;
+declare export const BOLD_ITALIC_STAR: TextFormatTransformer;
+declare export const BOLD_ITALIC_UNDERSCORE: TextFormatTransformer;
+declare export const BOLD_STAR: TextFormatTransformer;
+declare export const BOLD_UNDERSCORE: TextFormatTransformer;
+declare export const STRIKETHROUGH: TextFormatTransformer;
+declare export const ITALIC_STAR: TextFormatTransformer;
+declare export const ITALIC_UNDERSCORE: TextFormatTransformer;
 
-declare export var TRANSFORMERS: Transformer[];
-declare export var ELEMENT_TRANSFORMERS: ElementTransformer[];
-declare export var MULTILINE_ELEMENT_TRANSFORMERS: MultilineElementTransformer[];
-declare export var TEXT_FORMAT_TRANSFORMERS: TextFormatTransformer[];
-declare export var TEXT_MATCH_TRANSFORMERS: TextFormatTransformer[];
+declare export const LINK: TextMatchTransformer;
+
+declare export const ELEMENT_TRANSFORMERS: ElementTransformer[];
+declare export const MULTILINE_ELEMENT_TRANSFORMERS: MultilineElementTransformer[];
+declare export const TEXT_FORMAT_TRANSFORMERS: TextFormatTransformer[];
+declare export const TEXT_MATCH_TRANSFORMERS: TextMatchTransformer[];
+declare export const TRANSFORMERS: Transformer[];

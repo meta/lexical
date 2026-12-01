@@ -8,10 +8,8 @@
  */
 
 import type {
+  CreateEditorArgs,
   LexicalEditor,
-  LexicalNode,
-  EditorState,
-  EditorThemeClasses,
   ExtensionConfigBase,
   LexicalExtension,
 } from 'lexical';
@@ -20,15 +18,9 @@ declare export var HeadlessExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/headless/Headless',
   void,
-  void,
+  unknown,
 >;
 
-declare export function createHeadlessEditor(editorConfig?: {
-  editorState?: EditorState,
-  namespace?: string,
-  nodes?: ReadonlyArray<Class<LexicalNode>>,
-  onError?: (error: Error) => void,
-  parentEditor?: LexicalEditor,
-  editable?: boolean,
-  theme?: EditorThemeClasses,
-}): LexicalEditor;
+declare export function createHeadlessEditor(
+  editorConfig?: CreateEditorArgs,
+): LexicalEditor;

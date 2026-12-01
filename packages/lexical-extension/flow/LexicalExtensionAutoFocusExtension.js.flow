@@ -17,9 +17,9 @@ export type AutoFocusConfig = {
   disabled: boolean,
 };
 
-declare export var AutoFocusExtension: LexicalExtension<
+declare export const AutoFocusExtension: LexicalExtension<
   AutoFocusConfig,
   '@lexical/extension/AutoFocus',
   NamedSignalsOutput<AutoFocusConfig>,
-  void,
+  unknown,
 >;

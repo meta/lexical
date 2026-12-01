@@ -8,33 +8,100 @@
  */
 
 import type {
+  BaseStaticNodeConfig,
+  DOMConversionOutput,
   EditorConfig,
-  LexicalNode,
-  NodeKey,
-  SerializedTextNode,
+  GeneratedJSONFactory,
+  LexicalEditor,
   LexicalExtension,
+  NodeSerializationSchema,
 } from 'lexical';
 
-import {TextNode} from 'lexical';
+import {LexicalNode, TextNode} from 'lexical';
+
+type TextNodeOwnConfig = {
+  readonly extends: typeof LexicalNode,
+  readonly generated: GeneratedJSONFactory,
+  readonly importDOM: {
+    readonly '#text': () => {
+      conversion: (domNode: Node) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly b: () => {
+      conversion: (domNode: HTMLElement) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly code: () => {
+      conversion: (domNode: HTMLElement) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly em: () => {
+      conversion: (domNode: HTMLElement) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly i: () => {
+      conversion: (domNode: HTMLElement) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly mark: () => {
+      conversion: (domNode: HTMLElement) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly s: () => {
+      conversion: (domNode: HTMLElement) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly span: () => {
+      conversion: (domNode: HTMLSpanElement) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly strong: () => {
+      conversion: (domNode: HTMLElement) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly sub: () => {
+      conversion: (domNode: HTMLElement) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly sup: () => {
+      conversion: (domNode: HTMLElement) => DOMConversionOutput,
+      priority: 0,
+    },
+    readonly u: () => {
+      conversion: (domNode: HTMLElement) => DOMConversionOutput,
+      priority: 0,
+    },
+  },
+  readonly json: NodeSerializationSchema,
+};
 
 declare export class HashtagNode extends TextNode {
-  static importJSON(serializedNode: SerializedTextNode): HashtagNode;
-  constructor(text?: string, key?: NodeKey): void;
+  // TS also intersects `StaticNodeTypeAccessor` and `StaticNodeConfigAccessor`,
+  // which `lexical`'s Flow types do not declare.
+  $config(): BaseStaticNodeConfig & {
+    readonly text?: TextNodeOwnConfig | void,
+  } & {
+    readonly hashtag?: {
+      readonly extends: typeof TextNode,
+    } | void,
+  };
   createDOM(config: EditorConfig): HTMLElement;
   canInsertTextBefore(): boolean;
   isTextEntity(): true;
-  // See LexicalNode.exportJSON: one signature, the legacy form, and `false`
-  // rather than `boolean` so a compact call is refused instead of answered
-  // with a shape the value does not have.
-  exportJSON(compact?: false): SerializedTextNode;
 }
 declare export function $createHashtagNode(text?: string): HashtagNode;
-declare export function $isHashtagNode(
-  node: ?LexicalNode,
-): node is HashtagNode;
-
+declare export function $isHashtagNode(node: ?LexicalNode): node is HashtagNode;
 
 export type HashtagConfig = {
-  getHashtagMatch: (text: string) => null | {start: number; end: number};
-}
-declare export var HashtagExtension: LexicalExtension<HashtagConfig, "@lexical/hashtag/Hashtag", void, void>;
+  getHashtagMatch: (text: string) => null | {start: number, end: number},
+};
+declare export function registerLexicalHashtag(
+  editor: LexicalEditor,
+  config?: HashtagConfig,
+): () => void;
+declare export var HashtagExtension: LexicalExtension<
+  HashtagConfig,
+  '@lexical/hashtag/Hashtag',
+  unknown,
+  unknown,
+>;

@@ -23,12 +23,15 @@
  */
 
 import type {LexicalEditor, LexicalEditorWithDispose} from 'lexical';
+import type {Signal} from '@lexical/extension';
 
 import {
   buildEditorFromExtensions,
   configExtension,
   defineExtension,
+  effect,
   NestedEditorExtension,
+  signal,
 } from '@lexical/extension';
 import {ReactExtension} from '@lexical/react/ReactExtension';
 import {ReactProviderExtension} from '@lexical/react/ReactProviderExtension';
@@ -86,6 +89,17 @@ export function flowBuildsFromArguments(): LexicalEditorWithDispose {
     ReactProviderExtension,
     configExtension(ReactExtension, {contentEditable: null}),
   );
+}
+
+// `Signal` is a type-only export, as in TypeScript, and the function `effect`
+// returns also disposes the effect through `Symbol.dispose`.
+export function flowWatchesASignal(): Signal<number> {
+  const count = signal(0);
+  const dispose = effect(() => {
+    count.peek();
+  });
+  dispose[Symbol.dispose]();
+  return count;
 }
 
 export function flowExtensionNames(): string {

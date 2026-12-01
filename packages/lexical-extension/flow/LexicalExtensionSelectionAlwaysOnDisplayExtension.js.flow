@@ -15,7 +15,7 @@ export type SelectionAlwaysOnDisplayConfig = {
   onReposition: void | ((node: ReadonlyArray<HTMLElement>) => void),
 };
 
-declare export var SelectionAlwaysOnDisplayExtension: LexicalExtension<
+declare export const SelectionAlwaysOnDisplayExtension: LexicalExtension<
   SelectionAlwaysOnDisplayConfig,
   '@lexical/utils/SelectionAlwaysOnDisplay',
   NamedSignalsOutput<SelectionAlwaysOnDisplayConfig>,

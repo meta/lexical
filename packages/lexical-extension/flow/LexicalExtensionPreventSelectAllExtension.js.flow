@@ -14,7 +14,7 @@ export type PreventSelectAllConfig = {
   disabled: boolean,
 };
 
-declare export var PreventSelectAllExtension: LexicalExtension<
+declare export const PreventSelectAllExtension: LexicalExtension<
   PreventSelectAllConfig,
   '@lexical/extension/PreventSelectAll',
   NamedSignalsOutput<PreventSelectAllConfig>,

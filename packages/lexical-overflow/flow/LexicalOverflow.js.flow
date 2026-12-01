@@ -7,9 +7,9 @@
  * @flow strict
  */
 import type {
+  BaseStaticNodeConfig,
   EditorConfig,
   LexicalNode,
-  NodeKey,
   RangeSelection,
   SerializedElementNode,
   LexicalExtension,
@@ -17,11 +17,21 @@ import type {
 } from 'lexical';
 import {ElementNode} from 'lexical';
 declare export class OverflowNode extends ElementNode {
-  constructor(key?: NodeKey): void;
+  // TS also intersects `StaticNodeTypeAccessor` and `StaticNodeConfigAccessor`,
+  // which `lexical`'s Flow types do not declare.
+  $config(): BaseStaticNodeConfig & {
+    readonly overflow?: {
+      readonly $transform: (node: OverflowNode) => void,
+      readonly extends: typeof ElementNode,
+    } | void,
+  };
   createDOM(config: EditorConfig): HTMLElement;
-  insertNewAfter(selection: RangeSelection): null | LexicalNode;
+  updateDOM(prevNode: OverflowNode, dom: HTMLElement): boolean;
+  insertNewAfter(
+    selection: RangeSelection,
+    restoreSelection?: boolean,
+  ): null | LexicalNode;
   excludeFromCopy(): boolean;
-  static importJSON(serializedNode: SerializedOverflowNode): OverflowNode;
 }
 declare export function $createOverflowNode(): OverflowNode;
 declare export function $isOverflowNode(
@@ -30,4 +40,9 @@ declare export function $isOverflowNode(
 
 export type SerializedOverflowNode = SerializedElementNode;
 
-declare export var OverflowExtension: LexicalExtension<ExtensionConfigBase, "@lexical/overflow", void, void>;
+declare export var OverflowExtension: LexicalExtension<
+  ExtensionConfigBase,
+  '@lexical/overflow',
+  unknown,
+  unknown,
+>;

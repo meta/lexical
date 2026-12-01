@@ -8,9 +8,12 @@
  */
 
 import type {
+  BaseStaticNodeConfig,
   LexicalExtension,
   ExtensionConfigBase,
   DOMConversionOutput,
+  DOMExportOutput,
+  EditorConfig,
   LexicalCommand,
   LexicalNode,
   SerializedLexicalNode,
@@ -19,13 +22,27 @@ import {DecoratorNode} from 'lexical';
 
 export type SerializedHorizontalRuleNode = SerializedLexicalNode;
 
-declare export var INSERT_HORIZONTAL_RULE_COMMAND: LexicalCommand<void>;
+declare export const INSERT_HORIZONTAL_RULE_COMMAND: LexicalCommand<void>;
 
-declare export class HorizontalRuleNode extends DecoratorNode<React.Node> {
-  createDOM(): HTMLElement;
-  getTextContent(): '\n';
-  updateDOM(): false;
-  decorate(): React.Node;
+declare export class HorizontalRuleNode extends DecoratorNode<unknown> {
+  // TS also intersects `StaticNodeTypeAccessor` and `StaticNodeConfigAccessor`,
+  // which `lexical`'s Flow types do not declare.
+  $config(): BaseStaticNodeConfig & {
+    readonly horizontalrule?: {
+      readonly extends: typeof DecoratorNode,
+      readonly importDOM: {
+        readonly hr: () => {
+          conversion: typeof $convertHorizontalRuleElement,
+          priority: 0,
+        },
+      },
+    } | void,
+  };
+  exportDOM(): DOMExportOutput;
+  createDOM(config: EditorConfig): HTMLElement;
+  getTextContent(): string;
+  isInline(): false;
+  updateDOM(): boolean;
 }
 
 declare function $convertHorizontalRuleElement(): DOMConversionOutput;
@@ -36,9 +53,9 @@ declare export function $isHorizontalRuleNode(
   node: ?LexicalNode,
 ): node is HorizontalRuleNode;
 
-declare export var HorizontalRuleExtension: LexicalExtension<
+declare export const HorizontalRuleExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/extension/HorizontalRule',
-  void,
-  void,
+  unknown,
+  unknown,
 >;

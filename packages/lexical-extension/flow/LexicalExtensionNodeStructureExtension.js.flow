@@ -14,11 +14,13 @@ export type NodeStructureConfig = {
   disabled: boolean,
 };
 
-declare export var NodeStructureExtension: LexicalExtension<
+declare export const NodeStructureExtension: LexicalExtension<
   NodeStructureConfig,
   '@lexical/NodeStructure',
   NamedSignalsOutput<NodeStructureConfig>,
   unknown,
 >;
 
-declare export function registerNodeStructure(editor: LexicalEditor): () => void;
+declare export function registerNodeStructure(
+  editor: LexicalEditor,
+): () => void;

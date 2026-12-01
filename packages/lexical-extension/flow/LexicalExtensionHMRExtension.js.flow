@@ -10,17 +10,17 @@
 import type {ReadonlySignal, Signal} from '@lexical/extension/signals';
 import type {EditorState, LexicalEditor, LexicalExtension} from 'lexical';
 
-export type HotContext = {
-  readonly data: {[key: string]: unknown},
-};
+export interface HotContext {
+  readonly data: Record<string, unknown>;
+}
 
 interface HMRInit {
   restoreCount: Signal<number>;
 }
 
-export type HMROutput = {
-  restoreCount: ReadonlySignal<number>,
-};
+export interface HMROutput {
+  restoreCount: ReadonlySignal<number>;
+}
 
 export type HMRConfig = {
   hot: HotContext | null,
@@ -38,9 +38,9 @@ export interface HMRHistoryState {
   undoStack: HMRHistoryStateEntry[];
 }
 
-declare export var HMRExtension: LexicalExtension<
+declare export const HMRExtension: LexicalExtension<
   HMRConfig,
   '@lexical/extension/HMR',
   HMROutput,
-  {restoreCount: Signal<number>},
+  HMRInit,
 >;

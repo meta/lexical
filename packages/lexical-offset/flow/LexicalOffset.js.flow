@@ -12,6 +12,7 @@ import type {
   NodeKey,
   RangeSelection,
 } from 'lexical';
+import {$createChildrenArray as $createChildrenArray_} from 'lexical';
 type OffsetElementNode = {
   child: null | OffsetNode,
   end: number,
@@ -51,7 +52,7 @@ declare export class OffsetView {
   constructor(
     offsetMap: OffsetMap,
     firstNode: null | OffsetNode,
-    blockOffsetSize: number,
+    blockOffsetSize?: number,
   ): void;
   createSelectionFromOffsets(
     originalStart: number,
@@ -60,8 +61,9 @@ declare export class OffsetView {
   ): null | RangeSelection;
   getOffsetsFromSelection(selection: RangeSelection): [number, number];
 }
+declare export var $createChildrenArray: typeof $createChildrenArray_;
 declare export function $createOffsetView(
   editor: LexicalEditor,
   blockOffsetSize?: number,
-  editorState?: EditorState,
+  editorState?: EditorState | null,
 ): OffsetView;

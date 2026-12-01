@@ -22,7 +22,7 @@ export interface ClickAfterLastBlockOutput {
   $shouldInsertAfter: Signal<(node: LexicalNode) => boolean>;
 }
 
-declare export var ClickAfterLastBlockExtension: LexicalExtension<
+declare export const ClickAfterLastBlockExtension: LexicalExtension<
   ClickAfterLastBlockConfig,
   '@lexical/ClickAfterLastBlock',
   ClickAfterLastBlockOutput,

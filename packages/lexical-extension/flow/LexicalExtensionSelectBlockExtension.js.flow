@@ -15,7 +15,7 @@ export type SelectBlockConfig = {
   cascadeSelection: boolean,
 };
 
-declare export var SelectBlockExtension: LexicalExtension<
+declare export const SelectBlockExtension: LexicalExtension<
   SelectBlockConfig,
   '@lexical/extension/SelectBlock',
   NamedSignalsOutput<SelectBlockConfig>,

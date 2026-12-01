@@ -22,12 +22,12 @@ declare export function registerTabIndentation(
 export type TabIndentationConfig = {
   disabled: boolean,
   maxIndent: null | number,
-  $canIndent?: CanIndentPredicate,
+  $canIndent: CanIndentPredicate,
 };
 
-declare export var TabIndentationExtension: LexicalExtension<
+declare export const TabIndentationExtension: LexicalExtension<
   TabIndentationConfig,
   '@lexical/extension/TabIndentation',
   NamedSignalsOutput<TabIndentationConfig>,
-  void,
+  unknown,
 >;

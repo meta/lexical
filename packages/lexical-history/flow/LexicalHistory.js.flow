@@ -6,13 +6,16 @@
  *
  * @flow strict
  */
-import type {LexicalExtension, ExtensionConfigBase, EditorState, BaseSelection, LexicalEditor} from 'lexical';
-import type {ReadonlySignal, Signal} from '@lexical/extension';
+import type {LexicalExtension, EditorState, LexicalEditor} from 'lexical';
+import type {
+  NamedSignalsOutput,
+  ReadonlySignal,
+  Signal,
+} from '@lexical/extension';
 
 export type HistoryStateEntry = {
   editor: LexicalEditor,
   editorState: EditorState,
-  undoSelection?: BaseSelection | null,
 };
 export type HistoryState = {
   current: null | HistoryStateEntry,
@@ -22,17 +25,25 @@ export type HistoryState = {
 declare export function registerHistory(
   editor: LexicalEditor,
   historyState: HistoryState,
-  delay: number,
+  delay: number | ReadonlySignal<number>,
   dateNow?: () => number,
-  onHistoryStateChange?: (historyState: HistoryState) => void,
+  onHistoryStateChange?: (state: HistoryState) => void,
+  maxDepth?: number | null | ReadonlySignal<number | null>,
 ): () => void;
 declare export function createEmptyHistoryState(): HistoryState;
 
 export type HistoryConfig = {
-  delay: number;
-  createInitialHistoryState: (editor: LexicalEditor) => HistoryState;
-  disabled: boolean;
-}
+  delay: number,
+  createInitialHistoryState: (editor: LexicalEditor) => HistoryState,
+  disabled: boolean,
+  now: () => number,
+  maxDepth: number | null,
+};
+
+type HistoryExtensionInit = {
+  canRedo: Signal<boolean>,
+  canUndo: Signal<boolean>,
+};
 
 export type HistoryExtensionOutput = {
   /** `true` when there is at least one entry in the redo stack. */
@@ -42,8 +53,28 @@ export type HistoryExtensionOutput = {
   delay: Signal<number>,
   disabled: Signal<boolean>,
   historyState: Signal<HistoryState>,
+  maxDepth: Signal<number | null>,
   now: Signal<() => number>,
 };
 
-declare export var HistoryExtension: LexicalExtension<HistoryConfig, "@lexical/history/History", HistoryExtensionOutput, void>;
-declare export var SharedHistoryExtension: LexicalExtension<ExtensionConfigBase, "@lexical/history/SharedHistory", void, void>;
+declare export var HistoryExtension: LexicalExtension<
+  HistoryConfig,
+  '@lexical/history/History',
+  HistoryExtensionOutput,
+  HistoryExtensionInit,
+>;
+
+export type SharedHistoryConfig = {
+  disabled: boolean,
+  parentEditor: LexicalEditor | null,
+};
+
+declare export var SharedHistoryExtension: LexicalExtension<
+  SharedHistoryConfig,
+  '@lexical/history/SharedHistory',
+  NamedSignalsOutput<{
+    disabled: boolean,
+    parentEditor: LexicalEditor | null,
+  }>,
+  unknown,
+>;

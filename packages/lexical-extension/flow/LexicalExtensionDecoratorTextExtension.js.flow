@@ -8,15 +8,23 @@
  */
 
 import type {
+  BaseStaticNodeConfig,
+  EditorConfig,
   StateConfig,
   LexicalExtension,
   ExtensionConfigBase,
+  InlineFormattableNode,
+  LexicalEditor,
   LexicalNode,
+  NodeStateVersion,
   SerializedLexicalNode,
+  StateConfigValue,
+  StateValueOrUpdater,
   TextFormatType,
 } from 'lexical';
 import {DecoratorNode} from 'lexical';
 
+// TS: `Spread<...>`; `lexical`'s Flow types do not declare `Spread`.
 export type SerializedDecoratorTextNode = {
   ...SerializedLexicalNode,
   format: number,
@@ -25,14 +33,33 @@ export type SerializedDecoratorTextNode = {
 
 declare const formatState: StateConfig<'format', number>;
 
-declare export class DecoratorTextNode extends DecoratorNode<unknown> {
-  createDOM(): HTMLElement;
-  getFormat(): number;
+declare export class DecoratorTextNode
+  extends DecoratorNode<unknown>
+  implements InlineFormattableNode
+{
+  readonly __isInlineFormattable: true;
+  // TS also intersects `StaticNodeTypeAccessor` and `StaticNodeConfigAccessor`,
+  // which `lexical`'s Flow types do not declare.
+  $config(): BaseStaticNodeConfig & {
+    readonly 'decorator-text'?: {
+      readonly extends: typeof DecoratorNode,
+      readonly stateConfigs: Readonly<
+        [
+          {
+            readonly flat: true,
+            readonly stateConfig: StateConfig<'format', number>,
+          },
+        ],
+      >,
+    } | void,
+  };
+  getFormat(version?: NodeStateVersion): StateConfigValue<typeof formatState>;
   getFormatFlags(type: TextFormatType, alignWithFormat: null | number): number;
   hasFormat(type: TextFormatType): boolean;
-  setFormat(type: number): this;
+  setFormat(type: StateValueOrUpdater<typeof formatState>): this;
   toggleFormat(type: TextFormatType): this;
   isInline(): true;
+  createDOM(config: EditorConfig, editor: LexicalEditor): HTMLElement;
 }
 
 declare export function $isDecoratorTextNode(
@@ -45,21 +72,17 @@ declare export function applyFormatFromStyle(
   shouldApply?: TextFormatType,
 ): DecoratorTextNode;
 
-declare export function applyFormatToDom(
+declare export function applyFormatToDom<T extends Text | HTMLElement>(
   lexicalNode: DecoratorTextNode,
-  domNode: Text | HTMLElement,
+  domNode: T,
   tagNameToFormat?: {[key: string]: TextFormatType},
-): Text | HTMLElement;
+): T | HTMLElement;
 
-declare export function $applyFormatToDom(
-  lexicalNode: DecoratorTextNode,
-  domNode: Text | HTMLElement,
-  tagNameToFormat?: {[key: string]: TextFormatType},
-): Text | HTMLElement;
+declare export const $applyFormatToDom: typeof applyFormatToDom;
 
-declare export var DecoratorTextExtension: LexicalExtension<
+declare export const DecoratorTextExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/extension/DecoratorText',
-  void,
-  void,
+  unknown,
+  unknown,
 >;

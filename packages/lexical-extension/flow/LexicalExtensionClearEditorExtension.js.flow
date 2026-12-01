@@ -19,9 +19,9 @@ declare export function registerClearEditor(
   $onClear?: () => void,
 ): () => void;
 
-declare export var ClearEditorExtension: LexicalExtension<
+declare export const ClearEditorExtension: LexicalExtension<
   ClearEditorConfig,
   '@lexical/extension/ClearEditor',
   NamedSignalsOutput<ClearEditorConfig>,
-  void,
+  unknown,
 >;

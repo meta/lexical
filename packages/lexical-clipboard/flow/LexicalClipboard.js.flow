@@ -9,56 +9,52 @@
 
 import type {
   BaseSelection,
+  ExtensionConfigBase,
   LexicalEditor,
-  RangeSelection,
+  LexicalExtension,
   LexicalNode,
 } from 'lexical';
+
+export type LexicalClipboardData = {
+  'text/html'?: string | void,
+  'application/x-lexical-editor'?: string | void,
+  'text/plain': string,
+  [mimeType: string]: string | void,
+};
 
 /*
  * Rich Text
  */
 
-export type ImportMimeTypeFunction = (
-  data: string,
-  selection: BaseSelection,
-  $next: (
-    nextData?: string | void,
-    nextSelection?: BaseSelection | void,
-  ) => boolean,
-  dataTransfer: DataTransfer,
-) => boolean;
-
 declare export function $insertDataTransferForRichText(
   dataTransfer: DataTransfer,
   selection: BaseSelection,
-  editor: LexicalEditor,
+  editor?: LexicalEditor,
 ): void;
 
 declare export function $getHtmlContent(
   editor: LexicalEditor,
-  selection?: BaseSelection,
-): string | null;
+  selection?: BaseSelection | null,
+): string;
 
 declare export function $getLexicalContent(
   editor: LexicalEditor,
-): string | null;
+  selection?: BaseSelection | null,
+): null | string;
 
 declare export function $insertGeneratedNodes(
   editor: LexicalEditor,
   nodes: LexicalNode[],
   selection: BaseSelection,
 ): void;
+
 /*
  * Plain Text
  */
 
-/*
- * Export as JSON
- */
-
 declare export function $insertDataTransferForPlainText(
   dataTransfer: DataTransfer,
-  selection: RangeSelection,
+  selection: BaseSelection,
 ): void;
 
 declare export function $handleRichTextDrop(
@@ -74,8 +70,11 @@ declare export function $handlePlainTextDrop(
 declare export function $writeDragSourceToDataTransfer(
   dataTransfer: DataTransfer,
   editor: LexicalEditor,
-  selection: RangeSelection,
 ): void;
+
+/*
+ * Export as JSON
+ */
 
 // Structurally `SerializedPartialNode` minus its indexer, mirroring the
 // TypeScript declaration in src/clipboard.ts. Aliasing it to the indexed type
@@ -109,7 +108,103 @@ declare export function $generateNodesFromSerializedNodes(
 declare export function copyToClipboard(
   editor: LexicalEditor,
   event: null | ClipboardEvent,
+  data?: LexicalClipboardData,
 ): Promise<boolean>;
+
+declare export function $getClipboardDataFromSelection(
+  selection?: BaseSelection | null,
+): LexicalClipboardData;
+
+declare export function setLexicalClipboardDataTransfer(
+  clipboardData: DataTransfer,
+  data: LexicalClipboardData,
+): void;
+
+/*
+ * Export MIME types
+ */
+
+export type ExportMimeTypeFunction = (
+  selection: null | BaseSelection,
+  next: () => null | string,
+) => null | string;
+
+export type GetClipboardDataConfig = {
+  $exportMimeType: ExportMimeTypeConfig,
+};
+
+export type ExportMimeTypeConfig = {
+  [K in keyof LexicalClipboardData]?: ExportMimeTypeFunction[],
+};
+
+declare export function $exportMimeTypeFromSelection(
+  mimeType: keyof ExportMimeTypeConfig,
+  selection?: null | BaseSelection,
+): string | null;
+
+declare export var GetClipboardDataExtension: LexicalExtension<
+  GetClipboardDataConfig,
+  '@lexical/clipboard/GetClipboardData',
+  ExportMimeTypeConfig,
+  unknown,
+>;
+
+/*
+ * Import MIME types
+ */
+
+export type ImportMimeTypeFunction = (
+  data: string,
+  selection: BaseSelection,
+  $next: (
+    nextData?: string | void,
+    nextSelection?: BaseSelection | void,
+  ) => boolean,
+  dataTransfer: DataTransfer,
+) => boolean;
+
+export type ImportMimeTypeConfig = {
+  [key in keyof LexicalClipboardData | string]?:
+    | ImportMimeTypeFunction[]
+    | void,
+};
+
+export type ImportMimeTypePriority = {
+  readonly [key in keyof LexicalClipboardData | string]?: number | void,
+};
+
+export type ClipboardImportConfig = {
+  $importMimeType: ImportMimeTypeConfig,
+  priority: ImportMimeTypePriority,
+};
+
+declare export var DEFAULT_IMPORT_MIME_TYPE_PRIORITY: ImportMimeTypePriority;
+
+declare export var DEFAULT_IMPORT_MIME_TYPE: ImportMimeTypeConfig;
+
+export interface ClipboardImportOutput {
+  $importMimeType: ImportMimeTypeConfig;
+  priority: ImportMimeTypePriority;
+  $insertDataTransfer(
+    dataTransfer: DataTransfer,
+    selection: BaseSelection,
+  ): boolean;
+}
+
+declare export var ClipboardImportExtension: LexicalExtension<
+  ClipboardImportConfig,
+  '@lexical/clipboard/Import',
+  ClipboardImportOutput,
+  unknown,
+>;
+
+declare export var ClipboardDOMImportExtension: LexicalExtension<
+  ExtensionConfigBase,
+  '@lexical/clipboard/DOMImport',
+  unknown,
+  unknown,
+>;
+
 declare export function caretFromPoint(
   x: number,
   y: number,

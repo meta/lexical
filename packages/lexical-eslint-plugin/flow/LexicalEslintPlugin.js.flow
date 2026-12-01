@@ -10,3 +10,61 @@
 /**
  * LexicalEslintPlugin
  */
+
+// eslint's `Rule.RuleModule` and estree's `Identifier` are not resolvable here.
+type RuleModule = unknown;
+type Identifier = unknown;
+
+type NameIdentifierMatcher = (name: string, node: Identifier) => boolean;
+type ToMatcher = NameIdentifierMatcher | string | RegExp | void;
+type BaseMatchers<T> = {
+  isDollarFunction: T,
+  isIgnoredFunction: T,
+  isLexicalProvider: T,
+  isSafeDollarFunction: T,
+};
+
+export type RulesOfLexicalOptions = Partial<
+  BaseMatchers<ToMatcher | Array<ToMatcher>>,
+>;
+
+export type FlatConfig = {
+  plugins: {
+    '@lexical': Plugin,
+  },
+  rules: {
+    '@lexical/rules-of-lexical': 'warn' | 'error' | 'off',
+    '@lexical/y-collab-status': 'warn' | 'error' | 'off',
+  },
+};
+
+type Rules = {
+  'no-document-in-dom-methods': RuleModule,
+  'rules-of-lexical': RuleModule,
+  'y-collab-status': RuleModule,
+};
+
+type Configs = {
+  all: FlatConfig,
+  recommended: FlatConfig,
+  'flat/all': FlatConfig,
+  'flat/recommended': FlatConfig,
+};
+
+export type Plugin = {
+  meta: {
+    name: string,
+    version: string,
+  },
+  rules: Rules,
+  configs: Configs,
+};
+
+declare export var meta: {
+  name: string,
+  version: string,
+};
+declare export var rules: Rules;
+declare export var configs: Configs;
+
+declare export default Plugin;

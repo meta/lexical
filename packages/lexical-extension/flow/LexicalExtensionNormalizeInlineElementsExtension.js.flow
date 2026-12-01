@@ -14,7 +14,7 @@ export type NormalizeInlineElementsConfig = {
   disabled: boolean,
 };
 
-declare export var NormalizeInlineElementsExtension: LexicalExtension<
+declare export const NormalizeInlineElementsExtension: LexicalExtension<
   NormalizeInlineElementsConfig,
   '@lexical/NormalizeInlineElements',
   NamedSignalsOutput<NormalizeInlineElementsConfig>,

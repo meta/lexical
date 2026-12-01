@@ -10,13 +10,14 @@
 import type {LexicalExtension, LexicalNode} from 'lexical';
 
 export type NodeSelectionDataSelectedConfig = {
+  // TS: `Klass<LexicalNode>[]`; `lexical`'s Flow types do not declare `Klass`.
   nodes: Class<LexicalNode>[],
   attribute: string,
 };
 
-declare export var NodeSelectionDataSelectedExtension: LexicalExtension<
+declare export const NodeSelectionDataSelectedExtension: LexicalExtension<
   NodeSelectionDataSelectedConfig,
   '@lexical/extension/NodeSelectionDataSelected',
-  void,
+  unknown,
   {matchTypes: Set<string>},
 >;

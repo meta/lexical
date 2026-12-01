@@ -8,23 +8,24 @@
  */
 
 import type {
-  AnyLexicalExtension,
   BaseSelection,
   DOMExportOutput,
-  EditorDOMRenderConfig,
   DOMSlotForNode,
+  EditorDOMRenderConfig,
+  ElementNode,
+  ExtensionConfigBase,
+  InitialEditorConfig,
   LexicalEditor,
   LexicalExtension,
   LexicalNode,
   StateConfig,
 } from 'lexical';
-import type {Signal} from '@lexical/extension';
 
 // ContextRecord types
 
 type AnyContextSymbol = symbol;
 
-type ContextRecord<K extends symbol> = {readonly [key: string | symbol]: unknown};
+type ContextRecord<K extends symbol> = {[key: string | symbol]: unknown};
 
 type ContextConfig<Sym extends symbol, V> = StateConfig<symbol, V>;
 
@@ -41,25 +42,36 @@ export type ContextPairOrUpdater<Ctx extends AnyContextSymbol, V> =
   | ContextConfigPair<Ctx, V>
   | ContextConfigUpdater<Ctx, V>;
 
-// $FlowFixMe[unclear-type]
 type AnyContextConfigPairOrUpdater<Ctx extends AnyContextSymbol> =
-  // $FlowFixMe[unclear-type]
-  ContextPairOrUpdater<Ctx, any>;
+  ContextPairOrUpdater<Ctx, unknown>;
 
 // Render types
 
 export type RenderStateConfig<V> = ContextConfig<symbol, V>;
 
-// $FlowFixMe[unclear-type]
 export type AnyRenderStateConfigPairOrUpdater =
-  // $FlowFixMe[unclear-type]
-  AnyContextConfigPairOrUpdater<any>;
+  AnyContextConfigPairOrUpdater<symbol>;
 
-// $FlowFixMe[unclear-type]
-export type AnyRenderStateConfig = RenderStateConfig<any>;
+export type AnyRenderStateConfig = RenderStateConfig<unknown>;
+
+interface DOMRenderRuntime {
+  readonly editorContext: ContextRecord<symbol>;
+  setContextValue<V>(cfg: RenderStateConfig<V>, value: V): void;
+  getSessionConfig(): EditorDOMRenderConfig;
+}
 
 export type DOMRenderExtensionOutput = {
   defaults: void | ContextRecord<symbol>,
+  runtime: DOMRenderRuntime,
+};
+
+export interface RenderContextReader {
+  get<V>(cfg: RenderStateConfig<V>): V;
+}
+
+export type DOMOverrideOptions = {
+  disabledForEditor?: (ctx: RenderContextReader) => boolean,
+  disabledForSession?: (ctx: RenderContextReader) => boolean,
 };
 
 export type DOMRenderConfig = {
@@ -67,64 +79,119 @@ export type DOMRenderConfig = {
   contextDefaults: AnyRenderStateConfigPairOrUpdater[],
 };
 
-// $FlowFixMe[unclear-type]
-export type AnyDOMRenderMatch = DOMRenderMatch<any>;
-
-export type NodeMatch<T extends LexicalNode> =
-  | Class<T>
-  | ((node: LexicalNode) => boolean);
-
-export type DOMRenderMatch<T extends LexicalNode> = {
-  readonly nodes: '*' | ReadonlyArray<NodeMatch<T>>,
+export type AnyDOMRenderMatch = {
+  readonly nodes:
+    | '*'
+    | ReadonlyArray<Class<LexicalNode> | ((node: LexicalNode) => boolean)>,
   readonly $getDOMSlot?: (
-    node: T,
+    node: empty,
     dom: HTMLElement,
-    $next: () => DOMSlotForNode<T>,
+    $next: () => empty,
     editor: LexicalEditor,
-  ) => DOMSlotForNode<T>,
+  ) => unknown,
+  readonly $createDOM?: (
+    node: empty,
+    $next: () => HTMLElement,
+    editor: LexicalEditor,
+  ) => HTMLElement,
+  readonly $updateDOM?: (
+    nextNode: empty,
+    prevNode: empty,
+    dom: HTMLElement,
+    $next: () => boolean,
+    editor: LexicalEditor,
+  ) => boolean,
+  readonly $decorateDOM?: (
+    nextNode: empty,
+    prevNode: null,
+    dom: HTMLElement,
+    editor: LexicalEditor,
+  ) => void,
+  readonly $exportDOM?: (
+    node: empty,
+    $next: () => DOMExportOutput,
+    editor: LexicalEditor,
+  ) => DOMExportOutput,
+  readonly $shouldExclude?: (
+    node: empty,
+    selection: null | BaseSelection,
+    $next: () => boolean,
+    editor: LexicalEditor,
+  ) => boolean,
+  readonly $shouldInclude?: (
+    node: empty,
+    selection: null | BaseSelection,
+    $next: () => boolean,
+    editor: LexicalEditor,
+  ) => boolean,
+  readonly $extractWithChild?: (
+    node: empty,
+    childNode: LexicalNode,
+    selection: null | BaseSelection,
+    destination: 'clone' | 'html',
+    $next: () => boolean,
+    editor: LexicalEditor,
+  ) => boolean,
   readonly $getSlotTargetElement?: (
-    node: T,
+    node: empty,
     slotName: string,
     hostDom: HTMLElement,
     $next: () => HTMLElement | null,
     editor: LexicalEditor,
   ) => HTMLElement | null,
-  readonly $createDOM?: (
+  readonly disabledForEditor?: (ctx: RenderContextReader) => boolean,
+  readonly disabledForSession?: (ctx: RenderContextReader) => boolean,
+};
+
+// TS: `Klass<T> | ...`; `lexical`'s Flow types do not declare `Klass`.
+export type NodeMatch<T extends LexicalNode> =
+  | Class<T>
+  | ((node: LexicalNode) => node is T);
+
+export type DOMRenderMatch<T extends LexicalNode> = {
+  readonly nodes: '*' | ReadonlyArray<NodeMatch<T>>,
+  $getDOMSlot?: (
+    node: T,
+    dom: HTMLElement,
+    $next: () => DOMSlotForNode<T>,
+    editor: LexicalEditor,
+  ) => DOMSlotForNode<T>,
+  $createDOM?: (
     node: T,
     $next: () => HTMLElement,
     editor: LexicalEditor,
   ) => HTMLElement,
-  readonly $updateDOM?: (
+  $updateDOM?: (
     nextNode: T,
     prevNode: T,
     dom: HTMLElement,
     $next: () => boolean,
     editor: LexicalEditor,
   ) => boolean,
-  readonly $decorateDOM?: (
+  $decorateDOM?: (
     nextNode: T,
-    prevNode: T | null,
+    prevNode: null | T,
     dom: HTMLElement,
     editor: LexicalEditor,
   ) => void,
-  readonly $exportDOM?: (
+  $exportDOM?: (
     node: T,
     $next: () => DOMExportOutput,
     editor: LexicalEditor,
   ) => DOMExportOutput,
-  readonly $shouldExclude?: (
+  $shouldExclude?: (
     node: T,
     selection: null | BaseSelection,
     $next: () => boolean,
     editor: LexicalEditor,
   ) => boolean,
-  readonly $shouldInclude?: (
+  $shouldInclude?: (
     node: T,
     selection: null | BaseSelection,
     $next: () => boolean,
     editor: LexicalEditor,
   ) => boolean,
-  readonly $extractWithChild?: (
+  $extractWithChild?: (
     node: T,
     childNode: LexicalNode,
     selection: null | BaseSelection,
@@ -132,7 +199,21 @@ export type DOMRenderMatch<T extends LexicalNode> = {
     $next: () => boolean,
     editor: LexicalEditor,
   ) => boolean,
+  $getSlotTargetElement?: (
+    node: T,
+    slotName: string,
+    hostDom: HTMLElement,
+    $next: () => HTMLElement | null,
+    editor: LexicalEditor,
+  ) => HTMLElement | null,
+  disabledForEditor?: (ctx: RenderContextReader) => boolean,
+  disabledForSession?: (ctx: RenderContextReader) => boolean,
 };
+
+export type DOMRenderMatchConfig<T extends LexicalNode> = Omit<
+  DOMRenderMatch<T>,
+  'nodes' | keyof DOMOverrideOptions,
+>;
 
 // contextUpdater, contextValue
 
@@ -150,42 +231,411 @@ declare export function contextValue<Ctx extends AnyContextSymbol, V>(
 
 declare export function domOverride(
   nodes: '*',
-  config: Omit<DOMRenderMatch<LexicalNode>, 'nodes'>,
+  config: DOMRenderMatchConfig<LexicalNode>,
+  options?: DOMOverrideOptions,
 ): DOMRenderMatch<LexicalNode>;
 declare export function domOverride<T extends LexicalNode>(
   nodes: ReadonlyArray<NodeMatch<T>>,
-  config: Omit<DOMRenderMatch<T>, 'nodes'>,
+  config: DOMRenderMatchConfig<T>,
+  options?: DOMOverrideOptions,
 ): DOMRenderMatch<T>;
 
 // DOMRenderExtension
+
+type DOMRenderInitResult = {
+  initialEditorConfig: Pick<InitialEditorConfig, 'nodes' | 'dom'>,
+};
 
 declare export var DOMRenderExtension: LexicalExtension<
   DOMRenderConfig,
   '@lexical/html/DOM',
   DOMRenderExtensionOutput,
-  void,
+  DOMRenderInitResult,
 >;
 
 // RenderContext
 
-declare export var RenderContextExport: RenderStateConfig<boolean>;
+declare export function createRenderState<V>(
+  name: string,
+  getDefaultValue: () => V,
+  isEqual?: (a: V, b: V) => boolean,
+): RenderStateConfig<V>;
+
 declare export var RenderContextRoot: RenderStateConfig<boolean>;
+declare export var RenderContextExport: RenderStateConfig<boolean>;
 
 declare export function $getRenderContextValue<V>(
   cfg: RenderStateConfig<V>,
   editor?: LexicalEditor,
 ): V;
 
+declare export function $setRenderContextValue<V>(
+  cfg: RenderStateConfig<V>,
+  value: V,
+  editor?: LexicalEditor,
+): void;
+
+declare export function $updateRenderContextValue<V>(
+  cfg: RenderStateConfig<V>,
+  updater: (prev: V) => V,
+  editor?: LexicalEditor,
+): void;
+
+declare export function $getSessionDOMRenderConfig(
+  editor?: LexicalEditor,
+): EditorDOMRenderConfig;
+
 declare export function $withRenderContext(
   cfg: ReadonlyArray<AnyRenderStateConfigPairOrUpdater>,
   editor?: LexicalEditor,
 ): <T>(f: () => T) => T;
 
+// Import types
+
+export interface CompiledSelector<
+  out N extends Node = Node,
+  out C extends Readonly<Record<string, RegExpMatchArray>> = Readonly<
+    Record<string, RegExpMatchArray>,
+  >,
+> {
+  readonly __nodeBrand?: N;
+  readonly __captureBrand?: C;
+}
+
+export type NodeOfSelector<S> =
+  S extends CompiledSelector<
+    infer N,
+    Readonly<Record<string, RegExpMatchArray>>,
+  >
+    ? N
+    : Node;
+
+export type CapturesOfSelector<S> =
+  S extends CompiledSelector<Node, infer C> ? C : Record<string, empty>;
+
+export type AttrMatchOptions<K extends string = string> = {
+  readonly capture?: K,
+};
+
+export type StyleMatchOptions<K extends string = string> = {
+  readonly capture?: K,
+};
+
+export interface ElementSelectorBuilder<
+  E extends HTMLElement,
+  C extends Readonly<Record<string, RegExpMatchArray>> = Record<string, empty>,
+> extends CompiledSelector<E, C> {
+  classAll(...classes: ReadonlyArray<string>): ElementSelectorBuilder<E, C>;
+  classAny(...classes: ReadonlyArray<string>): ElementSelectorBuilder<E, C>;
+  attr(name: string, value: true): ElementSelectorBuilder<E, C>;
+  attr(name: string, value: string): ElementSelectorBuilder<E, C>;
+  attr<const O extends AttrMatchOptions<>>(
+    name: string,
+    value: RegExp,
+    options?: O,
+  ): ElementSelectorBuilder<
+    E,
+    O extends {readonly capture: infer K, ...}
+      ? C & Record<K & string, RegExpMatchArray>
+      : C,
+  >;
+  styleAny(prop: string, value: string): ElementSelectorBuilder<E, C>;
+  styleAny<const O extends StyleMatchOptions<>>(
+    prop: string,
+    value: RegExp,
+    options?: O,
+  ): ElementSelectorBuilder<
+    E,
+    O extends {readonly capture: infer K, ...}
+      ? C & Record<K & string, RegExpMatchArray>
+      : C,
+  >;
+}
+
+export type ImportContextPairOrUpdater = AnyContextConfigPairOrUpdater<symbol>;
+
+export type ImportStateConfig<V> = ContextConfig<symbol, V>;
+
+export interface ImportSession {
+  get<V>(cfg: ImportStateConfig<V>): V;
+  set<V>(cfg: ImportStateConfig<V>, value: V): void;
+  update<V>(cfg: ImportStateConfig<V>, updater: (prev: V) => V): void;
+  has<V>(cfg: ImportStateConfig<V>): boolean;
+}
+
+export interface DOMImportContext<
+  out C extends Readonly<Record<string, RegExpMatchArray>> = Record<
+    string,
+    empty,
+  >,
+> {
+  readonly captures: Readonly<C>;
+  readonly session: ImportSession;
+  get<V>(cfg: ImportStateConfig<V>): V;
+  $importChildren(parent: ParentNode, opts?: ImportChildrenOpts): LexicalNode[];
+  $importOne(node: Node, opts?: ImportNodeOpts): LexicalNode[];
+}
+
+export type ImportChildrenOpts = {
+  readonly schema?: ChildSchema,
+  readonly $onChild?: (child: LexicalNode) => LexicalNode | null | void,
+  readonly $after?: (children: LexicalNode[]) => LexicalNode[],
+  readonly context?: ReadonlyArray<ImportContextPairOrUpdater>,
+  readonly rules?: CompiledOverlayRules,
+};
+
+export type ImportNodeOpts = {
+  readonly context?: ReadonlyArray<ImportContextPairOrUpdater>,
+};
+
+export interface ChildSchema {
+  readonly name?: string;
+  $accepts(child: LexicalNode, parent: LexicalNode | null): boolean;
+  $packageRun?: (
+    rejected: LexicalNode[],
+    parent: LexicalNode | null,
+    domParent: Node | null,
+  ) => LexicalNode[];
+  readonly onReject?: 'hoist' | 'drop';
+  $finalize?: (
+    children: LexicalNode[],
+    parent: LexicalNode | null,
+  ) => LexicalNode[];
+}
+
+export type DOMImportFn<
+  E extends Node,
+  C extends Readonly<Record<string, RegExpMatchArray>> = Record<string, empty>,
+> = (
+  ctx: DOMImportContext<C>,
+  node: E,
+  $next: () => ReadonlyArray<LexicalNode>,
+) => ReadonlyArray<LexicalNode>;
+
+export type DOMImportRule<S extends CompiledSelector<> = CompiledSelector<>> = {
+  readonly name?: string,
+  readonly match: S,
+  readonly $import: DOMImportFn<NodeOfSelector<S>, CapturesOfSelector<S>>,
+};
+
+export type AnyDOMImportRule = {
+  readonly name?: string,
+  readonly match: CompiledSelector<>,
+  readonly $import: (
+    ctx: DOMImportContext<empty>,
+    node: empty,
+    $next: () => ReadonlyArray<LexicalNode>,
+  ) => ReadonlyArray<LexicalNode>,
+};
+
+export type DOMPreprocessContext = {
+  readonly session: ImportSession,
+};
+
+export type DOMPreprocessFn = (
+  dom: Document | ParentNode,
+  ctx: DOMPreprocessContext,
+  $next: () => void,
+) => void;
+
+export type GenerateNodesFromDOMOptions = {
+  readonly context?: ReadonlyArray<ImportContextPairOrUpdater>,
+  readonly preprocess?: ReadonlyArray<DOMPreprocessFn>,
+};
+
+export interface DOMImportExtensionOutput {
+  $generateNodesFromDOM(
+    dom: Document | ParentNode,
+    options?: GenerateNodesFromDOMOptions,
+  ): LexicalNode[];
+  readonly defaults: void | ContextRecord<symbol>;
+}
+
+// sel
+
+declare export function parseSelector(
+  source: string,
+): ElementSelectorBuilder<HTMLElement>;
+
+declare export var sel: {
+  readonly any: () => ElementSelectorBuilder<HTMLElement>,
+  readonly comment: () => CompiledSelector<Comment>,
+  readonly css: typeof parseSelector,
+  readonly tag: <const Tags extends ReadonlyArray<string>>(
+    ...tags: Tags
+  ) => ElementSelectorBuilder<
+    Tags[number] extends keyof HTMLElementTagNameMap
+      ? HTMLElementTagNameMap[Tags[number]]
+      : HTMLElement,
+  >,
+  readonly text: () => CompiledSelector<Text>,
+};
+
+declare export function isElementOfTag<T extends keyof HTMLElementTagNameMap>(
+  node: Node,
+  tag: T,
+): node is HTMLElementTagNameMap[T];
+
+// defineImportRule, defineOverlayRules
+
+declare export function defineImportRule<
+  const S extends CompiledSelector<>,
+>(rule: {
+  readonly name?: string,
+  readonly match: S,
+  readonly $import: DOMImportFn<
+    S extends CompiledSelector<
+      infer N,
+      Readonly<Record<string, RegExpMatchArray>>,
+    >
+      ? N
+      : Node,
+    S extends CompiledSelector<Node, infer C> ? C : Record<string, empty>,
+  >,
+}): DOMImportRule<S>;
+
+type Predicate = (
+  node: Node,
+  captures: Record<string, RegExpMatchArray>,
+) => boolean;
+
+type CompiledRule = {
+  readonly name: string,
+  readonly predicate: Predicate,
+  readonly $import: DOMImportFn<Node, Record<string, RegExpMatchArray>>,
+};
+
+type CompiledDispatch = {
+  readonly rules: ReadonlyArray<CompiledRule>,
+  readonly byTag: ReadonlyMap<string, ReadonlyArray<number>>,
+  readonly wildcardIndices: ReadonlyArray<number>,
+  readonly textIndices: ReadonlyArray<number>,
+  readonly commentIndices: ReadonlyArray<number>,
+};
+
+export type CompiledOverlayRules = {
+  readonly __type: 'CompiledOverlayRules',
+  readonly dispatch: CompiledDispatch,
+  readonly rules: ReadonlyArray<AnyDOMImportRule>,
+};
+
+export type DOMImportRuleEntry = AnyDOMImportRule | CompiledOverlayRules;
+
+declare export function defineOverlayRules(
+  entries: ReadonlyArray<DOMImportRuleEntry>,
+): CompiledOverlayRules;
+
+// DOMImportExtension
+
+export type DOMImportConfig = {
+  readonly rules: ReadonlyArray<DOMImportRuleEntry>,
+  readonly contextDefaults: ReadonlyArray<ImportContextPairOrUpdater>,
+  readonly preprocess: ReadonlyArray<DOMPreprocessFn>,
+};
+
+declare export var DOMImportExtension: LexicalExtension<
+  DOMImportConfig,
+  '@lexical/html/DOMImport',
+  DOMImportExtensionOutput,
+  void,
+>;
+
+declare export function $generateNodesFromDOMViaExtension(
+  dom: Document | ParentNode,
+  options?: GenerateNodesFromDOMOptions,
+): LexicalNode[];
+
+declare export var CoreImportExtension: LexicalExtension<
+  ExtensionConfigBase,
+  '@lexical/html/CoreImport',
+  unknown,
+  unknown,
+>;
+
+declare export var CoreImportRules: Array<
+  | DOMImportRule<ElementSelectorBuilder<HTMLElement, Record<string, empty>>>
+  | DOMImportRule<CompiledSelector<Text, Record<string, RegExpMatchArray>>>,
+>;
+
+declare export var HorizontalRuleImportRules: Array<
+  DOMImportRule<ElementSelectorBuilder<HTMLHRElement, Record<string, empty>>>,
+>;
+
+// ImportContext
+
+declare export function createImportState<V>(
+  name: string,
+  getDefaultValue: () => V,
+  isEqual?: (a: V, b: V) => boolean,
+): ImportStateConfig<V>;
+
+export type ImportSourceKind = 'paste' | 'unknown';
+
+declare export var ImportSource: ImportStateConfig<ImportSourceKind>;
+
+declare export var ImportSourceDataTransfer: ImportStateConfig<DataTransfer | null>;
+
+declare export var ImportTextFormat: ImportStateConfig<number>;
+
+declare export var ImportTextStyle: ImportStateConfig<
+  Readonly<Record<string, string>>,
+>;
+
+export type IsPreserveWhitespaceDom = (node: Node) => boolean;
+
+export type IsInlineForWhitespace = (node: Node) => boolean;
+
+export type WhitespaceImportConfig = {
+  readonly preservesWhitespace: IsPreserveWhitespaceDom,
+  readonly isInline: IsInlineForWhitespace,
+};
+
+declare export function defaultPreservesWhitespace(node: Node): boolean;
+
+declare export function defaultIsInline(node: Node): boolean;
+
+declare export var ImportWhitespaceConfig: ImportStateConfig<WhitespaceImportConfig>;
+
+declare export var ImportOverlays: ImportStateConfig<
+  ReadonlyArray<CompiledOverlayRules>,
+>;
+
+declare export function $getImportContextValue<V>(
+  cfg: ImportStateConfig<V>,
+  editor?: LexicalEditor,
+): V;
+
+declare export function $withImportContext(
+  cfg: ReadonlyArray<ImportContextPairOrUpdater>,
+  editor?: LexicalEditor,
+): <T>(f: () => T) => T;
+
+declare export var $inlineStylesFromStyleSheets: DOMPreprocessFn;
+
+// Schemas
+
+declare export function $isBlockLevel(node: LexicalNode): boolean;
+
+declare export function $distributeInlineWrapper(
+  children: ReadonlyArray<LexicalNode>,
+  $makeWrapper: () => ElementNode,
+): LexicalNode[];
+
+declare export function $propagateTextAlignToBlockChildren(
+  children: LexicalNode[],
+  domParent: Node | null,
+): LexicalNode[];
+
+declare export var BlockSchema: ChildSchema;
+declare export var InlineSchema: ChildSchema;
+declare export var NestedBlockSchema: ChildSchema;
+declare export var RootSchema: ChildSchema;
+
 // Existing exports
 
 declare export function $generateNodesFromDOM(
   editor: LexicalEditor,
-  dom: Document,
+  dom: Document | ParentNode,
 ): LexicalNode[];
 
 declare export function $generateDOMFromNodes<
@@ -196,8 +646,11 @@ declare export function $generateDOMFromNodes<
   editor?: LexicalEditor,
 ): T;
 
-declare export function $generateDOMFromRoot<T extends HTMLElement | DocumentFragment>(
-  container: T, root?: LexicalNode,
+declare export function $generateDOMFromRoot<
+  T extends HTMLElement | DocumentFragment,
+>(
+  container: T,
+  root?: LexicalNode,
 ): T;
 
 declare export function $generateHtmlFromNodes(
@@ -211,4 +664,3 @@ declare export function $appendNodeToHTML(
   parentElement: HTMLElement | DocumentFragment,
   selection?: BaseSelection | null,
 ): boolean;
-

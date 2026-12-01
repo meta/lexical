@@ -37,7 +37,7 @@ export type KeyboardShortcutsConfig = {
   shortcuts: NamedKeyboardShortcuts,
 };
 
-declare export var KeyboardShortcutsExtension: LexicalExtension<
+declare export const KeyboardShortcutsExtension: LexicalExtension<
   KeyboardShortcutsConfig,
   '@lexical/extension/KeyboardShortcuts',
   NamedSignalsOutput<KeyboardShortcutsConfig>,

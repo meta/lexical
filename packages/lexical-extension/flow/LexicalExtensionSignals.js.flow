@@ -7,7 +7,11 @@
  * @flow strict
  */
 
-declare export class Signal<T = unknown> {
+// TS: `unique symbol`, which this Flow version does not support.
+declare const BRAND_SYMBOL: symbol;
+
+// $FlowFixMe[unclear-type]
+declare class Signal<T = any> {
   constructor(value?: T, options?: SignalOptions<T>): this;
   subscribe(fn: (value: T) => void): () => void;
   name?: string;
@@ -15,33 +19,43 @@ declare export class Signal<T = unknown> {
   toString(): string;
   toJSON(): T;
   peek(): T;
-  brand: symbol;
+  brand: typeof BRAND_SYMBOL;
   value: T;
 }
 
-export interface ReadonlySignal<T = unknown> {
+export type {Signal};
+
+// $FlowFixMe[unclear-type]
+export interface ReadonlySignal<T = any> {
   readonly value: T;
   peek(): T;
   subscribe(fn: (value: T) => void): () => void;
   valueOf(): T;
   toString(): string;
   toJSON(): T;
-  brand: symbol;
+  brand: typeof BRAND_SYMBOL;
 }
 
-export type SignalOptions<T = unknown> = {
-  watched?: (this: Signal<T>) => void,
-  unwatched?: (this: Signal<T>) => void,
-  name?: string,
-};
+// $FlowFixMe[unclear-type]
+export interface SignalOptions<T = any> {
+  watched?: (this: Signal<T>) => void;
+  unwatched?: (this: Signal<T>) => void;
+  name?: string;
+}
 
 type EffectFn =
   | ((this: {dispose: () => void}) => void | (() => void))
   | (() => void | (() => void));
 
-type EffectOptions = {
-  name?: string,
+interface EffectOptions {
+  name?: string;
+}
+
+type DisposableLike = {
+  [Symbol.dispose]: () => void,
 };
+
+type DisposeFn = (() => void) & DisposableLike;
 
 declare export function batch<T>(fn: () => T): T;
 
@@ -53,7 +67,7 @@ declare export function computed<T>(
 declare export function effect(
   fn: EffectFn,
   options?: EffectOptions,
-): () => void;
+): DisposeFn;
 
 declare export function signal<T>(
   value: T,

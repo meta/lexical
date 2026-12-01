@@ -15,7 +15,7 @@ export type NestedEditorConfig = {
   inheritEditableFromParent: boolean,
 };
 
-declare export var NestedEditorExtension: LexicalExtension<
+declare export const NestedEditorExtension: LexicalExtension<
   NestedEditorConfig,
   '@lexical/extension/NestedEditor',
   NamedSignalsOutput<{

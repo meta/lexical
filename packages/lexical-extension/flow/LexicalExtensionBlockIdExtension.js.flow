@@ -10,13 +10,13 @@
 import type {LexicalExtension, LexicalNode, StateConfig} from 'lexical';
 import type {Signal} from '@lexical/extension/signals';
 
-declare export var blockIdState: StateConfig<'blockId', string | void>;
+declare export const blockIdState: StateConfig<'blockId', string | void>;
 
 declare export function $getBlockId(node: LexicalNode): string | null;
 
 declare export function $getBlockById(id: string): LexicalNode | null;
 
-declare export var MIN_BLOCK_HANDLE_LENGTH: 4;
+declare export const MIN_BLOCK_HANDLE_LENGTH: 4;
 
 export type BlockHandleResult =
   | {readonly status: 'found', readonly node: LexicalNode}
@@ -36,9 +36,9 @@ declare export function $getBlockHandle(node: LexicalNode): string | null;
 
 declare export function $getBlockHandles(): Map<string, string>;
 
-export type BlockHandleOptions = {
-  read?: ReadonlyMap<string, string>,
-};
+export interface BlockHandleOptions {
+  read?: ReadonlyMap<string, string>;
+}
 
 declare export function $resolveBlockHandle(
   handle: string,
@@ -70,7 +70,7 @@ export interface BlockIdOutput {
   $isIdentifiedBlock: (node: LexicalNode) => boolean;
 }
 
-declare export var BlockIdExtension: LexicalExtension<
+declare export const BlockIdExtension: LexicalExtension<
   BlockIdConfig,
   '@lexical/extension/BlockId',
   BlockIdOutput,

@@ -11,6 +11,7 @@ import type {
   LexicalExtension,
   EditorSetOptions,
   EditorUpdateOptions,
+  InitialEditorStateType,
 } from 'lexical';
 
 export type InitialStateConfig = {
@@ -18,9 +19,12 @@ export type InitialStateConfig = {
   setOptions: EditorSetOptions,
 };
 
-declare export var InitialStateExtension: LexicalExtension<
+declare export const InitialStateExtension: LexicalExtension<
   InitialStateConfig,
   '@lexical/extension/InitialState',
-  void,
-  void,
+  unknown,
+  {
+    $initialEditorState: InitialEditorStateType,
+    initialized: boolean,
+  },
 >;

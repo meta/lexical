@@ -8,7 +8,7 @@
  */
 
 import type {LexicalExtension} from 'lexical';
-import type {Signal} from '@lexical/extension/signals';
+import type {NamedSignalsOutput} from '@lexical/extension';
 
 declare export var BLOCK_ID_ATTRIBUTE: 'data-block-id';
 
@@ -25,10 +25,10 @@ export type BlockIdHTMLConfig = {
 declare export var BlockIdHTMLExtension: LexicalExtension<
   BlockIdHTMLConfig,
   '@lexical/html/BlockIdHTML',
-  {
-    export: Signal<boolean>,
-    handles: Signal<boolean>,
-    import: Signal<boolean>,
-  },
+  NamedSignalsOutput<{
+    export: boolean,
+    handles: boolean,
+    import: boolean,
+  }>,
   unknown,
 >;

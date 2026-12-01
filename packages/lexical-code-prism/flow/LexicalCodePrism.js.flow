@@ -11,17 +11,25 @@
  * LexicalCodePrism
  */
 
-import type {LexicalEditor, LexicalExtension} from 'lexical';
+import type {
+  LexicalEditor,
+  LexicalExtension,
+  LexicalNode,
+  NodeKey,
+} from 'lexical';
+import type {CodeNode} from '@lexical/code-core';
 import type {NamedSignalsOutput} from '@lexical/extension';
 
 type TokenContent = string | Token | (string | Token)[];
-export interface Token {
+interface Token {
   type: string;
+  alias: string | string[];
   content: TokenContent;
 }
 export interface Tokenizer {
   defaultLanguage: string | null;
   tokenize(code: string, language?: string): (string | Token)[];
+  $tokenize(codeNode: CodeNode, language?: string): LexicalNode[];
 }
 declare export var PrismTokenizer: Tokenizer;
 
@@ -34,7 +42,12 @@ export type CodePrismConfig = {
   disabled: boolean,
   tokenizer: Tokenizer,
 };
-declare export var CodePrismExtension: LexicalExtension<CodePrismConfig, "@lexical/code-prism", NamedSignalsOutput<CodePrismConfig>, void>;
+declare export var CodePrismExtension: LexicalExtension<
+  CodePrismConfig,
+  '@lexical/code-prism',
+  NamedSignalsOutput<CodePrismConfig>,
+  unknown,
+>;
 
 declare export function normalizeCodeLanguage(lang: string): string;
 
@@ -43,3 +56,15 @@ declare export function getLanguageFriendlyName(lang: string): string;
 
 declare export var CODE_LANGUAGE_FRIENDLY_NAME_MAP: {[key: string]: string};
 declare export var CODE_LANGUAGE_MAP: {[key: string]: string};
+
+declare export function getCodeLanguageOptions(): [string, string][];
+
+declare export function getCodeThemeOptions(): [string, string][];
+
+declare export function isCodeLanguageLoaded(language: string): boolean;
+
+declare export function loadCodeLanguage(
+  language: string,
+  editor?: LexicalEditor,
+  codeNodeKey?: NodeKey,
+): Promise<void>;

@@ -10,11 +10,11 @@
 import type {LexicalExtension, ExtensionConfigBase, NodeKey} from 'lexical';
 import type {ReadonlySignal} from '@lexical/extension/signals';
 
-declare export var NodeSelectionExtension: LexicalExtension<
+declare export const NodeSelectionExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/extension/NodeSelection',
   {
     watchNodeKey: (key: NodeKey) => ReadonlySignal<boolean>,
   },
-  void,
+  unknown,
 >;

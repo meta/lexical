@@ -24,7 +24,7 @@ export interface NormalizeTripleClickSelectionOutput {
   $fixFocusOverselection: Signal<() => void>;
 }
 
-declare export var NormalizeTripleClickSelectionExtension: LexicalExtension<
+declare export const NormalizeTripleClickSelectionExtension: LexicalExtension<
   NormalizeTripleClickSelectionConfig,
   '@lexical/NormalizeTripleClickSelection',
   NormalizeTripleClickSelectionOutput,
