@@ -278,22 +278,19 @@ link (`see readme.md→_x_`), in a bare URL that cmark-gfm reads across a
 space other than an ASCII space, tab or line ending, such as U+3000, in a
 paragraph with a backtick or a marker beside it that micromark does not read
 as syntax (``a`b ©_a_``), where cmark-gfm pairs markers that micromark leaves
-literal (`**a©**x`, which only an export rule writes), and where the export's
-bounded search finds no repair. With syntax in `micromarkExtensions` that
-the search does not know, it records what that syntax reads, and judges
-each repair beside it as without it. It judges a repair by parsing the
-document again where a reference takes the place of ASCII punctuation, a
-space or a tab, may change a literal autolink, or is in what that syntax
-read; and every repair of a paragraph where such syntax with a resolver of
-its own succeeded, or after a repair that a parse kept of ASCII punctuation
-other than `&`, a space or a tab, or whitespace where a literal autolink may
-be. Syntax with a text construct at `*`, `_`, `~` or `&`, attention markers,
-a resolver inside spans, or a disable of a construct other than `autolink`,
-`codeIndented`, `htmlFlow` and `htmlText` turns the model off, and a parse
-judges every repair. These parses read at
-most 65,536 characters and four times the length of the document and of the
-cells of each table, so a long document where many such repairs fail may
-keep some runs as they are.
+literal (`**a©**x`, which only an export rule writes), and where the search
+finds no repair.
+
+A strict export writes these references only where every micromark
+extension of the import is syntax that lexical provides (that of
+`MdastStrikethroughExtension`, `MdastTaskListExtension`,
+`MdastAutolinkLiteralExtension` and `MdastTableExtension`), or one in
+`micromarkExtensions` that only disables `autolink`, `codeIndented`,
+`htmlFlow` or `htmlText`. Any other extension turns them off for the whole
+export, even one that the document never uses, and even a GFM extension
+added directly, such as `gfmTable()` or `gfmFootnote()`: the export then
+leaves the text as it is (`x ©_a_`). Such syntax may read across blocks, so
+that matching cmark-gfm beside it would take parses of the whole document.
 
 ### Raw HTML (`MdastHtmlExtension`)
 

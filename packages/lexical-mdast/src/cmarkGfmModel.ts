@@ -53,8 +53,8 @@ const MARKER_TYPES =
  * @internal
  */
 export const PAIR_TYPES = /^(?:emphasis|strikethrough|strong)$/;
-// A footnote definition is of foreign syntax, whose constructs record what
-// they read (see `isForeignSyntax`), so only a link definition is read.
+// A footnote definition is of syntax of your own, beside which the pass
+// does not run (see `isKnownSyntax`), so only a link definition is read.
 const DEFINITION_TYPE = 'definition';
 /**
  * ASCII punctuation, which a reference may take the place of in other
@@ -561,9 +561,6 @@ const DISABLES_BESIDE_MODEL = new Set([
 const EMPHASIS = 'emphasis';
 const STRIKETHROUGH_SYNTAX = 'strikethrough';
 const NEUTRAL = 'neutral';
-// Syntax that the model does not read but may judge beside, where a parse of
-// the document records what each of its constructs read.
-const FOREIGN = 'foreign';
 
 /**
  * What the model reads `extension` as, by every construct it holds: the
@@ -578,19 +575,12 @@ const FOREIGN = 'foreign';
  * constructs are marked by `referenceAgnostic` (GFM literals, whose email
  * literal starts at `_`, and task list items) and its other constructs by
  * `referenceNeutral` (GFM tables: a flow construct may read a line
- * otherwise once its first character is a reference), and foreign
- * otherwise: a parse then records what its constructs read (see
- * `parseRecordingForeignReads`). null for anything else, which turns the
- * model off.
+ * otherwise once its first character is a reference). null for anything
+ * else, syntax of your own among it, which turns the model off.
  */
 function classifyExtension(
   extension: MicromarkExtension,
-):
-  | typeof EMPHASIS
-  | typeof STRIKETHROUGH_SYNTAX
-  | typeof NEUTRAL
-  | typeof FOREIGN
-  | null {
+): typeof EMPHASIS | typeof STRIKETHROUGH_SYNTAX | typeof NEUTRAL | null {
   const entries = readEntries(extension);
   if (
     hasEntries(entries, [
@@ -615,7 +605,6 @@ function classifyExtension(
       ? STRIKETHROUGH_SYNTAX
       : null;
   }
-  let kind: typeof NEUTRAL | typeof FOREIGN = NEUTRAL;
   for (const [hook, code, values] of entries) {
     if (
       (hook === 'disable' &&
@@ -637,29 +626,18 @@ function classifyExtension(
         ? isOwnReferenceAgnostic(extension)
         : isReferenceNeutral(extension))
     ) {
-      kind = FOREIGN;
+      return null;
     }
   }
-  return kind;
+  return NEUTRAL;
 }
 
 /**
- * Whether the model reads `extension` only beside a record of what its
- * constructs read (see `parseRecordingForeignReads`): syntax that does not
- * change how attention pairs, but whose constructs it does not know.
- *
- * @internal
- */
-export function isForeignSyntax(extension: MicromarkExtension): boolean {
-  return classifyExtension(extension) === FOREIGN;
-}
-
-/**
- * Whether `extensions` hold only syntax that {@link classifyExtension} knows
- * and that is not foreign: micromark's constructs and lexical's alone read,
- * none of which tells apart what records what they read. Lexical's syntax
- * is told by its marks, so one that holds other constructs than it did when
- * lexical marked it is not.
+ * Whether `extensions` hold only syntax that {@link classifyExtension} knows:
+ * micromark's constructs, some of them disabled, and lexical's alone.
+ * Lexical's syntax is told by its marks, so one that holds other constructs
+ * than it did when lexical marked it is not. Beside any other, syntax of
+ * your own, a strict export runs no cmark-gfm pass.
  *
  * @internal
  */
@@ -670,7 +648,6 @@ export function isKnownSyntax(
     const kind = classifyExtension(extension);
     return (
       kind !== null &&
-      kind !== FOREIGN &&
       ((!isOwnReferenceAgnostic(extension) &&
         !isReferenceNeutral(extension) &&
         !hasCjkFriendlyVariant(extension)) ||
@@ -683,9 +660,7 @@ export function isKnownSyntax(
  * Whether the model reads micromark with `extensions`, a strict import's, as
  * micromark does: they hold the strict emphasis, and otherwise only
  * lexical's strikethrough syntax and syntax that {@link classifyExtension}
- * finds neutral or foreign. Beside foreign syntax the model judges only
- * where a record of what its constructs read allows (see
- * {@link isForeignSyntax}).
+ * finds neutral.
  *
  * @internal
  */

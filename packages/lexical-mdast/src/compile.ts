@@ -36,11 +36,38 @@ let markedConstructs: WeakMap<
 > | null = null;
 
 /**
+ * `value`, a construct or a field of one, into `into`: the value itself and,
+ * for an object, the number of its own fields and each by key, deeper ones
+ * among them (a construct's `continuation`), once each.
+ */
+function readConstruct(
+  value: unknown,
+  seen: Set<object>,
+  into: unknown[],
+): void {
+  into.push(value);
+  if (typeof value !== 'object' || value === null || seen.has(value)) {
+    return;
+  }
+  seen.add(value);
+  const keys = Object.keys(value);
+  into.push(keys.length);
+  for (const key of keys) {
+    into.push(key);
+    readConstruct(Reflect.get(value, key), seen, into);
+  }
+}
+
+/**
  * The constructs of `extension`, by hook and code, but for empty hooks,
- * which micromark does not read.
+ * which micromark does not read, each with its own fields (`tokenize`,
+ * `resolveAll`, `previous`, …), so that a construct of a marked extension
+ * whose fields are replaced later is told apart too. What a function holds
+ * in its closure is not read.
  */
 function readConstructs(extension: MicromarkExtension): Map<string, unknown[]> {
   const constructs = new Map<string, unknown[]>();
+  const seen = new Set<object>();
   for (const hook in extension) {
     const record: unknown = Reflect.get(extension, hook);
     if (record === null || record === undefined) {
@@ -49,13 +76,17 @@ function readConstructs(extension: MicromarkExtension): Map<string, unknown[]> {
     if (typeof record === 'object') {
       for (const code in record) {
         const value: unknown = Reflect.get(record, code);
-        constructs.set(
-          `${hook} ${code}`,
-          Array.isArray(value) ? [...value] : [value],
-        );
+        const values = Array.isArray(value) ? value : [value];
+        const held: unknown[] = [values.length];
+        for (const construct of values) {
+          readConstruct(construct, seen, held);
+        }
+        constructs.set(`${hook} ${code}`, held);
       }
     } else {
-      constructs.set(hook, [record]);
+      const held: unknown[] = [];
+      readConstruct(record, seen, held);
+      constructs.set(hook, held);
     }
   }
   return constructs;
@@ -75,7 +106,8 @@ function mark(
 
 /**
  * Whether `extension`, which lexical marked, holds the constructs it held
- * when lexical marked it.
+ * when lexical marked it, with the fields they held then. A function that
+ * reads state of its closure otherwise than before is not told apart.
  *
  * @internal
  */

@@ -82,7 +82,6 @@ import {
   createCmarkGfmModel,
   type Edits,
   hasStrikethroughSyntax,
-  isForeignSyntax,
   isKnownSyntax,
   isModelConfiguration,
   keyConfiguration,
@@ -92,7 +91,6 @@ import {
   withEdits,
 } from './cmarkGfmModel';
 import {getStrictMicromarkExtensions, isReferenceAgnostic} from './compile';
-import {type ForeignReads, parseRecordingForeignReads} from './foreignReads';
 import {
   $exportLineBreak,
   $isBlockLevelNode,
@@ -107,8 +105,6 @@ import {
   createLabelLookups,
   createLiteralReads,
   isLabelLink,
-  type LabelLookups,
-  type LiteralReads,
   readAfterLabel,
   recordLabelLookups,
   recordLiteralReads,
@@ -2576,16 +2572,6 @@ function writeReferences(markdown: string, edits: Iterable<number>): string {
   return out + markdown.slice(last);
 }
 
-/** What a parse of its own records of a document (see {@link recordReads}). */
-interface DocumentReads {
-  /** What the constructs of foreign syntax read; null without such syntax. */
-  readonly foreign: ForeignReads | null;
-  /** The labels the reading matched against the definitions, if known. */
-  readonly labels: LabelLookups | null;
-  /** What the literal autolinks read, if known. */
-  readonly literalReads: LiteralReads | null;
-}
-
 /** Empty records of the labels and literal autolinks of `markdown`. */
 function createReads(markdown: string) {
   const labels = createLabelLookups();
@@ -2595,52 +2581,6 @@ function createReads(markdown: string) {
     recordLiteralReads(literalReads)(parser);
   };
   return {labels, literalReads, prepare};
-}
-
-/**
- * What micromark reads of `markdown` with `extensions`, foreign syntax among
- * them, which it reads as `document`: the labels it matches against the
- * definitions, what its literal autolinks read, and what the constructs of
- * the foreign syntax read (see `parseRecordingForeignReads`). The records
- * come from a parse of their own, with micromark's constructs and the
- * foreign ones wrapped, which that syntax may tell apart from micromark's
- * own objects: where the parse throws or reads otherwise, none is known, so
- * that the model guards brackets beside definitions and runs that may hold
- * a literal as without them, and every character reads as read by the
- * foreign syntax, so that a parse judges every repair.
- */
-function recordReads(
-  markdown: string,
-  extensions: MicromarkExtension[],
-  document: string,
-): DocumentReads {
-  const {labels, literalReads, prepare} = createReads(markdown);
-  try {
-    const foreign = parseRecordingForeignReads(markdown, extensions, prepare);
-    if (
-      foreign &&
-      readForCmarkGfm(markdown, foreign.events).document === document
-    ) {
-      return {foreign, labels, literalReads};
-    }
-  } catch {
-    // Known as nothing below.
-  }
-  return unknownReads(markdown);
-}
-
-/** Records of `markdown` that know nothing (see {@link recordReads}). */
-function unknownReads(markdown: string): DocumentReads {
-  return {
-    foreign: {
-      events: [],
-      isRead: new Uint8Array(markdown.length).fill(1),
-      readBy: null,
-      resolved: [[-1, markdown.length]],
-    },
-    labels: null,
-    literalReads: null,
-  };
 }
 
 /**
@@ -2691,13 +2631,6 @@ let probedConfigurations: Map<string, boolean> | null = null;
 // anew for each editor gives a new key, and then each editor probes.
 const MAX_PROBED_CONFIGURATIONS = 16;
 
-// How many times in a row parses must find the pairing model right where a
-// construct of foreign syntax that started at one place read the edits, before
-// a search takes its verdict there unparsed; and how many single attempts
-// such a construct read are dropped in a row before the rest of them are
-// tried at once (see `acceptByHalves`).
-const READS_LEARNED = 3;
-
 /**
  * Whether the pairing model judges the proposals of a search with
  * `extensions`: it reads their configuration, and the drift probe finds it
@@ -2735,7 +2668,8 @@ function hasCmarkGfmModel(extensions: MicromarkExtension[]): boolean {
  * `extensions`: each document is searched on its own with parse verdicts, and
  * the pairing model's pairs of every subject, and its verdict, incremental and
  * whole, on every proposal it would judge, are compared with micromark's. Empty
- * where they all agree.
+ * where they all agree. `extensions` hold syntax that lexical knows alone, as
+ * the cmark-gfm pass runs with no other.
  *
  * @internal
  */
@@ -2767,37 +2701,7 @@ interface SubjectSearch {
   groups: number[][][];
   /** Whether a group of those was accepted. */
   hasAccepted: boolean;
-  /**
-   * Whether a construct of foreign syntax read an edit of those accepted,
-   * and of `start`: what it reads with them is not recorded.
-   */
-  hasReadEdit: boolean;
-  hasReadStartEdit: boolean;
   isDone: boolean;
-  /**
-   * The attempts accepted, in order, each as the steps it was checked in,
-   * with the construct start that read it (see `readKey`); and how many of
-   * them `start` holds.
-   */
-  units: {key: number; steps: number[][]}[];
-  startUnits: number;
-}
-
-/**
- * An attempt that a search accepted (see {@link CmarkSearch}), which the
- * fallback of the whole check keeps or drops whole.
- */
-interface AcceptedUnit {
-  /** Its place among the attempts accepted. */
-  readonly index: number;
-  /**
-   * 0 where no construct of foreign syntax read its edits; otherwise one
-   * more than where the latest construct that read them started, or -1
-   * where that is not known.
-   */
-  readonly key: number;
-  readonly search: unknown;
-  readonly steps: readonly (readonly number[])[];
 }
 
 /** What a search of {@link searchCmarkGfm} found. */
@@ -2806,16 +2710,6 @@ interface CmarkSearch {
   readonly markdown: string;
   /** The offsets that it wrote references for. */
   readonly edits: readonly number[];
-  /** The attempts accepted, which `edits` holds. */
-  readonly units: readonly AcceptedUnit[];
-  /**
-   * The edits of the attempts of `units` among `subset`, taken in the order
-   * the search took them, where each is still eligible, passes the model's
-   * goal and leaves no pair half repaired; null otherwise.
-   */
-  readonly editsOf: (subset: readonly AcceptedUnit[]) => number[] | null;
-  /** The records that the search read the document with, if any. */
-  readonly reads: DocumentReads | null;
 }
 
 /** How {@link searchCmarkGfm} searches. */
@@ -2824,38 +2718,15 @@ interface CmarkSearchOptions {
   readonly areCells?: boolean;
   readonly oracle?: CmarkOracle;
   /**
-   * micromark's reading of the document, where it was read already; without
-   * `reads`, the search records nothing (a search again with parse verdicts).
+   * micromark's reading of the document, where it was read already; with
+   * it, the search records nothing (a search again with parse verdicts).
    */
   readonly events?: Event[];
-  /** The records of the document, where they were made already. */
-  readonly reads?: DocumentReads;
-  /**
-   * Where `reads` are not known yet: called before each parse verdict, it
-   * returns the records once the search should read with them from there
-   * on (see `repairOtherwise`), and null otherwise.
-   */
-  readonly knowReads?: () => DocumentReads | null;
-  /** The edits kept already, which a search on from them starts from. */
-  readonly seed?: readonly number[];
-  /**
-   * The document with the edits of `seed` written, which micromark was
-   * found to read as the original already: the final check takes it as it
-   * is.
-   */
-  readonly checked?: string;
-  /** How micromark reads `events`, where it was read already. */
-  readonly read?: {document: string; subjects: string[]};
-  /**
-   * Whether the document is a part of the export, which syntax of your own
-   * may read otherwise in the whole: the whole check is then the caller's.
-   */
-  readonly isPart?: boolean;
 }
 
 /** A search that changed nothing of `markdown`. */
 function unsearched(markdown: string): CmarkSearch {
-  return {edits: [], editsOf: () => [], markdown, reads: null, units: []};
+  return {edits: [], markdown};
 }
 
 /**
@@ -2881,37 +2752,29 @@ function unsearched(markdown: string): CmarkSearch {
  * subject whose proposal changes its reading tries each half of it later.
  * The oracle judges the proposals: the pairing model of micromark judges
  * those it reads, and one parse checks the rest of a round, so the parses
- * stay few. Beside syntax of your own, the model's yes is taken (the final
- * check catches a wrong one), and its no on an edit that a construct of that
- * syntax read is parsed until parses have found it right `READS_LEARNED`
- * times in a row where that construct started. A document that micromark
- * reads otherwise after all is searched again with parse verdicts if the
- * pairing model judged; beside syntax of your own, it goes to
- * `repairOtherwise`; otherwise it is returned as it is. A search on from
- * kept edits that reads otherwise returns them, unless a search again with
- * parse verdicts and none kept repairs more. See {@link CmarkSearchOptions}
- * for the rest.
+ * stay few. A document that micromark reads otherwise after all is searched
+ * again with parse verdicts if the pairing model judged; otherwise it is
+ * returned as it is. See {@link CmarkSearchOptions} for the rest.
  */
 function searchCmarkGfm(
   markdown: string,
   extensions: MicromarkExtension[],
   options: CmarkSearchOptions = {},
 ): CmarkSearch {
-  const {areCells = false, oracle = MODEL_ORACLE, seed} = options;
+  const {areCells = false, oracle = MODEL_ORACLE} = options;
   const baseEvents = options.events;
   // The drift probe reads every subject, whatever the pass would search.
   const isProbe = oracle.kind === 'probe';
   if (!isProbe && !CMARK_GFM_GATE.test(markdown)) {
     return unsearched(markdown);
   }
-  // With syntax that lexical knows alone, the reading records what it looked
-  // up of the definitions, so that the model judges an edit in brackets
-  // that matches no label otherwise than before, and what its literal
-  // autolinks read: only micromark's constructs and lexical's read, and none
-  // tells the records apart. Beside syntax of your own, which may, the
-  // reading records nothing (see `recordReads` below).
-  const plainReads =
-    baseEvents || !isKnownSyntax(extensions) ? null : createReads(markdown);
+  // The reading records what it looked up of the definitions, so that the
+  // model judges an edit in brackets that matches no label otherwise than
+  // before, and what its literal autolinks read: `extensions` hold syntax
+  // that lexical knows alone (see `getKnownStrictSyntax`), so only
+  // micromark's constructs and lexical's read, and none tells the records
+  // apart.
+  const plainReads = baseEvents ? null : createReads(markdown);
   const events =
     baseEvents ||
     parseEvents(
@@ -2929,45 +2792,22 @@ function searchCmarkGfm(
       edits: new Set(),
       groups: [],
       hasAccepted: false,
-      hasReadEdit: false,
-      hasReadStartEdit: false,
       isDone: false,
       start: new Set(),
-      startUnits: 0,
       subject,
-      units: [],
     }));
-  // The edits kept already that no search takes: they go out as they are.
-  const seedLeft = new Set(seed);
   if (searches.length === 0 && !isProbe) {
-    return seed && seed.length > 0
-      ? {
-          ...unsearched(writeReferences(markdown, seed)),
-          edits: [...seed],
-        }
-      : unsearched(markdown);
+    return unsearched(markdown);
   }
-  const base = options.read || readForCmarkGfm(markdown, events);
+  const base = readForCmarkGfm(markdown, events);
   // Whether the pairing model judges proposals; otherwise parses judge each.
   const isModeled =
     isProbe || (oracle.kind === 'model' && hasCmarkGfmModel(extensions));
-  // Beside foreign syntax, which the model judges beside, a parse of their
-  // own records the labels and literals and what its constructs read, so
-  // that the model judges where none of them read an edit. The search again
-  // and the drift probe, which compares the model with parses alone, read
-  // none of them.
-  let {foreign, labels, literalReads}: DocumentReads = options.reads
-    ? options.reads
-    : !isProbe && isModeled && !baseEvents && extensions.some(isForeignSyntax)
-      ? recordReads(markdown, extensions, base.document)
-      : {
-          foreign: null,
-          labels: plainReads && plainReads.labels,
-          literalReads: plainReads && plainReads.literalReads,
-        };
+  const labels = plainReads && plainReads.labels;
+  const literalReads = plainReads && plainReads.literalReads;
   // The last text parsed and how micromark reads it as a document, which
   // the final check takes as it is when the edits it checks are those.
-  let lastParsed = options.checked ?? markdown;
+  let lastParsed = markdown;
   let lastDocument = base.document;
   // The pairing model, made when a proposal is first judged; null where parses
   // judge every proposal. After a byte order mark at the start, which
@@ -2995,69 +2835,6 @@ function searchCmarkGfm(
       }
     }
   }
-  // The subjects that a construct of foreign syntax with a resolver of its
-  // own succeeded in; and whether such a construct read an edit of `subject`,
-  // or ran its resolver there, where a parse judges it.
-  // A span meets a subject where it starts before the subject's end and
-  // ends at or after its start: by the latest end of the spans that start
-  // at or before each offset, once for all subjects.
-  const resolvedSubjects = new Set<CmarkSubject>();
-  const findResolved = () => {
-    resolvedSubjects.clear();
-    if (!foreign || foreign.resolved.length === 0) {
-      return;
-    }
-    const latestEnds = new Float64Array(markdown.length + 1).fill(-1);
-    for (const [start, end] of foreign.resolved) {
-      const at = Math.max(0, start);
-      latestEnds[at] = Math.max(latestEnds[at], end);
-    }
-    for (let i = 1; i < latestEnds.length; i++) {
-      latestEnds[i] = Math.max(latestEnds[i], latestEnds[i - 1]);
-    }
-    for (const subject of subjects) {
-      const last = Math.min(subject.end, latestEnds.length) - 1;
-      if (last >= 0 && latestEnds[last] >= subject.start) {
-        resolvedSubjects.add(subject);
-      }
-    }
-  };
-  findResolved();
-  const readsForeign = (search: SubjectSearch, proposed: readonly number[]) => {
-    if (!foreign) {
-      return false;
-    }
-    if (search.hasReadEdit || resolvedSubjects.has(search.subject)) {
-      return true;
-    }
-    for (const offset of proposed) {
-      if (foreign.isRead[offset]) {
-        return true;
-      }
-    }
-    return false;
-  };
-  // Whether an edit was read by such a construct, which the search keeps
-  // for the edits it accepts.
-  const isReadEdit = (offset: number) =>
-    foreign !== null && foreign.isRead[offset] === 1;
-  // Where the latest construct of such syntax that read any of `offsets`
-  // started, plus one: 0 where none read them, -1 where the records do not
-  // tell (see `recordReads`), so that nothing is learned per construct start.
-  const readKey = (offsets: readonly number[]) => {
-    let key = 0;
-    if (foreign) {
-      for (const offset of offsets) {
-        if (foreign.isRead[offset] === 1) {
-          if (!foreign.readBy) {
-            return -1;
-          }
-          key = Math.max(key, foreign.readBy[offset] || 1);
-        }
-      }
-    }
-    return key;
-  };
   // The `]`s whose labels an edit may make match a definition otherwise,
   // by each offset of those labels: one longer than every identifier
   // defined when normalized matches none, as an edit only lengthens it.
@@ -3224,32 +3001,7 @@ function searchCmarkGfm(
     }
     return result;
   };
-  // For each construct start (see `readKey`): how many times in a row parses
-  // found the model's no right, and its yes wrong (the latter in a search on
-  // from kept edits).
-  const confirmedNo = new Map<number, number>();
-  const wrongYes = new Map<number, number>();
   const searchOf = new Map<CmarkSubject, SubjectSearch>();
-  // Where the records were not known (see `CmarkSearchOptions.knowReads`):
-  // once they are, the search reads with them from the next verdict on, as
-  // it would have from the start; the verdict that made them is a parse.
-  // What it accepted was judged by parses, or by the model with less known,
-  // so it holds either way.
-  const knowReadsNow = () => {
-    const known = options.knowReads ? options.knowReads() : null;
-    if (!known || !known.foreign || !known.foreign.readBy) {
-      return;
-    }
-    ({foreign, labels, literalReads} = known);
-    pairingModel = undefined;
-    endsAt = null;
-    defined = new Set();
-    findResolved();
-    for (const search of searches) {
-      search.hasReadEdit = [...search.edits].some(isReadEdit);
-      search.hasReadStartEdit = [...search.start].some(isReadEdit);
-    }
-  };
   for (const search of searches) {
     searchOf.set(search.subject, search);
   }
@@ -3265,9 +3017,6 @@ function searchCmarkGfm(
     let read: string[] | null = null;
     const readsByParse = (subject: CmarkSubject) => {
       if (!read) {
-        if (isModeled) {
-          knowReadsNow();
-        }
         // Read only now, after earlier subjects of the round have taken in
         // their proposals, which the edits then hold twice.
         const edited = writeReferences(markdown, new Set(getEdits()));
@@ -3285,7 +3034,6 @@ function searchCmarkGfm(
       return readsByParse;
     }
     const decide = (subject: CmarkSubject) => {
-      // Made again where the records became known (see `knowReadsNow`).
       const judge = getPairingModel()!;
       const search = searchOf.get(subject)!;
       const accepted = search.edits;
@@ -3294,34 +3042,6 @@ function searchCmarkGfm(
       if (oracle.kind !== 'probe') {
         if (verdict === null) {
           return readsByParse(subject);
-        }
-        if (readsForeign(search, proposed)) {
-          const key = readKey(proposed);
-          if (key < 0) {
-            // Records not known: a parse judges, as nothing is learned.
-            return readsByParse(subject);
-          }
-          if (!verdict) {
-            // Taken once parses confirmed it often enough there.
-            const confirmed = confirmedNo.get(key) || 0;
-            if (confirmed >= READS_LEARNED) {
-              return false;
-            }
-            const isKept = readsByParse(subject);
-            confirmedNo.set(key, isKept ? 0 : confirmed + 1);
-            return isKept;
-          }
-          if (seed) {
-            // A search on from kept edits parses the yes too, until parses
-            // found it wrong often enough there in a row.
-            const wrong = wrongYes.get(key) || 0;
-            if (wrong >= READS_LEARNED) {
-              return false;
-            }
-            const isKept = readsByParse(subject);
-            wrongYes.set(key, isKept ? 0 : wrong + 1);
-            return isKept;
-          }
         }
         const labelsRead = readLabels(accepted, proposed);
         return labelsRead === 'parse'
@@ -3604,26 +3324,6 @@ function searchCmarkGfm(
       batches.set(search, edits);
     }
   }
-  if (seed) {
-    // A search on from kept edits: each subject starts from those in it.
-    for (const search of searches) {
-      const {end, start} = search.subject;
-      const kept = [...seedLeft].filter(
-        offset => offset >= start && offset < end,
-      );
-      for (const offset of kept) {
-        seedLeft.delete(offset);
-      }
-      search.edits = new Set(kept);
-      search.start = new Set(kept);
-      search.hasReadEdit = kept.some(isReadEdit);
-      search.hasReadStartEdit = search.hasReadEdit;
-      search.units =
-        kept.length > 0 ? [{key: readKey(kept), steps: [kept]}] : [];
-      search.startUnits = search.units.length;
-    }
-    batches.clear();
-  }
   if (batches.size > 0) {
     const isKept = readsAsBefore(
       () => [...batches.values()].flatMap(edits => [...edits]),
@@ -3632,15 +3332,7 @@ function searchCmarkGfm(
     for (const [search, edits] of batches) {
       if (isKept(search.subject)) {
         search.edits = edits;
-        search.hasReadEdit = [...edits].some(isReadEdit);
-        search.hasReadStartEdit = search.hasReadEdit;
         search.start = new Set(edits);
-        // Each edit of the batch repairs a run of its own.
-        search.units = [...edits].map(offset => ({
-          key: readKey([offset]),
-          steps: [[offset]],
-        }));
-        search.startUnits = search.units.length;
       }
     }
   }
@@ -3733,8 +3425,6 @@ function searchCmarkGfm(
             search.blocked.add(pair);
           }
           search.edits = new Set(search.start);
-          search.hasReadEdit = search.hasReadStartEdit;
-          search.units.length = search.startUnits;
           search.attempts = null;
           again.push(search);
           continue;
@@ -3774,10 +3464,6 @@ function searchCmarkGfm(
       if (isKept(search.subject)) {
         for (const offset of proposal.flat()) {
           search.edits.add(offset);
-          search.hasReadEdit ||= isReadEdit(offset);
-        }
-        for (const attempt of proposal) {
-          search.units.push({key: readKey(attempt), steps: [attempt]});
         }
         search.hasAccepted = true;
         search.groups.shift();
@@ -3797,55 +3483,11 @@ function searchCmarkGfm(
       }
     }
   }
-  const edits = [...searches.flatMap(search => [...search.edits]), ...seedLeft];
+  const edits = searches.flatMap(search => [...search.edits]);
   const out = writeReferences(markdown, edits);
-  const units: AcceptedUnit[] = searches.flatMap(search =>
-    search.units.map(({key, steps}) => ({index: 0, key, search, steps})),
-  );
-  units.forEach((unit, index) => {
-    (unit as {index: number}).index = index;
-  });
-  const editsOf = (subset: readonly AcceptedUnit[]): number[] | null => {
-    const kept = new Map<SubjectSearch, Set<number>>();
-    for (const unit of [...subset].sort((a, b) => a.index - b.index)) {
-      const search = unit.search as SubjectSearch;
-      let current = kept.get(search);
-      if (!current) {
-        current = new Set();
-        kept.set(search, current);
-      }
-      for (const step of unit.steps) {
-        const now = current;
-        // A step stays eligible in a subset, whose edits are fewer than when
-        // the step was accepted. Fewer edits before it can still change what
-        // the model makes of it, so it is checked again.
-        if (!passesModel(search, now, step)) {
-          return null;
-        }
-        for (const offset of step) {
-          now.add(offset);
-        }
-      }
-    }
-    for (const [search, current] of kept) {
-      if (getPartialPairs(search, current, NO_EDITS).size > 0) {
-        return null;
-      }
-    }
-    return [...kept.values()].flatMap(current => [...current]);
-  };
-  const found: CmarkSearch = {
-    edits,
-    editsOf,
-    markdown: out,
-    reads: foreign ? {foreign, labels, literalReads} : null,
-    units,
-  };
+  const found: CmarkSearch = {edits, markdown: out};
   if (out === markdown) {
     return {...found, edits: []};
-  }
-  if (options.isPart) {
-    return found;
   }
   if (out !== lastParsed) {
     lastDocument = readForCmarkGfm(out, parseEvents(out, extensions)).document;
@@ -3855,32 +3497,6 @@ function searchCmarkGfm(
   }
   if (isProbe) {
     return unsearched(markdown);
-  }
-  if (seed) {
-    // What was kept already reads as before (I4). The model misled the
-    // search on from it: parses alone search the whole again, as without
-    // kept edits, and their output goes out where it repairs more.
-    const again = searchCmarkGfm(markdown, extensions, {
-      events,
-      oracle: PARSE_ORACLE,
-    });
-    return again.edits.length > seed.length
-      ? again
-      : {...unsearched(writeReferences(markdown, seed)), edits: [...seed]};
-  }
-  if (
-    oracle.kind === 'model' &&
-    !areCells &&
-    extensions.some(isForeignSyntax)
-  ) {
-    return repairOtherwise(
-      markdown,
-      extensions,
-      found,
-      offsets => [...offsets],
-      {events, ...base},
-      found.reads,
-    );
   }
   // The pairing model kept a proposal that micromark reads otherwise.
   return pairingModel && oracle.kind === 'model'
@@ -3915,173 +3531,15 @@ function toCmarkGfmCompatibleCells(
 }
 
 /**
- * Of `units`, which together `keeps` rejects, those it accepts, by halves: a
- * group that keeps the reading with those accepted is accepted whole, one
- * that does not is split, down to single units, which are never split.
- * Units that no construct of foreign syntax read go first, together. Where
- * {@link READS_LEARNED} single units that constructs starting at one place
- * read were rejected in a row, the rest of its units are tried once at once,
- * and dropped unparsed where they do not keep the reading. Units whose key
- * is not known are only halved.
+ * The strict import's syntax of `compiled`, where it holds only syntax that
+ * lexical knows (see `isKnownSyntax`); null otherwise, and for a registry
+ * compiled elsewhere.
  */
-function acceptByHalves<T extends {readonly key: number}>(
-  units: readonly T[],
-  keeps: (subset: T[]) => boolean,
-): T[] {
-  const accepted: T[] = [];
-  const rejected = new Map<number, number>();
-  const dropped = new Set<number>();
-  const unread = units.filter(unit => unit.key === 0);
-  const read = units.filter(unit => unit.key !== 0);
-  // Each group, with whether `keeps` is known to reject it as it is.
-  const stack: [T[], boolean][] =
-    read.length === 0 || unread.length === 0
-      ? [[[...units], true]]
-      : [
-          [read, false],
-          [unread, false],
-        ];
-  while (stack.length > 0) {
-    const [all, isRejected] = stack.pop()!;
-    const group = all.filter(unit => !dropped.has(unit.key));
-    if (group.length === 0) {
-      continue;
-    }
-    if (
-      !(isRejected && group.length === all.length) &&
-      keeps([...accepted, ...group])
-    ) {
-      accepted.push(...group);
-      for (const {key} of group) {
-        rejected.delete(key);
-      }
-      continue;
-    }
-    if (group.length > 1) {
-      const half = group.length >> 1;
-      stack.push([group.slice(half), false], [group.slice(0, half), false]);
-      continue;
-    }
-    const {key} = group[0];
-    if (key <= 0) {
-      continue;
-    }
-    const count = (rejected.get(key) || 0) + 1;
-    rejected.set(key, count);
-    if (count < READS_LEARNED) {
-      continue;
-    }
-    const rest = stack.flatMap(([held]) =>
-      held.filter(unit => unit.key === key),
-    );
-    if (rest.length > 0 && keeps([...accepted, ...rest])) {
-      accepted.push(...rest);
-      rejected.delete(key);
-      for (const entry of stack) {
-        entry[0] = entry[0].filter(unit => unit.key !== key);
-      }
-    } else {
-      dropped.add(key);
-    }
-  }
-  return accepted;
-}
-
-/**
- * The export `markdown`, with syntax of your own among `extensions`, where
- * the edits that `found` made, at the offsets `mapEdits` gives them in
- * `markdown`, read otherwise than `original`, micromark's plain reading of
- * it. Where the caller read the whole original and output alone, in two
- * plain parses, `reads` does not hold the records of the original: they
- * cost a parse of their own, which a fallback of few parse verdicts does
- * not repay, so it starts with none known (see {@link recordReads}) and
- * makes them once, before its third parse verdict. The attempts accepted
- * are kept by halves (see {@link acceptByHalves}), each subset only where
- * its attempts pass the search's checks in order and its edits read as the
- * original; and a search on from them searches again.
- * Dropping only the edits of the subjects that read otherwise would keep
- * the rest of a part whose search was misled, and repair less than a search
- * of the whole does.
- *
- * The search on from kept edits judges by parses (see
- * {@link searchCmarkGfm}); where its output reads otherwise, it returns the
- * kept edits as they are, or the search again of the whole by parse
- * verdicts alone where that repairs more.
- */
-function repairOtherwise(
-  markdown: string,
-  extensions: MicromarkExtension[],
-  found: CmarkSearch,
-  mapEdits: (edits: readonly number[]) => number[] | null,
-  original: {document: string; events: Event[]},
-  reads?: DocumentReads | null,
-): CmarkSearch {
-  // Made before the third parse verdict, of the halves or of the search on,
-  // which reads with them from there.
-  let documentReads = reads || null;
-  let parses = 0;
-  const knowReads = () => {
-    if (documentReads || parses++ < 2) {
-      return null;
-    }
-    documentReads = recordReads(markdown, extensions, original.document);
-    return documentReads;
-  };
-  const readsAsOriginal = (edits: readonly number[]) => {
-    knowReads();
-    const edited = writeReferences(markdown, edits);
-    return (
-      readForCmarkGfm(edited, parseEvents(edited, extensions)).document ===
-      original.document
-    );
-  };
-  const wholeEdits = (subset: readonly AcceptedUnit[]) => {
-    const subsetEdits = found.editsOf(subset);
-    return subsetEdits && mapEdits(subsetEdits);
-  };
-  const accepted = acceptByHalves(found.units, subset => {
-    const subsetEdits = wholeEdits(subset);
-    return subsetEdits !== null && readsAsOriginal(subsetEdits);
-  });
-  return searchCmarkGfm(markdown, extensions, {
-    events: original.events,
-    knowReads: documentReads ? undefined : knowReads,
-    reads: documentReads || unknownReads(markdown),
-    seed: wholeEdits(accepted) || [],
-  });
-}
-
-/**
- * The search of the whole `markdown` on from `seed`, edits that read as
- * `original`, which reads with records made before its third parse verdict,
- * as {@link repairOtherwise} ends; `checked` is `markdown` with `seed`
- * written, parsed already. With no edit in `seed`, it is a search of the
- * whole of its own: it tries the plain edits of every subject at once first,
- * and repairs otherwise where its output does not read as the original.
- */
-function searchOnWhole(
-  markdown: string,
-  extensions: MicromarkExtension[],
-  seed: readonly number[],
-  original: {document: string; events: Event[]; subjects: string[]},
-  checked: string,
-): CmarkSearch {
-  let documentReads: DocumentReads | null = null;
-  let parses = 0;
-  return searchCmarkGfm(markdown, extensions, {
-    checked,
-    events: original.events,
-    knowReads: () => {
-      if (documentReads || parses++ < 2) {
-        return null;
-      }
-      documentReads = recordReads(markdown, extensions, original.document);
-      return documentReads;
-    },
-    read: original,
-    reads: unknownReads(markdown),
-    seed: seed.length > 0 ? seed : undefined,
-  });
+function getKnownStrictSyntax(
+  compiled: CompiledMdast,
+): MicromarkExtension[] | null {
+  const syntax = getStrictMicromarkExtensions(compiled);
+  return syntax && isKnownSyntax(syntax) ? syntax : null;
 }
 
 /**
@@ -4331,16 +3789,10 @@ function cutBlock(
 /**
  * {@link searchCmarkGfm} of `markdown`, an export that `written` describes,
  * where it is known. Only the blocks that need it are searched where
- * {@link splitBlocks} allows. With syntax that lexical knows, nothing reads
- * across blocks but definitions, which are searched too, so the search's
- * final check of those blocks is the whole truth. Syntax of your own may
- * read across blocks, so that the whole reads an edit otherwise than the
- * blocks do, or reads a run that they do not see fail: the whole original
- * is read, and the whole output where the search of the blocks wrote
- * references. Where the output reads as the original, the whole is searched
- * on from those edits (see {@link searchOnWhole}), with the output parsed
- * already; where it does not, {@link repairOtherwise} keeps what reads as
- * before and searches on from that.
+ * {@link splitBlocks} allows. `extensions` hold only syntax that lexical
+ * knows (see `isKnownSyntax`), beside which nothing reads across blocks but
+ * definitions, which are searched too, so the search's final check of those
+ * blocks is the whole truth.
  */
 function searchForCmarkGfm(
   markdown: string,
@@ -4354,29 +3806,15 @@ function searchForCmarkGfm(
   if (!split) {
     return searchCmarkGfm(markdown, extensions).markdown;
   }
-  const isOwn = !isKnownSyntax(extensions);
-  const found = searchCmarkGfm(split.small, extensions, {isPart: isOwn});
+  const found = searchCmarkGfm(split.small, extensions);
   const edits = found.edits.length > 0 ? split.map(found.edits) : [];
+  // An edit between the pieces, which the search does not make: it edits
+  // only the text of a paragraph, heading or cell, which no blank line, `>`
+  // or comment between the pieces holds. Searched with the whole then.
   if (edits === null) {
     return searchCmarkGfm(markdown, extensions).markdown;
   }
-  const out = writeReferences(markdown, edits);
-  if (!isOwn) {
-    return out;
-  }
-  const events = parseEvents(markdown, extensions);
-  const original = readForCmarkGfm(markdown, events);
-  const readsAsOriginal =
-    edits.length === 0 ||
-    readForCmarkGfm(out, parseEvents(out, extensions)).document ===
-      original.document;
-  return readsAsOriginal
-    ? searchOnWhole(markdown, extensions, edits, {...original, events}, out)
-        .markdown
-    : repairOtherwise(markdown, extensions, found, split.map, {
-        document: original.document,
-        events,
-      }).markdown;
+  return writeReferences(markdown, edits);
 }
 
 // The handlers that write as to-markdown's own do: its own, and those of
@@ -4735,9 +4173,10 @@ export function createMdastExport(compiled: CompiledMdast): {
     const isCjkFriendly = compiled.exportPunctuation === 'cjk-friendly';
     // A strict export is written for cmark-gfm too, with the strict
     // import's syntax; a registry compiled elsewhere has none, and is not.
-    const strictSyntax = isCjkFriendly
-      ? null
-      : getStrictMicromarkExtensions(compiled);
+    // Beside syntax of your own (any that `isKnownSyntax` does not know),
+    // which may read across blocks, so that matching cmark-gfm would take
+    // parses of the whole document, the export runs no cmark-gfm pass.
+    const strictSyntax = isCjkFriendly ? null : getKnownStrictSyntax(compiled);
     const getLinkKeys = (markdown: string): readonly string[] =>
       read(isCjkFriendly ? toCjkFriendly(markdown, compiled) : markdown, true)
         .keys;

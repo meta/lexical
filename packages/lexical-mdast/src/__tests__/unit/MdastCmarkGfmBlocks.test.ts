@@ -50,7 +50,6 @@ import {describe, expect, it, onTestFinished, vi} from 'vitest';
 import {parseEvents} from '../../cjkFriendly';
 import {createCmarkGfmModel, isModelConfiguration} from '../../cmarkGfmModel';
 import {getStrictMicromarkExtensions} from '../../compile';
-import {parseRecordingForeignReads} from '../../foreignReads';
 import {
   $convertFromMarkdownString,
   $convertToMarkdownString,
@@ -170,26 +169,6 @@ function parseLengths(
   return vi.mocked(parseEvents).mock.calls.map(([text]) => text.length);
 }
 
-/**
- * How `editor` exports `blocks`, and the parses of the whole that it makes:
- * `R` where the parse records what syntax of your own reads, which beside
- * that syntax only the records pass a `prepare` to, and `P` otherwise.
- */
-function wholeParses(
-  editor: LexicalEditor,
-  blocks: string[],
-): {out: string; parses: string} {
-  vi.mocked(parseEvents).mockClear();
-  const out = exportBlocks(editor, blocks);
-  const {length} = blocks.join('\n\n');
-  const parses = vi
-    .mocked(parseEvents)
-    .mock.calls.filter(([text]) => text.length >= length)
-    .map(([, , prepare]) => (prepare ? 'R' : 'P'))
-    .join('');
-  return {out, parses};
-}
-
 /** The strict syntax that `editor` exports with. */
 function getSyntax(editor: LexicalEditor): MicromarkExtension[] {
   const {registry} = getExtensionDependencyFromEditor(
@@ -266,51 +245,6 @@ const marked: Construct = {
     };
   },
 };
-// A tab, then a backslash, as data: an edit after the backslash reads as
-// before, which the model does not know.
-const tabBackslash: Construct = {
-  name: 'tabBackslash',
-  tokenize(effects, ok, nok) {
-    const after: State = code => {
-      if (code === -1) {
-        effects.consume(code);
-        return after;
-      }
-      if (code !== 92) {
-        return nok(code);
-      }
-      effects.consume(code);
-      effects.exit('data');
-      return ok;
-    };
-    return code => {
-      effects.enter('data');
-      effects.consume(code);
-      return after;
-    };
-  },
-};
-// At `%`, one character of data; where the parse records what constructs
-// read, it throws, or reads a thematic break.
-const recordingOtherwise = (isThrowing: boolean): Construct => ({
-  name: 'recordingOtherwise',
-  tokenize(effects, ok) {
-    const isRecorded = Object.prototype.hasOwnProperty.call(
-      this.parser.defined,
-      'includes',
-    );
-    if (isRecorded && isThrowing) {
-      throw new Error('Recorded');
-    }
-    const type = isRecorded ? 'thematicBreak' : 'data';
-    return code => {
-      effects.enter(type);
-      effects.consume(code);
-      effects.exit(type);
-      return ok;
-    };
-  },
-});
 // From `%` to the end of its line: then fails (peek), is a token where it
 // saw an even number of `€` (parity), or where it saw a `&` (amp).
 const toLineEnd = (kind: 'amp' | 'parity' | 'peek'): Construct => ({
@@ -341,36 +275,6 @@ const toLineEnd = (kind: 'amp' | 'parity' | 'peek'): Construct => ({
     };
   },
 });
-
-// From `%` to the end of its line: a token where it sees `&` within 23
-// characters, as a reference near it does; otherwise it fails.
-const gate: Construct = {
-  name: 'gate',
-  tokenize(effects, ok, nok) {
-    let size = 0;
-    const rest: State = code => {
-      if (code === null || code < 0) {
-        return nok(code);
-      }
-      size++;
-      effects.consume(code);
-      if (code === 38 && size <= 23) {
-        effects.exit('data');
-        return ok;
-      }
-      return rest;
-    };
-    return code => {
-      effects.enter('data');
-      effects.consume(code);
-      return rest;
-    };
-  },
-};
-// A block whose first attempts make `%` a token, before one that does not.
-const ADVERSARY = '% x ©_a_ x ©_a_ x ©_a_ ........ x ©_a_';
-const LOREM =
-  'Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod.';
 
 describe('the cmark-gfm pass, block by block', () => {
   it('searches only the blocks the gate passes', () => {
@@ -557,54 +461,26 @@ describe('the cmark-gfm pass with a model that keeps every proposal', () => {
   });
 });
 
-describe('the records of syntax of your own', () => {
-  it('tell the latest attempt that read each character', () => {
-    // At `%`, the lowercase letters after it.
-    const word: Construct = {
-      name: 'word',
-      tokenize(effects, ok) {
-        const rest: State = code => {
-          if (code !== null && code > 96 && code < 123) {
-            effects.consume(code);
-            return rest;
-          }
-          effects.exit('data');
-          return ok(code);
-        };
-        return code => {
-          effects.enter('data');
-          effects.consume(code);
-          return rest;
-        };
-      },
-    };
-    const reads = parseRecordingForeignReads('ab %cd %ef', [
-      {text: {37: word}},
-    ])!;
-    // Each reads from the character before it to the one after it; the
-    // space between is read by both, and told as the later one's.
-    expect([...reads.readBy!]).toEqual([0, 0, 4, 4, 4, 4, 8, 8, 8, 8]);
-  });
-});
-
 describe('the cmark-gfm pass beside syntax of your own', () => {
-  it('reads the whole original and the whole output once each', () => {
+  // Syntax of your own may read across blocks: matching cmark-gfm beside it
+  // would take parses of the whole, so the export runs no cmark-gfm pass.
+
+  it('skips the pass, and parses nothing', () => {
     const editor = createEditor({micromarkExtensions: [{text: {36: dollar}}]});
     const blocks = ['x ©_a_ $b$', ...FILLER];
-    const out = exportBlocks(editor, blocks);
-    expect(out.startsWith('x &#xA9;_a_ $b$')).toBe(true);
-    const lengths = parseLengths(editor, blocks);
-    expect(lengths.filter(length => length * 2 > out.length).length).toBe(2);
-    // Nothing repaired: no whole parse.
-    const unrepaired = ['x _a_ $b$', '©', ...FILLER];
-    expect(
-      Math.max(...parseLengths(editor, unrepaired)) * 2,
-    ).toBeLessThanOrEqual(exportBlocks(editor, unrepaired).length);
+    vi.mocked(createCmarkGfmModel).mockClear();
+    expect(parseLengths(editor, blocks)).toEqual([]);
+    expect(exportBlocks(editor, blocks)).toBe(blocks.join('\n\n'));
+    expect(createCmarkGfmModel).not.toHaveBeenCalled();
+    // Without it, the pass repairs the first block.
+    expect(exportBlocks(createEditor(), blocks)).toBe(
+      ['x &#xA9;_a_ $b$', ...FILLER].join('\n\n'),
+    );
   });
 
   it('keeps no edit that syntax of your own reads otherwise across blocks', () => {
-    // `%` changes how the last block reads `©`, which the search of that
-    // block alone does not see: the reference it wrote reads otherwise.
+    // `%` changes how the last block reads `©`, which a search of that
+    // block alone would not see: the reference it wrote reads otherwise.
     const editor = createEditor({
       micromarkExtensions: [{flow: {37: marking}, text: {169: marked}}],
     });
@@ -617,8 +493,7 @@ describe('the cmark-gfm pass beside syntax of your own', () => {
     'keeps no such edit beside a text construct of your own at %s',
     code => {
       // Codex's repro: the construct at `code` turns the model off, and the
-      // syntax is not lexical's, so the search of the blocks is checked
-      // against the whole too.
+      // syntax is not lexical's, so the blocks are not searched alone.
       const fail: Construct = {
         name: 'fail',
         tokenize: (_effects, _ok, nok) => nok,
@@ -638,34 +513,8 @@ describe('the cmark-gfm pass beside syntax of your own', () => {
     },
   );
 
-  it('keeps a repair that the model reads as changing and a parse does not', () => {
-    // Codex's repro: the model's no where the construct read the edit is
-    // parsed, and the reference is kept.
-    const editor = createEditor({
-      micromarkExtensions: [{text: {[-2]: tabBackslash}}],
-    });
-    expect(exportBlocks(editor, ['x\t\\©_a_'])).toBe('x\t\\&#xA9;_a_');
-  });
-
-  it.each([
-    ['throws', true],
-    ['reads otherwise', false],
-  ])('parses every verdict where the recording parse %s', (_, isThrowing) => {
-    const micromarkExtensions = [
-      {text: {37: recordingOtherwise(isThrowing)}},
-      {text: {[-2]: tabBackslash}},
-    ];
-    const editor = createEditor({micromarkExtensions});
-    // Three runs that the model and the parses reject, at three places,
-    // then one that the model rejects and a parse keeps.
-    const markdown = `% ${SPLITS} x\t\\${SPLITS} y\t\\${SPLITS} z\t\\©_a_`;
-    const out = exportBlocks(editor, [markdown]);
-    expect(out.endsWith('z\t\\&#xA9;_a_')).toBe(true);
-    expect(readsAs(editor, out, markdown)).toBe(true);
-  });
-
   it.each(['peek', 'parity', 'amp'] as const)(
-    'repairs at least what parse verdicts do, in few parses, with %s',
+    'skips the pass with %s, however many runs cmark-gfm reads otherwise',
     kind => {
       const config = {micromarkExtensions: [{text: {37: toLineEnd(kind)}}]};
       // An odd number of `€` for parity, which an edit of one makes even.
@@ -675,19 +524,37 @@ describe('the cmark-gfm pass beside syntax of your own', () => {
           .fill(SPLITS)
           .join(' ');
       const editor = createEditor(config);
-      const out = exportBlocks(editor, [markdown]);
-      const parsed = exportBlocks(createEditor(config, {withModel: false}), [
-        markdown,
-      ]);
-      expect(countReferences(out)).toBeGreaterThanOrEqual(
-        countReferences(parsed),
-      );
-      expect(readsAs(editor, out, markdown)).toBe(true);
-      // Parse verdicts alone parse for each of the fifty runs; the
-      // fallback keeps attempts by halves and stops where they keep failing.
-      expect(parseLengths(editor, [markdown]).length).toBeLessThanOrEqual(25);
+      expect(parseLengths(editor, [markdown])).toEqual([]);
+      expect(exportBlocks(editor, [markdown])).toBe(markdown);
     },
   );
+
+  it('skips the pass in the cells of a table', () => {
+    // The cells are searched apart from the blocks, with the same syntax.
+    const $cells = () => [
+      $createTableNode().append(
+        ...['a', 'x ©_a_'].map(text =>
+          $createTableRowNode().append(
+            $createTableCellNode().append(
+              $createParagraphNode().append($createTextNode(text)),
+            ),
+          ),
+        ),
+      ),
+    ];
+    const write = (config: Partial<MdastConfig>) => {
+      const editor = createEditor(config, {extensions: [MdastTableExtension]});
+      vi.mocked(parseEvents).mockClear();
+      const out = exportBlocks(editor, ['y'], $cells);
+      return {out, parses: vi.mocked(parseEvents).mock.calls.length};
+    };
+    const known = write({});
+    expect(known.out).toContain('| x &#xA9;_a_ |');
+    expect(known.parses).toBeGreaterThan(0);
+    const own = write({micromarkExtensions: [{text: {36: dollar}}]});
+    expect(own.out).toBe('| a      |\n| ------ |\n| x ©_a_ |\n\ny');
+    expect(own.parses).toBe(0);
+  });
 });
 
 // A table of lexical's, and a quote that exports as an HTML block of
@@ -754,236 +621,6 @@ const LEXICAL_BLOCKS = [
     'htmlBlock',
   ],
 ] as const;
-
-// At `©`, records where it is, and fails.
-const recordingCopyright: Construct = {
-  name: 'recordingCopyright',
-  tokenize(_effects, _ok, nok) {
-    const parser = this.parser as {copyrights?: number[]};
-    (parser.copyrights ||= []).push(this.now().offset);
-    return nok;
-  },
-};
-// Where no `©` came before it in the document, `%` up to the next `%` on
-// its line as one token.
-const percentsBeforeCopyright: Construct = {
-  name: 'percentsBeforeCopyright',
-  tokenize(effects, ok, nok) {
-    const at = this.now().offset;
-    const {copyrights = []} = this.parser as {copyrights?: number[]};
-    if (copyrights.some(offset => offset < at)) {
-      return nok;
-    }
-    const inside: State = code => {
-      if (code === null || code < -2) {
-        return nok(code);
-      }
-      effects.consume(code);
-      if (code === 37) {
-        effects.exit('percents' as never);
-        return ok;
-      }
-      return inside;
-    };
-    return code => {
-      effects.enter('percents' as never);
-      effects.consume(code);
-      return inside;
-    };
-  },
-};
-const COPYRIGHT_FIRST: Partial<MdastConfig> = {
-  micromarkExtensions: [
-    {text: {169: recordingCopyright, 37: percentsBeforeCopyright}},
-  ],
-};
-
-describe('the fallback of the cmark-gfm pass', () => {
-  it.each([
-    ['before another block', [ADVERSARY, LOREM], 1],
-    [
-      'between blocks of repairs',
-      ['y ©_b_', LOREM, ADVERSARY, LOREM, LOREM, 'z ©_c_'],
-      3,
-    ],
-    ['twice', [ADVERSARY, LOREM, LOREM, ADVERSARY, LOREM], 2],
-  ] as const)(
-    'repairs as the whole does where syntax of your own reads a block otherwise, %s',
-    (_, blocks, references) => {
-      // A reference near `%` makes it a token, which the search of the
-      // block does not check, as the check of the whole is the caller's.
-      // The search of the whole repairs only the last `©` there, and so
-      // does the fallback, which keeps no edit of the block as it is.
-      const config = {micromarkExtensions: [{text: {37: gate}}]};
-      const editor = createEditor(config);
-      const out = exportBlocks(editor, [...blocks]);
-      expect(countReferences(out)).toBe(references);
-      expect(out).toBe(
-        exportBlocks(createEditor({...config, ...WHOLE}), [...blocks]),
-      );
-      expect(readsAs(editor, out, blocks.join('\n\n'))).toBe(true);
-    },
-  );
-
-  it.each<[string, Partial<MdastConfig>, string]>([
-    [
-      // `&` ends the run at `%` where a reference is written in it, which
-      // the model does not know: a search on from kept edits parses its
-      // yes, and keeps the reference after the tab and backslash.
-      'the yes of a search on from kept edits',
-      {
-        micromarkExtensions: [
-          {text: {37: toLineEnd('amp')}},
-          {text: {[-2]: tabBackslash}},
-        ],
-      },
-      '% `©`_a_©_a_`©`_a_€_a_€\t\\©_a_',
-    ],
-    [
-      // An odd number of `€` ends the run at `%`. Of the attempts that
-      // keep the reading, a subset whose edits repair one member of a pair
-      // and not the other is not kept.
-      'the pairs that kept attempts repair',
-      {micromarkExtensions: [{text: {37: toLineEnd('parity')}}]},
-      '% &€_a©_€©_b_€©_b__a©_',
-    ],
-  ])('checks %s, as parse verdicts do', (_, config, markdown) => {
-    const editor = createEditor(config);
-    const out = exportBlocks(editor, [markdown]);
-    expect(out).toBe(
-      exportBlocks(createEditor(config, {withModel: false}), [markdown]),
-    );
-    expect(countReferences(out)).toBeGreaterThan(0);
-    expect(readsAs(editor, out, markdown)).toBe(true);
-  });
-
-  it.each([
-    // Both `©` written as references make `%x%` a token: one is kept.
-    ['two blocks', ['©_a_€d', '©__g__%x%'], 2, 'PRPPPPPP'],
-    [
-      'blocks of every kind',
-      [
-        '©_a_€word',
-        '> ©__g__%x%',
-        'fill',
-        '| a | b |\n| - | - |\n| _b_©_b_© | x |',
-        '## %x%©__g__©',
-        '- fill\n- ©*c*%x%~x~™',
-      ],
-      7,
-      'PRPPPPPPPP',
-    ],
-  ])(
-    'searches again by parses where the model misled the search on from kept edits, in %s',
-    (_, blocks, references, plan) => {
-      // The search on from the kept edits takes the model's yes on an edit
-      // of a `©`, which the final check finds read otherwise. Parse verdicts
-      // alone search the whole again, on the events of the original, and
-      // repair more than the kept edits do.
-      const editor = createEditor(COPYRIGHT_FIRST);
-      const {out, parses} = wholeParses(editor, blocks);
-      expect(parses).toBe(plan);
-      expect(countReferences(out)).toBe(references);
-      expect(countReferences(out)).toBe(
-        countReferences(
-          exportBlocks(createEditor(COPYRIGHT_FIRST, {withModel: false}), [
-            ...blocks,
-          ]),
-        ),
-      );
-      expect(readsAs(editor, out, blocks.join('\n\n'))).toBe(true);
-    },
-  );
-
-  // The parses of the whole: the original, the output, then the fallback's.
-  const GATE = {micromarkExtensions: [{text: {37: gate}}]};
-
-  it('makes no records where it makes two parse verdicts or fewer', () => {
-    // The kept attempts by halves reject the one attempt in one parse,
-    // and the search on from them parses nothing.
-    const blocks = ['% x ©_a_', LOREM];
-    const editor = createEditor(GATE);
-    const {out, parses} = wholeParses(editor, blocks);
-    expect(parses).toBe('PPP');
-    expect(out).toBe(exportBlocks(createEditor({...GATE, ...WHOLE}), blocks));
-    expect(readsAs(editor, out, blocks.join('\n\n'))).toBe(true);
-  });
-
-  it.each([
-    // The kept attempts by halves parse a third time.
-    ['by halves', [ADVERSARY, LOREM]],
-    // They keep `y` and reject `x` in two parses; the search on from them
-    // makes the records before its first parse verdict, which it judges
-    // again with them.
-    ['in the search on', ['% x ©_a_', LOREM, 'y ©_b_']],
-  ])('records once, after its second parse verdict, %s', (_, blocks) => {
-    const editor = createEditor(GATE);
-    const {out, parses} = wholeParses(editor, blocks);
-    expect(parses).toMatch(/^PPPPRP+$/);
-    expect(countReferences(out)).toBe(1);
-    expect(out).toBe(exportBlocks(createEditor({...GATE, ...WHOLE}), blocks));
-  });
-
-  it('tries the rest of the attempts at once that a construct read, after it rejected three of them', () => {
-    // Every `©` is near enough `%` to make it a token as a reference. By
-    // halves: the first two, each of them, then the last three, the third,
-    // then the fourth and fifth at once (six parses), where a fourth
-    // rejection of one would come first (eight).
-    const blocks = ['% ©_a_ ©_a_ ©_a_ ©_a_ ©_a_', LOREM];
-    const editor = createEditor(GATE);
-    const {out, parses} = wholeParses(editor, blocks);
-    expect(parses).toBe('PPPPRPPPPPPP');
-    expect(out).toBe(blocks.join('\n\n'));
-  });
-
-  // Three runs that the model and the parses reject, at three places, then
-  // one that the model rejects and a parse keeps (see the records beside
-  // syntax of your own above); `^` in a block of its own records otherwise.
-  const TAB_RUNS = `% x ©_a_ ${SPLITS} x\t\\${SPLITS} y\t\\${SPLITS} z\t\\©_a_`;
-  const withRecording = (recording?: Construct) => ({
-    micromarkExtensions: [
-      {text: {37: gate}},
-      {text: {[-2]: tabBackslash}},
-      ...(recording ? [{text: {94: recording}}] : []),
-    ],
-  });
-
-  it('reads with the records it made, as the search of the whole does', () => {
-    // Once parses confirmed the model's no often enough there, the model's
-    // no stands without a parse: one reference fewer than parses alone.
-    const blocks = [TAB_RUNS, LOREM, `^ ${LOREM}`];
-    const config = withRecording();
-    const editor = createEditor(config);
-    const {out, parses} = wholeParses(editor, blocks);
-    expect(parses).toMatch(/^PPPPRP+$/);
-    expect(out).toBe(exportBlocks(createEditor({...config, ...WHOLE}), blocks));
-    expect(countReferences(out)).toBe(
-      countReferences(
-        exportBlocks(createEditor(config, {withModel: false}), blocks),
-      ) - 1,
-    );
-    expect(readsAs(editor, out, blocks.join('\n\n'))).toBe(true);
-  });
-
-  it.each([
-    ['throws', true],
-    ['reads otherwise', false],
-  ])(
-    'parses every verdict on where the recording parse %s',
-    (_, isThrowing) => {
-      const blocks = [TAB_RUNS, LOREM, `^ ${LOREM}`];
-      const config = withRecording(recordingOtherwise(isThrowing));
-      const editor = createEditor(config);
-      const {out, parses} = wholeParses(editor, blocks);
-      expect(parses).toMatch(/^PPPPRP+$/);
-      expect(out.includes('z\t\\&#xA9;_a_')).toBe(true);
-      expect(out).toBe(
-        exportBlocks(createEditor(config, {withModel: false}), blocks),
-      );
-      expect(readsAs(editor, out, blocks.join('\n\n'))).toBe(true);
-    },
-  );
-});
 
 describe("the cmark-gfm pass beside lexical's tables and HTML blocks", () => {
   it.each(LEXICAL_BLOCKS)(
@@ -1303,49 +940,17 @@ describe('the cmark-gfm pass in a list or block quote larger than half', () => {
   );
 });
 
-// `$` up to the next `$` on its line as a token of its own, which the text
-// of the export does not read as data.
-const dollarToken: Construct = {
-  name: 'dollarToken',
-  tokenize(effects, ok, nok) {
-    const inside: State = c => {
-      if (c === null || c < -2) {
-        return nok(c);
-      }
-      effects.consume(c);
-      if (c === 36) {
-        effects.exit('dollarToken' as never);
-        return ok;
-      }
-      return inside;
-    };
-    return c => {
-      effects.enter('dollarToken' as never);
-      effects.consume(c);
-      return inside;
-    };
-  },
-};
-
 describe('the cmark-gfm pass, where it keeps parts apart', () => {
-  it.each([
-    // The export has fewer lines than the original, so that the lines of
-    // the parts do not add up to those of the original.
-    [
-      'the lines of the export are fewer',
-      '- -`\n- ©_a_\n$$',
-      {micromarkExtensions: [{text: {36: dollarToken}}]},
-    ],
-    // Two parts that are not next to each other: without the comment between
-    // them, the search writes a reference that the whole does not.
-    ['two parts are not next to each other', 'here.\n- ©_a_\n-\n- ~™\n- `', {}],
-  ])('writes as for the whole where %s', (_, markdown, config) => {
+  it('writes as for the whole where two parts are not next to each other', () => {
+    // Without the comment between them, the search writes a reference that
+    // the whole does not.
+    const markdown = 'here.\n- ©_a_\n-\n- ~™\n- `';
     const write = (extra: Partial<MdastConfig>) => {
       const editor = buildEditorFromExtensions(
         defineExtension({
           dependencies: [
             MdastGfmExtension,
-            configExtension(MdastExtension, {...config, ...extra}),
+            configExtension(MdastExtension, extra),
           ],
           name: '[root]',
         }),
@@ -1360,234 +965,73 @@ describe('the cmark-gfm pass, where it keeps parts apart', () => {
   });
 });
 
-// At `%`, turns `©` and `_` off for the rest of the document, and fails.
-const turningOff: Construct = {
-  name: 'turningOff',
-  tokenize(_effects, _ok, nok) {
-    (this.parser as {isOff?: boolean}).isOff = true;
-    return nok;
-  },
-};
-// Where `%` has not turned it off, one character of its own.
-const ownCharacter: Construct = {
-  name: 'ownCharacter',
-  tokenize(effects, ok, nok) {
-    if ((this.parser as {isOff?: boolean}).isOff) {
-      return nok;
-    }
-    return character => {
-      effects.enter('copy' as never);
-      effects.consume(character);
-      effects.exit('copy' as never);
-      return ok;
-    };
-  },
-};
-// Long enough that the block the gate passes is less than half.
-const OFF_FIRST = '%x plain words here to make it long enough for half more';
-const OFF_LAST =
-  'more filler text that is long enough to keep small below half';
-/** Syntax where `%` turns the construct at `at` off for the rest. */
-const turningOffAt = (at: number): Partial<MdastConfig> => ({
-  micromarkExtensions: [{text: {37: turningOff, [at]: ownCharacter}}],
-});
-// At `&`, counts it once, and fails.
-const countingAmpersand: Construct = {
-  name: 'countingAmpersand',
-  tokenize(_effects, _ok, nok) {
-    const parser = this.parser as {ampersands?: Set<number>};
-    (parser.ampersands ||= new Set()).add(this.now().offset);
-    return nok;
-  },
-};
-// After an odd count of `&` in the document, one character of its own.
-const afterOddAmpersands: Construct = {
-  name: 'afterOddAmpersands',
-  tokenize(effects, ok, nok) {
-    const at = this.now().offset;
-    const {ampersands = new Set<number>()} = this.parser as {
-      ampersands?: Set<number>;
-    };
-    if ([...ampersands].filter(offset => offset < at).length % 2 === 0) {
-      return nok;
-    }
-    return character => {
-      effects.enter('own' as never);
-      effects.consume(character);
-      effects.exit('own' as never);
-      return ok;
-    };
-  },
+// The disables that the model reads beside: syntax that lexical knows.
+const DISABLES: Partial<MdastConfig> = {
+  micromarkExtensions: [
+    {disable: {null: ['autolink', 'codeIndented', 'htmlFlow', 'htmlText']}},
+  ],
 };
 
-describe('the cmark-gfm pass beside syntax of your own that reads across blocks', () => {
+describe('the cmark-gfm pass beside the disables the model reads beside', () => {
+  it('searches only the blocks the gate passes', () => {
+    const editor = createEditor(DISABLES);
+    const blocks = [...FILLER, 'x ©_a_'];
+    const out = exportBlocks(editor, blocks);
+    expect(out.endsWith('\n\nx &#xA9;_a_')).toBe(true);
+    expect(out).toBe(
+      exportBlocks(createEditor({...DISABLES, ...WHOLE}), blocks),
+    );
+    const lengths = parseLengths(editor, blocks);
+    expect(lengths.length).toBeGreaterThan(0);
+    expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
+  });
+
   it.each([
-    ['a paragraph', 169, `${OFF_FIRST}\n\nx ©_a_\n\n${OFF_LAST}`],
-    [
-      'a list that is the export',
-      169,
-      '- %x plain words here to make it long enough\n- more filler words\n' +
-        '- x ©_a_\n- more filler words here',
-    ],
-    // The block alone reads `_` as a construct of its own: no run.
-    [
-      'a run the block alone does not read',
-      95,
-      `${OFF_FIRST}\n\nx ©_a_\n\n${OFF_LAST}`,
-    ],
-  ])(
-    'repairs what the whole reads, which the blocks alone do not, in %s',
-    (_, at, markdown) => {
-      // R2-K1: `%` in a block the gate passes over turns the construct at
-      // `at` off, so the search of the block alone reads `©` or `_`
-      // otherwise than the whole does, and repairs nothing.
-      const write = (extra: Partial<MdastConfig>) => {
-        const editor = buildEditorFromExtensions(
-          defineExtension({
-            dependencies: [
-              MdastGfmExtension,
-              configExtension(MdastExtension, {
-                ...turningOffAt(at),
-                ...extra,
-              }),
-            ],
-            name: '[root]',
-          }),
-        );
-        onTestFinished(() => editor.dispose());
-        editor.update(() => $convertFromMarkdownString(markdown), {
-          discrete: true,
-        });
-        const out = editor.read('latest', () => $convertToMarkdownString());
-        expect(readsAs(editor, out, out.replace(/&#xA9;/g, '©'))).toBe(true);
-        return out;
-      };
-      const out = write({});
-      expect(countReferences(out)).toBe(1);
-      expect(out).toBe(write(WHOLE));
-    },
-  );
-
-  it('tries the edits of every run at once where the blocks wrote nothing', () => {
-    // R3: after the one `&` of the blocks the gate passes, `_` is a
-    // character of its own, so the blocks read no run and write nothing.
-    // After the four of the whole, `_` is a marker again: the search of the
-    // whole tries the edits of both its runs at once first, as a search of
-    // its own does, and keeps the one that cmark-gfm needs.
-    const markdown =
-      '*~*&\n\n&&&\n\nplain words here\n\nmore words here\n\n©_a_™\n\n_b_©';
-    const write = (extra: Partial<MdastConfig>) => {
-      const editor = buildEditorFromExtensions(
-        defineExtension({
-          dependencies: [
-            MdastGfmExtension,
-            configExtension(MdastExtension, {
-              micromarkExtensions: [
-                {text: {38: countingAmpersand, 95: afterOddAmpersands}},
-              ],
-              ...extra,
-            }),
-          ],
-          name: '[root]',
-        }),
-      );
-      onTestFinished(() => editor.dispose());
-      editor.update(() => $convertFromMarkdownString(markdown), {
-        discrete: true,
-      });
-      const out = editor.read('latest', () => $convertToMarkdownString());
-      expect(readsAs(editor, out, out.replace(/&#xA9;/g, '©'))).toBe(true);
-      return out;
-    };
-    const out = write({});
-    expect(out.endsWith('\n\n_b_&#xA9;')).toBe(true);
-    expect(countReferences(out)).toBe(1);
-    expect(out).toBe(write(WHOLE));
-  });
-
-  it('reads the whole original once where the blocks wrote nothing', () => {
-    // The search of the whole on from no edits parses only the output it
-    // repaired; the original it read already is not parsed again.
-    const editor = createEditor(turningOffAt(169));
-    const {out, parses} = wholeParses(editor, [OFF_FIRST, 'x ©_a_', OFF_LAST]);
-    expect(countReferences(out)).toBe(1);
-    expect(parses).toBe('PP');
-  });
-
-  it('reads the events of the whole original once where the blocks wrote nothing', () => {
-    // The search of the whole takes how micromark reads the original from
-    // the check of the whole, and does not read its events again for it.
-    const editor = createEditor(turningOffAt(169));
-    const blocks = [OFF_FIRST, 'x ©_a_', OFF_LAST];
-    const whole = blocks.join('\n\n');
-    const plain = vi.mocked(parseEvents).getMockImplementation()!;
-    onTestFinished(() => {
-      vi.mocked(parseEvents).mockImplementation(plain);
-    });
-    // Each read of the events from the start reads the first.
-    let reads = 0;
-    vi.mocked(parseEvents).mockImplementation((document, ...rest) => {
-      const events = plain(document, ...rest);
-      return document !== whole
-        ? events
-        : new Proxy(events, {
-            get(target, key, receiver) {
-              reads += key === '0' ? 1 : 0;
-              return Reflect.get(target, key, receiver);
-            },
-          });
-    });
-    exportBlocks(editor, blocks);
-    expect(reads).toBe(3);
-  });
-
-  it('searches on from the edits of the blocks, and records once, after its second parse verdict', () => {
-    // Three runs that the model and the parses reject, then one that the
-    // model rejects and a parse keeps (see above): the search of the whole
-    // judges the three again, beside the reference it starts from.
-    const config = {micromarkExtensions: [{text: {[-2]: tabBackslash}}]};
-    const blocks = [
-      `x\t\\${SPLITS} y\t\\${SPLITS} z\t\\${SPLITS} w\t\\©_a_`,
-      ...FILLER,
-    ];
-    const editor = createEditor(config);
-    vi.mocked(createCmarkGfmModel).mockClear();
-    const {out, parses} = wholeParses(editor, blocks);
-    expect(parses).toMatch(/^PPPPRP+$/);
-    // The model again, with the records: of the blocks, of the whole
-    // before the records, and with them.
-    expect(vi.mocked(createCmarkGfmModel)).toHaveBeenCalledTimes(3);
-    expect(out.includes('w\t\\&#xA9;_a_')).toBe(true);
-    expect(countReferences(out)).toBeGreaterThanOrEqual(
-      countReferences(
-        exportBlocks(createEditor({...config, ...WHOLE}), blocks),
+    ['a tight list', list(forty().map(child => item(child)))],
+    ['a block quote', quote(...forty())],
+  ])('searches only the parts the gate passes in %s', (_, block) => {
+    const editor = createBlockEditor(() => block, DISABLES);
+    const blocks = ['Intro.', 'BLOCK'];
+    const out = exportBlocks(editor, blocks);
+    expect(countReferences(out)).toBe(2);
+    expect(readsAs(editor, out, out.replace(/&#xA9;/g, '©'))).toBe(true);
+    expect(out).toBe(
+      exportBlocks(
+        createBlockEditor(() => block, {...DISABLES, ...WHOLE}),
+        blocks,
       ),
     );
-    expect(readsAs(editor, out, blocks.join('\n\n'))).toBe(true);
+    const lengths = parseLengths(editor, blocks);
+    expect(lengths.length).toBeGreaterThan(0);
+    expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
   });
 
-  it.each([
-    ['throws', true],
-    ['reads otherwise', false],
-  ])('keeps its model where the recording parse %s', (_, isThrowing) => {
-    // Records that know nothing change nothing: the model is not made
-    // again.
-    const config = {
-      micromarkExtensions: [
-        {text: {[-2]: tabBackslash}},
-        {text: {94: recordingOtherwise(isThrowing)}},
-      ],
-    };
-    const blocks = [
-      `x\t\\${SPLITS} y\t\\${SPLITS} z\t\\${SPLITS} w\t\\©_a_`,
-      ...FILLER,
-      `^ ${LOREM}`,
-    ];
-    const editor = createEditor(config);
-    vi.mocked(createCmarkGfmModel).mockClear();
-    const {out, parses} = wholeParses(editor, blocks);
-    expect(parses).toMatch(/^PPPPRP+$/);
-    expect(vi.mocked(createCmarkGfmModel)).toHaveBeenCalledTimes(2);
-    expect(readsAs(editor, out, blocks.join('\n\n'))).toBe(true);
+  it("searches only the blocks the gate passes after an HTML block of lexical's", () => {
+    const config = {...withHtmlBlock('<div>\n\n'), ...DISABLES};
+    const editor = createEditor(config, {extensions: [HtmlBlocks]});
+    const blocks = [...FILLER, 'x ©_a_'];
+    const out = exportBlocks(editor, blocks, $quote);
+    expect(out.endsWith('\n\nx &#xA9;_a_')).toBe(true);
+    expect(out).toBe(
+      exportBlocks(
+        createEditor({...config, ...WHOLE}, {extensions: [HtmlBlocks]}),
+        blocks,
+        $quote,
+      ),
+    );
+    const lengths = parseLengths(editor, blocks, $quote);
+    expect(lengths.length).toBeGreaterThan(0);
+    expect(Math.max(...lengths) * 2).toBeLessThan(out.length);
+  });
+
+  it('searches the whole where raw HTML is left open', () => {
+    // micromark does not read the comment as HTML with `htmlFlow` off, but
+    // the blocks after it are searched with the whole all the same.
+    const editor = createEditor({...DISABLES, ...WHOLE});
+    const blocks = ['<!-- open', ...FILLER, 'x ©_a_', '-->'];
+    const split = createEditor(DISABLES);
+    const out = exportBlocks(split, blocks);
+    expect(out).toBe(exportBlocks(editor, blocks));
+    expect(Math.max(...parseLengths(split, blocks))).toBe(out.length);
   });
 });
