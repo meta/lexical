@@ -34,24 +34,23 @@ import {createRoot, type Root} from 'react-dom/client';
 import {afterEach, assert, beforeEach, describe, expect, it, vi} from 'vitest';
 
 // The "Replacing TextNode" section of the Node Replacement docs (#6269): a
-// TextNode replacement should override isSimpleText() with a mode check, so
-// that its text is treated like TextNode's.
+// TextNode replacement should override isSimpleText() with a type and mode
+// check, so that its text is treated like TextNode's.
 
 class DocumentedTextNode extends TextNode {
   $config() {
     return this.config('documented-text', {extends: TextNode});
   }
   isSimpleText(): boolean {
-    return this.getMode() === 'normal';
+    return this.getType() === 'documented-text' && this.getMode() === 'normal';
   }
 }
 
-class AlwaysSimpleTextNode extends TextNode {
+// A subclass of the replacement, such as a hashtag node. It inherits the
+// override, so only the type check keeps it from being simple text.
+class DocumentedTagNode extends DocumentedTextNode {
   $config() {
-    return this.config('always-simple-text', {extends: TextNode});
-  }
-  isSimpleText(): boolean {
-    return true;
+    return this.config('documented-tag', {extends: DocumentedTextNode});
   }
 }
 
@@ -61,10 +60,7 @@ class NotSimpleTextNode extends TextNode {
   }
 }
 
-type ReplacementClass =
-  | typeof DocumentedTextNode
-  | typeof AlwaysSimpleTextNode
-  | typeof NotSimpleTextNode;
+type ReplacementClass = typeof DocumentedTextNode | typeof NotSimpleTextNode;
 
 function replacing(klass: ReplacementClass): LexicalNodeReplacement {
   return {
@@ -109,7 +105,10 @@ describe('TextNode replacement and isSimpleText()', () => {
     vi.unstubAllGlobals();
   });
 
-  async function render(klass: ReplacementClass) {
+  async function render(
+    klass: ReplacementClass,
+    extraNodes: (typeof DocumentedTagNode)[] = [],
+  ) {
     const editorRef = React.createRef<LexicalEditor>();
     const onQueryChange = vi.fn();
 
@@ -131,7 +130,7 @@ describe('TextNode replacement and isSimpleText()', () => {
         <LexicalComposer
           initialConfig={{
             namespace: 'text-node-replacement',
-            nodes: [klass, replacing(klass)],
+            nodes: [klass, replacing(klass), ...extraNodes],
             onError: error => {
               throw error;
             },
@@ -234,13 +233,24 @@ describe('TextNode replacement and isSimpleText()', () => {
     ]);
   });
 
-  it('returning true merges adjacent tokens, which is why the mode check matters', async () => {
-    const {editor} = await render(AlwaysSimpleTextNode);
+  it('with the documented override, a subclass of the replacement is not merged into its neighbors', async () => {
+    const {editor} = await render(DocumentedTextNode, [DocumentedTagNode]);
 
-    await appendAdjacentText(editor);
+    await update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createParagraphNode().append(
+            $createTextNode('see '),
+            new DocumentedTagNode('#tag'),
+            $createTextNode(' here'),
+          ),
+        );
+    });
     expect(readTextNodes(editor)).toEqual([
-      ['always-simple-text', 'normal', 'abcd'],
-      ['always-simple-text', 'token', '@luke@leia'],
+      ['documented-text', 'normal', 'see '],
+      ['documented-tag', 'normal', '#tag'],
+      ['documented-text', 'normal', ' here'],
     ]);
   });
 });

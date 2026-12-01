@@ -58,23 +58,30 @@ for subclasses. So unless your replacement overrides `isSimpleText()`:
   (`LexicalTypeaheadMenuPlugin`: mentions, the component picker).
 
 Override `isSimpleText()` so that your replacement is simple text in normal
-mode, as `TextNode` is:
+mode, the same way `TextNode` checks for its own `text` type and normal mode:
 
 ```ts
 class CustomTextNode extends TextNode {
   // ...
   isSimpleText(): boolean {
-    return this.getMode() === 'normal';
+    // 'custom-text' is the type this class registers
+    return this.getType() === 'custom-text' && this.getMode() === 'normal';
   }
 }
 ```
 
-Keep the mode check. Returning `true` would also make token and segmented
-text, such as mentions, simple text: two mentions next to each other would be
-merged into one, and typeahead menus would open inside a mention.
+Keep both checks:
 
-Do this only in the class that replaces `TextNode`. Other `TextNode`
-subclasses, such as `CodeHighlightNode`, are deliberately not simple text.
+- **The type check.** Subclasses of `CustomTextNode` inherit this method. If
+  you also have, for example, a hashtag node that extends `CustomTextNode`, it
+  must not count as simple text, or normalization merges it into the text
+  around it and the hashtag node is lost.
+- **The mode check.** Without it, token and segmented text, such as mentions,
+  would be simple text too: two mentions next to each other would be merged
+  into one, and typeahead menus would open inside a mention.
+
+Other `TextNode` subclasses, such as `CodeHighlightNode`, are deliberately not
+simple text.
 
 ## Node Replacement Example
 
