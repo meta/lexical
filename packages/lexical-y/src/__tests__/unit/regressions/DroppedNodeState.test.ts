@@ -477,62 +477,77 @@ describe('a slot the document cannot store, set while read only, is read back', 
 
 // A binding that went read only to keep showing a slot it cannot store
 // leaves later updates as they are too: an edit an app's code makes in a
-// remote read's update should not remove that slot. Since layout 3 the read
-// edit's line is read again on main, which removes it (this fix does not
-// either: its own removal is skipped while keepsUnstored):
-// https://github.com/meta/lexical/issues/9813.
+// remote read's update (directly in the read or queued in it) does not remove
+// that slot or drop the edit (#9813).
 describe('a slot kept when the binding went read only stays through a read edit', () => {
-  for (const gc of [false, true]) {
-    test.fails(`gc ${gc}`, async () => {
-      const t = await setup(
-        () =>
-          $getRoot().append(
-            $createParagraphNode().append(
-              $create(ReadHook).setTextContent('one'),
+  for (const route of ['in the read', 'queued in the read'] as const) {
+    for (const gc of [false, true]) {
+      test(`${route}, gc ${gc}`, async () => {
+        const t = await setup(
+          () =>
+            $getRoot().append(
+              $createParagraphNode().append(
+                $create(ReadHook).setTextContent('one'),
+              ),
+              $createParagraphNode().append($createTextNode('other')),
             ),
-            $createParagraphNode().append($createTextNode('other')),
-          ),
-        {gc, nodes: [...NODES, ReadHook]},
-      );
-      const {a} = t;
-      try {
-        a.update(() => {
-          $setSlot(
-            $getRoot().getFirstChildOrThrow() as ElementNode,
-            'note',
-            $createParagraphNode().append($createTextNode('APP SLOT')),
-          );
-          $getRoot()
-            .getAllTextNodes()
-            .find(n => n instanceof ReadHook)!
-            .select(1, 1);
-        });
-        expect(a.binding.status).toBe('readonly');
-        let ran = false;
-        inRead.set(a.editor, () => {
-          ran = true;
-          $getRoot()
-            .getAllTextNodes()
-            .find(n => n instanceof ReadHook)!
-            .spliceText(3, 0, '?');
-        });
-        t.b.update(() => {
-          $getRoot().getAllTextNodes().at(-1)!.spliceText(5, 0, '!');
-          $setSelection(null);
-        });
-        await t.sync();
-        expect(ran).toBe(true);
-        expect(
-          a.read(() => {
-            const value = $getSlot($getRoot().getFirstChildOrThrow(), 'note');
-            return value === null || value === undefined
-              ? null
-              : value.getTextContent();
-          }),
-        ).toBe('APP SLOT');
-      } finally {
-        inRead.delete(a.editor);
-      }
-    });
+          {gc, nodes: [...NODES, ReadHook]},
+        );
+        const {a} = t;
+        try {
+          a.update(() => {
+            $setSlot(
+              $getRoot().getFirstChildOrThrow() as ElementNode,
+              'note',
+              $createParagraphNode().append($createTextNode('APP SLOT')),
+            );
+            $getRoot()
+              .getAllTextNodes()
+              .find(n => n instanceof ReadHook)!
+              .select(1, 1);
+          });
+          expect(a.binding.status).toBe('readonly');
+          let ran = false;
+          const $edit = () => {
+            ran = true;
+            $getRoot()
+              .getAllTextNodes()
+              .find(n => n instanceof ReadHook)!
+              .spliceText(3, 0, '?');
+          };
+          inRead.set(a.editor, () => {
+            if (route === 'queued in the read') {
+              a.editor.update($edit);
+            } else {
+              $edit();
+            }
+          });
+          t.b.update(() => {
+            $getRoot().getAllTextNodes().at(-1)!.spliceText(5, 0, '!');
+            $setSelection(null);
+          });
+          await t.sync();
+          expect(ran).toBe(true);
+          expect(
+            a.read(() => {
+              const value = $getSlot($getRoot().getFirstChildOrThrow(), 'note');
+              return value === null || value === undefined
+                ? null
+                : value.getTextContent();
+            }),
+          ).toBe('APP SLOT');
+          expect(
+            a.read(() =>
+              $getRoot()
+                .getAllTextNodes()
+                .find(n => n instanceof ReadHook)!
+                .getTextContent(),
+            ),
+          ).toBe('one?');
+        } finally {
+          inRead.delete(a.editor);
+        }
+      });
+    }
   }
 });

@@ -5902,6 +5902,7 @@ export class YBinding {
         ? null
         : (editorState._textEdits.get(prevEditorState._nodeMap) ?? null);
     if (
+      !this.keepsUnstored &&
       hidden !== null &&
       this._editor.read(
         editorState,
@@ -5929,12 +5930,16 @@ export class YBinding {
       return;
     }
     if (!this.writesEdits()) {
-      this.$refuseChanged(dirtyElements, dirtyLeaves, editorState, readState);
-      this.$refuseUnstorableSlotHosts(
-        dirtyElements,
-        editorState,
-        this._editor._compositionKey !== null,
-      );
+      // A binding that went read only to keep showing what it cannot store
+      // leaves later updates as they are too (see keepsUnstored, onUpdate).
+      if (!this.keepsUnstored) {
+        this.$refuseChanged(dirtyElements, dirtyLeaves, editorState, readState);
+        this.$refuseUnstorableSlotHosts(
+          dirtyElements,
+          editorState,
+          this._editor._compositionKey !== null,
+        );
+      }
       return;
     }
     // As for a local commit (see onUpdate): fail closed on slots the
