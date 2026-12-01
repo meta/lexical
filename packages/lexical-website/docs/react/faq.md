@@ -81,7 +81,16 @@ This lets the placeholder be any JSX: several lines, links, or different
 content when the editor is read-only (pass a function of `isEditable`). Screen
 readers get the text from `aria-placeholder` on the editable element, which is
 why `ContentEditable` requires `aria-placeholder` whenever you pass
-`placeholder`.
+`placeholder`. That works while the element has a role: when the editor is
+editable, has an accessible name (`aria-label`, `aria-labelledby` or `title`),
+or is given a `role`. A read-only editor with none of these has no role, so
+Lexical leaves `aria-placeholder` off.
+
+`RichTextPlugin` and `PlainTextPlugin` also accept a `placeholder` prop. That
+is the older API: it renders your JSX right after the editor without the
+`aria-hidden` wrapper and does not require `aria-placeholder`, so screen
+readers can read the placeholder as part of the document. Pass the placeholder
+to `ContentEditable` instead.
 
 Lexical leaves the layout to you. Without CSS, the placeholder is a normal
 block after the editor, so it appears below it and clicks on it do not focus
