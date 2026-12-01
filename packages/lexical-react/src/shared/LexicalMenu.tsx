@@ -11,6 +11,7 @@ import {MenuOption} from '@lexical/react/LexicalMenuOption';
 import {SCROLL_TYPEAHEAD_OPTION_INTO_VIEW_COMMAND} from '@lexical/react/LexicalTypeaheadMenuPluginUtils';
 import {getScrollParent} from '@lexical/utils';
 import {
+  $getEditor,
   $getSelection,
   $isRangeSelection,
   CAN_USE_DOM,
@@ -18,6 +19,7 @@ import {
   type CommandListenerPriority,
   getDOMShadowRoots,
   getParentElement,
+  getRegisteredNode,
   getRootOwnerDocument,
   isDOMShadowRoot,
   isHTMLElement,
@@ -29,7 +31,7 @@ import {
   type LexicalEditor,
   mergeRegister,
   registerEventListener,
-  type TextNode,
+  TextNode,
 } from 'lexical';
 import {
   type JSX,
@@ -135,6 +137,36 @@ function getFullMatchOffset(
 }
 
 /**
+ * Whether a typeahead query can be read from and replaced in `node`: plain
+ * text in normal mode, like {@link TextNode.isSimpleText}, except that the
+ * class an editor registers to replace TextNode (with `withKlass`) counts as
+ * TextNode, as it does for node transforms (#6269). Such an editor creates the
+ * replacement for all of its text. Other TextNode subclasses, such as code
+ * highlighting, and token or segmented text stay excluded.
+ *
+ * @internal
+ */
+export function $isTypeaheadTextNode(node: TextNode): boolean {
+  if (node.isSimpleText()) {
+    return true;
+  }
+  if (node.getMode() !== 'normal') {
+    return false;
+  }
+  const editor = $getEditor();
+  const type = node.getType();
+  let registeredNode = getRegisteredNode(editor, TextNode.getType());
+  while (registeredNode !== undefined && registeredNode.replaceWithKlass) {
+    const replacementType = registeredNode.replaceWithKlass.getType();
+    if (replacementType === type) {
+      return true;
+    }
+    registeredNode = getRegisteredNode(editor, replacementType);
+  }
+  return false;
+}
+
+/**
  * Split Lexical TextNode and return a new TextNode only containing matched text.
  * Common use cases include: removing the node, replacing with a new node.
  */
@@ -148,7 +180,7 @@ function $splitNodeContainingQuery(match: MenuTextMatch): TextNode | null {
     return null;
   }
   const anchorNode = anchor.getNode();
-  if (!anchorNode.isSimpleText()) {
+  if (!$isTypeaheadTextNode(anchorNode)) {
     return null;
   }
   const selectionOffset = anchor.offset;

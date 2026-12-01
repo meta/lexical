@@ -29,6 +29,7 @@ import {
 } from 'react';
 
 import {
+  $isTypeaheadTextNode,
   LexicalMenu,
   MenuOption,
   type MenuRenderFn,
@@ -44,7 +45,7 @@ function getTextUpToAnchor(selection: RangeSelection): string | null {
     return null;
   }
   const anchorNode = anchor.getNode();
-  if (!anchorNode.isSimpleText()) {
+  if (!$isTypeaheadTextNode(anchorNode)) {
     return null;
   }
   const anchorOffset = anchor.offset;
