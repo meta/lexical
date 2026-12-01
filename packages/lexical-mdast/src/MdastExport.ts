@@ -60,7 +60,6 @@ import {
 import {fromMarkdown} from 'mdast-util-from-markdown';
 import {gfmAutolinkLiteralToMarkdown} from 'mdast-util-gfm-autolink-literal';
 import {gfmStrikethroughToMarkdown} from 'mdast-util-gfm-strikethrough';
-import {gfmTableToMarkdown} from 'mdast-util-gfm-table';
 import {gfmTaskListItemToMarkdown} from 'mdast-util-gfm-task-list-item';
 import {defaultHandlers, toMarkdown} from 'mdast-util-to-markdown';
 import {toString as mdastToString} from 'mdast-util-to-string';
@@ -3836,9 +3835,13 @@ function searchForCmarkGfm(
 // in phrasing, to-markdown writes as attention without the handle that the
 // pass reads, so none is needed for it. Made on first use.
 let defaultWriters: WeakSet<Handle> | null = null;
-// What the serializer configuration of lexical's extensions holds beside
-// handlers, as JSON. Made on first use.
+// The escapes of the GFM serializers that every export loads, as JSON
+// (see `isDefaultConfiguration`). Made on first use.
 let defaultUnsafe: Set<string> | null = null;
+// The escapes that lexical's other extensions record when they are made, as
+// JSON (see `registerLexicalEscapes`), so that the export loads no
+// serializer that only those extensions need.
+let lexicalUnsafe: Set<string> | undefined;
 
 /**
  * Whether `handler` writes as to-markdown's own handlers do, or lexical's
@@ -3885,6 +3888,24 @@ const toUnsafeKey = (entry: object): string =>
   );
 
 /**
+ * Records `unsafe`, the escapes of a serializer that an extension of this
+ * package adds, as lexical's own, so that a strict export beside them
+ * searches only the blocks that need it (see `isDefaultConfiguration`).
+ *
+ * @internal
+ */
+export function registerLexicalEscapes(
+  unsafe: ToMarkdownExtension['unsafe'],
+): void {
+  if (lexicalUnsafe === undefined) {
+    lexicalUnsafe = new Set();
+  }
+  for (const entry of unsafe || []) {
+    lexicalUnsafe.add(toUnsafeKey(entry));
+  }
+}
+
+/**
  * Whether `extensions` configure the serializer only with handlers, which
  * are judged as they write, and with the escapes of lexical's GFM extensions.
  */
@@ -3896,7 +3917,6 @@ function isDefaultConfiguration(
       [
         gfmAutolinkLiteralToMarkdown(),
         gfmStrikethroughToMarkdown(),
-        gfmTableToMarkdown(),
         gfmTaskListItemToMarkdown(),
       ].flatMap(({unsafe}) => (unsafe || []).map(toUnsafeKey)),
     );
@@ -3911,7 +3931,12 @@ function isDefaultConfiguration(
           key === 'extensions' ||
           (key === 'join' && (extension.join || []).length === 0),
       ) &&
-      (extension.unsafe || []).every(entry => known.has(toUnsafeKey(entry))) &&
+      (extension.unsafe || []).every(entry => {
+        const key = toUnsafeKey(entry);
+        return (
+          known.has(key) || Boolean(lexicalUnsafe && lexicalUnsafe.has(key))
+        );
+      }) &&
       isDefaultConfiguration(extension.extensions || []),
   );
 }

@@ -62,6 +62,7 @@ import {referenceNeutral} from './compile';
 import {$append, $isBlockLevelNode, inlineMarker} from './handlers';
 import {
   getExportedLengths,
+  registerLexicalEscapes,
   registerLexicalWriters,
   registerTableCellCodeHandler,
 } from './MdastExport';
@@ -618,8 +619,9 @@ const cellLine = (value: string) =>
  *
  * Its inline code handler is recorded with `registerTableCellCodeHandler`,
  * so that the export joins code in a joined delete in a cell, and its
- * handlers with `registerLexicalWriters`, so that a strict export searches
- * the blocks of a document with a table one by one. A call whose
+ * handlers with `registerLexicalWriters` and escapes with
+ * `registerLexicalEscapes`, so that a strict export searches the blocks of
+ * a document with a table one by one. A call whose
  * extension is not used can still be dropped, as nothing then reads it.
  *
  * @__NO_SIDE_EFFECTS__
@@ -690,6 +692,7 @@ function gfmTableCellsToMarkdown(): ToMarkdownExtension {
     table,
   } as typeof handlers;
   registerLexicalWriters(cellHandlers);
+  registerLexicalEscapes(extension.unsafe);
   return {...extension, handlers: cellHandlers};
 }
 
