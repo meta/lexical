@@ -61,6 +61,73 @@ The most common root causes of this issue are:
   why one copy is required, how to confirm you have more than one, and why a
   library should declare Lexical in `peerDependencies`.
 
+## Why does my placeholder show up below the editor?
+
+The `placeholder` prop of `ContentEditable` is not the HTML `placeholder`
+attribute. A `contentEditable` `<div>` has no native placeholder, so Lexical
+renders your placeholder as a separate element. While the editor is empty,
+it goes in an `aria-hidden` `<div>` right after the editable `<div>`:
+
+```html
+<div contenteditable="true" role="textbox" aria-placeholder="Enter some text...">
+  <p><br /></p>
+</div>
+<div aria-hidden="true">
+  <div class="editor-placeholder">Enter some text...</div>
+</div>
+```
+
+This lets the placeholder be any JSX: several lines, links, or different
+content when the editor is read-only (pass a function of `isEditable`). Screen
+readers get the text from `aria-placeholder` on the editable element, which is
+why `ContentEditable` requires `aria-placeholder` whenever you pass
+`placeholder`.
+
+Lexical leaves the layout to you. Without CSS, the placeholder is a normal
+block after the editor, so it appears below it and clicks on it do not focus
+the editor. To make it look and behave like a native placeholder, put the
+editor in a positioned container and lay the placeholder over the first line:
+
+```jsx
+<div className="editor-container">
+  <ContentEditable
+    className="editor-input"
+    aria-placeholder="Enter some text..."
+    placeholder={<div className="editor-placeholder">Enter some text...</div>}
+  />
+</div>
+```
+
+```css
+.editor-container {
+  position: relative;
+}
+
+.editor-input {
+  padding: 8px 12px;
+}
+
+.editor-placeholder {
+  position: absolute;
+  /* Match the padding of .editor-input so the text lines up with the caret */
+  top: 8px;
+  left: 12px;
+  right: 12px;
+  color: #999;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+  /* Let clicks fall through to the editor, as with a native placeholder */
+  pointer-events: none;
+}
+```
+
+As with a native `<input>`, the placeholder stays visible while the empty editor
+has focus and goes away as soon as there is content. It is only shown while the
+editor holds at most one empty, unindented paragraph and no IME composition is
+in progress.
+
 ## Hot Module Replacement (HMR)
 
 During development, HMR re-executes modules on every code change. Because Lexical uses object identity for node class registration, command dispatch, and extension deduplication, a naive HMR cycle destroys the editor state and resets the document.

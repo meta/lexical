@@ -25,6 +25,16 @@ export {ContentEditableElement, type ContentEditableElementProps};
  * {@link ContentEditableElementProps} (minus `editor`, which is read from
  * context) plus an optional `placeholder`; when a `placeholder` is provided an
  * `aria-placeholder` string is also required for accessibility.
+ *
+ * `placeholder` is not the HTML `placeholder` attribute. It is any JSX (or a
+ * function of `isEditable` that returns JSX), rendered in an `aria-hidden`
+ * `<div>` placed right after the editable `<div>` while the editor is empty.
+ * Lexical does not position it, so without CSS it shows up below the editor.
+ * To overlay it like a native placeholder, give the parent of
+ * `ContentEditable` `position: relative` and give the placeholder
+ * `position: absolute` with the editor's padding as its offset, and
+ * `pointer-events: none` so clicks on it reach the editor. Assistive
+ * technology reads `aria-placeholder` from the editable element.
  */
 export type ContentEditableProps = Omit<ContentEditableElementProps, 'editor'> &
   (
@@ -45,7 +55,9 @@ export type ContentEditableProps = Omit<ContentEditableElementProps, 'editor'> &
  * users type into. Render it inside a {@link LexicalComposer} (it reads the
  * editor from context) and pass it to {@link RichTextPlugin} or
  * {@link PlainTextPlugin}. An optional `placeholder` is shown while the editor
- * is empty. The `ref` is forwarded to the underlying `<div>`.
+ * is empty, as a sibling element after the editable `<div>` (see
+ * {@link ContentEditableProps} for how to position it). The `ref` is
+ * forwarded to the underlying `<div>`.
  */
 // Annotated by hand: React's forwardRef is not a Lexical factory, so the build
 // does not annotate it, and an unannotated module-scope call pins the module
