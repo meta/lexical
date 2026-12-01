@@ -1,4 +1,8 @@
 ---
+'@lexical/clipboard': patch
+'@lexical/html': patch
+'@lexical/markdown': patch
+'@lexical/mdast': patch
 '@lexical/selection': patch
 ---
 
