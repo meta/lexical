@@ -15,8 +15,68 @@ declare module 'yjs' {
     origin: unknown;
   }
 
-  declare interface YEvent {
-    target: any;
+  declare interface AbstractStruct {}
+
+  declare export class YEvent<T extends YAbstractType> {
+    constructor(target: T, transaction: Transaction): void;
+    target: T;
+    currentTarget: YAbstractType;
+    transaction: Transaction;
+    _changes: Object | null;
+    _keys: globalThis.Map<
+      string,
+      {
+        action: 'add' | 'update' | 'delete',
+        oldValue: any,
+      },
+    > | null;
+    _delta: Array<{
+      insert?: string | {...} | any[] | YAbstractType | void,
+      retain?: number | void,
+      delete?: number | void,
+      attributes?:
+        | {
+            [x: string]: any,
+          }
+        | void,
+    }> | null;
+    _path: Array<string | number> | null;
+    get path(): (string | number)[];
+    deletes(struct: AbstractStruct): boolean;
+    get keys(): globalThis.Map<
+      string,
+      {
+        action: 'add' | 'update' | 'delete',
+        oldValue: any,
+      },
+    >;
+    get delta(): Array<{
+      insert?: string | {...} | any[] | YAbstractType | void,
+      retain?: number | void,
+      delete?: number | void,
+      attributes?:
+        | {
+            [x: string]: any,
+          }
+        | void,
+    }>;
+    adds(struct: AbstractStruct): boolean;
+    get changes(): {
+      added: Set<Item>,
+      deleted: Set<Item>,
+      keys: globalThis.Map<
+        string,
+        {
+          action: 'add' | 'update' | 'delete',
+          oldValue: any,
+        },
+      >,
+      delta: Array<{
+        insert?: Array<any> | string,
+        delete?: number,
+        retain?: number,
+      }>,
+    };
   }
 
   declare export class XmlText {
@@ -38,15 +98,6 @@ declare module 'yjs' {
     unobserveDeep(fn: Function): void;
   }
 
-  declare export class Map {
-    _length: number;
-    readonly doc: ?YDoc;
-    get(key: string): any;
-    keys(): [string];
-    parent: null | XmlText;
-    set(key: string, value: any): void;
-  }
-
   declare export class XmlElement {
     delete(offset: number, delCount: number): void;
     readonly doc: ?YDoc;
@@ -65,8 +116,6 @@ declare module 'yjs' {
     unobserveDeep(fn: Function): void;
   }
 
-  declare type YMapEventKeyChanges = any;
-
   declare type Operation = {
     attributes: {__type: string, ...},
     insert: string | {...},
@@ -74,33 +123,24 @@ declare module 'yjs' {
 
   declare type Delta = Operation[];
 
-  declare export interface YMapEvent extends YEvent {
-    changes: {
-      keys: YMapEventKeyChanges,
-    };
-    delta: TextOperation[];
-    keysChanged: Set<string>;
+  declare export interface YMapEvent<T> extends YEvent<YMap<T>> {
+    keysChanged: Set<any>;
   }
 
   declare export type TextOperation = {
     delete?: number,
-    insert?: string | XmlText | Map | XmlElement,
+    insert?: string | XmlText | YMap<any> | XmlElement,
     retain?: number,
   };
 
-  declare export interface YTextEvent extends YEvent {
+  declare export interface YTextEvent extends YEvent<YText> {
     childListChanged: boolean;
-    delta: TextOperation[];
     keysChanged: Set<string>;
-    target: XmlText;
   }
 
-  declare export interface YXmlEvent extends YEvent {
+  declare export interface YXmlEvent extends YEvent<XmlElement | XmlText> {
     attributesChanged: Set<string>;
     childListChanged: boolean;
-    delta: TextOperation[];
-    keysChanged: Set<string>;
-    target: XmlText;
   }
 
   declare export class ID {
@@ -138,7 +178,7 @@ declare module 'yjs' {
     /**
      * @type {AbstractType<any>}
      */
-    type: Map | XmlText;
+    type: YMap<any> | XmlText;
   }
 
   declare export class RelativePosition {
@@ -167,10 +207,10 @@ declare module 'yjs' {
 
   declare export interface YAbstractType {
     readonly doc: ?YDoc;
-    observe(f: (event: YEvent, transaction?: Transaction) => void): void;
+    observe(f: (event: YEvent<any>, transaction?: Transaction) => void): void;
     parent: null | XmlText | XmlElement;
-    toJSON<T>(): T;
-    unobserve(f: (event: YEvent, transaction?: Transaction) => void): void;
+    toJSON(): any;
+    unobserve(f: (event: YEvent<any>, transaction?: Transaction) => void): void;
   }
 
   declare type YDocEvents = {
@@ -337,7 +377,7 @@ declare module 'yjs' {
      * observer call, the event listener will be called again after the current
      * event listener returns.
      */
-    observe(observer: (event: YEvent, transaction?: Transaction) => void): void;
+    observe(observer: (event: YEvent<any>, transaction?: Transaction) => void): void;
 
     /**
      * Registers a change observer that will be called synchronously every time
@@ -347,7 +387,7 @@ declare module 'yjs' {
      * Events created by itself or any of its children.
      */
     observeDeep(
-      observer: (events: YEvent[], transaction?: Transaction) => void,
+      observer: (events: Array<YEvent<any>>, transaction?: Transaction) => void,
     ): void;
 
     /**
@@ -385,7 +425,7 @@ declare module 'yjs' {
      * Unregisters a change observer that has been registered with yarray.observe.
      */
     unobserve(
-      observer: (event: YEvent, transaction?: Transaction) => void,
+      observer: (event: YEvent<any>, transaction?: Transaction) => void,
     ): void;
 
     /**
@@ -393,7 +433,7 @@ declare module 'yjs' {
      * yarray.observeDeep.
      */
     unobserveDeep(
-      observer: (events: YEvent[], transaction?: Transaction) => void,
+      observer: (events: Array<YEvent<any>>, transaction?: Transaction) => void,
     ): void;
 
     /**
@@ -406,18 +446,29 @@ declare module 'yjs' {
   /**
    * A shared type similar with a similar API to global.Map
    */
-  declare class YMap<T> implements YAbstractType {
+  declare class YMap<MapType> implements YAbstractType {
+    constructor(entries?: Iterable<Readonly<[string, any]>>): void;
+
+    _integrate(y: YDoc, item: Item): void;
+
+    _copy(): YMap<MapType>;
+
     /**
      * Returns an Iterator of [key, value] pairs. This allows you to iterate over
      * the ymap using a for..of loop: for (const [key, value] of ymap) { .. }
      */
-    @@iterator<T>(): Iterator<[string, T]>;
+    @@iterator(): Iterator<[string, MapType]>;
+
+    /**
+     * Removes all elements from this YMap.
+     */
+    clear(): void;
 
     /**
      * Clone all values into a fresh Y.Map instance. The returned type can be
      * included into the Yjs document.
      */
-    clone(): YMap<T>;
+    clone(): YMap<MapType>;
 
     /**
      * Deletes an entry with the specified key. This method works similarly to the
@@ -434,18 +485,20 @@ declare module 'yjs' {
     /**
      * Returns an Iterator of [key, value] pairs.
      */
-    entries<T>(): Iterator<[string, T]>;
+    entries(): Iterator<[string, MapType]>;
 
     /**
      * Execute the provided function once on every key-value pair.
      */
-    forEach<T>(f: (value: T, key: string, map: YMap<T>) => void): void;
+    forEach(
+      f: (arg0: MapType, arg1: string, arg2: YMap<MapType>) => void,
+    ): void;
 
     /**
      * Returns an entry with the specified key. This method works similarly to the
      * Map.get method.
      */
-    get<T>(key: string): ?T;
+    get(key: string): MapType | void;
 
     /**
      * Returns true if an entry with the specified key exists. This method works
@@ -465,7 +518,7 @@ declare module 'yjs' {
      * included into the Yjs document.
      */
     observe(
-      observer: (event: YMapEvent, transaction?: Transaction) => void,
+      observer: (event: YMapEvent<MapType>, transaction?: Transaction) => void,
     ): void;
 
     /**
@@ -476,7 +529,7 @@ declare module 'yjs' {
      * Events created by itself or any of its children.
      */
     observeDeep(
-      observer: (events: YEvent[], transaction?: Transaction) => void,
+      observer: (events: Array<YEvent<any>>, transaction?: Transaction) => void,
     ): void;
 
     /**
@@ -489,24 +542,26 @@ declare module 'yjs' {
      * the Map.set method. The value can be a shared type, an Uint8Array, or
      * anything JSON-encodable.
      */
-    set(key: string, value: T): T;
+    set<VAL extends MapType>(key: string, value: VAL): VAL;
 
     /**
      * Number of   elements in the map.
      */
-    size: number;
+    get size(): number;
 
     /**
      * Copies the [key,value] pairs of this Y.Map to a new Object. It transforms
      * all shared types to JSON using their toJSON method.
      */
-    toJSON<T>(): T;
+    toJSON(): {
+      [x: string]: any,
+    };
 
     /**
      * Unregisters a change observer that has been registered with ymap.observe.
      */
     unobserve(
-      observer: (event: YMapEvent, transaction?: Transaction) => void,
+      observer: (event: YMapEvent<MapType>, transaction?: Transaction) => void,
     ): void;
 
     /**
@@ -514,7 +569,7 @@ declare module 'yjs' {
      * ymap.observeDeep.
      */
     unobserveDeep(
-      observer: (events: YEvent[], transaction?: Transaction) => void,
+      observer: (events: Array<YEvent<any>>, transaction?: Transaction) => void,
     ): void;
 
     /**
@@ -522,7 +577,7 @@ declare module 'yjs' {
      * values only for (const value of ymap.values()) { ... } or insert all values
      * into an array Array.from(ymap.values()).
      */
-    values<T>(): Iterator<T>;
+    values(): Iterator<MapType>;
   }
 
   declare class YText implements YAbstractType {
@@ -593,7 +648,7 @@ declare module 'yjs' {
      * Events created by itself or any of its children.
      */
     observeDeep(
-      observer: (events: YEvent[], transaction?: Transaction) => void,
+      observer: (events: Array<YEvent<any>>, transaction?: Transaction) => void,
     ): void;
 
     /**
@@ -630,7 +685,7 @@ declare module 'yjs' {
      * ytext.observeDeep.
      */
     unobserveDeep(
-      observer: (events: YEvent[], transaction?: Transaction) => void,
+      observer: (events: Array<YEvent<any>>, transaction?: Transaction) => void,
     ): void;
   }
 
@@ -643,7 +698,7 @@ declare module 'yjs' {
   };
 
   declare type StackItem = {
-    meta: Map,
+    meta: globalThis.Map<any, any>,
     type: 'undo' | 'redo',
   };
 
@@ -723,7 +778,7 @@ declare module 'yjs' {
   declare export function encodeStateVector(doc: YDoc): Uint8Array;
 
   declare export function createRelativePositionFromTypeIndex(
-    type: XmlText | Map | XmlElement,
+    type: XmlText | YMap<any> | XmlElement,
     index: number,
     assoc?: number,
   ): RelativePosition;
@@ -745,6 +800,7 @@ declare module 'yjs' {
   declare export {
     YDoc as Doc,
     YArray as Array,
+    YMap as Map,
     YText as Text,
     YUndoManager as UndoManager,
   };
