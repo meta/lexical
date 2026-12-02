@@ -7,34 +7,71 @@
  * @flow strict
  */
 import type {
+  BaseSelection,
   CaretDirection,
   ElementNode,
   LexicalEditor,
   LexicalNode,
-  NodeKey,
-  BaseSelection,
-  NodeSelection,
   Point,
   RangeSelection,
   TextNode,
 } from 'lexical';
-declare export function $cloneWithProperties<T extends LexicalNode>(node: T): T;
-/** @deprecated moved to the lexical package */
-declare export function getStyleObjectFromCSS(css: string): {
-  [key: string]: string,
-};
-declare export function getCSSFromStyleObject(styles: Record<string, string>): string;
+import {getStyleObjectFromCSS as getStyleObjectFromCSS_} from 'lexical';
+
+declare export function $sliceSelectedTextNodeContent<T extends TextNode>(
+  selection: BaseSelection,
+  textNode: T,
+  mutates?: 'clone' | 'self',
+): T;
+declare export function $isAtNodeEnd(point: Point): boolean;
+declare export function $trimTextContentFromAnchor(
+  editor: LexicalEditor,
+  anchor: Point,
+  delCount: number,
+): void;
+declare export const $addNodeStyle: (_node: TextNode) => void;
 declare export function $patchStyleText(
   selection: BaseSelection,
-  patch: {
-    [key: string]: string | null,
-  },
+  patch: Record<
+    string,
+    | string
+    | null
+    | ((
+        currentStyleValue: string | null,
+        target: TextNode | RangeSelection | ElementNode,
+      ) => string),
+  >,
 ): void;
-declare export function $getSelectionStyleValueForProperty(
+declare export function $forEachSelectedTextNode(
+  fn: (textNode: TextNode) => void,
+): void;
+declare export function $ensureForwardRangeSelection(
+  selection: RangeSelection,
+): void;
+
+declare export function $copyBlockFormatIndent(
+  srcNode: ElementNode,
+  destNode: ElementNode,
+): void;
+declare export function $isAtEdgeOfElement(
+  point: Point,
+  element: ElementNode,
+  direction: CaretDirection,
+): boolean;
+declare export function $setBlocksType<T extends ElementNode>(
+  selection: BaseSelection | null,
+  $createElement: () => T,
+  $afterCreateElement?: (prevNodeSrc: ElementNode, newNodeDest: T) => void,
+): void;
+declare export function $wrapNodes(
   selection: BaseSelection,
-  styleProperty: string,
-  defaultValue: string,
-): string;
+  createElement: () => ElementNode,
+  wrappingElement?: null | ElementNode,
+): void;
+declare export function $shouldOverrideDefaultCharacterSelection(
+  selection: RangeSelection,
+  isBackward: boolean,
+): boolean;
 declare export function $moveCaretSelection(
   selection: RangeSelection,
   isHoldingShift: boolean,
@@ -47,62 +84,43 @@ declare export function $moveCharacter(
   isHoldingShift: boolean,
   isBackward: boolean,
 ): void;
-declare export function $selectAll(selection: RangeSelection): void;
-declare export function $wrapNodes(
+declare export function $getSelectionStyleValueForProperty(
   selection: BaseSelection,
-  createElement: () => ElementNode,
-  wrappingElement?: ElementNode,
-): void;
-declare export function $setBlocksType(
-  selection: BaseSelection | null,
-  createElement: () => ElementNode,
-): void;
-declare export function $isAtNodeEnd(point: Point): boolean;
-declare export function $isAtEdgeOfElement(
-  point: Point,
-  element: ElementNode,
-  direction: CaretDirection,
-): boolean;
-declare export function $shouldOverrideDefaultCharacterSelection(
-  selection: RangeSelection,
-  isBackward: boolean,
-): boolean;
+  styleProperty: string,
+  defaultValue?: string,
+): string;
 
 declare export function createDOMRange(
   editor: LexicalEditor,
   anchorNode: LexicalNode,
-  anchorOffset: number,
+  _anchorOffset: number,
   focusNode: LexicalNode,
-  focusOffset: number,
+  _focusOffset: number,
 ): Range | null;
-
 declare export function createRectsFromDOMRange(
-  editor: LexicalEditor,
+  editor: interface {getRootElement(): null | HTMLElement},
   range: Range,
-): ClientRect[];
+): DOMRect[];
+declare export function getCSSFromStyleObject(
+  styles: Record<string, string>,
+): string;
+declare export function $getComputedStyleForElement(
+  element: ElementNode,
+): CSSStyleDeclaration | null;
+declare export function $getComputedStyleForParent(
+  node: LexicalNode,
+): CSSStyleDeclaration | null;
+declare export function $isParentRTL(node: LexicalNode): boolean;
 
-declare export function $trimTextContentFromAnchor(
-  editor: LexicalEditor,
-  anchor: Point,
-  delCount: number,
-): void;
+/** @deprecated moved to the `lexical` package */
+declare export const getStyleObjectFromCSS: typeof getStyleObjectFromCSS_;
 
 /** @deprecated renamed to {@link $trimTextContentFromAnchor} by @lexical/eslint-plugin rules-of-lexical */
 declare export const trimTextContentFromAnchor: typeof $trimTextContentFromAnchor;
 
-declare export function $ensureForwardRangeSelection(selection: RangeSelection): void;
-
-declare export function $forEachSelectedTextNode(
-  fn: (textNode: TextNode) => void,
-): void;
-
-declare export function $sliceSelectedTextNodeContent<T extends TextNode>(
-  selection: BaseSelection,
-  textNode: T,
-  mutates?: 'self' | 'clone',
-): T;
-
-declare export function $copyBlockFormatIndent(
-  srcNode: ElementNode,
-  destNode: ElementNode,
-): void;
+export {
+  /** @deprecated moved to the lexical package */
+  $cloneWithProperties,
+  /** @deprecated moved to the lexical package */
+  $selectAll,
+} from 'lexical';
