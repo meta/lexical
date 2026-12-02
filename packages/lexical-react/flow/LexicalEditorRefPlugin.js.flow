@@ -8,12 +8,11 @@
  */
 
 import type {LexicalEditor} from 'lexical';
-// $FlowFixMe[cannot-resolve-module] - Not able to type this with a flow extension
-import type {TRefFor} from 'CoreTypes.flow';
 
+import * as React from 'react';
 
-type Props = Readonly<{
-  editorRef: TRefFor<LexicalEditor>,
-}>;
-
-declare export function EditorRefPlugin(props: Props): null;
+declare export function EditorRefPlugin(props: {
+  editorRef:
+    | React.RefCallback<LexicalEditor>
+    | React.RefObject<LexicalEditor | null | void>,
+}): null;
