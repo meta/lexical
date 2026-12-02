@@ -3647,7 +3647,7 @@ export function $internalCreateRangeSelection(
     isDOMNode(target) &&
     getNearestEditorFromDOMNode(target) === editor;
   const useDOMSelection =
-    !getIsProcessingMutations() &&
+    !getIsProcessingMutations(editor) &&
     (isSelectionChange ||
       isSelectionKeyDown ||
       eventType === 'beforeinput' ||

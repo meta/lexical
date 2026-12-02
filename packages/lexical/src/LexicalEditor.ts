@@ -44,7 +44,11 @@ import {
   restoreInputModeIOS,
 } from './LexicalEvents';
 import {GenMap} from './LexicalGenMap';
-import {flushRootMutations, initMutationObserver} from './LexicalMutations';
+import {
+  flushRootMutations,
+  initMutationObserver,
+  setTextEntryRootElement,
+} from './LexicalMutations';
 import {
   type DOMConversion,
   type DOMConversionMap,
@@ -1739,6 +1743,7 @@ export class LexicalEditor {
       resetEditor(this, prevRootElement, nextRootElement, pendingEditorState, {
         preserveUpdateQueue: true,
       });
+      setTextEntryRootElement(this, prevRootElement, nextRootElement);
 
       if (prevRootElement !== null) {
         // TODO: remove this flag once we no longer use UEv2 internally
