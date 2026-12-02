@@ -334,9 +334,10 @@ export class CollabElementNode {
           if (
             node instanceof CollabTextNode &&
             length > 0 &&
-            length < node._text.length
+            length <= node._text.length
           ) {
-            // Trying to insert in the middle of a text node; split the text.
+            // The new marker is after this text node's marker, including when
+            // it comes before the first character of the text.
             const text = node._text;
             const splitIdx = text.length - length;
             node._text = spliceString(text, splitIdx, length, '');

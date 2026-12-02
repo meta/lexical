@@ -271,3 +271,44 @@ test('a selection in merged text survives a remote edit without awareness', () =
     expect(selection.getTextContent()).toBe('ff');
   });
 });
+
+test('redo restores a format change after another peer types in merged text', () => {
+  const network = new Network(1);
+  onTestFinished(() => network.dispose());
+  const [a, b] = ['a', 'b'].map(name =>
+    network.add(name, {withoutBlockIds: true}),
+  );
+  a.update(() => {
+    $getRoot().append(
+      $createParagraphNode().append(
+        $createTextNode('Bring the '),
+        $createTextNode('drawings').toggleFormat('bold'),
+        $createTextNode(' and the list'),
+      ),
+    );
+  });
+  network.sync();
+  a.update(() => $getRoot().getAllTextNodes()[1].spliceText(0, 4, ''));
+  b.update(() => $getRoot().getAllTextNodes()[1].spliceText(4, 4, ''));
+  network.sync();
+
+  a.update(() =>
+    $getRoot().getAllTextNodes()[0].select(6, 8).formatText('italic'),
+  );
+  network.sync();
+  b.update(() => $getRoot().getAllTextNodes()[2].spliceText(11, 0, 'y'));
+  network.sync();
+  a.undo();
+  network.sync();
+  a.redo();
+  network.sync();
+
+  network.deliver(a, network.add('c', {withoutBlockIds: true}));
+  for (const peer of network.peers) {
+    expect(textRuns(peer), peer.name).toEqual([
+      ['Bring ', 0],
+      ['th', IS_ITALIC],
+      ['e  and the ylist', 0],
+    ]);
+  }
+});
