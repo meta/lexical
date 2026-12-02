@@ -21,14 +21,13 @@ import {
 } from 'lexical';
 
 import simpleDiffWithCursor from './simpleDiffWithCursor';
-import {$syncPropertiesFromYjs, syncPropertiesFromLexical} from './Utils';
+import {
+  $syncPropertiesFromYjs,
+  spliceString,
+  syncPropertiesFromLexical,
+} from './Utils';
 
-function $diffTextContentAndApplyDelta(
-  collabNode: CollabTextNode,
-  key: NodeKey,
-  prevText: string,
-  nextText: string,
-): void {
+function $diffTextContent(key: NodeKey, prevText: string, nextText: string) {
   const selection = $getSelection();
   let cursorOffset = nextText.length;
 
@@ -40,8 +39,7 @@ function $diffTextContentAndApplyDelta(
     }
   }
 
-  const diff = simpleDiffWithCursor(prevText, nextText, cursorOffset);
-  collabNode.spliceText(diff.index, diff.remove, diff.insert);
+  return simpleDiffWithCursor(prevText, nextText, cursorOffset);
 }
 
 export class CollabTextNode {
@@ -120,24 +118,60 @@ export class CollabTextNode {
     nextLexicalNode: TextNode,
     prevNodeMap: null | NodeMap,
   ): void {
-    const prevLexicalNode = this.getPrevNode(prevNodeMap);
-    const nextText = nextLexicalNode.__text;
-
-    syncPropertiesFromLexical(
-      binding,
-      this._map,
-      prevLexicalNode,
-      nextLexicalNode,
-    );
-
-    if (prevLexicalNode !== null) {
-      const prevText = prevLexicalNode.__text;
-
-      if (prevText !== nextText) {
-        const key = nextLexicalNode.__key;
-        $diffTextContentAndApplyDelta(this, key, prevText, nextText);
-        this._text = nextText;
+    const previous = this.getPrevNode(prevNodeMap);
+    const normalized = this._parent._normalizedText;
+    if (normalized !== null && previous === nextLexicalNode) {
+      return;
+    }
+    const next = nextLexicalNode.__text;
+    const change =
+      previous !== null && previous.__text !== next
+        ? $diffTextContent(nextLexicalNode.__key, previous.__text, next)
+        : null;
+    if (normalized === null || previous === null) {
+      syncPropertiesFromLexical(binding, this._map, previous, nextLexicalNode);
+      if (change !== null) {
+        this.spliceText(change.index, change.remove, change.insert);
+        this._text = next;
       }
+      return;
+    }
+
+    // A single Lexical text node can span several Yjs runs after the empty
+    // run between them was removed locally. Apply edits to their characters,
+    // leaving the original format markers in place for other peers.
+    let offset = 0;
+    for (const run of this._parent._children) {
+      if (!(run instanceof CollabTextNode)) {
+        continue;
+      }
+      const position = normalized.get(run);
+      if (run !== this && (position === undefined || position.node !== this)) {
+        continue;
+      }
+      if (position !== undefined) {
+        position.offset = offset;
+      }
+      const size = run._text.length;
+      if (size > 0 || run === this) {
+        syncPropertiesFromLexical(binding, run._map, previous, nextLexicalNode);
+        if (change !== null) {
+          if (change.index <= size) {
+            const count = Math.min(change.remove, size - change.index);
+            run.spliceText(change.index, count, change.insert);
+            run._text = spliceString(
+              run._text,
+              change.index,
+              count,
+              change.insert,
+            );
+            change.remove -= count;
+            change.insert = '';
+          }
+          change.index = Math.max(0, change.index - size);
+        }
+      }
+      offset += run._text.length;
     }
   }
 

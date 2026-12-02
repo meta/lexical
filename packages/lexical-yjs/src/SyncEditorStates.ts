@@ -77,6 +77,13 @@ function $syncStateEvent(binding: Binding, event: YMapEvent<any>): boolean {
     return false;
   }
   const collabNode = $getOrInitCollabNodeFromSharedType(binding, target.parent);
+  if (
+    collabNode instanceof CollabTextNode &&
+    collabNode._parent._normalizedText !== null
+  ) {
+    collabNode._parent.syncChildrenFromYjs(binding);
+    return true;
+  }
   const node = collabNode.getNode();
   if (node) {
     const state = $getWritableNodeState(node.getWritable());
@@ -163,7 +170,12 @@ function $syncEvent(binding: Binding, event: any): void {
 
     // Update
     if (keysChanged.size > 0) {
-      collabNode.syncPropertiesAndTextFromYjs(binding, keysChanged);
+      if (collabNode._parent._normalizedText !== null) {
+        // The changed run may be hidden inside a merged Lexical text node.
+        collabNode._parent.syncChildrenFromYjs(binding);
+      } else {
+        collabNode.syncPropertiesAndTextFromYjs(binding, keysChanged);
+      }
     }
   } else if (
     collabNode instanceof CollabDecoratorNode &&
@@ -325,6 +337,9 @@ function $handleNormalizationMergeConflicts(
   }
 
   for (const parent of parents) {
+    if (parent.$preserveEmptyTextRuns(binding) || normalizedNodes.size === 0) {
+      continue;
+    }
     const children = [];
     let offset = 0;
     for (const child of parent._children) {
@@ -332,12 +347,10 @@ function $handleNormalizationMergeConflicts(
       const size = child.getSize();
       if (
         child instanceof CollabTextNode &&
-        (normalizedNodes.has(child.getKey()) || child._text === '')
+        normalizedNodes.has(child.getKey())
       ) {
         const node = child.getNode();
         if (node === null) {
-          // An empty text node removed between merged siblings is absent
-          // from normalizedNodes. Its map would format the following text.
           parent._xmlText.delete(offset, 1);
           child._normalized = true;
           child.destroy(binding);
