@@ -237,6 +237,8 @@ test('an editor leaving a root element another editor took keeps it the new owne
   const root = a.getRootElement()!;
   using b = mount('teh', {parent: document.createElement('div')});
   b.setRootElement(root);
+  // This also removes the root element events b registered, so b's disposal
+  // warns "Root element not registered"; only the owner is under test here.
   a.setRootElement(null);
   enterText(root);
   expect(await autocorrect(other)).toBe('the');

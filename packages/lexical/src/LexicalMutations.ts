@@ -49,8 +49,9 @@ const processingMutationsEditors = new WeakSet<LexicalEditor>();
 const rootElementEditors = new WeakMap<HTMLElement, LexicalEditor>();
 const rootElementTextEntryTimeStamps = new WeakMap<HTMLElement, number>();
 // The time of the latest text entry outside every root element on its path,
-// such as in a plain input or behind a closed shadow root. It counts for every
-// editor, as it cannot be told which editor the text went to.
+// such as in a plain input or behind a closed shadow root that no editor root
+// contains. It counts for every editor, as it cannot be told which editor the
+// text went to.
 let lastUnownedTextEntryTimeStamp = 0;
 
 export function getIsProcessingMutations(editor: LexicalEditor): boolean {
