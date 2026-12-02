@@ -135,7 +135,7 @@ function $importMarkdown(
   withImportPunctuation(punctuation, () =>
     $importMarkdownNodes(
       shouldPreserveNewLines
-        ? markdown
+        ? markdown.replace(/\r\n?/g, '\n')
         : normalizeMarkdown(markdown, shouldMergeAdjacentLines),
       container,
       transformers,
