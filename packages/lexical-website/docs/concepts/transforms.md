@@ -95,6 +95,13 @@ find a fixed point where no more transforms are required.
 
 A node will be marked as dirty on any (or most) modifications done to it, its children, or siblings in certain cases.
 
+The boolean value in `dirtyElements` distinguishes two cases:
+
+- `true`: The element itself was intentionally marked dirty.
+- `false`: The element was marked dirty because one of its descendants was dirty.
+
+This distinction is useful when inspecting an update: a dirty ancestor may need reconciliation even though it was not directly mutated. See [Dirty Nodes](transforms.md#dirty-nodes) for more details.
+
 ## Preconditions
 
 Preconditions are fundamental for transforms to prevent them from running multiple times and ultimately causing an infinite loop.
