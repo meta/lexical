@@ -63,13 +63,15 @@ export type TableCellHeaderState =
   (typeof TableCellHeaderStates)[keyof typeof TableCellHeaderStates];
 
 /**
- * Browsers clamp `colSpan` to 1000 and `rowSpan` to 65534. Serialized spans are
- * clamped too: the table map has an entry per spanned column, which the table
- * transform pads with real cells and the HTML export builds, and
- * $unmergeCellNode allocates an entry per spanned row.
+ * Browsers clamp `colSpan` to 1000 and `rowSpan` to 65534. Serialized and
+ * imported spans are clamped too: the table map has an entry per spanned
+ * column, which the table transform pads with real cells and the HTML export
+ * builds, and $unmergeCellNode allocates an entry per spanned row. This bounds
+ * what one cell costs, not a whole table: many wide cells can still make the
+ * transform pad other rows with millions of cells.
  */
-const MAX_COL_SPAN = 1000;
-const MAX_ROW_SPAN = 65534;
+export const MAX_COL_SPAN = 1000;
+export const MAX_ROW_SPAN = 65534;
 
 const tableCellNodeSchema = nodeSchema<TableCellNode>()({
   // defaultAsNull preserves the legacy `backgroundColor || null` semantics:
@@ -81,8 +83,7 @@ const tableCellNodeSchema = nodeSchema<TableCellNode>()({
   // MAX_ROW_SPAN). 0 (the historical `|| 1` case) or a negative span is
   // brought up to 1, and a fractional span falls back to 1. `clamp`, because
   // the plain bounds would read an over-wide span as 1 instead of as wide as
-  // HTML allows, and an unbounded span out of untrusted JSON would build
-  // millions of nodes.
+  // HTML allows.
   colSpan: withField(
     numberValue(1, {clamp: true, integer: true, max: MAX_COL_SPAN, min: 1}),
     {field: '__colSpan'},
@@ -420,13 +421,14 @@ export function $convertTableCellNodeElement(
     }
   }
 
+  // Browsers already clamp these; a DOM such as happy-dom may not.
   const tableCellNode = $createTableCellNode(
     headerState,
-    domNode_.colSpan,
+    Math.min(domNode_.colSpan, MAX_COL_SPAN),
     width,
   );
 
-  tableCellNode.__rowSpan = domNode_.rowSpan;
+  tableCellNode.__rowSpan = Math.min(domNode_.rowSpan, MAX_ROW_SPAN);
   const backgroundColor = domNode_.style.backgroundColor;
   if (backgroundColor !== '') {
     tableCellNode.__backgroundColor = backgroundColor;

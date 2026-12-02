@@ -14,8 +14,11 @@
 // export built the same map with no transform involved. Browsers clamp
 // colspan to 1000 and rowspan to 65534; the JSON import now does too.
 
-import {buildEditorFromExtensions} from '@lexical/extension';
-import {$generateHtmlFromNodes} from '@lexical/html';
+import {
+  buildEditorFromExtensions,
+  getExtensionDependencyFromEditor,
+} from '@lexical/extension';
+import {$generateHtmlFromNodes, DOMImportExtension} from '@lexical/html';
 import {
   $isTableCellNode,
   $isTableNode,
@@ -25,8 +28,10 @@ import {
   TableNode,
   TableRowNode,
 } from '@lexical/table';
-import {$getRoot, defineExtension} from 'lexical';
+import {$getEditor, $getRoot, defineExtension} from 'lexical';
 import {assert, describe, expect, test} from 'vitest';
+
+import {$convertTableCellNodeElement} from '../../LexicalTableCellNode';
 
 const cell = (colSpan: number, rowSpan = 1) => ({
   children: [
@@ -139,5 +144,80 @@ describe('a serialized span past the HTML limits', () => {
     );
     const html = editor.read(() => $generateHtmlFromNodes(editor, null));
     expect(html).toContain('colspan="1000"');
+  });
+});
+
+describe('an imported HTML span past the HTML limits', () => {
+  // Browsers clamp td.colSpan and td.rowSpan when they read the attributes;
+  // happy-dom, which @lexical/headless/dom uses, returns them as written.
+  // Stand in for such a DOM by overriding the properties on the cell.
+  const $unclampedCell = () => {
+    const dom = new DOMParser().parseFromString(
+      '<!doctype html><html><body><table><tr><td>x</td></tr></table></body></html>',
+      'text/html',
+    );
+    const td = dom.querySelector('td');
+    assert(td !== null, 'expected a td');
+    Object.defineProperty(td, 'colSpan', {value: 5000});
+    Object.defineProperty(td, 'rowSpan', {value: 100000});
+    return {dom, td};
+  };
+
+  test('is clamped by the importDOM conversion', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        $initialEditorState: null,
+        name: 'table-span-upper-bound-import-dom',
+        nodes: [TableNode, TableRowNode, TableCellNode],
+        onError: e => {
+          throw e;
+        },
+      }),
+    );
+    editor.update(
+      () => {
+        const {td} = $unclampedCell();
+        const {node} = $convertTableCellNodeElement(td);
+        const tableCell = Array.isArray(node) ? null : node;
+        assert($isTableCellNode(tableCell), 'expected a TableCellNode');
+        expect([tableCell.getColSpan(), tableCell.getRowSpan()]).toEqual([
+          1000, 65534,
+        ]);
+      },
+      {discrete: true},
+    );
+  });
+
+  test('is clamped by the TableExtension import rule', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        $initialEditorState: null,
+        dependencies: [TableExtension],
+        name: 'table-span-upper-bound-import-rule',
+        onError: e => {
+          throw e;
+        },
+        theme: {tableScrollableWrapper: ''},
+      }),
+    );
+    editor.update(
+      () => {
+        const {dom} = $unclampedCell();
+        const dep = getExtensionDependencyFromEditor(
+          $getEditor(),
+          DOMImportExtension,
+        );
+        const [table] = dep.output.$generateNodesFromDOM(dom);
+        assert($isTableNode(table), 'expected a TableNode');
+        const tableRow = table.getFirstChild();
+        assert($isTableRowNode(tableRow), 'expected a TableRowNode');
+        const tableCell = tableRow.getFirstChild();
+        assert($isTableCellNode(tableCell), 'expected a TableCellNode');
+        expect([tableCell.getColSpan(), tableCell.getRowSpan()]).toEqual([
+          1000, 65534,
+        ]);
+      },
+      {discrete: true},
+    );
   });
 });

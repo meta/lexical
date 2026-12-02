@@ -84,6 +84,17 @@ describe('LexicalTableCellNode tests', () => {
         expect($importSpans('5000', '100000')).toEqual([1000, 65534]);
         // A fractional span is still out of domain, not clamped.
         expect($importSpans(5000.5, 100000.5)).toEqual([1, 1]);
+        // The clamped values are also what the cell serializes.
+        const clamped = TableCellNode.importJSON({
+          colSpan: 1e9,
+          headerState: TableCellHeaderStates.NO_STATUS,
+          rowSpan: 1e9,
+          type: 'tablecell',
+        } as SerializedTableCellNode);
+        expect(clamped.exportJSON()).toMatchObject({
+          colSpan: 1000,
+          rowSpan: 65534,
+        });
       });
     });
 
