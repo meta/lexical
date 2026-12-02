@@ -102,6 +102,8 @@ The boolean value in `dirtyElements` distinguishes two cases:
 
 The `RootNode` is an exception: whenever transforms run, it is reported as `true` even when only a descendant changed (see the `RootNode` note further down this page).
 
+The value is the one from the last transform pass that dirtied the element, so an element marked dirty directly can still be reported `false` when a later transform changed only one of its descendants.
+
 This distinction drives the transform heuristic: element transforms run only for `true` entries. The value does not determine reconciliation; both `true` and `false` entries are reconciled. Update listeners also receive this map, making it useful when inspecting an update. See [Dirty Nodes](#dirty-nodes) for more details.
 
 ## Preconditions
