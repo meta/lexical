@@ -116,6 +116,90 @@ declare module 'yjs' {
     unobserveDeep(fn: Function): void;
   }
 
+  declare class YXmlTreeWalker
+    implements Iterable<XmlElement | XmlText | XmlElement | XmlHook>
+  {
+    constructor(
+      root: XmlFragment | XmlElement,
+      f?: ((arg0: YAbstractType) => boolean) | void,
+    ): void;
+    _filter: (arg0: YAbstractType) => boolean;
+    _root: XmlElement | XmlFragment;
+    _currentNode: Item;
+    _firstCall: boolean;
+    next(): IteratorResult<XmlElement | XmlText | XmlHook>;
+    @@iterator(): YXmlTreeWalker;
+  }
+
+  declare export class XmlFragment implements YAbstractType {
+    constructor(): void;
+    _prelimContent: Array<any> | null;
+    get firstChild(): XmlElement | XmlText | null;
+    _integrate(y: YDoc, item: Item): void;
+    _copy(): XmlFragment;
+    clone(): XmlFragment;
+    get length(): number;
+    createTreeWalker(filter: (arg0: YAbstractType) => boolean): YXmlTreeWalker;
+    querySelector(query: string): XmlElement | XmlText | XmlHook | null;
+    querySelectorAll(
+      query: string,
+    ): Array<XmlElement | XmlText | XmlHook | null>;
+    toJSON(): string;
+    toDOM(
+      _document?: Document | void,
+      hooks?:
+        | {
+            [x: string]: any,
+          }
+        | void,
+      binding?: any,
+    ): Node;
+    insert(index: number, content: Array<XmlElement | XmlText>): void;
+    insertAfter(
+      ref: null | Item | XmlElement | XmlText,
+      content: Array<XmlElement | XmlText>,
+    ): void;
+    delete(index: number, length?: number | void): void;
+    toArray(): Array<XmlElement | XmlText | XmlHook>;
+    push(content: Array<XmlElement | XmlText>): void;
+    unshift(content: Array<XmlElement | XmlText>): void;
+    get(index: number): XmlElement | XmlText;
+    slice(start?: number | void, end?: number | void): Array<XmlElement | XmlText>;
+    forEach(
+      f: (arg0: XmlElement | XmlText, arg1: number, arg2: typeof self) => void,
+    ): void;
+    readonly doc: ?YDoc;
+    parent: null | XmlText | XmlElement;
+    observe(
+      f: (event: YXmlEvent, transaction?: Transaction) => void,
+    ): void;
+    observeDeep(
+      f: (events: Array<YEvent<any>>, transaction?: Transaction) => void,
+    ): void;
+    unobserve(
+      f: (event: YXmlEvent, transaction?: Transaction) => void,
+    ): void;
+    unobserveDeep(
+      f: (events: Array<YEvent<any>>, transaction?: Transaction) => void,
+    ): void;
+  }
+
+  declare export class XmlHook extends YMap<any> {
+    constructor(hookName: string): void;
+    hookName: string;
+    _copy(): XmlHook;
+    clone(): XmlHook;
+    toDOM(
+      _document?: Document | void,
+      hooks?:
+        | {
+            [x: string]: any,
+          }
+        | void,
+      binding?: any,
+    ): Element;
+  }
+
   declare type Operation = {
     attributes: {__type: string, ...},
     insert: string | {...},
@@ -138,7 +222,8 @@ declare module 'yjs' {
     keysChanged: Set<string>;
   }
 
-  declare export interface YXmlEvent extends YEvent<XmlElement | XmlText> {
+  declare export interface YXmlEvent
+    extends YEvent<XmlElement | XmlFragment | XmlText> {
     attributesChanged: Set<string>;
     childListChanged: boolean;
   }
