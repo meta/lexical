@@ -14,13 +14,16 @@ import {
   $createChildrenArray,
   $getNodeByKey,
   $getNodeByKeyOrThrow,
+  $getSelection,
   $isDecoratorNode,
   $isElementNode,
+  $isRangeSelection,
   $isTextNode,
   $removeFromParent,
   type ElementNode,
   type NodeKey,
   type NodeMap,
+  type Point,
 } from 'lexical';
 
 import {CollabDecoratorNode} from './CollabDecoratorNode';
@@ -132,7 +135,8 @@ export class CollabElementNode {
     | CollabDecoratorNode
     | CollabLineBreakNode
   )[];
-  // Text runs present in Yjs but removed or merged in this editor.
+  // Text runs present in Yjs but removed or merged in this editor. A remote
+  // change to this paragraph materializes the runs again before normalization.
   _normalizedText: null | Map<CollabTextNode, NormalizedTextPosition> = null;
   _xmlText: XmlText;
   _type: string;
@@ -407,6 +411,29 @@ export class CollabElementNode {
       return;
     }
 
+    const normalized = this._normalizedText;
+    let points: Map<Point, {run: CollabTextNode; offset: number}> | undefined;
+    if (normalized !== null) {
+      // A selected Lexical text node can span several Yjs runs. Remember the
+      // physical run before the merged node temporarily shrinks to its first
+      // fragment, even when the provider has no local awareness state.
+      const selection = $getSelection();
+      if ($isRangeSelection(selection)) {
+        for (const point of [selection.anchor, selection.focus]) {
+          if (point.type !== 'text') continue;
+          for (const [run, position] of normalized) {
+            const offset = point.offset - position.offset;
+            if (
+              position.node._key === point.key &&
+              offset > 0 &&
+              run._text.length > 0
+            ) {
+              (points ??= new Map()).set(point, {offset, run});
+            }
+          }
+        }
+      }
+    }
     this._normalizedText = null;
     const key = lexicalNode.__key;
     const prevLexicalChildrenKeys = $createChildrenArray(lexicalNode, null);
@@ -537,6 +564,14 @@ export class CollabElementNode {
       }
     }
 
+    if (points !== undefined) {
+      for (const [point, {run, offset}] of points) {
+        const node = run.getNode();
+        if (node !== null) {
+          point.set(node.getKey(), Math.min(offset, run._text.length), 'text');
+        }
+      }
+    }
     this.syncSlotsFromYjs(binding, lexicalNode);
   }
 

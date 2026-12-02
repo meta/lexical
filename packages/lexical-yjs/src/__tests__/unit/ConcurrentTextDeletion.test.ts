@@ -17,6 +17,8 @@ import {
   $createTextNode,
   $getNodeByKey,
   $getRoot,
+  $getSelection,
+  $isRangeSelection,
   IS_BOLD,
   IS_ITALIC,
   type ParagraphNode,
@@ -192,4 +194,80 @@ test('a one-word paragraph keeps its format for undo and an offline insertion', 
       ['!', 0],
     ]);
   }
+});
+
+test('each editor can undo its own change after the race', () => {
+  const network = new Network(1);
+  onTestFinished(() => network.dispose());
+  const [a, b, onlooker] = ['a', 'b', 'c'].map(name =>
+    network.add(name, {withoutBlockIds: true}),
+  );
+  a.update(() => {
+    $getRoot().append(
+      $createParagraphNode().append(
+        $createTextNode('before '),
+        $createTextNode('drawings').toggleFormat('bold'),
+        $createTextNode(' after').toggleFormat('italic'),
+      ),
+    );
+  });
+  network.sync();
+  onlooker.update(() => {
+    $getRoot().append($createParagraphNode().append($createTextNode('note')));
+  });
+  network.sync();
+  a.update(() => $getRoot().getAllTextNodes()[1].spliceText(0, 4, ''));
+  b.update(() => $getRoot().getAllTextNodes()[1].spliceText(4, 4, ''));
+  network.sync();
+
+  const check = (reader: string, word: string, note: boolean) => {
+    network.sync();
+    network.deliver(a, network.add(reader, {withoutBlockIds: true}));
+    for (const peer of network.peers) {
+      expect(textRuns(peer), peer.name).toEqual([
+        ['before ', 0],
+        ...(word ? [[word, IS_BOLD]] : []),
+        [' after', IS_ITALIC],
+        ...(note ? [['note', 0]] : []),
+      ]);
+    }
+  };
+
+  b.undo();
+  check('d', 'ings', true);
+  onlooker.undo();
+  check('e', 'ings', false);
+  b.redo();
+  onlooker.redo();
+  check('f', '', true);
+});
+
+test('a selection in merged text survives a remote edit without awareness', () => {
+  const network = new Network(1);
+  onTestFinished(() => network.dispose());
+  const [a, b] = ['a', 'b'].map(name =>
+    network.add(name, {withoutBlockIds: true}),
+  );
+  a.update(() => {
+    $getRoot().append(
+      $createParagraphNode().append(
+        $createTextNode('prefix'),
+        $createTextNode('drawings').toggleFormat('bold'),
+        $createTextNode('suffix'),
+      ),
+    );
+  });
+  network.sync();
+  a.update(() => $getRoot().getAllTextNodes()[1].spliceText(0, 4, ''));
+  b.update(() => $getRoot().getAllTextNodes()[1].spliceText(4, 4, ''));
+  network.sync();
+  a.update(() => $getRoot().getAllTextNodes()[0].select(10, 8));
+  b.update(() => $getRoot().getAllTextNodes()[0].spliceText(12, 0, '!'));
+  network.sync();
+  a.editor.read(() => {
+    const selection = $getSelection();
+    if (!$isRangeSelection(selection)) throw new Error('Expected a selection');
+    expect(selection.isBackward()).toBe(true);
+    expect(selection.getTextContent()).toBe('ff');
+  });
 });
