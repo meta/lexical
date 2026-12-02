@@ -62,17 +62,31 @@ export const TableCellHeaderStates = {
 export type TableCellHeaderState =
   (typeof TableCellHeaderStates)[keyof typeof TableCellHeaderStates];
 
+/**
+ * Browsers clamp `colSpan` to 1000 and `rowSpan` to 65534. Serialized spans are
+ * clamped too: the table map has an entry per spanned column, which the table
+ * transform pads with real cells and the HTML export builds, and
+ * $unmergeCellNode allocates an entry per spanned row.
+ */
+const MAX_COL_SPAN = 1000;
+const MAX_ROW_SPAN = 65534;
+
 const tableCellNodeSchema = nodeSchema<TableCellNode>()({
   // defaultAsNull preserves the legacy `backgroundColor || null` semantics:
   // an empty string means "no background", which exportDOM checks for.
   backgroundColor: withField(nullable(stringValue(), {defaultAsNull: true}), {
     field: '__backgroundColor',
   }),
-  // A span is a positive integer; 0 (the historical `|| 1` case), a negative,
-  // or a fractional span is out of domain and falls back to 1.
-  colSpan: withField(numberValue(1, {integer: true, min: 1}), {
-    field: '__colSpan',
-  }),
+  // A span is a positive integer up to HTML's limit (MAX_COL_SPAN and
+  // MAX_ROW_SPAN). 0 (the historical `|| 1` case) or a negative span is
+  // brought up to 1, and a fractional span falls back to 1. `clamp`, because
+  // the plain bounds would read an over-wide span as 1 instead of as wide as
+  // HTML allows, and an unbounded span out of untrusted JSON would build
+  // millions of nodes.
+  colSpan: withField(
+    numberValue(1, {clamp: true, integer: true, max: MAX_COL_SPAN, min: 1}),
+    {field: '__colSpan'},
+  ),
   // Neither accessor is the conventional get<Prop>/set<Prop>: headerState is
   // read through getHeaderStyles and applied through setHeaderStyles (with its
   // default BOTH mask). The read is still the field, standing in for the
@@ -82,9 +96,10 @@ const tableCellNodeSchema = nodeSchema<TableCellNode>()({
     getter: {field: '__headerState', method: 'getHeaderStyles'},
     setter: 'setHeaderStyles',
   }),
-  rowSpan: withField(numberValue(1, {integer: true, min: 1}), {
-    field: '__rowSpan',
-  }),
+  rowSpan: withField(
+    numberValue(1, {clamp: true, integer: true, max: MAX_ROW_SPAN, min: 1}),
+    {field: '__rowSpan'},
+  ),
   // The domain exportJSON already enforces via isValidVerticalAlign; anything
   // else (including the historical falsy `|| undefined` case) is absent.
   // `undefined` leads the list, so it is the default.
