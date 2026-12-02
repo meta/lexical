@@ -100,7 +100,7 @@ The boolean value in `dirtyElements` distinguishes two cases:
 - `true`: The element itself was intentionally marked dirty.
 - `false`: The element was marked dirty because one of its descendants was dirty.
 
-The `RootNode` is an exception: whenever transforms run, it is reported as `true` even when only a descendant changed (see the `RootNode` note further down this page).
+The `RootNode` is an exception: in every update not made with `skipTransforms`, whether or not any transform is registered, it is reported as `true` even when only a descendant changed (see the `RootNode` note further down this page).
 
 The value is the one from the last transform pass that dirtied the element, so an element marked dirty directly can still be reported `false` when a later transform changed only one of its descendants.
 
