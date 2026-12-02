@@ -620,9 +620,9 @@ const cellLine = (value: string) =>
  * Its inline code handler is recorded with `registerTableCellCodeHandler`,
  * so that the export joins code in a joined delete in a cell, and its
  * handlers with `registerLexicalWriters` and escapes with
- * `registerLexicalEscapes`, so that a strict export searches the blocks of
- * a document with a table one by one. A call whose
- * extension is not used can still be dropped, as nothing then reads it.
+ * `registerLexicalEscapes`, so that a strict export beside them searches
+ * the blocks of a document one by one. A call whose extension is not used
+ * can still be dropped, as nothing then reads it.
  *
  * @__NO_SIDE_EFFECTS__
  */

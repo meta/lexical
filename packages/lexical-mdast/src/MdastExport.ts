@@ -58,9 +58,7 @@ import {
   IS_STRIKETHROUGH,
 } from 'lexical';
 import {fromMarkdown} from 'mdast-util-from-markdown';
-import {gfmAutolinkLiteralToMarkdown} from 'mdast-util-gfm-autolink-literal';
 import {gfmStrikethroughToMarkdown} from 'mdast-util-gfm-strikethrough';
-import {gfmTaskListItemToMarkdown} from 'mdast-util-gfm-task-list-item';
 import {defaultHandlers, toMarkdown} from 'mdast-util-to-markdown';
 import {toString as mdastToString} from 'mdast-util-to-string';
 import {normalizeIdentifier} from 'micromark-util-normalize-identifier';
@@ -1149,13 +1147,14 @@ export function registerTableCellCodeHandler(handler: Handle): void {
   tableCellCodeHandlers.add(handler);
 }
 
-// The handlers that lexical's own extensions build when they are made, for
-// tables and HTML blocks, which write each node as one block that a blank
-// line ends, as to-markdown's own handlers do (see `isDefaultWriter`).
+// The handlers that lexical's extensions record when they are made: their
+// own for tables and HTML blocks, and the task list item's of mdast-util-gfm,
+// which write each node as one block that a blank line ends, as
+// to-markdown's own handlers do (see `isDefaultWriter`).
 let lexicalWriters: WeakSet<Handle> | undefined;
 
 /**
- * Records `handlers`, which an extension of this package builds, as
+ * Records `handlers`, which an extension of this package builds or adds, as
  * lexical's own, so that the cmark-gfm pass of a strict export searches
  * only the blocks that need it where they write, as it does where
  * to-markdown's own handlers write.
@@ -3830,13 +3829,12 @@ function searchForCmarkGfm(
   return writeReferences(markdown, edits);
 }
 
-// The handlers that write as to-markdown's own do: its own, and the task
-// list item's of mdast-util-gfm. A delete, which the mdast types allow only
-// in phrasing, to-markdown writes as attention without the handle that the
-// pass reads, so none is needed for it. Made on first use.
+// To-markdown's own handlers. A delete, which the mdast types allow only in
+// phrasing, to-markdown writes as attention without the handle that the pass
+// reads, so none is needed for it. Made on first use.
 let defaultWriters: WeakSet<Handle> | null = null;
-// The escapes of the GFM serializers that every export loads, as JSON
-// (see `isDefaultConfiguration`). Made on first use.
+// The escapes of mdast-util-gfm-strikethrough, whose serializer every export
+// loads, as JSON (see `isDefaultConfiguration`). Made on first use.
 let defaultUnsafe: Set<string> | null = null;
 // The escapes that lexical's other extensions record when they are made, as
 // JSON (see `registerLexicalEscapes`), so that the export loads no
@@ -3852,11 +3850,7 @@ function isDefaultWriter(
   own: ReadonlySet<Handle>,
 ): boolean {
   if (!defaultWriters) {
-    defaultWriters = new WeakSet(
-      [defaultHandlers, gfmTaskListItemToMarkdown().handlers].flatMap(
-        handlers => Object.values(handlers || {}) as Handle[],
-      ),
-    );
+    defaultWriters = new WeakSet(Object.values(defaultHandlers) as Handle[]);
   }
   return (
     handler !== undefined &&
@@ -3914,11 +3908,7 @@ function isDefaultConfiguration(
 ): boolean {
   if (!defaultUnsafe) {
     defaultUnsafe = new Set(
-      [
-        gfmAutolinkLiteralToMarkdown(),
-        gfmStrikethroughToMarkdown(),
-        gfmTaskListItemToMarkdown(),
-      ].flatMap(({unsafe}) => (unsafe || []).map(toUnsafeKey)),
+      (gfmStrikethroughToMarkdown().unsafe || []).map(toUnsafeKey),
     );
   }
   const known = defaultUnsafe;
