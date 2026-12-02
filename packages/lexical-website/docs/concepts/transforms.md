@@ -100,7 +100,9 @@ The boolean value in `dirtyElements` distinguishes two cases:
 - `true`: The element itself was intentionally marked dirty.
 - `false`: The element was marked dirty because one of its descendants was dirty.
 
-This distinction is useful when inspecting an update: a dirty ancestor may need reconciliation even though it was not directly mutated. See [Dirty Nodes](transforms.md#dirty-nodes) for more details.
+The `RootNode` is an exception: whenever transforms run, it is reported as `true` even when only a descendant changed (see the `RootNode` note further down this page).
+
+This distinction drives the transform heuristic: element transforms run only for `true` entries. The value does not determine reconciliation; both `true` and `false` entries are reconciled. Update listeners also receive this map, making it useful when inspecting an update. See [Dirty Nodes](#dirty-nodes) for more details.
 
 ## Preconditions
 
