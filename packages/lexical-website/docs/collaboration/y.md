@@ -1342,8 +1342,10 @@ here (`String(epoch)` for a number); two are compared, never parsed.
 4. `const verdict = await session.serverEpoch(epoch)` whenever the server
    names its epoch: before the provider syncs, on every connect and
    reconnect, and when the server says the room was replaced or upgraded.
-   `'same'`: sync. `'moved'`: the document is frozen and captured, and
-   `stopSync` was called.
+   `'same'`: sync. `'moved'`: the document is frozen and captured (or
+   `verdict.capture` is `null` when it held nothing the server lacked or a
+   sibling tab already captured the same restored rows), and `stopSync` was
+   called.
 5. `verdict.markSynced()` (a `'same'` verdict's) when the server holds
    everything the document holds. Only a confirmed epoch carries it: on a
    document of a replaced room it would make the unsynced edits the base,

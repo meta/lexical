@@ -25,7 +25,7 @@
 // document holds): another tab's rows stay until that tab, or a later load,
 // replaces them.
 
-import {mergeUpdates} from '@y/y';
+import {applyUpdate, Doc, mergeUpdates} from '@y/y';
 
 import {Sha256} from './RecordHash';
 
@@ -522,6 +522,20 @@ type TaggedCapture = YOfflineCapture & {
   [INSERT_IF_ABSENT_SYM]?: InsertIfAbsentToken;
   [EXISTING_CAPTURE_UPDATE_SYM]?: ExistingCaptureUpdate;
 };
+
+function integratesCleanly(state: Uint8Array): boolean {
+  const scratch = new Doc();
+  try {
+    applyUpdate(scratch, state);
+    return (
+      scratch.store.pendingStructs === null && scratch.store.pendingDs === null
+    );
+  } catch {
+    return false;
+  } finally {
+    scratch.destroy();
+  }
+}
 
 function toStoredCapture(
   capture: YOfflineCapture,
@@ -1832,9 +1846,19 @@ class Slot implements YOfflineSlot {
               return;
             }
             // Partial overlap: some loaded source rows were already captured
-            // by another tab, while others remain. Rebuild the capture from
-            // only the remaining unconsumed source rows so the already-captured
-            // rows are not duplicated into a second capture.
+            // by another tab, while others remain. Rebuild from only the
+            // remaining unconsumed rows ONLY when every remaining writer still
+            // has all of the rows this handle loaded from it AND the rebuilt
+            // state integrates cleanly (no pending structs or delete set);
+            // otherwise store this tab's full document so an incremental row
+            // whose earlier rows another tab deleted is never lost (D134/D136).
+            const remainingWriters = new Set(
+              stillPresent.map(([, entry]) => entry.key[3]),
+            );
+            const partialWriter = sourceEntries.some(
+              ([id, entry]) =>
+                remainingWriters.has(entry.key[3]) && !presentById.has(id),
+            );
             const baseRows: Uint8Array[] = [];
             let baseAt: number | null = capture.baseAt ?? null;
             for (const [rowKey, val] of allSlotRows) {
@@ -1864,19 +1888,21 @@ class Slot implements YOfflineSlot {
               dropOwnOnly();
               return;
             }
-            const mergedState = merge([
-              ...(mergedBase === null ? [] : [mergedBase]),
-              ...sinceUpdates,
-            ]);
-            if (mergedState === null) {
-              dropOwnOnly();
-              return;
-            }
             const finalId = sourceCaptureId(
               this.key,
               this.epochValue,
               sinceWithChecksums,
             );
+            const mergedState = partialWriter
+              ? null
+              : merge([
+                  ...(mergedBase === null ? [] : [mergedBase]),
+                  ...sinceUpdates,
+                ]);
+            if (mergedState === null || !integratesCleanly(mergedState)) {
+              storeOrSkip(toStoredCapture(capture, finalId), true);
+              return;
+            }
             const rebuilt: YOfflineCapture = toStoredCapture(
               {
                 ...capture,

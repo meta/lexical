@@ -1768,4 +1768,80 @@ describe('concurrent restoration of one closed offline writer (J-008)', () => {
     expect(countOccurrences(fresh.text(), 'CLOSED_ONE')).toBe(1);
     expect(countOccurrences(fresh.text(), 'CLOSED_TWO')).toBe(1);
   });
+
+  for (const persist of ['document', 'unsynced'] as const) {
+    test(`review: partially consumed incremental writer rows are never dropped (${persist})`, async () => {
+      const fake = createFakeIndexedDB();
+      const baseState = seedDoc([['shared base']], false);
+      // Closed writer W1 writes W1_MARKER.
+      {
+        const storeW1 = await openStore(fake);
+        const tabW1 = makeTab(baseState, false);
+        await tick();
+        const sW1 = attachTab(tabW1, storeW1, {
+          epoch: 'e1',
+          loaded: null,
+          persist,
+        }).session;
+        await markSynced(sW1);
+        tabW1.appendLine('W1_MARKER');
+        unwrap(await sW1.flush());
+        sW1.dispose();
+        storeW1.close();
+        await tick();
+      }
+      // 1. Live Tab L opens, makes first edit L_ONE (stays open).
+      const storeL = await openStore(fake);
+      const tabL = makeTab(baseState, false);
+      await tick();
+      const sessionL = attachTab(tabL, storeL, {
+        epoch: 'e1',
+        loaded: null,
+        persist,
+      }).session;
+      await markSynced(sessionL);
+      tabL.appendLine('L_ONE');
+      unwrap(await sessionL.flush());
+
+      // 2. Tab B restores slot while L is still live (loads W1 + L_ONE).
+      const storeB = await openStore(fake);
+      const loadedB = unwrap(await loadYOffline({key: 'doc', store: storeB}));
+      const tabB = makeTab(loadedB.state, false);
+      await tick();
+      const sessionB = attachTab(tabB, storeB, {
+        epoch: 'e1',
+        loaded: loadedB,
+        persist,
+      }).session;
+
+      // 3. L appends incremental delta L_TWO (depends on L_ONE) and closes.
+      tabL.appendLine('L_TWO');
+      unwrap(await sessionL.flush());
+      sessionL.dispose();
+      storeL.close();
+      await tick();
+
+      // 4. Tab A restores slot (loads W1 + L_ONE + L_TWO). Neither B nor A edits.
+      const storeA = await openStore(fake);
+      const loadedA = unwrap(await loadYOffline({key: 'doc', store: storeA}));
+      const tabA = makeTab(loadedA.state, false);
+      await tick();
+      const sessionA = attachTab(tabA, storeA, {
+        epoch: 'e1',
+        loaded: loadedA,
+        persist,
+      }).session;
+
+      // 5. B moves (deletes W1 and L_ONE since L is now closed), then A moves.
+      await sessionB.serverEpoch('e2');
+      const vA = await sessionA.serverEpoch('e2');
+      expect(vA.kind).toBe('moved');
+      expect(vA.kind === 'moved' && vA.saved.ok).toBe(true);
+
+      const recovered = await recoverIntoFreshDoc(fake, false);
+      expect(recovered).toContain('W1_MARKER');
+      expect(recovered).toContain('L_ONE');
+      expect(recovered).toContain('L_TWO');
+    });
+  }
 });
