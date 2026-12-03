@@ -1503,7 +1503,7 @@ function holdsRange(
   clock: number,
   length: number,
 ): boolean {
-  for (let k = clock; k < clock + length; ) {
+  for (let k = clock; k < clock + length;) {
     const s = structAt(doc, client, k);
     if (s === null) {
       return false;

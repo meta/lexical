@@ -7,8 +7,8 @@
  */
 // @ts-check
 
+import * as flowParser from 'flow-parser';
 import fs from 'fs-extra';
-import * as hermesParser from 'hermes-parser';
 import * as tsMorph from 'ts-morph';
 import ts from 'typescript';
 
@@ -17,8 +17,8 @@ import {packagesManager} from './shared/packagesManager.mjs';
 /** @typedef {import('./shared/PackageMetadata.mjs').PackageMetadata} PackageMetadata */
 
 /**
- * The subset of a hermes-estree `Identifier` node that this script reads. The
- * full node is an untyped AST value (hermes-estree ships no types), so only the
+ * The subset of a flow-estree `Identifier` node that this script reads. The
+ * full node is an untyped AST value (flow-estree ships no types), so only the
  * fields consumed when reporting missing TypeScript declarations are described.
  *
  * @typedef {Object} FlowIdentifier
@@ -65,7 +65,7 @@ function lintFlowTypes() {
  * specifiers are skipped rather than failing, since a barrel may also
  * re-export a package this one does not own.
  *
- * @param {any} flowAst the untyped hermes-parser AST of a .flow file
+ * @param {any} flowAst the untyped flow-parser AST of a .flow file
  * @param {(specifier: string) => string | null} resolve the .js.flow path a
  *   specifier names, or null where there is none to read
  * @param {Set<string>} [seen] the files already walked, for the cycle guard
@@ -74,7 +74,7 @@ function lintFlowTypes() {
 function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
   /** @type {Map<string, FlowIdentifier>} */
   const exportNames = new Map();
-  /** @param {any} node an untyped hermes-estree AST node */
+  /** @param {any} node an untyped flow-estree AST node */
   const exportId = node => {
     const identifier =
       node.type === 'Identifier'
@@ -88,9 +88,9 @@ function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
     }
     return false;
   };
-  hermesParser.SimpleTraverser.traverse(flowAst, {
+  flowParser.SimpleTraverser.traverse(flowAst, {
     /**
-     * @param {any} node an untyped hermes-estree AST node
+     * @param {any} node an untyped flow-estree AST node
      * @param {any} parent the untyped parent AST node, if any
      */
     enter: (node, parent) => {
@@ -98,7 +98,7 @@ function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
         const from = resolve(node.source.value);
         if (from !== null && !seen.has(from)) {
           seen.add(from);
-          const ast = hermesParser.parse(fs.readFileSync(from, 'utf-8'), {
+          const ast = flowParser.parse(fs.readFileSync(from, 'utf-8'), {
             enableExperimentalComponentSyntax: true,
             flow: 'all',
             sourceFilename: from,
@@ -117,7 +117,10 @@ function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
       ) {
         if (exportId(node)) {
           // ok
-        } else if (node.type === 'VariableDeclaration') {
+        } else if (
+          node.type === 'VariableDeclaration' ||
+          node.type === 'DeclareVariable'
+        ) {
           for (const declaration of node.declarations) {
             if (!exportId(declaration)) {
               // debugger;
@@ -145,7 +148,7 @@ function compareFlowDts(
   /** @type {FlowIdentifier[]} */ flowDiagnostics,
   /** @type {(specifier: string) => string | null} */ resolveFlow = () => null,
 ) {
-  const flowAst = hermesParser.parse(fs.readFileSync(flowFilePath, 'utf-8'), {
+  const flowAst = flowParser.parse(fs.readFileSync(flowFilePath, 'utf-8'), {
     enableExperimentalComponentSyntax: true,
     flow: 'all',
     sourceFilename: flowFilePath,

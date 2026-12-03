@@ -41,6 +41,16 @@ export function getStrikethroughSyntax(): MicromarkExtension {
   });
 }
 
+/**
+ * Whether `extension` holds a CJK-friendly variant, as the syntax from
+ * {@link getStrikethroughSyntax} does and a copy of it does not.
+ *
+ * @internal
+ */
+export function hasCjkFriendlyVariant(extension: MicromarkExtension): boolean {
+  return Object.prototype.hasOwnProperty.call(extension, CJK_FRIENDLY_VARIANT);
+}
+
 // The key under which a micromark extension is marked by
 // {@link referenceAgnostic}. Not enumerable, so micromark does not read it as
 // a hook.
@@ -67,6 +77,68 @@ export function referenceAgnostic(
 export function isReferenceAgnostic(extension: MicromarkExtension): boolean {
   return (
     (extension as {[REFERENCE_AGNOSTIC]?: true})[REFERENCE_AGNOSTIC] === true
+  );
+}
+
+/**
+ * Whether {@link referenceAgnostic} marked `extension` itself, not one it is
+ * made from, which the cmark-gfm pass's model of micromark asks: a syntax
+ * made from a marked one may replace its hooks.
+ *
+ * @internal
+ */
+export function isOwnReferenceAgnostic(extension: MicromarkExtension): boolean {
+  return Object.prototype.hasOwnProperty.call(extension, REFERENCE_AGNOSTIC);
+}
+
+// The key under which a micromark extension is marked by
+// {@link referenceNeutral}. Not enumerable, so micromark does not read it as
+// a hook.
+const REFERENCE_NEUTRAL = '__lexicalReferenceNeutral';
+
+/**
+ * The syntax that `factory` makes, marked as one whose constructs read a
+ * document alike when a character other than ASCII punctuation is written
+ * as a character reference, beside a marker or anywhere else, so that the
+ * cmark-gfm pass of a strict export may judge its edits with its model of
+ * micromark rather than by parsing. A copy of the syntax is not marked.
+ *
+ * @internal
+ * @__NO_SIDE_EFFECTS__
+ */
+export function referenceNeutral(
+  factory: () => MicromarkExtension,
+): MicromarkExtension {
+  return Object.defineProperty(factory(), REFERENCE_NEUTRAL, {value: true});
+}
+
+/**
+ * Whether {@link referenceNeutral} marked `extension` itself: one made from
+ * it, which may replace its hooks, is not marked.
+ */
+export function isReferenceNeutral(extension: MicromarkExtension): boolean {
+  return Object.prototype.hasOwnProperty.call(extension, REFERENCE_NEUTRAL);
+}
+
+// The key under which a compiled registry holds the micromark extensions of
+// a strict import, which a strict export reads its Markdown with whatever the
+// import reads. Not enumerable, so a copy of the registry does not hold it.
+const STRICT_SYNTAX = '__lexicalStrictSyntax';
+
+/**
+ * The micromark extensions that `compiled` reads Markdown with in a strict
+ * import: the strict emphasis and the contributed syntax extensions as they
+ * are, not their CJK-friendly variants. `null` for a registry that
+ * {@link compileMdast} did not compile.
+ *
+ * @internal
+ */
+export function getStrictMicromarkExtensions(
+  compiled: CompiledMdast,
+): MicromarkExtension[] | null {
+  return (
+    (compiled as {[STRICT_SYNTAX]?: MicromarkExtension[]})[STRICT_SYNTAX] ||
+    null
   );
 }
 
@@ -158,22 +230,24 @@ export function compileMdast(
   if (cjkFriendly) {
     probeLayout();
   }
-  return {
+  // micromark tries the constructs of later extensions first, so the
+  // emphasis goes first, before the extensions of the config, which may
+  // handle markers of their own.
+  const strictSyntax = [strictEmphasis(), ...config.micromarkExtensions];
+  const compiled: CompiledMdast = {
     exportHandlers,
     exportPunctuation: config.exportPunctuation,
     importHandlers,
     inlineShortcutTriggers: new Set(config.inlineShortcutTriggers),
     inlineShortcutTypes: new Set(config.inlineShortcutTypes),
     mdastExtensions: [...config.mdastExtensions],
-    // micromark tries the constructs of later extensions first, so the
-    // emphasis goes first, before the extensions of the config, which may
-    // handle markers of their own.
     micromarkExtensions: cjkFriendly
       ? [
           cjkFriendlyEmphasis(),
           ...config.micromarkExtensions.map(toCjkFriendlyVariant),
         ]
-      : [strictEmphasis(), ...config.micromarkExtensions],
+      : strictSyntax,
     toMarkdownExtensions: [...config.toMarkdownExtensions],
   };
+  return Object.defineProperty(compiled, STRICT_SYNTAX, {value: strictSyntax});
 }

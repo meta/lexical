@@ -248,8 +248,7 @@ function $isCaretAttached<Caret extends PointCaret<CaretDirection>>(
 export function $removeTextFromCaretRange<D extends CaretDirection>(
   initialRange: CaretRange<D>,
   sliceMode:
-    | 'removeEmptySlices'
-    | 'preserveEmptyTextSliceCaret' = 'removeEmptySlices',
+    'removeEmptySlices' | 'preserveEmptyTextSliceCaret' = 'removeEmptySlices',
 ): CaretRange<D> {
   if (initialRange.isCollapsed()) {
     return initialRange;

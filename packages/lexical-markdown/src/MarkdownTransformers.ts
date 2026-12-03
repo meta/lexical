@@ -940,13 +940,11 @@ function $replaceWithQuote(
     // a lone `>`), nothing happens: the shortcut strips the marker only when
     // `replace` succeeds, so the text is left as it is.
     const previousNode = parentNode.getPreviousSibling();
-    if (
-      !(
-        $isQuoteNode(previousNode) ||
-        $isQuoteContainerNode(previousNode) ||
-        $createQuote().isShadowRoot()
-      )
-    ) {
+    if (!(
+      $isQuoteNode(previousNode) ||
+      $isQuoteContainerNode(previousNode) ||
+      $createQuote().isShadowRoot()
+    )) {
       for (const child of children) {
         if ($isTextNode(child)) {
           child.setTextContent('>' + child.getTextContent());

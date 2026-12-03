@@ -58,8 +58,9 @@ import {
 import {gfmTableFromMarkdown, gfmTableToMarkdown} from 'mdast-util-gfm-table';
 import {gfmTable} from 'micromark-extension-gfm-table';
 
+import {referenceNeutral} from './compile';
 import {$append, $isBlockLevelNode, inlineMarker} from './handlers';
-import {getExportedLengths} from './MdastExport';
+import {getExportedLengths, registerTableCellCodeHandler} from './MdastExport';
 import {MdastExtension} from './MdastExtension';
 
 /**
@@ -568,20 +569,18 @@ const $exportTable: MdastExportHandler = (node, ctx) => {
         return header ? gfmAlign($cellFormat(header.cell)) : null;
       }),
       children: written.map(cells => ({
-        children: columns(
-          (column): TableCell => ({
-            children:
-              cells[column] && cells[column].origin
-                ? // The lines of the cell, separated by breaks (which the
-                  // cell writer below writes as `<br>`).
-                  $linesOf(cells[column].cell).flatMap(
-                    (line, i): PhrasingContent[] =>
-                      i > 0 ? [{type: 'break'}, ...line] : line,
-                  )
-                : [],
-            type: 'tableCell',
-          }),
-        ),
+        children: columns((column): TableCell => ({
+          children:
+            cells[column] && cells[column].origin
+              ? // The lines of the cell, separated by breaks (which the
+                // cell writer below writes as `<br>`).
+                $linesOf(cells[column].cell).flatMap(
+                  (line, i): PhrasingContent[] =>
+                    i > 0 ? [{type: 'break'}, ...line] : line,
+                )
+              : [],
+          type: 'tableCell',
+        })),
         type: 'tableRow',
       })),
       type: 'table',
@@ -611,6 +610,10 @@ const cellLine = (value: string) =>
  * backslash before a pipe in code or raw HTML has no form in a cell (GFM
  * reads the pair as a pipe whatever is written), so it is lost.
  *
+ * Its inline code handler is recorded with `registerTableCellCodeHandler`,
+ * so that the export joins code in a joined delete in a cell. A call whose
+ * extension is not used can still be dropped, as nothing then reads it.
+ *
  * @__NO_SIDE_EFFECTS__
  */
 function gfmTableCellsToMarkdown(): ToMarkdownExtension {
@@ -618,6 +621,9 @@ function gfmTableCellsToMarkdown(): ToMarkdownExtension {
     stringLength: value => getExportedLengths([value])[0],
   });
   const handlers = extension.handlers || {};
+  if (handlers.inlineCode) {
+    registerTableCellCodeHandler(handlers.inlineCode);
+  }
   const table: Handle = (node: Table, parent, state, info) => {
     const exit = state.enter('phrasing');
     const lines: string[] = [];
@@ -733,7 +739,9 @@ export const MdastTableExtension = defineExtension({
         /* @__PURE__ */ gfmTableFromMarkdown(),
         gfmTableHtmlFromMarkdown,
       ],
-      micromarkExtensions: [/* @__PURE__ */ gfmTable()],
+      // The rows and cells of a table do not change when a character in a
+      // cell is written as a reference.
+      micromarkExtensions: [referenceNeutral(gfmTable)],
       toMarkdownExtensions: [gfmTableCellsToMarkdown()],
     }),
   ],

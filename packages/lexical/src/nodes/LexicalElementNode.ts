@@ -203,13 +203,7 @@ const elementNodeSchema = nodeSchema<ElementNode>()({
 });
 
 export type ElementFormatType =
-  | 'left'
-  | 'start'
-  | 'center'
-  | 'right'
-  | 'end'
-  | 'justify'
-  | '';
+  'left' | 'start' | 'center' | 'right' | 'end' | 'justify' | '';
 
 /**
  * Wrap any shadow-root child of `node` that is neither an ElementNode nor a
@@ -891,8 +885,6 @@ export class ElementNode
     return writableSelf;
   }
   /**
-   * @experimental
-   *
    * An ElementNode subclass can override this to control where its children
    * are inserted into the DOM, e.g. to add a wrapping node or accessory nodes
    * before or after the children. The root of the node returned by createDOM

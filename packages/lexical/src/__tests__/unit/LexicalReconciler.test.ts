@@ -1357,8 +1357,7 @@ describe('LexicalReconciler', () => {
         expect(para.getChildren()).toHaveLength(4);
         const firstChildKey = para.getFirstChildOrThrow().__key;
         const dom = editor.getElementByKey(para.__key) as
-          | (HTMLElement & {__lexicalFirstTextKey?: unknown})
-          | null;
+          (HTMLElement & {__lexicalFirstTextKey?: unknown}) | null;
         expect(dom?.__lexicalFirstTextKey).toBe(firstChildKey);
         expect(para.getTextFormat()).toBe(0);
       });
@@ -1518,8 +1517,7 @@ describe('LexicalReconciler', () => {
         const para = $getRoot().getFirstChildOrThrow();
         invariant($isParagraphNode(para), 'para must be a ParagraphNode');
         const dom = editor.getElementByKey(para.__key) as
-          | (HTMLElement & {__lexicalFirstTextKey?: unknown})
-          | null;
+          (HTMLElement & {__lexicalFirstTextKey?: unknown}) | null;
         const linkA = para.getChildAtIndex(0);
         invariant($isElementNode(linkA), 'linkA must be element');
         const textAKey = linkA.getFirstChildOrThrow().__key;
@@ -1591,8 +1589,7 @@ describe('LexicalReconciler', () => {
         invariant($isElementNode(linkA), 'linkA must be element');
         const textAKey = linkA.getFirstChildOrThrow().__key;
         const dom = editor.getElementByKey(para.__key) as
-          | (HTMLElement & {__lexicalFirstTextKey?: unknown})
-          | null;
+          (HTMLElement & {__lexicalFirstTextKey?: unknown}) | null;
         // The parent's first DFS text descendant didn't change (still
         // textA, format 0). `__lexicalFirstTextKey` should reflect that.
         // Bug: $reconcileNodeChildren's last reconciled element child's
@@ -1711,8 +1708,7 @@ describe('LexicalReconciler', () => {
           // should be textA's key (from wrapper) but is the dirty child's
           // text key because the bubble silently skipped the wrapper.
           const paraDom = editor.getElementByKey(para.__key) as
-            | (HTMLElement & {__lexicalFirstTextKey?: unknown})
-            | null;
+            (HTMLElement & {__lexicalFirstTextKey?: unknown}) | null;
           expect(paraDom?.__lexicalFirstTextKey).toBe(textAKey);
         });
       } finally {
@@ -2035,8 +2031,7 @@ describe('LexicalReconciler', () => {
           const expected = ['p0', 'p1', 'NEW_R1', 'NEW_R2'].join('\n\n');
           expect(root.getTextContent()).toBe(expected);
           const rootDom = editor.getElementByKey(root.__key) as
-            | (HTMLElement & {__lexicalTextContent?: string})
-            | null;
+            (HTMLElement & {__lexicalTextContent?: string}) | null;
           // The load-bearing check: pre-fix, this returns the stale
           // 'p0\n\np1\n\npR1\n\npR2' string because the newSuffix builder
           // read each reconciled child's `__lexicalTextContent` off the
@@ -2115,8 +2110,7 @@ describe('LexicalReconciler', () => {
           );
           expect(root.getTextContent()).toBe(expected);
           const rootDom = editor.getElementByKey(root.__key) as
-            | (HTMLElement & {__lexicalTextContent?: string})
-            | null;
+            (HTMLElement & {__lexicalTextContent?: string}) | null;
           // Cached parent text must match the freshly computed text. If
           // the K check were ever loosened to let K=3 through the helper
           // with the current splice math (which assumes expectedK=2),

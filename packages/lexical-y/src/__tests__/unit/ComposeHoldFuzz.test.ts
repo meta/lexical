@@ -135,13 +135,7 @@ type Box = 'inner';
 type Shape = 'flat' | 'nested' | 'inline';
 type Range = [l0: number, o0: number, l1: number, o1: number];
 type Format =
-  | 'bold'
-  | 'italic'
-  | 'link'
-  | 'unlink'
-  | 'color'
-  | 'comment'
-  | 'uncomment';
+  'bold' | 'italic' | 'link' | 'unlink' | 'color' | 'comment' | 'uncomment';
 /** One action, in terms of lines, text offsets and root indexes. */
 type Op =
   | {k: 'start'; line: number; off: number; after?: true; focusEnd?: true}

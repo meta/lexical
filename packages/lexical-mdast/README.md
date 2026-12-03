@@ -54,6 +54,20 @@ GFM features:
 | `MdastAutolinkLiteralExtension` | – | literal autolinks (bare `https://…` in prose) |
 | `MdastTableExtension` | `TableNode`, … | tables |
 
+`MdastAutolinkLiteralExtension` reads bare URLs as GitHub does in comments:
+a URL links only where micromark finds one in the Markdown as written. So a URL
+that an escape or a character reference writes (`https\://x.com`,
+`&#x77;ww.x.com`) stays text, as does a `www.` URL right after `.`, `!`,
+`"` or a code span, and a URL typed as text, which export writes as
+`https\://x.com`, reads back as text. A URL that GitHub links but micromark
+does not find in the source stays text too, such as one with a `.` after it
+(`www._x.com. next`) or a `_` after a non-ASCII letter in its domain
+(`www.café_bar.com`). An email links where GitHub finds it in the decoded
+text, so one whose `@` is escaped or written as a reference (`a\@b.co`,
+`a&#64;b.co`) links, as on GitHub, and an email typed as text reads back as
+a link. A reference before an unescaped `@` can still cut an email short:
+`a&#98;c@d.co` links `c@d.co`.
+
 Behavior and convenience bundles:
 
 | Extension | Adds |
@@ -249,6 +263,24 @@ A CJK-friendly import reads the `~~` runs of `MdastStrikethroughExtension`
 as it reads emphasis. A strikethrough syntax contributed some other way
 through `micromarkExtensions` is left as it is.
 
+cmark-gfm (GitHub's renderer) differs from micromark in two more ways beside
+a marker: it skips a `~` run beside a `*` or `_` run and reads the character
+beyond it, and it reads a symbol of the Basic Multilingual Plane, such as
+`©`, as a letter. Where either difference keeps a run from opening or
+closing, a strict export writes the character that cmark-gfm reads beside
+the run as a reference (``~~&#x61;~~*`b`*``, `&#xA9;_a_`). It leaves the
+text as it is where a reference could change how another reader reads it,
+or would not be enough: beside punctuation that cmark-gfm's Unicode table
+does not have yet (`⹏_a_`), for a character with no lossless reference, in
+an image or reference label, in a table cell with brackets other than those
+of an inline link (`[text](url)`), in a word that markdown-it may read as a
+link (`see readme.md→_x_`), in a bare URL that cmark-gfm reads across a
+space other than an ASCII space, tab or line ending, such as U+3000, in a
+paragraph with a backtick or a marker beside it that micromark does not read
+as syntax (``a`b ©_a_``), where cmark-gfm pairs markers that micromark leaves
+literal (`**a©**x`, which only an export rule writes), and where the export's
+bounded search finds no repair.
+
 ### Raw HTML (`MdastHtmlExtension`)
 
 Markdown passes raw HTML through — GitHub-style `<details>` blocks, inline
@@ -405,8 +437,12 @@ configExtension(MdastExtension, {
 Plain formatted text returned by text middleware is merged into adjacent text
 runs so shared and overlapping formats serialize correctly. Output containing
 extra fields such as `data`, or custom structure, is preserved as-is instead
-of merged. Such middleware must ensure its output serializes correctly on its
-own; adjacent bold nodes, for example, can produce `**a****b**`.
+of merged. Such middleware must ensure that each node it returns serializes
+correctly by itself. Two `delete` nodes that end up next to each other have no
+Markdown form (`~~a~~~~b~~` reads back as one strikethrough of `a~~~~b`), so
+while the stock strikethrough handler writes them, Markdown export joins them
+into one, which keeps the first one's fields; `$convertToMdast()` still
+returns both.
 
 Import rules use mdast type strings: mdast nodes are plain objects,
 without a Lexical node class hierarchy. Their `context.next()` runs the next

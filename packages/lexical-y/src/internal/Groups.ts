@@ -90,7 +90,7 @@ export function $canonicalizeGroup(
     const g = w.getFirstChild();
     return $isElementNode(g) && getGroupSpec(klassOf(g)) === spec ? g : null;
   };
-  for (let child = node.getFirstChild(); child !== null; ) {
+  for (let child = node.getFirstChild(); child !== null;) {
     const next = child.getNextSibling();
     const a = nestedIn(child);
     const b = nestedIn(next);

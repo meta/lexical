@@ -125,6 +125,7 @@ import {
   isDOMNode,
   isDOMShadowRoot,
   isDOMTextNode,
+  isEditorFocusHost,
   isHTMLElement,
   isSelectionWithinEditor,
   removeDOMBlockCursorElement,
@@ -1764,14 +1765,12 @@ export class RangeSelection implements BaseSelection {
         const nextSibling = $isElementNode(anchorNode)
           ? anchorNode.getNextSibling()
           : null;
-        if (
-          !(
-            $isElementNode(anchorNode) &&
-            anchorNode.isEmpty() &&
-            $isElementNode(nextSibling) &&
-            nextSibling.isShadowRoot()
-          )
-        ) {
+        if (!(
+          $isElementNode(anchorNode) &&
+          anchorNode.isEmpty() &&
+          $isElementNode(nextSibling) &&
+          nextSibling.isShadowRoot()
+        )) {
           return;
         }
       }
@@ -1951,7 +1950,7 @@ export class RangeSelection implements BaseSelection {
         // slot link is a virtual shadow root, so this applies whether or not
         // the value is itself a shadow root; an ordinary (non-slotted)
         // shadow root keeps the native behavior.
-        for (let node: LexicalNode | null = anchor.getNode(); node !== null; ) {
+        for (let node: LexicalNode | null = anchor.getNode(); node !== null;) {
           if ($getSlotHostKey(node) !== null) {
             return;
           }
@@ -3354,7 +3353,7 @@ function $getSlotHostInFrame(
   frame: LexicalNode,
   target: LexicalNode | null,
 ): LexicalNode | null {
-  for (let host = $getSlotHost(frame); host !== null; ) {
+  for (let host = $getSlotHost(frame); host !== null;) {
     const hostFrame = $getSlotFrame(host);
     if ($isSameFrame(hostFrame, target)) {
       // A host outside every slot is in the main tree only when attached.
@@ -3378,7 +3377,6 @@ function $getSlotHostInFrame(
  * (both frames null), evaluated before any direction work, so non-slot and
  * headless callers are unaffected.
  *
- * @experimental named-slots
  * @internal
  */
 export function $clampRangeSelectionToSlotFrame(
@@ -4027,7 +4025,8 @@ export function $updateDOMSelection(
   // TODO: make this not hard-coded, and add another config option
   // that makes this configurable.
   if (
-    (tags.has(COLLABORATION_TAG) && activeElement !== rootElement) ||
+    (tags.has(COLLABORATION_TAG) &&
+      !isEditorFocusHost(editor, rootElement, activeElement)) ||
     (activeElement !== null &&
       $isSelectionCapturedInDecoratorInput(activeElement, activeElement))
   ) {
@@ -4255,8 +4254,10 @@ export function $updateDOMSelection(
     // restore / selection mutation above, which can become stale (e.g. when
     // setting the DOM selection focuses the contentEditable as a side effect).
     // Shallow is sufficient here for the same reason as the Firefox branch
-    // above: the equality check doesn't cross the shadow boundary.
-    rootElement === getActiveElement(rootElement)
+    // above: the containment check doesn't cross the shadow boundary. A caret
+    // in a named slot or another editable island focuses that island, not the
+    // root.
+    isEditorFocusHost(editor, rootElement, getActiveElement(rootElement))
   ) {
     const selectionTarget: null | Range | HTMLElement | Text =
       $isRangeSelection(nextSelection) &&

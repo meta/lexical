@@ -45,10 +45,7 @@ import {
   shallowMergeConfig,
   TextNode,
 } from 'lexical';
-import {
-  gfmAutolinkLiteralFromMarkdown,
-  gfmAutolinkLiteralToMarkdown,
-} from 'mdast-util-gfm-autolink-literal';
+import {gfmAutolinkLiteralToMarkdown} from 'mdast-util-gfm-autolink-literal';
 import {
   gfmStrikethroughFromMarkdown,
   gfmStrikethroughToMarkdown,
@@ -60,6 +57,7 @@ import {
 import {gfmAutolinkLiteral} from 'micromark-extension-gfm-autolink-literal';
 import {gfmTaskListItem} from 'micromark-extension-gfm-task-list-item';
 
+import {gfmAutolinkLiteralFromSource} from './autolinkLiteral';
 import {
   compileMdast,
   getStrikethroughSyntax,
@@ -149,8 +147,22 @@ export interface MdastConfig {
    * `markdown-it-cjk-friendly` reads as that whitespace, leaving those
    * markers literal, and a vertical tab beside a marker (`p\v**.**\vq`),
    * which cmark and cmark-gfm don't read as whitespace and no reference can
-   * stand for. `'cjk-friendly'` writes such CJK text as typed
-   * (`**你好。**世界`, `**你好。**abc`), for readers that follow the
+   * stand for. It also writes a reference where cmark-gfm (GitHub's
+   * renderer) reads a run otherwise: it skips a `~` run beside a `*` or `_`
+   * run and reads the character beyond it, and it reads a symbol of the
+   * Basic Multilingual Plane as a letter (``~~&#x61;~~*`b`*``, `&#xA9;_a_`).
+   * It leaves the text as it is beside punctuation newer than cmark-gfm's
+   * Unicode table (`⹏_a_`), for a character with no lossless reference, in
+   * image and reference labels, in a table cell with brackets other than
+   * those of an inline link (`[text](url)`), in a word that markdown-it may
+   * read as a link (`see readme.md→_x_`), in a bare URL that cmark-gfm
+   * reads across a space other than an ASCII space, tab or line ending
+   * (`http://a.co/\u3000©_a_`), in a paragraph with a backtick, `~`, `*`
+   * or `_` beside it that micromark does not read as syntax
+   * (``a`b ©_a_``), where cmark-gfm pairs markers that micromark leaves
+   * literal (`**a©**x`, which only an export rule writes), and where its
+   * bounded search finds no repair. `'cjk-friendly'` writes CJK text as
+   * typed (`**你好。**世界`, `**你好。**abc`), for readers that follow the
    * CJK-friendly amendment, such as a CJK-friendly import.
    */
   readonly exportPunctuation?: MdastPunctuationMode;
@@ -482,7 +494,13 @@ export const MdastLinkExtension = defineExtension({
 
 /**
  * Opt-in: GFM literal autolinks — bare `https://…` / `www.…` URLs and email
- * addresses in prose become links, the way GitHub renders them. This is a GFM
+ * addresses in prose become links, the way GitHub renders them in comments.
+ * A URL links only where micromark finds one in the Markdown as written, so
+ * `https\://x.com`, `&#x77;ww.x.com` and a `www.` URL right after `.`, `!`,
+ * `"` or a code span stay text, and the URLs that the export writes from
+ * text read back as text. An email also links where its `@` is escaped or
+ * written as a character reference (`a\@b.co`). Text that an mdast
+ * transform adds before this one is not searched for URLs. This is a GFM
  * extension rather than CommonMark, so it is not part of
  * {@link MdastCommonMarkExtension}; add it alongside to opt in:
  * ```ts
@@ -494,11 +512,11 @@ export const MdastAutolinkLiteralExtension = defineExtension({
   dependencies: [
     MdastLinkExtension,
     configExtension(MdastExtension, {
-      mdastExtensions: [/* @__PURE__ */ gfmAutolinkLiteralFromMarkdown()],
+      mdastExtensions: [gfmAutolinkLiteralFromSource()],
       // Its `+ - . _` start only an email literal, which needs an `@` that
       // the export escapes outside a link's text, where micromark starts no
-      // literal, and gfmAutolinkLiteralFromMarkdown finds literals in the
-      // decoded text, where a reference is its character.
+      // literal, and the mdast transform finds email literals, and no URL
+      // literal, in the decoded text, where a reference is its character.
       micromarkExtensions: [referenceAgnostic(gfmAutolinkLiteral)],
       toMarkdownExtensions: [/* @__PURE__ */ gfmAutolinkLiteralToMarkdown()],
     }),

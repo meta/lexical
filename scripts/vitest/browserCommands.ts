@@ -247,7 +247,9 @@ async function typeText(
 ): Promise<void> {
   // Capture the element once: type() fails immediately if it detaches,
   // instead of resolving another fixture's editor.
-  const target = await (await frame())
+  const target = await (
+    await frame()
+  )
     .locator(selector)
     .elementHandle({timeout: 5000});
   assert(target !== null, 'typeText target was removed');
