@@ -390,9 +390,94 @@ describe('DraggableBlockPlugin_EXPERIMENTAL with lists', () => {
       elementWithText(editor, 'Two'),
     );
 
+    // Dropped after Two's sub-list, which stays with Two.
     expect(structure(editor)).toEqual([
       'Before',
-      ['number', 'Two', 'One', ['bullet', 'Nested one', 'Nested two'], 'Three'],
+      ['number', 'Two', ['bullet', 'Nested one', 'Nested two'], 'One', 'Three'],
+      'After',
+    ]);
+  });
+
+  test('a drop after an item with a sub-list goes below the sub-list', () => {
+    const harness = render();
+    const {anchorElem, editor} = harness;
+    populate(editor);
+
+    const from = elementWithText(editor, 'Three');
+    hover(harness, from);
+    const handle = anchorElem.querySelector<HTMLElement>(`.${MENU_CLASS}`)!;
+    const dataTransfer = new DataTransfer();
+    act(() => {
+      handle.dispatchEvent(
+        new DragEvent('dragstart', {bubbles: true, dataTransfer}),
+      );
+    });
+    const rect = elementWithText(editor, 'One').getBoundingClientRect();
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + 5,
+      clientY: rect.bottom - 1,
+      dataTransfer,
+    };
+    const rootElement = editor.getRootElement()!;
+    act(() => {
+      rootElement.dispatchEvent(new DragEvent('dragover', init));
+    });
+    act(() => {
+      rootElement.dispatchEvent(new DragEvent('drop', init));
+    });
+    act(() => {
+      handle.dispatchEvent(new DragEvent('dragend', {bubbles: true}));
+    });
+    expect(structure(editor)).toEqual([
+      'Before',
+      ['number', 'One', 'Three', 'Two', ['bullet', 'Nested one', 'Nested two']],
+      'After',
+    ]);
+
+    // Dragging One below Two draws the line below Two's sub-list, and drops
+    // One there, so that the sub-list stays with Two.
+    const two = elementWithText(editor, 'Two');
+    hover(harness, elementWithText(editor, 'One'));
+    const dataTransfer2 = new DataTransfer();
+    act(() => {
+      handle.dispatchEvent(
+        new DragEvent('dragstart', {
+          bubbles: true,
+          dataTransfer: dataTransfer2,
+        }),
+      );
+    });
+    const twoRect = two.getBoundingClientRect();
+    const init2 = {
+      ...init,
+      clientX: twoRect.left + 5,
+      clientY: twoRect.bottom - 1,
+      dataTransfer: dataTransfer2,
+    };
+    act(() => {
+      rootElement.dispatchEvent(new DragEvent('dragover', init2));
+    });
+    const line = anchorElem.querySelector<HTMLElement>(
+      `.${TARGET_LINE_CLASS}`,
+    )!;
+    const lineTop = parseFloat(
+      /translate\(-?[\d.]+px, (-?[\d.]+)px/.exec(line.style.transform)![1],
+    );
+    const nestedTwoBottom =
+      elementWithText(editor, 'Nested two').getBoundingClientRect().bottom -
+      anchorElem.getBoundingClientRect().top;
+    expect(lineTop).toBeGreaterThanOrEqual(nestedTwoBottom - 2 * SPACE);
+    act(() => {
+      rootElement.dispatchEvent(new DragEvent('drop', init2));
+    });
+    act(() => {
+      handle.dispatchEvent(new DragEvent('dragend', {bubbles: true}));
+    });
+    expect(structure(editor)).toEqual([
+      'Before',
+      ['number', 'Three', 'Two', ['bullet', 'Nested one', 'Nested two'], 'One'],
       'After',
     ]);
   });

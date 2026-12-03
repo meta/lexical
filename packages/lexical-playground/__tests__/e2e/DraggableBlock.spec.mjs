@@ -191,13 +191,13 @@ test.describe('DraggableBlock', () => {
         page,
         html`
           <ul class="PlaygroundEditorTheme__ul" dir="auto">
-            <li class="PlaygroundEditorTheme__listItem" value="1">
+            <li class="PlaygroundEditorTheme__listItem">
               <span data-lexical-text="true">Two</span>
             </li>
-            <li class="PlaygroundEditorTheme__listItem" style="" value="2">
+            <li class="PlaygroundEditorTheme__listItem" style="">
               <span data-lexical-text="true">One</span>
             </li>
-            <li class="PlaygroundEditorTheme__listItem" value="3">
+            <li class="PlaygroundEditorTheme__listItem">
               <span data-lexical-text="true">Three</span>
             </li>
           </ul>
@@ -340,17 +340,16 @@ test.describe('DraggableBlock', () => {
         page,
         html`
           <ul class="PlaygroundEditorTheme__ul" dir="auto">
-            <li class="PlaygroundEditorTheme__listItem" value="1">
+            <li class="PlaygroundEditorTheme__listItem">
               <span data-lexical-text="true">One</span>
             </li>
             <li
-              class="PlaygroundEditorTheme__listItem PlaygroundEditorTheme__nestedListItem"
-              value="2">
+              class="PlaygroundEditorTheme__listItem PlaygroundEditorTheme__nestedListItem">
               <ul class="PlaygroundEditorTheme__ul">
-                <li class="PlaygroundEditorTheme__listItem" value="1">
+                <li class="PlaygroundEditorTheme__listItem">
                   <span data-lexical-text="true">Nested two</span>
                 </li>
-                <li class="PlaygroundEditorTheme__listItem" style="" value="2">
+                <li class="PlaygroundEditorTheme__listItem" style="">
                   <span data-lexical-text="true">Nested one</span>
                 </li>
               </ul>
@@ -383,7 +382,7 @@ test.describe('DraggableBlock', () => {
         page,
         html`
           <ul class="PlaygroundEditorTheme__ul" dir="auto">
-            <li class="PlaygroundEditorTheme__listItem" value="1">
+            <li class="PlaygroundEditorTheme__listItem">
               <span data-lexical-text="true">One</span>
             </li>
           </ul>
@@ -391,7 +390,7 @@ test.describe('DraggableBlock', () => {
             <span data-lexical-text="true">Paragraph</span>
           </p>
           <ul class="PlaygroundEditorTheme__ul" dir="auto">
-            <li class="PlaygroundEditorTheme__listItem" style="" value="1">
+            <li class="PlaygroundEditorTheme__listItem" style="">
               <span data-lexical-text="true">Two</span>
             </li>
           </ul>
@@ -416,10 +415,10 @@ test.describe('DraggableBlock', () => {
         page,
         html`
           <ul class="PlaygroundEditorTheme__ul" dir="auto">
-            <li class="PlaygroundEditorTheme__listItem" value="1">
+            <li class="PlaygroundEditorTheme__listItem">
               <span data-lexical-text="true">One</span>
             </li>
-            <li class="PlaygroundEditorTheme__listItem" value="2">
+            <li class="PlaygroundEditorTheme__listItem">
               <span data-lexical-text="true">Two</span>
             </li>
           </ul>

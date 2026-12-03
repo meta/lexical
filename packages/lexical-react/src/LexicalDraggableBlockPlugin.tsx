@@ -179,10 +179,7 @@ function containsEvent(
  * @experimental The API may change in a future release.
  */
 export type DraggableBlockBehavior =
-  | 'draggable'
-  | 'atomic'
-  | 'transparent'
-  | 'ignored';
+  'draggable' | 'atomic' | 'transparent' | 'ignored';
 
 type $GetBlockBehavior = (node: LexicalNode) => DraggableBlockBehavior;
 
@@ -501,11 +498,20 @@ function $isNestedBlock(node: LexicalNode): boolean {
   return !$isRootNode(node.getParent());
 }
 
+/**
+ * The node a drop after `target` is inserted after: the nested-list wrapper
+ * item that follows a list item, if there is one, so that the item keeps its
+ * sub-list; otherwise `target` itself.
+ */
+function $getDropAfterNode(target: LexicalNode): LexicalNode {
+  return $getFollowingNestedListItem(target) ?? target;
+}
+
 function $getDropTargetElement(
   editor: LexicalEditor,
   draggedNodeKey: NodeKey | null,
   hoveredElem: HTMLElement,
-): {elem: HTMLElement; isNested: boolean} | null {
+): {elem: HTMLElement; afterElem: HTMLElement; isNested: boolean} | null {
   const dragged =
     draggedNodeKey !== null ? $getNodeByKey(draggedNodeKey) : null;
   if (dragged === null) {
@@ -513,9 +519,12 @@ function $getDropTargetElement(
   }
   const target = $resolveDropTarget(dragged, hoveredElem);
   const elem = target !== null ? editor.getElementByKey(target.getKey()) : null;
-  return target !== null && elem !== null
-    ? {elem, isNested: $isNestedBlock(target)}
-    : null;
+  if (target === null || elem === null) {
+    return null;
+  }
+  const afterElem =
+    editor.getElementByKey($getDropAfterNode(target).getKey()) ?? elem;
+  return {afterElem, elem, isNested: $isNestedBlock(target)};
 }
 
 function getBlockElement(
@@ -673,6 +682,7 @@ function setDragImage(
 function setTargetLine(
   targetLineElem: HTMLElement,
   targetBlockElem: HTMLElement,
+  afterBlockElem: HTMLElement,
   mouseY: number,
   anchorElem: HTMLElement,
   isNested: boolean,
@@ -681,19 +691,20 @@ function setTargetLine(
     top: targetBlockElemTop,
     left: targetBlockElemLeft,
     right: targetBlockElemRight,
-    height: targetBlockElemHeight,
   } = targetBlockElem.getBoundingClientRect();
   const {
     top: anchorTop,
     left: anchorLeft,
     width: anchorWidth,
   } = anchorElem.getBoundingClientRect();
-  const {marginTop, marginBottom} = getCollapsedMargins(targetBlockElem);
-  let lineTop = targetBlockElemTop;
+  let lineTop: number;
   if (isDropAfter(targetBlockElem, mouseY, isNested)) {
-    lineTop += targetBlockElemHeight + marginBottom / 2;
+    // Below the target's sub-list, if it has one, where the drop will land.
+    const {bottom} = afterBlockElem.getBoundingClientRect();
+    lineTop = bottom + getCollapsedMargins(afterBlockElem).marginBottom / 2;
   } else {
-    lineTop -= marginTop / 2;
+    lineTop =
+      targetBlockElemTop - getCollapsedMargins(targetBlockElem).marginTop / 2;
   }
 
   const top =
@@ -875,6 +886,7 @@ function useDraggableBlockMenu(
       setTargetLine(
         targetLineElem,
         dropTarget.elem,
+        dropTarget.afterElem,
         clientY / calculateZoomLevel(target),
         anchorElem,
         dropTarget.isNested,
@@ -946,7 +958,10 @@ function useDraggableBlockMenu(
       let nodeToInsert = draggedNode;
       if (wrapInList) {
         const wrapperList = $copyNode(draggedParent);
-        if ($isListNode(wrapperList) && wrapperList.getListType() === 'number') {
+        if (
+          $isListNode(wrapperList) &&
+          wrapperList.getListType() === 'number'
+        ) {
           wrapperList.setStart(1);
         }
         wrapperList.append(draggedNode);
@@ -962,7 +977,8 @@ function useDraggableBlockMenu(
           $isNestedBlock(targetNode),
         )
       ) {
-        targetNode.insertAfter(nodeToInsert);
+        // After the target's sub-list, so that it stays with its item.
+        $getDropAfterNode(targetNode).insertAfter(nodeToInsert);
       } else {
         targetNode.insertBefore(nodeToInsert);
       }
