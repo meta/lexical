@@ -217,7 +217,9 @@ JavaScript and an import map:
 - [Live demo](https://khushalsai28.github.io/lexical-vanilla-quickstart/)
 - [Source](https://github.com/khushalsai28/lexical-vanilla-quickstart)
 
-It loads a pinned Lexical release from esm.sh, so no install step is needed. Keep every import-map entry on the same, current version. A
+It loads a pinned Lexical release from esm.sh, so no install step is needed.
+Keep every import-map entry on the same, current version: your app must load
+[one copy of each package](../concepts/one-lexical-per-app.md). A
 [self-hosted version](https://khushalsai28.github.io/lexical-vanilla-quickstart/github-pages/)
 loads the same editor from vendored ESM files instead of a CDN, and a
 `file.html` variant opens directly from `file:///`.
