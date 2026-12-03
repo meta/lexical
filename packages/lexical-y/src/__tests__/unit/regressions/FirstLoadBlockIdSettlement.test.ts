@@ -11,7 +11,7 @@
 // First-load and incremental settlement invariants for BlockIdSettler with
 // @lexical/y: clean stored documents load without mutating Yjs and converge
 // with readYState; missing, malformed, duplicate, derived-colliding, nested,
-// moved-repeated, disabled, and custom app blockId cases all settle identically
+// moved-repeated, disabled, and no-BlockIdExtension cases all settle identically
 // across fresh readers and peers in any delivery order.
 
 import {$createCodeNode, CodeNode} from '@lexical/code';
@@ -20,6 +20,7 @@ import {
   $getBlockById,
   $getBlockId,
   BlockIdExtension,
+  type BlockIdOutput,
   blockIdState,
   buildEditorFromExtensions,
   getExtensionDependencyFromEditor,
@@ -153,6 +154,7 @@ function bindPeer(
     gc?: boolean;
     generateId?: () => string;
     nodes?: Klass<LexicalNode>[];
+    onBlockIdOutput?: (output: BlockIdOutput) => void;
     repairTransforms?: boolean;
     rethrowOnError?: boolean;
     selfCheck?: boolean;
@@ -166,6 +168,7 @@ function bindPeer(
     disabled = false,
     gc = false,
     nodes = HARNESS_NODES,
+    onBlockIdOutput,
     repairTransforms = false,
     rethrowOnError = true,
     selfCheck = true,
@@ -214,6 +217,16 @@ function bindPeer(
       },
       onWarn: w => {
         warnings.push(w);
+      },
+      register: ed => {
+        // Runs before YCollabExtension.afterRegistration calls binding.start(),
+        // so spies attached here observe initial-load settlement calls.
+        if (blockIds && onBlockIdOutput) {
+          onBlockIdOutput(
+            getExtensionDependencyFromEditor(ed, BlockIdExtension).output,
+          );
+        }
+        return () => {};
       },
     }),
   );
@@ -339,9 +352,20 @@ describe('FirstLoadBlockIdSettlement', () => {
         () => $buildMixedDocument(300),
       );
 
-      const loaded = bindPeer(1, {gc, nodes: MIXED_NODES, state});
+      let getBlockByIdSpy!: ReturnType<typeof vi.spyOn>;
+      const loaded = bindPeer(1, {
+        gc,
+        nodes: MIXED_NODES,
+        onBlockIdOutput: out => {
+          getBlockByIdSpy = vi.spyOn(out, '$getBlockById');
+        },
+        state,
+      });
       loaded.binding.initialize();
       await idle();
+
+      expect(getBlockByIdSpy).not.toHaveBeenCalled();
+      getBlockByIdSpy.mockRestore();
 
       expect(loaded.errors).toEqual([]);
       expect(loaded.warnings).toEqual([]);
@@ -561,9 +585,22 @@ describe('FirstLoadBlockIdSettlement', () => {
     });
     const bytes = Y.encodeStateAsUpdate(doc);
 
-    const p = bindPeer(4, {nodes: HARNESS_NODES, state: bytes});
+    let malformedSpy!: ReturnType<typeof vi.spyOn>;
+    const p = bindPeer(4, {
+      nodes: HARNESS_NODES,
+      onBlockIdOutput: out => {
+        malformedSpy = vi.spyOn(out, '$getBlockById');
+      },
+      state: bytes,
+    });
     p.binding.initialize();
     await idle();
+
+    expect(malformedSpy).toHaveBeenCalledWith('bad id!');
+    expect(malformedSpy).toHaveBeenCalledWith('a'.repeat(65));
+    expect(malformedSpy).toHaveBeenCalledWith('bad:colon');
+    expect(malformedSpy).not.toHaveBeenCalledWith('valid_id_1');
+    malformedSpy.mockRestore();
 
     const pIds = p.editor.getEditorState().read(() =>
       $getRoot()
@@ -621,8 +658,12 @@ describe('FirstLoadBlockIdSettlement', () => {
     });
     const dupState = Y.encodeStateAsUpdate(seedDoc);
 
+    let dupSpy!: ReturnType<typeof vi.spyOn>;
     const p1 = bindPeer(1, {
       nodes: HARNESS_NODES,
+      onBlockIdOutput: out => {
+        dupSpy = vi.spyOn(out, '$getBlockById');
+      },
       selfCheck: false,
       state: dupState,
     });
@@ -634,6 +675,9 @@ describe('FirstLoadBlockIdSettlement', () => {
     p1.binding.initialize();
     p2.binding.initialize();
     await idle();
+
+    expect(dupSpy).toHaveBeenCalledWith('shared_block_id');
+    dupSpy.mockRestore();
 
     const before1 = p1.editor
       .getEditorState()
@@ -673,6 +717,52 @@ describe('FirstLoadBlockIdSettlement', () => {
     expect(after1).toBe('shared_block_id');
     expect(after2).toBe('shared_block_id');
     expect(fresh).toBe('shared_block_id');
+
+    // Clean sibling stored alongside a duplicate avoids settlement while the duplicate is repaired.
+    const mixedDupSeed = seedYState(
+      {extensions: [], nodes: HARNESS_NODES, onWarn: null, schemaVersion: 1},
+      () => {
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode('clean sib')),
+          $createParagraphNode().append($createTextNode('dup 1')),
+          $createParagraphNode().append($createTextNode('dup 2')),
+        );
+      },
+    );
+    const dMix = createYDoc(mixedDupSeed, {gc: false});
+    onTestFinished(() => dMix.destroy());
+    const mixMarkers = rootMarkers(dMix);
+    dMix.transact(() => {
+      mixMarkers[0].setAttr('s:blockId', 'clean_sib_id');
+      mixMarkers[1].setAttr('s:blockId', 'dup_pair_id');
+      mixMarkers[2].setAttr('s:blockId', 'dup_pair_id');
+    });
+    let mixDupSpy!: ReturnType<typeof vi.spyOn>;
+    const mixPeer = bindPeer(12, {
+      nodes: HARNESS_NODES,
+      onBlockIdOutput: out => {
+        mixDupSpy = vi.spyOn(out, '$getBlockById');
+      },
+      state: Y.encodeStateAsUpdate(dMix),
+    });
+    mixPeer.binding.initialize();
+    await idle();
+    expect(mixDupSpy).toHaveBeenCalledWith('dup_pair_id');
+    expect(mixDupSpy).not.toHaveBeenCalledWith('clean_sib_id');
+    mixDupSpy.mockRestore();
+    const mixExpected = readYState(
+      Y.encodeStateAsUpdate(dMix),
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: HARNESS_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    expect(collectTypedIds(mixPeer.editor)).toEqual(mixExpected);
   });
 
   test('moving a nested subtree with a repeated id re-settles document order accurately', async () => {
@@ -857,7 +947,7 @@ describe('FirstLoadBlockIdSettlement', () => {
     },
   );
 
-  test('BlockIdExtension disabled and app custom blockId NodeState keep expected semantics', async () => {
+  test('BlockIdExtension disabled and editor without BlockIdExtension keep expected read semantics', async () => {
     let n = 0;
     const state = seedYState(
       {
@@ -1234,18 +1324,31 @@ describe('FirstLoadBlockIdSettlement', () => {
         schemaVersion: 1,
       },
       () => {
+        const clean = $createParagraphNode().append(
+          $createTextNode('clean stored yjs doc'),
+        );
         const p = $createParagraphNode().append(
           $createTextNode('from stored yjs doc'),
         );
+        $setState(clean, blockIdState, 'stored_clean_id');
         $setState(p, blockIdState, 'dup_with_template');
-        $getRoot().append(p);
+        $getRoot().append(clean, p);
       },
     );
 
-    // 1. Pre-populated $initialEditorState holding BOTH a distinct template id and
-    // an id colliding with storedBytes: template nodes must be replaced cleanly.
-    const templatedPeer = bindPeer(90, {
-      $initialEditorState: () => {
+    // 1. Pre-populated committed $initialEditorState holding BOTH a distinct template id
+    // and an id colliding with storedBytes: template nodes are replaced cleanly without
+    // probing blockIdHolder on clean stored blocks during the initial full read.
+    const templateEditor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [BlockIdExtension],
+        name: 'template-source-1',
+        nodes: () => BASIC,
+      }),
+    );
+    onTestFinished(() => templateEditor.dispose());
+    templateEditor.update(
+      () => {
         const t1 = $createParagraphNode().append(
           $createTextNode('template only'),
         );
@@ -1256,7 +1359,15 @@ describe('FirstLoadBlockIdSettlement', () => {
         $setState(t2, blockIdState, 'dup_with_template');
         $getRoot().append(t1, t2);
       },
+      {discrete: true},
+    );
+    let templateLookupSpy!: ReturnType<typeof vi.spyOn>;
+    const templatedPeer = bindPeer(90, {
+      $initialEditorState: templateEditor.getEditorState(),
       nodes: BASIC,
+      onBlockIdOutput: out => {
+        templateLookupSpy = vi.spyOn(out, '$getBlockById');
+      },
       state: storedBytes,
     });
     templatedPeer.binding.initialize();
@@ -1264,22 +1375,20 @@ describe('FirstLoadBlockIdSettlement', () => {
 
     expect(templatedPeer.writes).toEqual([]);
     expect(templatedPeer.errors).toEqual([]);
-    expect(
-      (
-        templatedPeer.binding as unknown as {
-          state: {ids: {skipExternalHolders: boolean}};
-        }
-      ).state.ids.skipExternalHolders,
-    ).toBe(false);
+    expect(templateLookupSpy).not.toHaveBeenCalledWith('stored_clean_id');
+    templateLookupSpy.mockRestore();
     templatedPeer.editor.read(() => {
       expect($getBlockById('template_only')).toBeNull();
+      const keptClean = $getBlockById('stored_clean_id');
+      expect(keptClean).not.toBeNull();
+      expect(keptClean!.getTextContent()).toBe('clean stored yjs doc');
       const kept = $getBlockById('dup_with_template');
       expect(kept).not.toBeNull();
       expect(kept!.getTextContent()).toBe('from stored yjs doc');
     });
 
     // 2. Seeding an empty doc via initialize() with a pre-populated $initialEditorState
-    // runs deep readAll safely and restores skipExternalHolders to false.
+    // leaves external holder checking active for subsequent incremental reads.
     const emptySeedPeer = bindPeer(91, {
       $initialEditorState: () => {
         const p = $createParagraphNode().append($createTextNode('seed init'));
@@ -1290,24 +1399,63 @@ describe('FirstLoadBlockIdSettlement', () => {
     });
     emptySeedPeer.binding.initialize();
     await idle();
-    expect(
-      (
-        emptySeedPeer.binding as unknown as {
-          state: {ids: {skipExternalHolders: boolean}};
-        }
-      ).state.ids.skipExternalHolders,
-    ).toBe(false);
     emptySeedPeer.editor.read(() => {
       expect($getBlockById('seed_init_id')?.getTextContent()).toBe('seed init');
     });
 
+    const collidingSeedPeer = bindPeer(95, {nodes: BASIC});
+    collidingSeedPeer.binding.initialize();
+    await idle();
+    collidingSeedPeer.editor.update(() => {
+      const p = $createParagraphNode().append(
+        $createTextNode('remote seed collision'),
+      );
+      $setState(p, blockIdState, 'seed_init_id');
+      $getRoot().append(p);
+    });
+    await idle();
+    const seedLookupSpy = vi.spyOn(
+      emptySeedPeer.blockIdsOutput!,
+      '$getBlockById',
+    );
+    deliver(collidingSeedPeer, emptySeedPeer);
+    await idle();
+    expect(seedLookupSpy).toHaveBeenCalledWith('seed_init_id');
+    seedLookupSpy.mockRestore();
+    emptySeedPeer.editor.read(() => {
+      const children = $getRoot().getChildren();
+      const ids = children.map(c => $getBlockId(c));
+      expect(children.length).toBe(2);
+      expect(new Set(ids).size).toBe(2);
+      expect(ids.filter(x => x === 'seed_init_id').length).toBe(1);
+    });
+
     // 3. Exception thrown mid-read inside $readAllInner must reset skipExternalHolders via finally.
+    let thrownIndex: BlockIdIndex | undefined;
     const spy = vi
       .spyOn(BlockIdIndex.prototype, 'noteStoredId')
-      .mockImplementationOnce(() => {
+      .mockImplementationOnce(function (this: BlockIdIndex) {
+        thrownIndex = this;
         throw new Error('injected initial read failure');
       });
+    const abortTemplateEditor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [BlockIdExtension],
+        name: 'template-source-abort',
+        nodes: () => BASIC,
+      }),
+    );
+    onTestFinished(() => abortTemplateEditor.dispose());
+    abortTemplateEditor.update(
+      () => {
+        const t = $createParagraphNode().append($createTextNode('pre-abort'));
+        $setState(t, blockIdState, 'dup_with_template');
+        $getRoot().append(t);
+      },
+      {discrete: true},
+    );
     const failingPeer = bindPeer(92, {
+      $initialEditorState: abortTemplateEditor.getEditorState(),
       nodes: BASIC,
       rethrowOnError: false,
       selfCheck: false,
@@ -1319,13 +1467,13 @@ describe('FirstLoadBlockIdSettlement', () => {
     spy.mockRestore();
     expect(failingPeer.binding.status).toBe('readonly');
     expect(failingPeer.warnings.length).toBeGreaterThan(0);
-    expect(
-      (
-        failingPeer.binding as unknown as {
-          state: {ids: {skipExternalHolders: boolean}};
-        }
-      ).state.ids.skipExternalHolders,
-    ).toBe(false);
+    expect(thrownIndex).toBeDefined();
+    const postAbortSpy = vi.spyOn(failingPeer.blockIdsOutput!, '$getBlockById');
+    failingPeer.editor.read(() => {
+      thrownIndex!.noteStoredId('after_abort_key', 'dup_with_template');
+    });
+    expect(postAbortSpy).toHaveBeenCalledWith('dup_with_template');
+    postAbortSpy.mockRestore();
 
     // 4. Subsequent incremental read collides with a locally written block (indexed in
     // BlockIdExtension, NOT yet in BlockIdIndex.holdersOf because Writer wrote it without a read):
@@ -1355,9 +1503,12 @@ describe('FirstLoadBlockIdSettlement', () => {
     });
     await idle();
 
+    const extLookupSpy = vi.spyOn(peerA.blockIdsOutput!, '$getBlockById');
     deliver(peerB, peerA);
     deliver(peerA, peerB);
     await idle();
+    expect(extLookupSpy).toHaveBeenCalledWith('ext_surviving');
+    extLookupSpy.mockRestore();
 
     const freshExt = readYState(
       Y.encodeStateAsUpdate(peerA.doc),
@@ -1414,27 +1565,15 @@ describe('FirstLoadBlockIdSettlement', () => {
       },
     );
 
-    // Strip stored id from paragraph 1's cell marker so its `was` starts as undefined in Hidden.marker.
-    const d0 = createYDoc(baseState, {gc: false});
-    onTestFinished(() => d0.destroy());
-    const rootList = (
-      d0.get('lexical-y') as unknown as {toArray: () => Y.Node[]}
-    ).toArray();
-    const cellContainer = rootList
-      .filter((x): x is Y.Node => x instanceof Y.Node)
-      .find(x => x.name?.startsWith('b:table'));
-    expect(cellContainer).toBeDefined();
-    const strippedBytes = Y.encodeStateAsUpdate(d0);
-
     const peerA = bindPeer(101, {
       nodes: MIXED_NODES,
       selfCheck: false,
-      state: strippedBytes,
+      state: baseState,
     });
     const peerB = bindPeer(102, {
       nodes: MIXED_NODES,
       selfCheck: false,
-      state: strippedBytes,
+      state: baseState,
     });
     peerA.binding.initialize();
     peerB.binding.initialize();
