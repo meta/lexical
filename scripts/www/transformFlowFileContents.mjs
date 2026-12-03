@@ -6,7 +6,8 @@
  *
  */
 
-import {t, transform} from 'flow-transform';
+import {print, t, transform} from 'flow-transform';
+import {createRequire} from 'node:module';
 import prettier from 'prettier';
 
 import {packagesManager} from '../shared/packagesManager.mjs';
@@ -43,6 +44,65 @@ function unwrapCode(code) {
   return code.replace(/\n+export {};\n?$/, '\n');
 }
 
+// flow-transform's `transform()` parses without a file name, and flow-parser
+// only reads TypeScript declaration syntax that Flow syntax lacks (such as a
+// destructured parameter in a declared signature, which tsc emits) when the
+// file name ends in `.d.ts`. Until `transform()` takes parser options, a
+// `.d.ts` file goes through its parse, transform and print steps here, with
+// `sourceFilename` passed to the parser.
+const requireFromFlowTransform = createRequire(
+  createRequire(import.meta.url).resolve('flow-transform/package.json'),
+);
+const flowEslint = requireFromFlowTransform('flow-eslint');
+const {attachComments} = requireFromFlowTransform(
+  './dist/transform/comments/comments.js',
+);
+const {transformAST} = requireFromFlowTransform(
+  './dist/transform/transformAST.js',
+);
+
+/**
+ * `transform()` from flow-transform, with `sourceFilename` given to the parser.
+ *
+ * @param {string} code
+ * @param {any} visitors
+ * @param {any} prettierOptions
+ * @param {string} sourceFilename
+ * @returns {Promise<string>}
+ */
+async function transformWithFilename(
+  code,
+  visitors,
+  prettierOptions,
+  sourceFilename,
+) {
+  const {ast, scopeManager} = flowEslint.parseForESLint(code, {
+    enableExperimentalComponentSyntax: true,
+    sourceFilename,
+    sourceType: 'module',
+  });
+  let comments = ast.comments;
+  if (ast.docblock != null && ast.docblock.comment === comments[0]) {
+    const [first, ...nonDocblockComments] = comments;
+    first.placement = 'endOfLine';
+    first.leading = true;
+    first.trailing = false;
+    first.printed = false;
+    comments = nonDocblockComments;
+  }
+  attachComments(comments, ast, code);
+  const result = transformAST({ast, code, scopeManager}, visitors);
+  if (!result.astWasMutated) {
+    return code;
+  }
+  // For Flow, Prettier prints a trailing comma after a wrapped type argument
+  // list unless `trailingComma` is 'none', and TypeScript rejects it (TS1009).
+  return print(result.ast, result.mutatedCode, {
+    ...prettierOptions,
+    trailingComma: 'none',
+  });
+}
+
 /**
  * It would be nice to use jscodeshift for this but the flow sources are using
  * ast features that are not supported in ast-types (as of 2024-04-11) so it's
@@ -53,11 +113,26 @@ function unwrapCode(code) {
  * exports.
  *
  * @param {string} source
+ * @param {{sourceFilename?: string, moduleMappings?: Record<string, string>}} [options]
+ *   pass a `sourceFilename` ending in `.d.ts` to transform a TypeScript
+ *   declaration file, and `moduleMappings` for specifiers beyond the npm
+ *   module names (such as the relative path of another entry point)
  * @returns {Promise<string>} transformed source
  */
-export default async function transformFlowFileContents(source) {
+export default async function transformFlowFileContents(source, options = {}) {
+  const {sourceFilename} = options;
+  /** @type {Record<string, string>} */
+  const mappings = {...wwwMappings, ...options.moduleMappings};
+  const run = sourceFilename
+    ? (
+        /** @type {string} */ code,
+        /** @type {any} */ visitors,
+        /** @type {any} */ prettierOptions,
+      ) =>
+        transformWithFilename(code, visitors, prettierOptions, sourceFilename)
+    : transform;
   return unwrapCode(
-    await transform(
+    await run(
       wrapCode(source),
       // `context` and the visited `node`s are untyped flow-transform AST
       // values (flow-transform ships no TypeScript types), so they are `any`
@@ -65,19 +140,35 @@ export default async function transformFlowFileContents(source) {
       /** @param {any} context */
       context => ({
         /** @param {any} node */
+        ExportAllDeclaration(node) {
+          const value = mappings[node.source.value];
+          if (value) {
+            context.replaceNode(node.source, t.StringLiteral({value}));
+          }
+        },
+        /** @param {any} node */
         ExportNamedDeclaration(node) {
           const exportSource = node.source;
           if (!exportSource) {
             return;
           }
-          const value = wwwMappings[exportSource.value];
+          const value = mappings[exportSource.value];
           if (value) {
             context.replaceNode(node.source, t.StringLiteral({value}));
           }
         },
         /** @param {any} node */
         ImportDeclaration(node) {
-          const value = wwwMappings[node.source.value];
+          const value = mappings[node.source.value];
+          if (value) {
+            context.replaceNode(node.source, t.StringLiteral({value}));
+          }
+        },
+        // `import('lexical').LexicalNode`: tsc writes these inline type
+        // imports into the .d.ts files it emits.
+        /** @param {any} node */
+        ImportType(node) {
+          const value = mappings[node.source.value];
           if (value) {
             context.replaceNode(node.source, t.StringLiteral({value}));
           }

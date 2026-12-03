@@ -99,6 +99,66 @@ export type ContextRecord = {readonly [string | symbol]: unknown};
 declare export function $setState<in T>(value: T): void;
 `.trim() + '\n';
 
+const EXPORT_ALL_BEFORE =
+  `
+export * from '@lexical/extension/AutoFocusExtension';
+export type {LexicalNode} from 'lexical';
+`.trim() + '\n';
+
+const EXPORT_ALL_AFTER =
+  `
+export * from 'LexicalExtensionAutoFocusExtension';
+export type {LexicalNode} from 'Lexical';
+`.trim() + '\n';
+
+const LICENSE =
+  `
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+`.trim() + '\n';
+
+// A declaration file as tsc emits it: an inline `import('lexical')` type, a
+// destructured parameter in a declared signature (TypeScript syntax that
+// flow-parser only reads in a `.d.ts` file), and a relative re-export of
+// another entry point.
+const DTS_BEFORE =
+  `
+import { type LexicalEditor } from 'lexical';
+export * from '@lexical/utils';
+export { watchedSignal } from './watchedSignal';
+type Props = {
+    defaultSelection?: 'rootStart' | 'rootEnd';
+};
+export declare function AutoFocusPlugin({ defaultSelection }: Props): null;
+export declare function registerPlainText(editor: LexicalEditor): () => void;
+export declare const PlainTextExtension: import("lexical").LexicalExtension<import("lexical").ExtensionConfigBase, "@lexical/plain-text", unknown, unknown>;
+`.trim() + '\n';
+
+// Printed with `trailingComma: 'none'`, so there is no trailing comma after
+// the wrapped type arguments, which TypeScript rejects (TS1009).
+const DTS_AFTER =
+  `
+import {type LexicalEditor} from 'Lexical';
+export * from 'LexicalUtils';
+export {watchedSignal} from 'LexicalExtensionWatchedSignal';
+type Props = {
+  defaultSelection?: 'rootStart' | 'rootEnd'
+};
+export function AutoFocusPlugin({defaultSelection}: Props): null;
+export function registerPlainText(editor: LexicalEditor): () => void;
+export const PlainTextExtension: import('Lexical').LexicalExtension<
+  import('Lexical').ExtensionConfigBase,
+  '@lexical/plain-text',
+  unknown,
+  unknown
+>;
+`.trim() + '\n';
+
 describe('transformFlowFileContents', () => {
   [
     {
@@ -126,9 +186,23 @@ describe('transformFlowFileContents', () => {
       output: [HEADER_AFTER, VARIANCE].join('\n'),
       title: 'variance keywords',
     },
+    {
+      input: [HEADER_BEFORE, EXPORT_ALL_BEFORE].join('\n'),
+      output: [HEADER_AFTER, EXPORT_ALL_AFTER].join('\n'),
+      title: 'export-all',
+    },
   ].forEach(({input, output, title}) => {
     it(`transforms ${title}`, async () => {
       expect(await transformFlowFileContents(input)).toBe(output);
     });
+  });
+
+  it('transforms a .d.ts file', async () => {
+    expect(
+      await transformFlowFileContents([LICENSE, DTS_BEFORE].join(''), {
+        moduleMappings: {'./watchedSignal': 'LexicalExtensionWatchedSignal'},
+        sourceFilename: 'LexicalPlainText.d.ts',
+      }),
+    ).toBe([LICENSE, DTS_AFTER].join(''));
   });
 });
