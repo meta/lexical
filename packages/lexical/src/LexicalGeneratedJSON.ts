@@ -132,13 +132,7 @@ export function afterCloneElementNode(
 export const GENERATED_ELEMENT: GeneratedJSONFactory = fields => {
   const ELEMENT_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const ELEMENT_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -146,13 +140,7 @@ export const GENERATED_ELEMENT: GeneratedJSONFactory = fields => {
   };
 
   const ELEMENT_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from ElementNode's serialization schema. Do not edit by hand. */
   function exportElementNode(node: ElementNode): {[key: string]: unknown} {
@@ -269,17 +257,7 @@ export const GENERATED_TEXT: GeneratedJSONFactory = fields => {
 
   const TEXT_FORMAT_ALIAS = aliasTableOf(fields, 'format', 0) as {
     readonly [key: string]:
-      | 1
-      | 2
-      | 4
-      | 8
-      | 16
-      | 32
-      | 64
-      | 128
-      | 256
-      | 512
-      | 1024;
+      1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512 | 1024;
   };
 
   const TEXT_MODE_SETTER = setterTableOf(fields, 'mode') as {
@@ -366,13 +344,7 @@ export const GENERATED_TEXT: GeneratedJSONFactory = fields => {
 export const GENERATED_PARAGRAPH: GeneratedJSONFactory = fields => {
   const PARAGRAPH_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const PARAGRAPH_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -380,13 +352,7 @@ export const GENERATED_PARAGRAPH: GeneratedJSONFactory = fields => {
   };
 
   const PARAGRAPH_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from ParagraphNode's serialization schema. Do not edit by hand. */
   function exportParagraphNode(node: ParagraphNode): {[key: string]: unknown} {
@@ -508,17 +474,7 @@ export const GENERATED_TAB: GeneratedJSONFactory = fields => {
 
   const TAB_FORMAT_ALIAS = aliasTableOf(fields, 'format', 0) as {
     readonly [key: string]:
-      | 1
-      | 2
-      | 4
-      | 8
-      | 16
-      | 32
-      | 64
-      | 128
-      | 256
-      | 512
-      | 1024;
+      1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512 | 1024;
   };
 
   /** Generated from TabNode's serialization schema. Do not edit by hand. */

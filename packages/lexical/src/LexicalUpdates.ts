@@ -465,9 +465,7 @@ export function $parseSerializedNode(
   // `children` and `$slots` recurse, requiring it once rejected the whole
   // subtree.
   serializedNode:
-    | SerializedPartialNode
-    | SerializedLexicalNode
-    | ParsableSerializedNode,
+    SerializedPartialNode | SerializedLexicalNode | ParsableSerializedNode,
 ): LexicalNode {
   const internalSerializedNode: ParsableSerializedNode = serializedNode;
   return $parseSerializedNodeImpl(

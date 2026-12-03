@@ -992,15 +992,13 @@ describe('a wrapper whose output cannot be written: the blocks are written as th
     const s = scenario(docs);
     const report: YUnsyncedReport = {
       ...s.report,
-      blocks: s.report.blocks.map(
-        (block): YUnsyncedBlock => ({
-          ...block,
-          yours: {
-            ...block.yours!,
-            type: 'a-node-of-a-later-release',
-          },
-        }),
-      ),
+      blocks: s.report.blocks.map((block): YUnsyncedBlock => ({
+        ...block,
+        yours: {
+          ...block.yours!,
+          type: 'a-node-of-a-later-release',
+        },
+      })),
     };
     const result = replayUnsyncedEdits({
       autoReplay: 'replayable',

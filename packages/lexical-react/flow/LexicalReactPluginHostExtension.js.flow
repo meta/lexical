@@ -23,7 +23,6 @@ import type {DecoratorComponentProps} from '@lexical/react/ReactExtension';
 export type {DecoratorComponentProps};
 
 type Container = DocumentFragment | Element;
-// TODO: Not sure how to import RootType from react-dom/client
 type Root = unknown;
 
 export interface HostMountCommandArg {
@@ -48,7 +47,7 @@ declare export function mountReactExtensionComponent<
         Component: infer OutputComponentType extends React.ComponentType<any>;
       },
     ]
-      ? React.PropsOf<OutputComponentType> | null
+      ? React.ComponentProps<OutputComponentType> | null
       : empty;
   } & Omit<MountPluginCommandArg, 'element'>,
 ): void;

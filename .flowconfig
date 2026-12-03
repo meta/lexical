@@ -18,7 +18,6 @@ deprecated-type=error
 
 [options]
 server.max_workers=4
-exact_by_default=true
 component_syntax=true
 
 ;; [generated-start update-flowconfig]
@@ -189,4 +188,4 @@ nonstrict-import
 unclear-type
 
 [version]
-^0.333.0
+^0.343.0

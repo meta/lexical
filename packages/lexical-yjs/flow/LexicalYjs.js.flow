@@ -57,9 +57,7 @@ declare interface Provider {
 }
 
 export type ClientID = number;
-// $FlowFixMe[unclear-type]: work around for internal
 export type XmlElement = Object;
-// $FlowFixMe[unclear-type]: work around for internal
 export type YMap = Object;
 export type TextOperation = {
   insert?: string | unknown,
@@ -70,7 +68,6 @@ export type TextOperation = {
   },
 };
 
-// CSS Custom Highlight API; lib.dom in TS but not in Flow's bundled defs.
 declare class Highlight {
   constructor(...initialRanges: Range[]): void;
   add(range: Range): Highlight;

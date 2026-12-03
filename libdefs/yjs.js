@@ -12,7 +12,7 @@ declare module 'yjs' {
   declare interface Snapshot {}
 
   declare export interface Transaction {
-    origin: mixed;
+    origin: unknown;
   }
 
   declare interface YEvent {
@@ -23,13 +23,13 @@ declare module 'yjs' {
     _length: number;
     delete(offset: number, delCount: number): void;
     doc: null | YDoc;
-    getAttribute(string): string | Object | void;
+    getAttribute(name: string): string | Object | void;
     getAttributes(): {...};
     insert(offset: number, string: string, attributes?: {...}): void;
-    insertEmbed(offset: number, Object): void;
+    insertEmbed(offset: number, embed: Object): void;
     observe(fn: Function): void;
     observeDeep(fn: Function): void;
-    on(type: string, () => void): void;
+    on(type: string, listener: () => void): void;
     parent: null | XmlText | XmlElement;
     setAttribute(string: string, value: string | number | YDoc): void;
     toDelta(): TextOperation[];
@@ -51,12 +51,12 @@ declare module 'yjs' {
     delete(offset: number, delCount: number): void;
     readonly doc: ?YDoc;
     firstChild: null | YDoc;
-    getAttribute(string): string | void;
+    getAttribute(name: string): string | void;
     getAttributes(): {...};
     insert(offset: number, entry: any): void;
     observe(fn: Function): void;
     observeDeep(fn: Function): void;
-    on(type: string, () => void): void;
+    on(type: string, listener: () => void): void;
     parent: null | XmlText | XmlElement;
     removeAttribute(string: string): void;
     setAttribute(string: string, value: string | number | Object): void;
@@ -167,10 +167,10 @@ declare module 'yjs' {
 
   declare export interface YAbstractType {
     readonly doc: ?YDoc;
-    observe((event: YEvent, transaction?: Transaction) => void): void;
+    observe(f: (event: YEvent, transaction?: Transaction) => void): void;
     parent: null | XmlText | XmlElement;
     toJSON<T>(): T;
-    unobserve((event: YEvent, transaction?: Transaction) => void): void;
+    unobserve(f: (event: YEvent, transaction?: Transaction) => void): void;
   }
 
   declare type YDocEvents = {
@@ -181,14 +181,14 @@ declare module 'yjs' {
     destroy: [YDoc],
     subdocs: [
       {
-        added: $ReadOnlySet<YDoc>,
-        loaded: $ReadOnlySet<YDoc>,
-        removed: $ReadOnlySet<YDoc>,
+        added: ReadonlySet<YDoc>,
+        loaded: ReadonlySet<YDoc>,
+        removed: ReadonlySet<YDoc>,
       },
     ],
-    update: [Uint8Array, mixed, YDoc, Transaction],
+    update: [Uint8Array, unknown, YDoc, Transaction],
     // More efficient update format, but not recommended for production
-    updateV2: [Uint8Array, mixed, YDoc, Transaction],
+    updateV2: [Uint8Array, unknown, YDoc, Transaction],
   };
 
   declare class YDoc {
@@ -235,7 +235,7 @@ declare module 'yjs' {
     /**
      * Unregister an event handler.
      */
-    off<TEvent: $Keys<YDocEvents>>(
+    off<TEvent extends keyof YDocEvents>(
       name: TEvent,
       listener: (...args: YDocEvents[TEvent]) => void,
     ): void;
@@ -243,7 +243,7 @@ declare module 'yjs' {
     /**
      * Register an event handler.
      */
-    on<TEvent: $Keys<YDocEvents>>(
+    on<TEvent extends keyof YDocEvents>(
       name: TEvent,
       listener: (...args: YDocEvents[TEvent]) => void,
     ): void;
@@ -251,7 +251,7 @@ declare module 'yjs' {
     /**
      * Register an event handler. But only call it once.
      */
-    once<TEvent: $Keys<YDocEvents>>(
+    once<TEvent extends keyof YDocEvents>(
       name: TEvent,
       listener: (...args: YDocEvents[TEvent]) => void,
     ): void;
@@ -268,7 +268,7 @@ declare module 'yjs' {
      * You can specify an optional origin parameter that is stored on
      * transaction.origin and on('update', (update, origin) => ..).
      */
-    transact((transaction: Transaction) => void, origin?: mixed): void;
+    transact(f: (transaction: Transaction) => void, origin?: unknown): void;
   }
 
   /**
@@ -306,7 +306,7 @@ declare module 'yjs' {
     /**
      * An alternative constructor to create a Y.Array based on existing content.
      */
-    static from(T[]): YArray<T>;
+    static from<T>(items: T[]): YArray<T>;
 
     /**
      * Retrieve the n-th element.
@@ -559,14 +559,14 @@ declare module 'yjs' {
     format(
       index: number,
       length: number,
-      format?: {[key: string]: mixed},
+      format?: {[key: string]: unknown},
     ): void;
 
     /**
      * Insert content at a specified index. Optionally, you may specify formatting
      * attributes that are applied to the inserted string.
      */
-    insert(index: number, text: string, format?: {[key: string]: mixed}): void;
+    insert(index: number, text: string, format?: {[key: string]: unknown}): void;
 
     /**
      * The length of the string in UTF-16 code units. Since JavaScripts' String
@@ -639,7 +639,7 @@ declare module 'yjs' {
   declare export type YUndoManagerOptions = {
     captureTimeout?: number,
     deleteFilter?: (item: Item) => boolean,
-    trackedOrigins?: $ReadOnlySet<mixed>,
+    trackedOrigins?: ReadonlySet<unknown>,
   };
 
   declare type StackItem = {
@@ -689,7 +689,7 @@ declare module 'yjs' {
     /**
      * Register a stack-item-added or stack-item-popped event listener.
      */
-    on<TEvent: $Keys<YUpdateManagerEvents>>(
+    on<TEvent extends keyof YUpdateManagerEvents>(
       name: TEvent,
       listener: (...args: YUpdateManagerEvents[TEvent]) => void,
     ): void;
@@ -729,7 +729,7 @@ declare module 'yjs' {
   ): RelativePosition;
 
   declare export function createRelativePositionFromJSON(
-    json: mixed,
+    json: unknown,
   ): RelativePosition;
 
   declare export function createAbsolutePositionFromRelativePosition(
