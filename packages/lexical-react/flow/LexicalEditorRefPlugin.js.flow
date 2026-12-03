@@ -14,5 +14,7 @@ import * as React from 'react';
 declare export function EditorRefPlugin(props: {
   editorRef:
     | React.RefCallback<LexicalEditor>
+    | React.RefObject<LexicalEditor | null>
+    | React.RefObject<LexicalEditor | null | undefined>
     | React.RefObject<LexicalEditor | null | void>,
 }): null;

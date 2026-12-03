@@ -29,7 +29,7 @@ export type LexicalCommandLog = ReadonlyArray<LexicalCommandEntry>;
 export type CustomPrintNodeFn = (
   node: LexicalNode,
   obfuscateText?: boolean,
-) => string | void;
+) => string | undefined;
 
 declare export function generateContent(
   editor: LexicalEditor,

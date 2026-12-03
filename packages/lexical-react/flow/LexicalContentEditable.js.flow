@@ -26,7 +26,7 @@ export type ContentEditableElementProps = {
   ariaOwns?: React.AriaAttributes['aria-owns'],
   ariaRequired?: React.AriaAttributes['aria-required'],
   autoCapitalize?: HTMLDivElement['autocapitalize'],
-  'data-testid'?: string | null | void,
+  'data-testid'?: string | null | undefined,
   ...
 } & Omit<React.AllHTMLAttributes<HTMLDivElement>, 'placeholder'>;
 
@@ -37,7 +37,7 @@ declare export const ContentEditableElement: React.ForwardRefExoticComponent<
 export type ContentEditableProps = Omit<ContentEditableElementProps, 'editor'> &
   (
     | {
-        'aria-placeholder'?: void,
+        'aria-placeholder'?: undefined,
         placeholder?: null,
         ...
       }

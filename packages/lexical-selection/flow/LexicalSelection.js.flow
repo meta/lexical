@@ -32,14 +32,16 @@ declare export function $trimTextContentFromAnchor(
 declare export const $addNodeStyle: (_node: TextNode) => void;
 declare export function $patchStyleText(
   selection: BaseSelection,
-  patch: Record<
-    string,
-    | string
-    | null
-    | ((
-        currentStyleValue: string | null,
-        target: TextNode | RangeSelection | ElementNode,
-      ) => string),
+  patch: Readonly<
+    Record<
+      string,
+      | string
+      | null
+      | ((
+          currentStyleValue: string | null,
+          target: TextNode | RangeSelection | ElementNode,
+        ) => string),
+    >
   >,
 ): void;
 declare export function $forEachSelectedTextNode(
@@ -102,7 +104,7 @@ declare export function createRectsFromDOMRange(
   range: Range,
 ): DOMRect[];
 declare export function getCSSFromStyleObject(
-  styles: Record<string, string>,
+  styles: Readonly<Record<string, string>>,
 ): string;
 declare export function $getComputedStyleForElement(
   element: ElementNode,

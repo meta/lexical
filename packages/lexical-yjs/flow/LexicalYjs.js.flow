@@ -42,7 +42,7 @@ export type UserState = {
   focusing: boolean,
   focusPos: null | RelativePosition,
   name: string,
-  awarenessData: {...},
+  awarenessData: interface {},
   [key: string]: unknown,
 };
 
@@ -160,10 +160,10 @@ type SharedType = XmlElement | XmlText;
 
 declare class CollabV2Mapping {
   set(sharedType: SharedType, node: LexicalNode | TextNode[]): void;
-  get(sharedType: XmlElement): LexicalNode | void;
-  get(sharedType: XmlText): TextNode[] | void;
-  get(sharedType: SharedType): LexicalNode | TextNode[] | void;
-  getSharedType(node: LexicalNode): SharedType | void;
+  get(sharedType: XmlElement): LexicalNode | undefined;
+  get(sharedType: XmlText): TextNode[] | undefined;
+  get(sharedType: SharedType): LexicalNode | TextNode[] | undefined;
+  getSharedType(node: LexicalNode): SharedType | undefined;
   delete(sharedType: SharedType): void;
   deleteNode(nodeKey: NodeKey): void;
   has(sharedType: SharedType): boolean;
@@ -462,7 +462,7 @@ declare export function initLocalState(
   name: string,
   color: string,
   focusing: boolean,
-  awarenessData: {...},
+  awarenessData: interface {},
 ): void;
 
 declare export function setLocalStateFocus(
@@ -470,7 +470,7 @@ declare export function setLocalStateFocus(
   name: string,
   color: string,
   focusing: boolean,
-  awarenessData: {...},
+  awarenessData: interface {},
 ): void;
 
 type AnyCollabNode =

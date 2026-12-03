@@ -12,7 +12,7 @@ import type {EditorThemeClasses, LexicalEditor} from 'lexical';
 import * as React from 'react';
 
 export type LexicalComposerContextType = {
-  getTheme: () => EditorThemeClasses | null | void,
+  getTheme: () => EditorThemeClasses | null | undefined,
 };
 
 export type LexicalComposerContextWithEditor = [
@@ -20,11 +20,13 @@ export type LexicalComposerContextWithEditor = [
   LexicalComposerContextType,
 ];
 
-declare export const LexicalComposerContext: React.Context<LexicalComposerContextWithEditor | null | void>;
+declare export const LexicalComposerContext: React.Context<
+  LexicalComposerContextWithEditor | null | undefined,
+>;
 
 declare export function createLexicalComposerContext(
-  parent: LexicalComposerContextWithEditor | null | void,
-  theme: EditorThemeClasses | null | void,
+  parent: LexicalComposerContextWithEditor | null | undefined,
+  theme: EditorThemeClasses | null | undefined,
 ): LexicalComposerContextType;
 
 declare export hook useLexicalComposerContext(): LexicalComposerContextWithEditor;

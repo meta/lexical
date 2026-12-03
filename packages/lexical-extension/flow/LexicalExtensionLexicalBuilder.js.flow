@@ -34,7 +34,7 @@ declare export function buildEditorFromExtensions(
 ): LexicalEditorWithDispose;
 
 interface WithBuilder {
-  [builderSymbol]?: LexicalBuilder | void;
+  [builderSymbol]?: LexicalBuilder | undefined;
 }
 
 declare const ExtensionRepStateIds: {
@@ -129,14 +129,16 @@ declare class ExtensionRep<Extension extends AnyLexicalExtension> {
   getInitResult(): LexicalExtensionInit<Extension>;
   getInitPeer<PeerExtension extends AnyLexicalExtension = empty>(
     name: PeerExtension['name'],
-  ): void | Omit<LexicalExtensionDependency<PeerExtension>, 'output' | 'init'>;
+  ):
+    | undefined
+    | Omit<LexicalExtensionDependency<PeerExtension>, 'output' | 'init'>;
   getExtensionInitDependency(): Omit<
     LexicalExtensionDependency<Extension>,
     'output' | 'init',
   >;
   getPeer<PeerExtension extends AnyLexicalExtension = empty>(
     name: PeerExtension['name'],
-  ): void | LexicalExtensionDependency<PeerExtension>;
+  ): undefined | LexicalExtensionDependency<PeerExtension>;
   getInitDependency<Dependency extends AnyLexicalExtension>(
     dep: Dependency,
   ): Omit<LexicalExtensionDependency<Dependency>, 'output' | 'init'>;
@@ -164,14 +166,14 @@ declare export class LexicalBuilder {
   static fromExtensions(
     extensions: AnyLexicalExtensionArgument[],
   ): LexicalBuilder;
-  static maybeFromEditor(editor: LexicalEditor): void | LexicalBuilder;
+  static maybeFromEditor(editor: LexicalEditor): undefined | LexicalBuilder;
   static fromEditor(editor: LexicalEditor): LexicalBuilder;
   constructEditor(): LexicalEditor & WithBuilder;
   buildEditor(): LexicalEditorWithDispose;
   hasExtensionByName(name: string): boolean;
   getExtensionRep<Extension extends AnyLexicalExtension>(
     extension: Extension,
-  ): ExtensionRep<Extension> | void;
+  ): ExtensionRep<Extension> | undefined;
   addEdge(
     fromExtensionName: string,
     toExtensionName: string,

@@ -117,7 +117,7 @@ declare module 'yjs' {
   }
 
   declare class YXmlTreeWalker
-    implements Iterable<XmlElement | XmlText | XmlElement | XmlHook>
+    implements Iterable<XmlElement | XmlText | XmlHook>
   {
     constructor(
       root: XmlFragment | XmlElement,
@@ -166,7 +166,7 @@ declare module 'yjs' {
     get(index: number): XmlElement | XmlText;
     slice(start?: number | void, end?: number | void): Array<XmlElement | XmlText>;
     forEach(
-      f: (arg0: XmlElement | XmlText, arg1: number, arg2: typeof self) => void,
+      f: (arg0: XmlElement | XmlText, arg1: number, arg2: XmlFragment) => void,
     ): void;
     readonly doc: ?YDoc;
     parent: null | XmlText | XmlElement;
@@ -583,7 +583,7 @@ declare module 'yjs' {
      * Returns an entry with the specified key. This method works similarly to the
      * Map.get method.
      */
-    get(key: string): MapType | void;
+    get(key: string): MapType | undefined;
 
     /**
      * Returns true if an entry with the specified key exists. This method works
