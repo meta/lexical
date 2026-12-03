@@ -1,0 +1,1649 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+// @vitest-environment node
+
+// First-load and incremental settlement invariants for BlockIdSettler with
+// @lexical/y: clean stored documents load without mutating Yjs and converge
+// with readYState; missing, malformed, duplicate, derived-colliding, nested,
+// moved-repeated, disabled, and custom app blockId cases all settle identically
+// across fresh readers and peers in any delivery order.
+
+import {$createCodeNode, CodeNode} from '@lexical/code';
+import {
+  $defaultIsIdentifiedBlock,
+  $getBlockById,
+  $getBlockId,
+  BlockIdExtension,
+  blockIdState,
+  buildEditorFromExtensions,
+  getExtensionDependencyFromEditor,
+} from '@lexical/extension';
+import {$createLinkNode, LinkNode} from '@lexical/link';
+import {
+  $createListItemNode,
+  $createListNode,
+  ListItemNode,
+  ListNode,
+} from '@lexical/list';
+import {
+  $createHeadingNode,
+  $createQuoteNode,
+  HeadingNode,
+  QuoteNode,
+} from '@lexical/rich-text';
+import {
+  $createTableCellNode,
+  $createTableNode,
+  $createTableRowNode,
+  TableCellHeaderStates,
+  TableCellNode,
+  TableNode,
+  TableRowNode,
+} from '@lexical/table';
+import * as Y from '@y/y';
+import {
+  $createParagraphNode,
+  $createTextNode,
+  $getNodeByKey,
+  $getRoot,
+  $isElementNode,
+  $isTextNode,
+  $setCompositionKey,
+  $setState,
+  configExtension,
+  defineExtension,
+  type InitialEditorStateType,
+  type Klass,
+  type LexicalEditor,
+  type LexicalNode,
+  ParagraphNode,
+  TextNode,
+} from 'lexical';
+import {describe, expect, onTestFinished, test, vi} from 'vitest';
+
+import {createYDoc, YCollabExtension, type YDoc} from '../../..';
+import {readYState, seedYState} from '../../../headless';
+import {
+  BlockIdIndex,
+  derivedBlockId,
+  groupSuffix,
+  wrapperSuffix,
+} from '../../../internal/BlockIds';
+import {
+  $createBoxNode,
+  $createEquation,
+  BoxNode,
+  EquationNode,
+  NODES as HARNESS_NODES,
+  WidgetNode,
+} from '../../utils/harness';
+
+const NET = Symbol('net');
+
+const MIXED_NODES: Klass<LexicalNode>[] = [
+  HeadingNode,
+  QuoteNode,
+  ListNode,
+  ListItemNode,
+  LinkNode,
+  CodeNode,
+  TableNode,
+  TableRowNode,
+  TableCellNode,
+  BoxNode,
+  WidgetNode,
+  EquationNode,
+];
+
+const idle = async () => {
+  for (let i = 0; i < 3; i++) {
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+};
+
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    const mixed = t ^ (t >>> 14);
+    return (mixed >>> 0) / 4294967296;
+  };
+}
+
+function $collectTypedIds(): string[] {
+  const out: string[] = [];
+  const walk = (node: LexicalNode) => {
+    if (node.getType() !== 'root') {
+      const id = $getBlockId(node);
+      if (id !== null) {
+        out.push(`${node.getType()}:${id}`);
+      }
+    }
+    if ($isElementNode(node)) {
+      for (const child of node.getChildren()) {
+        walk(child);
+      }
+    }
+  };
+  walk($getRoot());
+  return out;
+}
+
+function collectTypedIds(editor: LexicalEditor): string[] {
+  return editor.getEditorState().read($collectTypedIds);
+}
+
+function bindPeer(
+  id: number,
+  options: {
+    $initialEditorState?: InitialEditorStateType | null;
+    $isIdentifiedBlock?: (node: LexicalNode) => boolean;
+    blockIds?: boolean;
+    disabled?: boolean;
+    doc?: YDoc;
+    gc?: boolean;
+    generateId?: () => string;
+    nodes?: Klass<LexicalNode>[];
+    repairTransforms?: boolean;
+    rethrowOnError?: boolean;
+    selfCheck?: boolean;
+    state?: Uint8Array;
+  } = {},
+) {
+  const {
+    $initialEditorState = null,
+    $isIdentifiedBlock,
+    blockIds = true,
+    disabled = false,
+    gc = false,
+    nodes = HARNESS_NODES,
+    repairTransforms = false,
+    rethrowOnError = true,
+    selfCheck = true,
+    state,
+  } = options;
+  const doc = options.doc ?? createYDoc(state ?? null, {gc});
+  doc.clientID = id;
+  let seq = 0;
+  const gen = options.generateId ?? (() => `p${id}_${++seq}`);
+  const writes: number[] = [];
+  const warnings: unknown[] = [];
+  const errors: unknown[] = [];
+  doc.on('update', (update: Uint8Array, origin: unknown) => {
+    if (origin !== NET) {
+      writes.push(update.length);
+    }
+  });
+  const editor = buildEditorFromExtensions(
+    defineExtension({
+      $initialEditorState,
+      dependencies: [
+        ...(blockIds
+          ? [
+              configExtension(BlockIdExtension, {
+                ...($isIdentifiedBlock ? {$isIdentifiedBlock} : {}),
+                disabled,
+                generateId: gen,
+                repairTransforms,
+              }),
+            ]
+          : []),
+        configExtension(YCollabExtension, {
+          doc,
+          onYStatus: null,
+          schemaVersion: 1,
+          selfCheck,
+        }),
+      ],
+      name: `first-load-peer-${id}`,
+      nodes: () => nodes,
+      onError: e => {
+        errors.push(e);
+        if (rethrowOnError) {
+          throw e;
+        }
+      },
+      onWarn: w => {
+        warnings.push(w);
+      },
+    }),
+  );
+  const binding = getExtensionDependencyFromEditor(editor, YCollabExtension)
+    .output.binding;
+  const blockIdsOutput = blockIds
+    ? getExtensionDependencyFromEditor(editor, BlockIdExtension).output
+    : null;
+  onTestFinished(() => {
+    binding.dispose();
+    doc.destroy();
+  });
+  return {binding, blockIdsOutput, doc, editor, errors, warnings, writes};
+}
+
+function deliver(from: {doc: Y.Doc}, to: {doc: Y.Doc}): void {
+  Y.applyUpdate(
+    to.doc,
+    Y.encodeStateAsUpdate(from.doc, Y.encodeStateVector(to.doc)),
+    NET,
+  );
+}
+
+function rootMarkers(doc: Y.Doc): Y.Node[] {
+  return (doc.get('lexical-y') as unknown as {toArray: () => Y.Node[]})
+    .toArray()
+    .filter((x): x is Y.Node => x instanceof Y.Node && x.name === '\u00b6');
+}
+
+function $buildMixedDocument(blocks: number): void {
+  const root = $getRoot();
+  for (let i = 0; i < blocks; i++) {
+    const mod = i % 20;
+    if (mod === 0) {
+      root.append($createHeadingNode('h2').append($createTextNode(`H ${i}`)));
+    } else if (mod === 5) {
+      const list = $createListNode(i % 40 === 5 ? 'number' : 'bullet', 1);
+      list.append(
+        $createListItemNode().append($createTextNode(`item ${i}.0`)),
+        $createListItemNode().append($createTextNode(`item ${i}.1`)),
+        $createListItemNode().append(
+          $createListNode('check', 1).append(
+            $createListItemNode(true).append($createTextNode(`nested ${i}`)),
+          ),
+        ),
+      );
+      root.append(list);
+    } else if (mod === 10) {
+      root.append(
+        $createCodeNode('ts').append($createTextNode(`const v${i} = ${i};`)),
+      );
+    } else if (mod === 15) {
+      const table = $createTableNode();
+      for (let r = 0; r < 2; r++) {
+        const row = $createTableRowNode();
+        for (let c = 0; c < 3; c++) {
+          const cell = $createTableCellNode(
+            r === 0
+              ? TableCellHeaderStates.ROW
+              : TableCellHeaderStates.NO_STATUS,
+          );
+          if (r === 1 && c === 2) {
+            cell.append(
+              $createListNode('number', 2).append(
+                $createListItemNode().append($createTextNode(`cell list ${i}`)),
+              ),
+            );
+          } else {
+            cell.append(
+              $createParagraphNode().append(
+                $createTextNode(`c ${i}:${r},${c}`),
+              ),
+            );
+          }
+          row.append(cell);
+        }
+        table.append(row);
+      }
+      root.append(table);
+    } else if (mod === 18) {
+      if (i % 60 === 18) {
+        const q = $createQuoteNode({shadowRoot: true});
+        q.append($createParagraphNode().append($createTextNode(`quote ${i}`)));
+        root.append(q);
+      } else {
+        const q = $createQuoteNode();
+        q.append($createTextNode(`quote ${i}`));
+        root.append(q);
+      }
+    } else {
+      root.append(
+        $createParagraphNode().append(
+          $createTextNode(`p ${i} `),
+          $createTextNode(`b${i}`).toggleFormat('bold'),
+          $createTextNode(` c${i}`).toggleFormat('italic').toggleFormat('code'),
+          $createLinkNode(`https://example.com/${i}`).append(
+            $createTextNode(`link${i}`),
+          ),
+          ...(i % 25 === 1 ? [$createEquation(`x_${i}`)] : []),
+        ),
+      );
+    }
+  }
+}
+
+describe('FirstLoadBlockIdSettlement', () => {
+  test.each([false, true])(
+    'clean large mixed document loads with zero writes, indexes every block, and matches readYState (gc=%s)',
+    async gc => {
+      let seq = 0;
+      const state = seedYState(
+        {
+          extensions: [
+            configExtension(BlockIdExtension, {
+              generateId: () => `b_${String(++seq).padStart(19, '0')}`,
+              repairTransforms: false,
+            }),
+          ],
+          nodes: MIXED_NODES,
+          onWarn: null,
+          schemaVersion: 1,
+        },
+        () => $buildMixedDocument(300),
+      );
+
+      const loaded = bindPeer(1, {gc, nodes: MIXED_NODES, state});
+      loaded.binding.initialize();
+      await idle();
+
+      expect(loaded.errors).toEqual([]);
+      expect(loaded.warnings).toEqual([]);
+      expect(loaded.writes).toEqual([]);
+
+      const freshIds = readYState(
+        state,
+        {
+          extensions: [
+            configExtension(BlockIdExtension, {repairTransforms: false}),
+          ],
+          nodes: MIXED_NODES,
+          onWarn: null,
+          schemaVersion: 1,
+        },
+        $collectTypedIds,
+      );
+
+      const loadedIds = collectTypedIds(loaded.editor);
+      expect(loadedIds).toEqual(freshIds);
+      expect(loadedIds.length).toBeGreaterThan(300);
+      const uniqueLoaded = loadedIds.map(x => x.split(':')[1]);
+      expect(new Set(uniqueLoaded).size).toBe(uniqueLoaded.length);
+
+      loaded.editor.read(() => {
+        for (const id of uniqueLoaded) {
+          const found = $getBlockById(id);
+          expect(found).not.toBeNull();
+          expect($getBlockId(found!)).toBe(id);
+        }
+      });
+    },
+  );
+
+  test('partial missing ids, nested lists, and non-identified lists storing ids settle identically to readYState with zero writes', async () => {
+    const base = seedYState(
+      {extensions: [], nodes: MIXED_NODES, onWarn: null, schemaVersion: 1},
+      () => $buildMixedDocument(25),
+    );
+    const doc = createYDoc(base, {gc: false});
+    onTestFinished(() => doc.destroy());
+    const markers = rootMarkers(doc);
+    // Give only some lines stored ids while leaving others unnamed (and duplicate one).
+    doc.transact(() => {
+      markers[0].setAttr('s:blockId', 'explicit_0');
+      markers[2].setAttr('s:blockId', 'explicit_dup');
+      markers[4].setAttr('s:blockId', 'explicit_dup');
+    });
+    const bytes = Y.encodeStateAsUpdate(doc);
+
+    const p = bindPeer(11, {nodes: MIXED_NODES, state: bytes});
+    p.binding.initialize();
+    await idle();
+
+    const expected = readYState(
+      bytes,
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: MIXED_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    const got = collectTypedIds(p.editor);
+    expect(got).toEqual(expected);
+    expect(new Set(got.map(x => x.split(':')[1])).size).toBe(got.length);
+    expect(p.writes).toEqual([]);
+    expect(p.warnings).toEqual([]);
+  });
+
+  test('stored derived id colliding with a deriving block before or after it on first load and incremental read', async () => {
+    const baseState = seedYState(
+      {extensions: [], nodes: HARNESS_NODES, onWarn: null, schemaVersion: 1},
+      () => {
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode('first')),
+          $createParagraphNode().append($createTextNode('second')),
+        );
+      },
+    );
+
+    const derived = readYState(
+      baseState,
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: HARNESS_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () =>
+        $getRoot()
+          .getChildren()
+          .map(n => $getBlockId(n)),
+    );
+    expect(derived[0]).toMatch(/^y/);
+    expect(derived[1]).toMatch(/^y/);
+
+    // Case 1: Block 0 derives `derived[0]`, Block 1 (LATER) stores `derived[0]`.
+    const docLater = createYDoc(baseState, {gc: false});
+    onTestFinished(() => docLater.destroy());
+    const markers = rootMarkers(docLater);
+    expect(markers.length).toBe(2);
+    docLater.transact(() => {
+      markers[1].setAttr('s:blockId', derived[0]);
+    });
+    const bytesLater = Y.encodeStateAsUpdate(docLater);
+    const readerLater = bindPeer(2, {
+      nodes: HARNESS_NODES,
+      state: bytesLater,
+    });
+    readerLater.binding.initialize();
+    await idle();
+    const expectedLater = readYState(
+      bytesLater,
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: HARNESS_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () =>
+        $getRoot()
+          .getChildren()
+          .map(n => $getBlockId(n)),
+    );
+    const gotLater = readerLater.editor.getEditorState().read(() =>
+      $getRoot()
+        .getChildren()
+        .map(n => $getBlockId(n)),
+    );
+    expect(gotLater).toEqual(expectedLater);
+    expect(new Set(gotLater).size).toBe(2);
+    expect(gotLater[0]).toBe(derived[0]);
+    expect(gotLater[1]).not.toBe(derived[0]);
+    expect(readerLater.writes).toEqual([]);
+
+    // Case 2: Incremental read where existing block 1 already derived `derived[1]`,
+    // and remote update writes `derived[1]` onto block 0 BEFORE it.
+    const incPeer = bindPeer(3, {nodes: HARNESS_NODES, state: baseState});
+    incPeer.binding.initialize();
+    await idle();
+    const beforeInc = incPeer.editor.getEditorState().read(() =>
+      $getRoot()
+        .getChildren()
+        .map(n => $getBlockId(n)),
+    );
+    expect(beforeInc).toEqual(derived);
+
+    const writerDoc = createYDoc(baseState, {gc: false});
+    onTestFinished(() => writerDoc.destroy());
+    const writerMarkers = rootMarkers(writerDoc);
+    const sv = Y.encodeStateVector(incPeer.doc);
+    writerDoc.transact(() => {
+      writerMarkers[0].setAttr('s:blockId', derived[1]);
+    });
+    Y.applyUpdate(incPeer.doc, Y.encodeStateAsUpdate(writerDoc, sv), NET);
+    await idle();
+
+    const fullState = Y.encodeStateAsUpdate(incPeer.doc);
+    const expectedInc = readYState(
+      fullState,
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: HARNESS_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () =>
+        $getRoot()
+          .getChildren()
+          .map(n => $getBlockId(n)),
+    );
+    const gotInc = incPeer.editor.getEditorState().read(() =>
+      $getRoot()
+        .getChildren()
+        .map(n => $getBlockId(n)),
+    );
+    expect(gotInc).toEqual(expectedInc);
+    expect(gotInc[0]).toBe(derived[1]);
+    expect(gotInc[1]).toBe(`${derived[1]}_d`);
+    expect(incPeer.writes).toEqual([]);
+  });
+
+  test('malformed stored ids (single and duplicated) settle consistently with readYState', async () => {
+    const baseState = seedYState(
+      {extensions: [], nodes: HARNESS_NODES, onWarn: null, schemaVersion: 1},
+      () => {
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode('valid')),
+          $createParagraphNode().append($createTextNode('bad space')),
+          $createParagraphNode().append($createTextNode('bad long')),
+          $createParagraphNode().append($createTextNode('bad dup 1')),
+          $createParagraphNode().append($createTextNode('bad dup 2')),
+        );
+      },
+    );
+
+    const doc = createYDoc(baseState, {gc: false});
+    onTestFinished(() => doc.destroy());
+    const markers = rootMarkers(doc);
+    expect(markers.length).toBe(5);
+    doc.transact(() => {
+      markers[0].setAttr('s:blockId', 'valid_id_1');
+      markers[1].setAttr('s:blockId', 'bad id!');
+      markers[2].setAttr('s:blockId', 'a'.repeat(65));
+      markers[3].setAttr('s:blockId', 'bad:colon');
+      markers[4].setAttr('s:blockId', 'bad:colon');
+    });
+    const bytes = Y.encodeStateAsUpdate(doc);
+
+    const p = bindPeer(4, {nodes: HARNESS_NODES, state: bytes});
+    p.binding.initialize();
+    await idle();
+
+    const pIds = p.editor.getEditorState().read(() =>
+      $getRoot()
+        .getChildren()
+        .map(n => $getBlockId(n)),
+    );
+    const expected = readYState(
+      bytes,
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: HARNESS_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () =>
+        $getRoot()
+          .getChildren()
+          .map(n => $getBlockId(n)),
+    );
+    expect(pIds).toEqual(expected);
+    expect(pIds[0]).toBe('valid_id_1');
+    expect(p.errors).toEqual([]);
+  });
+
+  test('deleting first claimant lets second claimant reclaim original stored id', async () => {
+    const baseState = seedYState(
+      {extensions: [], nodes: HARNESS_NODES, onWarn: null, schemaVersion: 1},
+      () => {
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode('first holder')),
+          $createParagraphNode().append($createTextNode('middle')),
+          $createBoxNode('second').append(
+            $createParagraphNode().append($createTextNode('second inner')),
+          ),
+        );
+      },
+    );
+    const seedDoc = createYDoc(baseState, {gc: false});
+    onTestFinished(() => seedDoc.destroy());
+    const markers = rootMarkers(seedDoc);
+    // Assign the same id to paragraph 0 (first) and the BoxNode (second).
+    const root = seedDoc.get('lexical-y') as unknown as {
+      toArray: () => unknown[];
+    };
+    const boxY = root
+      .toArray()
+      .find(
+        (x): x is Y.Node => x instanceof Y.Node && x.name === 'b:test_box',
+      )!;
+    seedDoc.transact(() => {
+      markers[0].setAttr('s:blockId', 'shared_block_id');
+      boxY.setAttr('s:blockId', 'shared_block_id');
+    });
+    const dupState = Y.encodeStateAsUpdate(seedDoc);
+
+    const p1 = bindPeer(1, {
+      nodes: HARNESS_NODES,
+      selfCheck: false,
+      state: dupState,
+    });
+    const p2 = bindPeer(2, {
+      nodes: HARNESS_NODES,
+      selfCheck: false,
+      state: dupState,
+    });
+    p1.binding.initialize();
+    p2.binding.initialize();
+    await idle();
+
+    const before1 = p1.editor
+      .getEditorState()
+      .read(() => [
+        $getBlockId($getRoot().getChildAtIndex(0)!),
+        $getBlockId($getRoot().getChildAtIndex(2)!),
+      ]);
+    expect(before1[0]).toBe('shared_block_id');
+    expect(before1[1]).not.toBe('shared_block_id');
+
+    // Remove the first claimant on p1 and sync to p2: remaining BoxNode holder must reclaim `shared_block_id`.
+    p1.editor.update(() => {
+      $getRoot().getFirstChild()!.remove();
+    });
+    await idle();
+    deliver(p1, p2);
+    await idle();
+
+    const after1 = p1.editor
+      .getEditorState()
+      .read(() => $getBlockId($getRoot().getChildAtIndex(1)!));
+    const after2 = p2.editor
+      .getEditorState()
+      .read(() => $getBlockId($getRoot().getChildAtIndex(1)!));
+    const fresh = readYState(
+      Y.encodeStateAsUpdate(p2.doc),
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: HARNESS_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () => $getBlockId($getRoot().getChildAtIndex(1)!),
+    );
+    expect(after1).toBe('shared_block_id');
+    expect(after2).toBe('shared_block_id');
+    expect(fresh).toBe('shared_block_id');
+  });
+
+  test('moving a nested subtree with a repeated id re-settles document order accurately', async () => {
+    const a = bindPeer(1, {gc: false, nodes: HARNESS_NODES});
+    a.binding.initialize();
+    const b = bindPeer(2, {
+      gc: false,
+      nodes: HARNESS_NODES,
+      state: Y.encodeStateAsUpdate(a.doc),
+    });
+    b.binding.initialize();
+    a.editor.update(() => {
+      const box1 = $createBoxNode('one');
+      const inner1 = $createParagraphNode().append($createTextNode('inner1'));
+      $setState(inner1, blockIdState, 'dup_nested');
+      box1.append(inner1);
+
+      const cleanPara = $createParagraphNode().append(
+        $createTextNode('middle clean'),
+      );
+      const box2 = $createBoxNode('two');
+      const inner2 = $createParagraphNode().append($createTextNode('inner2'));
+      $setState(inner2, blockIdState, 'later_clean');
+      box2.append(inner2);
+
+      $getRoot().append(box1, cleanPara, box2);
+    });
+    await idle();
+
+    // Introduce duplicate stored id on inner2 without BlockIdExtension rewriting it.
+    const c = createYDoc(Y.encodeStateAsUpdate(a.doc), {gc: false});
+    const noIdsPeer = bindPeer(9, {
+      blockIds: false,
+      doc: c,
+      nodes: HARNESS_NODES,
+    });
+    noIdsPeer.binding.initialize();
+    await idle();
+    noIdsPeer.editor.update(() => {
+      const children = $getRoot().getChildren();
+      const box2 = children[2];
+      if ($isElementNode(box2)) {
+        const inner2 = box2.getFirstChild()!;
+        $setState(inner2, blockIdState, 'dup_nested');
+      }
+    });
+    await idle();
+    deliver(noIdsPeer, a);
+    deliver(noIdsPeer, b);
+    await idle();
+
+    // Move box2 BEFORE box1 on peer A while box1 & inner1 keep dup_nested.
+    a.editor.update(() => {
+      const children = $getRoot().getChildren();
+      children[0].insertBefore(children[2]);
+    });
+    await idle();
+    deliver(a, b);
+    await idle();
+
+    const fresh = readYState(
+      Y.encodeStateAsUpdate(b.doc),
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: MIXED_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    expect(collectTypedIds(a.editor)).toEqual(fresh);
+    expect(collectTypedIds(b.editor)).toEqual(fresh);
+    expect(new Set(fresh.map(x => x.split(':')[1])).size).toBe(fresh.length);
+  });
+
+  test.each([1, 2, 3, 7, 13])(
+    'multi-peer offline edits settle identically in both delivery orders and match readYState (seed=%i)',
+    async seed => {
+      const rng = mulberry32(seed);
+      const initial = seedYState(
+        {
+          extensions: [
+            configExtension(BlockIdExtension, {
+              generateId: () => `s${seed}_${Math.floor(rng() * 1e6)}`,
+              repairTransforms: false,
+            }),
+          ],
+          nodes: MIXED_NODES,
+          onWarn: null,
+          schemaVersion: 1,
+        },
+        () => $buildMixedDocument(45),
+      );
+
+      const p1 = bindPeer(10 + seed, {nodes: MIXED_NODES, state: initial});
+      const p2 = bindPeer(20 + seed, {nodes: MIXED_NODES, state: initial});
+      const observerAB = bindPeer(30 + seed, {
+        nodes: MIXED_NODES,
+        state: initial,
+      });
+      const observerBA = bindPeer(40 + seed, {
+        nodes: MIXED_NODES,
+        state: initial,
+      });
+      p1.binding.initialize();
+      p2.binding.initialize();
+      observerAB.binding.initialize();
+      observerBA.binding.initialize();
+      await idle();
+
+      p1.editor.update(() => {
+        const kids = $getRoot().getChildren();
+        const extra = $createParagraphNode().append(
+          $createTextNode(`p1 added ${seed}`),
+        );
+        kids[Math.floor(rng() * 10)].insertBefore(extra);
+        if (kids.length > 12) {
+          kids[kids.length - 1].remove();
+        }
+        $getRoot().append(
+          $createHeadingNode('h3').append($createTextNode(`p1 end ${seed}`)),
+        );
+      });
+
+      p2.editor.update(() => {
+        const kids = $getRoot().getChildren();
+        if (kids.length > 3) {
+          kids[1].remove();
+        }
+        $getRoot().append(
+          $createListNode('number', 1).append(
+            $createListItemNode().append($createTextNode(`p2 li1 ${seed}`)),
+            $createListItemNode().append($createTextNode(`p2 li2 ${seed}`)),
+          ),
+        );
+      });
+      await idle();
+
+      deliver(p1, observerAB);
+      deliver(p2, observerAB);
+
+      deliver(p2, observerBA);
+      deliver(p1, observerBA);
+      await idle();
+
+      deliver(p2, p1);
+      deliver(p1, p2);
+      await idle();
+
+      const freshFromAB = readYState(
+        Y.encodeStateAsUpdate(observerAB.doc),
+        {
+          extensions: [
+            configExtension(BlockIdExtension, {repairTransforms: false}),
+          ],
+          nodes: MIXED_NODES,
+          onWarn: null,
+          schemaVersion: 1,
+        },
+        $collectTypedIds,
+      );
+
+      const ids1 = collectTypedIds(p1.editor);
+      const ids2 = collectTypedIds(p2.editor);
+      const idsAB = collectTypedIds(observerAB.editor);
+      const idsBA = collectTypedIds(observerBA.editor);
+      expect(ids1).toEqual(freshFromAB);
+      expect(ids2).toEqual(freshFromAB);
+      expect(idsAB).toEqual(freshFromAB);
+      expect(idsBA).toEqual(freshFromAB);
+      expect(new Set(ids1.map(x => x.split(':')[1])).size).toBe(ids1.length);
+
+      const freshLoaded = bindPeer(50 + seed, {
+        nodes: MIXED_NODES,
+        state: Y.encodeStateAsUpdate(observerAB.doc),
+      });
+      freshLoaded.binding.initialize();
+      await idle();
+      expect(collectTypedIds(freshLoaded.editor)).toEqual(freshFromAB);
+    },
+  );
+
+  test('BlockIdExtension disabled and app custom blockId NodeState keep expected semantics', async () => {
+    let n = 0;
+    const state = seedYState(
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {
+            generateId: () => `fixed_${++n}`,
+            repairTransforms: false,
+          }),
+        ],
+        nodes: [ParagraphNode, TextNode, ListNode, ListItemNode],
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () => {
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode('hello')),
+          $createListNode('bullet', 1).append(
+            $createListItemNode().append($createTextNode('li')),
+          ),
+        );
+      },
+    );
+
+    // 1. Disabled BlockIdExtension
+    const disabledPeer = bindPeer(60, {
+      disabled: true,
+      nodes: [ParagraphNode, TextNode, ListNode, ListItemNode],
+      state,
+    });
+    disabledPeer.binding.initialize();
+    await idle();
+    expect(disabledPeer.writes).toEqual([]);
+    expect(disabledPeer.errors).toEqual([]);
+    // While BlockIdExtension is disabled, state.blockIds is null, so only
+    // stored ids are read and nothing is written back to Yjs.
+    expect(
+      disabledPeer.editor
+        .getEditorState()
+        .read(() => $getRoot().getChildrenSize()),
+    ).toBe(2);
+
+    // 2. Editor without BlockIdExtension in its dependencies reads stored ids as NodeState.
+    const noExtPeer = bindPeer(61, {
+      blockIds: false,
+      nodes: [ParagraphNode, TextNode, ListNode, ListItemNode],
+      state,
+    });
+    noExtPeer.binding.initialize();
+    await idle();
+    expect(noExtPeer.writes).toEqual([]);
+    expect(noExtPeer.errors).toEqual([]);
+  });
+
+  test('group and wrapper explicit stored ids whose derived ids are claimed by other blocks converge in both delivery orders and match readYState', async () => {
+    const LIST_NODES = [ParagraphNode, TextNode, ListNode, ListItemNode];
+    let n = 0;
+    const baseState = seedYState(
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {
+            generateId: () => `gw_${++n}`,
+            repairTransforms: false,
+          }),
+        ],
+        nodes: LIST_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () => {
+        const p0 = $createParagraphNode().append($createTextNode('p0 before'));
+        const p1 = $createParagraphNode().append($createTextNode('p1 before'));
+        const p2 = $createParagraphNode().append($createTextNode('p2 before'));
+        const list = $createListNode('bullet', 1).append(
+          $createListItemNode().append($createTextNode('li_first')),
+          $createListItemNode().append(
+            $createListNode('number', 1).append(
+              $createListItemNode().append($createTextNode('nested_first')),
+            ),
+          ),
+        );
+        const p4 = $createParagraphNode().append($createTextNode('p4 after'));
+        $setState(list, blockIdState, 'g_explicit');
+        const wrapperItem = list.getChildAtIndex(1) as ListItemNode;
+        $setState(wrapperItem, blockIdState, 'w_explicit');
+        $getRoot().append(p0, p1, p2, list, p4);
+      },
+    );
+
+    const probeDoc = createYDoc(baseState, {gc: false});
+    onTestFinished(() => probeDoc.destroy());
+    const markers = rootMarkers(probeDoc);
+    // Markers: p0(0), p1(1), p2(2), li_first(3), nested_first(4), p4(5)
+    expect(markers.length).toBe(6);
+    const groupDerivedId =
+      derivedBlockId((markers[3] as unknown as {_item: Y.Item})._item) +
+      groupSuffix(0);
+    const wrapperDerivedId =
+      derivedBlockId((markers[4] as unknown as {_item: Y.Item})._item) +
+      wrapperSuffix(0);
+    const p4OwnDerivedId = derivedBlockId(
+      (markers[5] as unknown as {_item: Y.Item})._item,
+    );
+
+    // 1. First load where p0 duplicates g_explicit, p1 claims groupDerivedId BEFORE the group,
+    // p2 duplicates w_explicit, and p4 claims wrapperDerivedId AFTER the wrapper.
+    const conflictDoc = createYDoc(baseState, {gc: false});
+    onTestFinished(() => conflictDoc.destroy());
+    const cm = rootMarkers(conflictDoc);
+    conflictDoc.transact(() => {
+      cm[0].setAttr('s:blockId', 'g_explicit');
+      cm[1].setAttr('s:blockId', groupDerivedId);
+      cm[2].setAttr('s:blockId', 'w_explicit');
+      cm[5].setAttr('s:blockId', wrapperDerivedId);
+    });
+    const conflictBytes = Y.encodeStateAsUpdate(conflictDoc);
+
+    const freshConflict = readYState(
+      conflictBytes,
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: LIST_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    const loadedConflict = bindPeer(70, {
+      nodes: LIST_NODES,
+      selfCheck: false,
+      state: conflictBytes,
+    });
+    loadedConflict.binding.initialize();
+    await idle();
+    const loadedIds = collectTypedIds(loadedConflict.editor);
+    expect(loadedIds).toEqual(freshConflict);
+    // List lost g_explicit to p0, derived groupDerivedId, saw p1 claim groupDerivedId before it,
+    // and settled to groupDerivedId_d; wrapper kept wrapperDerivedId while p4 after it fell back
+    // to its own derived id p4OwnDerivedId.
+    expect(new Set(loadedIds.map(x => x.split(':')[1])).size).toBe(
+      loadedIds.length,
+    );
+    loadedConflict.editor.read(() => {
+      const children = $getRoot().getChildren();
+      const list = children[3] as ListNode;
+      const wrapper = list.getChildAtIndex(1) as ListItemNode;
+      expect($getBlockId(children[1])).toBe(groupDerivedId);
+      expect($getBlockId(list)).toBe(`${groupDerivedId}_d`);
+      expect($getBlockId(wrapper)).toBe(wrapperDerivedId);
+      expect($getBlockId(children[4])).toBe(p4OwnDerivedId);
+    });
+
+    // 1b. Flipped document ordering: p4 (AFTER list) claims groupDerivedId while p0 duplicates
+    // g_explicit, so list wins groupDerivedId; p1 (BEFORE wrapper) claims wrapperDerivedId while
+    // p2 duplicates w_explicit, so wrapper gets wrapperDerivedId_d.
+    const flippedDoc = createYDoc(baseState, {gc: false});
+    onTestFinished(() => flippedDoc.destroy());
+    const fm = rootMarkers(flippedDoc);
+    flippedDoc.transact(() => {
+      fm[0].setAttr('s:blockId', 'g_explicit');
+      fm[5].setAttr('s:blockId', groupDerivedId);
+      fm[2].setAttr('s:blockId', 'w_explicit');
+      fm[1].setAttr('s:blockId', wrapperDerivedId);
+    });
+    const flippedBytes = Y.encodeStateAsUpdate(flippedDoc);
+    const freshFlipped = readYState(
+      flippedBytes,
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: LIST_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    const loadedFlipped = bindPeer(75, {
+      nodes: LIST_NODES,
+      selfCheck: false,
+      state: flippedBytes,
+    });
+    loadedFlipped.binding.initialize();
+    await idle();
+    expect(collectTypedIds(loadedFlipped.editor)).toEqual(freshFlipped);
+    loadedFlipped.editor.read(() => {
+      const children = $getRoot().getChildren();
+      const list = children[3] as ListNode;
+      const wrapper = list.getChildAtIndex(1) as ListItemNode;
+      expect($getBlockId(list)).toBe(groupDerivedId);
+      expect($getBlockId(children[4])).toBe(p4OwnDerivedId);
+      expect($getBlockId(children[1])).toBe(wrapperDerivedId);
+      expect($getBlockId(wrapper)).toBe(`${wrapperDerivedId}_d`);
+    });
+
+    // 1c. Unique explicit group/wrapper ids (g_explicit, w_explicit) stay intact when earlier/later
+    // blocks store groupDerivedId / wrapperDerivedId.
+    const uniqueDoc = createYDoc(baseState, {gc: false});
+    onTestFinished(() => uniqueDoc.destroy());
+    const um = rootMarkers(uniqueDoc);
+    uniqueDoc.transact(() => {
+      um[1].setAttr('s:blockId', groupDerivedId);
+      um[5].setAttr('s:blockId', wrapperDerivedId);
+    });
+    const uniqueBytes = Y.encodeStateAsUpdate(uniqueDoc);
+    const freshUnique = readYState(
+      uniqueBytes,
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: LIST_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    const loadedUnique = bindPeer(76, {
+      nodes: LIST_NODES,
+      selfCheck: false,
+      state: uniqueBytes,
+    });
+    loadedUnique.binding.initialize();
+    await idle();
+    expect(collectTypedIds(loadedUnique.editor)).toEqual(freshUnique);
+    loadedUnique.editor.read(() => {
+      const children = $getRoot().getChildren();
+      const list = children[3] as ListNode;
+      const wrapper = list.getChildAtIndex(1) as ListItemNode;
+      expect($getBlockId(list)).toBe('g_explicit');
+      expect($getBlockId(wrapper)).toBe('w_explicit');
+      expect($getBlockId(children[1])).toBe(groupDerivedId);
+      expect($getBlockId(children[4])).toBe(wrapperDerivedId);
+    });
+
+    // 2. Concurrent multi-peer delivery in both orders (A->B vs B->A) starting from baseState.
+    const pA = bindPeer(71, {nodes: LIST_NODES, state: baseState});
+    const pB = bindPeer(72, {nodes: LIST_NODES, state: baseState});
+    const obsAB = bindPeer(73, {nodes: LIST_NODES, state: baseState});
+    const obsBA = bindPeer(74, {nodes: LIST_NODES, state: baseState});
+    pA.binding.initialize();
+    pB.binding.initialize();
+    obsAB.binding.initialize();
+    obsBA.binding.initialize();
+    await idle();
+
+    pA.editor.update(() => {
+      const kids = $getRoot().getChildren();
+      $setState(kids[0], blockIdState, 'g_explicit');
+      $setState(kids[1], blockIdState, groupDerivedId);
+    });
+    pB.editor.update(() => {
+      const kids = $getRoot().getChildren();
+      $setState(kids[2], blockIdState, 'w_explicit');
+      $setState(kids[4], blockIdState, wrapperDerivedId);
+    });
+    await idle();
+
+    deliver(pA, obsAB);
+    deliver(pB, obsAB);
+    deliver(pB, obsBA);
+    deliver(pA, obsBA);
+    deliver(pB, pA);
+    deliver(pA, pB);
+    await idle();
+
+    const freshSynced = readYState(
+      Y.encodeStateAsUpdate(obsAB.doc),
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: LIST_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    expect(collectTypedIds(pA.editor)).toEqual(freshSynced);
+    expect(collectTypedIds(pB.editor)).toEqual(freshSynced);
+    expect(collectTypedIds(obsAB.editor)).toEqual(freshSynced);
+    expect(collectTypedIds(obsBA.editor)).toEqual(freshSynced);
+  });
+
+  test('custom $isIdentifiedBlock identifying TextNodes and repeated blockIdState on TextNodes converge identically with readYState', async () => {
+    const $withTextIdentified = (n: LexicalNode) =>
+      $defaultIsIdentifiedBlock(n) || $isTextNode(n);
+    let seq = 0;
+    const state = seedYState(
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {
+            $isIdentifiedBlock: $withTextIdentified,
+            generateId: () => `txt_${++seq}`,
+            repairTransforms: false,
+          }),
+        ],
+        nodes: [ParagraphNode, TextNode],
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () => {
+        const p1 = $createParagraphNode().append($createTextNode('alpha'));
+        const p2 = $createParagraphNode().append($createTextNode('beta'));
+        $setState(p1, blockIdState, 'dup_text_id');
+        $setState(p2, blockIdState, 'dup_text_id');
+        // Set blockIdState directly on a TextNode to exercise holds() child traversal when repeatedIds > 0.
+        const innerText = $createTextNode('carried');
+        $setState(innerText, blockIdState, 'dup_text_id');
+        const p3 = $createParagraphNode().append(innerText);
+        $getRoot().append(p1, p2, p3);
+      },
+    );
+
+    const p1 = bindPeer(81, {
+      $isIdentifiedBlock: $withTextIdentified,
+      nodes: [ParagraphNode, TextNode],
+      state,
+    });
+    const p2 = bindPeer(82, {
+      $isIdentifiedBlock: $withTextIdentified,
+      nodes: [ParagraphNode, TextNode],
+      state,
+    });
+    p1.binding.initialize();
+    p2.binding.initialize();
+    await idle();
+
+    // Move p3 (whose TextNode carries dup_text_id while repeatedIds contains dup_text_id)
+    // before p1 cleanly, then replicate to p2 and verify readYState equivalence.
+    p1.editor.update(() => {
+      const kids = $getRoot().getChildren();
+      kids[0].insertBefore(kids[2]);
+    });
+    await idle();
+    deliver(p1, p2);
+    await idle();
+
+    const fresh = readYState(
+      Y.encodeStateAsUpdate(p2.doc),
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {
+            $isIdentifiedBlock: $withTextIdentified,
+            repairTransforms: false,
+          }),
+        ],
+        nodes: [ParagraphNode, TextNode],
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    expect(collectTypedIds(p1.editor)).toEqual(fresh);
+    expect(collectTypedIds(p2.editor)).toEqual(fresh);
+    expect(p1.errors).toEqual([]);
+    expect(p2.errors).toEqual([]);
+  });
+
+  test('skipExternalHolders replaces pre-populated $initialEditorState colliding ids, restores on mid-read failure, and catches incremental external holders', async () => {
+    const BASIC = [ParagraphNode, TextNode];
+    let n = 0;
+    const storedBytes = seedYState(
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {
+            generateId: () => `doc_${++n}`,
+            repairTransforms: false,
+          }),
+        ],
+        nodes: BASIC,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () => {
+        const p = $createParagraphNode().append(
+          $createTextNode('from stored yjs doc'),
+        );
+        $setState(p, blockIdState, 'dup_with_template');
+        $getRoot().append(p);
+      },
+    );
+
+    // 1. Pre-populated $initialEditorState holding BOTH a distinct template id and
+    // an id colliding with storedBytes: template nodes must be replaced cleanly.
+    const templatedPeer = bindPeer(90, {
+      $initialEditorState: () => {
+        const t1 = $createParagraphNode().append(
+          $createTextNode('template only'),
+        );
+        const t2 = $createParagraphNode().append(
+          $createTextNode('template colliding'),
+        );
+        $setState(t1, blockIdState, 'template_only');
+        $setState(t2, blockIdState, 'dup_with_template');
+        $getRoot().append(t1, t2);
+      },
+      nodes: BASIC,
+      state: storedBytes,
+    });
+    templatedPeer.binding.initialize();
+    await idle();
+
+    expect(templatedPeer.writes).toEqual([]);
+    expect(templatedPeer.errors).toEqual([]);
+    expect(
+      (
+        templatedPeer.binding as unknown as {
+          state: {ids: {skipExternalHolders: boolean}};
+        }
+      ).state.ids.skipExternalHolders,
+    ).toBe(false);
+    templatedPeer.editor.read(() => {
+      expect($getBlockById('template_only')).toBeNull();
+      const kept = $getBlockById('dup_with_template');
+      expect(kept).not.toBeNull();
+      expect(kept!.getTextContent()).toBe('from stored yjs doc');
+    });
+
+    // 2. Seeding an empty doc via initialize() with a pre-populated $initialEditorState
+    // runs deep readAll safely and restores skipExternalHolders to false.
+    const emptySeedPeer = bindPeer(91, {
+      $initialEditorState: () => {
+        const p = $createParagraphNode().append($createTextNode('seed init'));
+        $setState(p, blockIdState, 'seed_init_id');
+        $getRoot().append(p);
+      },
+      nodes: BASIC,
+    });
+    emptySeedPeer.binding.initialize();
+    await idle();
+    expect(
+      (
+        emptySeedPeer.binding as unknown as {
+          state: {ids: {skipExternalHolders: boolean}};
+        }
+      ).state.ids.skipExternalHolders,
+    ).toBe(false);
+    emptySeedPeer.editor.read(() => {
+      expect($getBlockById('seed_init_id')?.getTextContent()).toBe('seed init');
+    });
+
+    // 3. Exception thrown mid-read inside $readAllInner must reset skipExternalHolders via finally.
+    const spy = vi
+      .spyOn(BlockIdIndex.prototype, 'noteStoredId')
+      .mockImplementationOnce(() => {
+        throw new Error('injected initial read failure');
+      });
+    const failingPeer = bindPeer(92, {
+      nodes: BASIC,
+      rethrowOnError: false,
+      selfCheck: false,
+      state: storedBytes,
+    });
+    failingPeer.binding.initialize();
+    await idle();
+    expect(spy).toHaveBeenCalledTimes(1);
+    spy.mockRestore();
+    expect(failingPeer.binding.status).toBe('readonly');
+    expect(failingPeer.warnings.length).toBeGreaterThan(0);
+    expect(
+      (
+        failingPeer.binding as unknown as {
+          state: {ids: {skipExternalHolders: boolean}};
+        }
+      ).state.ids.skipExternalHolders,
+    ).toBe(false);
+
+    // 4. Subsequent incremental read collides with a locally written block (indexed in
+    // BlockIdExtension, NOT yet in BlockIdIndex.holdersOf because Writer wrote it without a read):
+    // skipExternalHolders is false, so noteStoredId consults blockIdHolder('ext_surviving')
+    // and resolves the duplicate deterministically across both peers and readYState.
+    const peerA = bindPeer(93, {nodes: BASIC, state: storedBytes});
+    const peerB = bindPeer(94, {nodes: BASIC, state: storedBytes});
+    peerA.binding.initialize();
+    peerB.binding.initialize();
+    await idle();
+
+    peerA.editor.update(() => {
+      const ext = $createParagraphNode().append(
+        $createTextNode('local external holder'),
+      );
+      $setState(ext, blockIdState, 'ext_surviving');
+      $getRoot().getFirstChild()!.insertBefore(ext);
+    });
+    await idle();
+
+    peerB.editor.update(() => {
+      const rem = $createParagraphNode().append(
+        $createTextNode('remote incoming'),
+      );
+      $setState(rem, blockIdState, 'ext_surviving');
+      $getRoot().append(rem);
+    });
+    await idle();
+
+    deliver(peerB, peerA);
+    deliver(peerA, peerB);
+    await idle();
+
+    const freshExt = readYState(
+      Y.encodeStateAsUpdate(peerA.doc),
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: BASIC,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    expect(collectTypedIds(peerA.editor)).toEqual(freshExt);
+    expect(collectTypedIds(peerB.editor)).toEqual(freshExt);
+    peerA.editor.read(() => {
+      const children = $getRoot().getChildren();
+      const ids = children.map(c => $getBlockId(c));
+      expect(new Set(ids).size).toBe(children.length);
+      expect(ids.filter(x => x === 'ext_surviving').length).toBe(1);
+    });
+  });
+
+  test('composition hold-back keeps held marker blockId (both undefined and stored) until composition ends', async () => {
+    const baseState = seedYState(
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {
+            generateId: (() => {
+              let k = 0;
+              return () => `comp_${++k}`;
+            })(),
+            repairTransforms: false,
+          }),
+        ],
+        nodes: MIXED_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () => {
+        const storedPara = $createParagraphNode().append(
+          $createTextNode('stored'),
+        );
+        $setState(storedPara, blockIdState, 'orig_comp_id');
+        // Unidentified table cell paragraph (default identified) & inner paragraph with no stored id:
+        const table = $createTableNode().append(
+          $createTableRowNode().append(
+            $createTableCellNode(TableCellHeaderStates.NO_STATUS).append(
+              $createParagraphNode().append($createTextNode('cell line')),
+            ),
+          ),
+        );
+        $getRoot().append(storedPara, table);
+      },
+    );
+
+    // Strip stored id from paragraph 1's cell marker so its `was` starts as undefined in Hidden.marker.
+    const d0 = createYDoc(baseState, {gc: false});
+    onTestFinished(() => d0.destroy());
+    const rootList = (
+      d0.get('lexical-y') as unknown as {toArray: () => Y.Node[]}
+    ).toArray();
+    const cellContainer = rootList
+      .filter((x): x is Y.Node => x instanceof Y.Node)
+      .find(x => x.name?.startsWith('b:table'));
+    expect(cellContainer).toBeDefined();
+    const strippedBytes = Y.encodeStateAsUpdate(d0);
+
+    const peerA = bindPeer(101, {
+      nodes: MIXED_NODES,
+      selfCheck: false,
+      state: strippedBytes,
+    });
+    const peerB = bindPeer(102, {
+      nodes: MIXED_NODES,
+      selfCheck: false,
+      state: strippedBytes,
+    });
+    peerA.binding.initialize();
+    peerB.binding.initialize();
+    await idle();
+
+    // Case 1: peerA composes on storedPara (orig_comp_id) while peerB changes it to 'remote_changed'
+    // and then deletes s:blockId; peerA keeps 'orig_comp_id' until composition ends.
+    let compTextKey = '';
+    peerA.editor.update(() => {
+      const p = $getRoot().getFirstChild() as ParagraphNode;
+      const t = p.getFirstChild() as TextNode;
+      t.select(6, 6);
+      $setCompositionKey(t.getKey());
+      compTextKey = t.getKey();
+    });
+
+    peerB.editor.update(() => {
+      const p = $getRoot().getFirstChild() as ParagraphNode;
+      $setState(p, blockIdState, 'remote_changed');
+    });
+    await idle();
+    deliver(peerB, peerA);
+    await idle();
+
+    expect(
+      peerA.editor
+        .getEditorState()
+        .read(() => $getBlockId($getRoot().getFirstChild()!)),
+    ).toBe('orig_comp_id');
+
+    // Type during composition (exercises $placeLineId -> shownBlockId while Hidden.marker holds changes).
+    peerA.editor.update(() => {
+      const t = $getNodeByKey(compTextKey) as TextNode;
+      t.setTextContent('stored!');
+      t.select(7, 7);
+    });
+    await idle();
+    expect(
+      peerA.editor
+        .getEditorState()
+        .read(() => $getBlockId($getRoot().getFirstChild()!)),
+    ).toBe('orig_comp_id');
+
+    // End composition -> peerA adopts remote_changed and matches fresh readYState.
+    peerA.editor.update(() => $setCompositionKey(null));
+    await idle();
+    deliver(peerA, peerB);
+    await idle();
+
+    const freshAfterComp = readYState(
+      Y.encodeStateAsUpdate(peerB.doc),
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: MIXED_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    expect(collectTypedIds(peerA.editor)).toEqual(freshAfterComp);
+    expect(collectTypedIds(peerB.editor)).toEqual(freshAfterComp);
+    expect(
+      peerA.editor
+        .getEditorState()
+        .read(() => $getBlockId($getRoot().getFirstChild()!)),
+    ).toBe('remote_changed');
+
+    // Case 2: peerA composes on a marker whose stored s:blockId is initially undefined
+    // (`was.get('s:blockId') === undefined` in Hidden.marker) while peerB adds one;
+    // then in Case 3, peerB deletes s:blockId (`was` string, `now` undefined).
+    const unnamedSeed = seedYState(
+      {
+        extensions: [],
+        nodes: [ParagraphNode, TextNode],
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () => {
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode('plain')),
+          $createParagraphNode().append($createTextNode('stored_del')),
+        );
+      },
+    );
+    const dUnnamed = createYDoc(unnamedSeed, {gc: false});
+    onTestFinished(() => dUnnamed.destroy());
+    const markersUnnamed = rootMarkers(dUnnamed);
+    dUnnamed.transact(() => {
+      markersUnnamed[1].setAttr('s:blockId', 'will_delete_during_comp');
+    }, NET);
+    const bytesUnnamed = Y.encodeStateAsUpdate(dUnnamed);
+
+    const pU1 = bindPeer(103, {
+      nodes: [ParagraphNode, TextNode],
+      selfCheck: false,
+      state: bytesUnnamed,
+    });
+    const pU2 = bindPeer(104, {
+      nodes: [ParagraphNode, TextNode],
+      selfCheck: false,
+      state: bytesUnnamed,
+    });
+    pU1.binding.initialize();
+    pU2.binding.initialize();
+    await idle();
+
+    let plainKey = '';
+    const beforeUnnamedId = pU1.editor
+      .getEditorState()
+      .read(() => $getBlockId($getRoot().getFirstChild()!));
+    expect(beforeUnnamedId).toMatch(/^y/);
+    pU1.editor.update(() => {
+      const first = $getRoot().getFirstChild() as ParagraphNode;
+      const t = first.getFirstChild() as TextNode;
+      t.select(5, 5);
+      $setCompositionKey(t.getKey());
+      plainKey = t.getKey();
+    });
+
+    const markersU2 = rootMarkers(pU2.doc);
+    pU2.doc.transact(() => {
+      markersU2[0].setAttr('s:blockId', 'remote_added_during_comp');
+    }, NET);
+    await idle();
+    deliver(pU2, pU1);
+    await idle();
+
+    expect(
+      pU1.editor
+        .getEditorState()
+        .read(() => $getBlockId($getRoot().getFirstChild()!)),
+    ).toBe(beforeUnnamedId);
+
+    pU1.editor.update(() => {
+      const t = $getNodeByKey(plainKey) as TextNode;
+      t.setTextContent('plain2');
+      t.select(6, 6);
+    });
+    await idle();
+    expect(
+      pU1.editor
+        .getEditorState()
+        .read(() => $getBlockId($getRoot().getFirstChild()!)),
+    ).toBe(beforeUnnamedId);
+
+    pU1.editor.update(() => $setCompositionKey(null));
+    await idle();
+    deliver(pU1, pU2);
+    await idle();
+
+    // Case 3: delete stored s:blockId remotely while composing on second paragraph.
+    let delKey = '';
+    pU1.editor.update(() => {
+      const second = $getRoot().getChildAtIndex(1) as ParagraphNode;
+      const t = second.getFirstChild() as TextNode;
+      t.select(10, 10);
+      $setCompositionKey(t.getKey());
+      delKey = t.getKey();
+    });
+    pU2.doc.transact(() => {
+      rootMarkers(pU2.doc)[1].deleteAttr('s:blockId');
+    }, NET);
+    await idle();
+    deliver(pU2, pU1);
+    await idle();
+
+    expect(
+      pU1.editor
+        .getEditorState()
+        .read(() => $getBlockId($getRoot().getChildAtIndex(1)!)),
+    ).toBe('will_delete_during_comp');
+
+    pU1.editor.update(() => {
+      const t = $getNodeByKey(delKey) as TextNode;
+      t.setTextContent('stored_del!');
+      t.select(11, 11);
+    });
+    await idle();
+    expect(
+      pU1.editor
+        .getEditorState()
+        .read(() => $getBlockId($getRoot().getChildAtIndex(1)!)),
+    ).toBe('will_delete_during_comp');
+
+    pU1.editor.update(() => $setCompositionKey(null));
+    await idle();
+    deliver(pU1, pU2);
+    await idle();
+
+    const freshCase2 = readYState(
+      Y.encodeStateAsUpdate(pU2.doc),
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: [ParagraphNode, TextNode],
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    expect(collectTypedIds(pU1.editor)).toEqual(freshCase2);
+    expect(collectTypedIds(pU2.editor)).toEqual(freshCase2);
+    expect(
+      pU1.editor
+        .getEditorState()
+        .read(() => $getBlockId($getRoot().getFirstChild()!)),
+    ).toBe('remote_added_during_comp');
+  });
+});

@@ -2105,8 +2105,11 @@ export class Reader {
       // BlockIdExtension, or by a client whose naming was not written) has
       // one derived from Yjs identity, as a line without a marker does.
       const storedId = attrs[STATE_PREFIX + blockIdState.key];
-      const derivedId = this.settler.derivedLineId(p);
-      attrs = this.settler.withDerivedLineId(attrs, derivedId);
+      let derivedId: string | null = null;
+      if (storedId === undefined && this.state.blockIds !== null) {
+        derivedId = this.settler.derivedLineId(p);
+        attrs = this.settler.withDerivedLineId(attrs, derivedId);
+      }
       const prevUnit = p.end !== null ? byEnd.get(p.end) : implicit.shift();
       const merged =
         composedLine !== null && prevUnit === composedLine.into
@@ -2204,7 +2207,10 @@ export class Reader {
           : {
               // Groups are identified blocks only at the root's top level
               // (BlockIdExtension's default): a group elsewhere gets none.
-              derivedId: cs.y === state.root ? derivedId : null,
+              derivedId:
+                cs.y === state.root
+                  ? (derivedId ?? this.settler.derivedLineId(p))
+                  : null,
 
               gkey: ginfo.gkey,
               gsig: ginfo.gtype + '\u0000' + stableStringify(ginfo.gkey),
