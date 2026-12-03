@@ -1966,8 +1966,12 @@ not merge as a user might expect:
   composition is not disturbed. Then all of it shows where it is, also after
   Enter or a paste made while composing. What removes something from the
   line (a deletion, a join, a `MarkNode` comment, which moves the text into
-  it) shows at once: the text node being composed keeps its key, unless its
-  class changes (a code block made a heading). A collaborator who replaces the
+  it) shows at once. On a collaborator's update that deletes shown content
+  while the composition is in a text node, the deletion and replacement text
+  apply in place while in-line text formats, re-tokenization, wrappers stored
+  as formats, node state, and block-type/marker attribute changes wait until
+  the composition ends (DECISIONS.md D139), so the composing text node keeps
+  its key, class, and live DOM text node until commit or cancel. A collaborator who replaces the
   line with a new block (holding the same text, or its own nodes with their
   text changed) and adds another block after it in one update gives
   the new block a new line marker (DECISIONS.md D118): the node being composed
