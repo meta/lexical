@@ -30,7 +30,12 @@ import {
   defineExtension,
   NestedEditorExtension,
 } from '@lexical/extension';
+import * as React from 'react';
 import {ReactExtension} from '@lexical/react/ReactExtension';
+import {
+  mountReactExtensionComponent,
+  mountReactPluginComponent,
+} from '@lexical/react/ReactPluginHostExtension';
 import {ReactProviderExtension} from '@lexical/react/ReactProviderExtension';
 
 // A dependency list holding a bare extension. `LexicalExtension` was invariant
@@ -94,4 +99,37 @@ export function flowExtensionNames(): string {
     configuresItsDependency.name,
     configuresInline.name,
   ].join(',');
+}
+
+function SmokePluginComponent(_props: {label: string}): React.Node {
+  return null;
+}
+
+const extensionWithComponent = defineExtension({
+  build: () => ({Component: SmokePluginComponent}),
+  name: '@lexical/flow-smoke-test/WithComponent',
+});
+
+export function flowMountsReactPluginHost(editor: LexicalEditor): void {
+  mountReactExtensionComponent(editor, {
+    extension: extensionWithComponent,
+    key: 'ext',
+    props: {label: 'hi'},
+  });
+  mountReactExtensionComponent(editor, {
+    extension: extensionWithComponent,
+    key: 'ext',
+    props: null,
+  });
+  mountReactPluginComponent(editor, {
+    Component: SmokePluginComponent,
+    key: 'plug',
+    props: {label: 'hi'},
+  });
+  mountReactPluginComponent(editor, {
+    Component: SmokePluginComponent,
+    key: 'plug',
+    // $FlowExpectedError[incompatible-type] label must be a string
+    props: {label: 42},
+  });
 }

@@ -40,16 +40,17 @@ declare export function mountReactExtensionComponent<
 >(
   editor: LexicalEditor,
   opts: {
-    extension: Extension;
+    ...Omit<MountPluginCommandArg, 'element'>,
+    extension: Extension,
     props: [LexicalExtensionOutput<Extension>] extends [
       {
         // $FlowFixMe[unclear-type]: defined by user
-        Component: infer OutputComponentType extends React.ComponentType<any>;
+        Component: infer OutputComponentType extends React.ComponentType<any>,
       },
     ]
       ? React.ComponentProps<OutputComponentType> | null
-      : empty;
-  } & Omit<MountPluginCommandArg, 'element'>,
+      : empty,
+  },
 ): void;
 
 declare export function mountReactPluginComponent<
@@ -57,9 +58,10 @@ declare export function mountReactPluginComponent<
 >(
   editor: LexicalEditor,
   opts: {
-    Component: React.ComponentType<P>;
-    props: (P & {key?: null | void | React.Key}) | null;
-  } & Omit<MountPluginCommandArg, 'element'>,
+    ...Omit<MountPluginCommandArg, 'element'>,
+    Component: React.ComponentType<P>,
+    props: {...P, key?: null | undefined | React.Key} | null,
+  },
 ): void;
 
 declare export function mountReactPluginElement(
