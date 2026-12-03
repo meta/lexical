@@ -278,8 +278,7 @@ describe('the record of text edits', () => {
       return {
         json: state.toJSON(),
         log: rel(state._textEdits && state._textEdits.get(prev._nodeMap)) as
-          | [string][]
-          | null,
+          [string][] | null,
         moved: rel(state._movedNodes && state._movedNodes.get(prev._nodeMap)),
         splits: rel(state._splitNodes && state._splitNodes.get(prev._nodeMap)),
       };

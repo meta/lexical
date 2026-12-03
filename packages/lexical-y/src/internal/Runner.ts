@@ -1418,7 +1418,7 @@ function splitHeld(doc: Doc): {
     const from = split.get(id.client);
     return from !== undefined && id.clock >= from;
   };
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false;
     for (const [client, structs] of store.clients) {
       for (const s of structs) {

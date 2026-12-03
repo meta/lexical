@@ -164,12 +164,7 @@ describe.each([false, true])(
 async function runConcurrent(
   gc: boolean,
   edit:
-    | 'set'
-    | 'insert'
-    | 'unbold'
-    | 'move bold'
-    | 'delete last'
-    | 'delete first',
+    'set' | 'insert' | 'unbold' | 'move bold' | 'delete last' | 'delete first',
 ) {
   const t = await setup(
     () =>

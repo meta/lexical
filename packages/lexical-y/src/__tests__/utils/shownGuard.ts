@@ -444,7 +444,7 @@ export function scanShownGuard(
     ts.forEachChild(node, collect);
   };
   scanned.forEach(collect);
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false;
     for (const [symbol, fn] of functions) {
       const found = new Set<string>();

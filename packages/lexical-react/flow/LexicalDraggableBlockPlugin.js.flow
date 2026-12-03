@@ -17,17 +17,13 @@ export type DraggableBlockBehavior =
   | 'transparent'
   | 'ignored';
 
-type Props = Readonly<{
-  anchorElem?: ?HTMLElement,
-  menuRef: React.RefObject<?HTMLElement>,
-  targetLineRef: React.RefObject<?HTMLElement>,
+declare export function DraggableBlockPlugin_EXPERIMENTAL(props: {
+  anchorElem?: HTMLElement,
+  menuRef: React.RefObject<HTMLElement | null>,
+  targetLineRef: React.RefObject<HTMLElement | null>,
   menuComponent: React.Node,
   targetLineComponent: React.Node,
   isOnMenu: (element: HTMLElement) => boolean,
   onElementChanged?: (element: HTMLElement | null) => void,
-  $getBlockBehavior?: (node: LexicalNode) => ?DraggableBlockBehavior,
-}>;
-	
-declare export function DraggableBlockPlugin_EXPERIMENTAL(
-  props: Props,
-): React.MixedElement;
+  $getBlockBehavior?: (node: LexicalNode) => DraggableBlockBehavior | null,
+}): React.JSX.Element;

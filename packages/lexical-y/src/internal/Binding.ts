@@ -1380,7 +1380,7 @@ function $reordersTextOfBefore(
       const el = prevMap.get(parent);
       list = [];
       if ($isElementNode(el)) {
-        for (let k = el.__first; k !== null; ) {
+        for (let k = el.__first; k !== null;) {
           list.push(k);
           const next = prevMap.get(k);
           k = next === undefined ? null : next.__next;
@@ -5779,7 +5779,7 @@ export class YBinding {
     // Attached as the read left it (a node it removed is collected by
     // Lexical as it commits: no change).
     const attached = (node: LexicalNode | undefined): boolean => {
-      for (let at = node; at !== undefined; ) {
+      for (let at = node; at !== undefined;) {
         if (at.__key === 'root') {
           return true;
         }
@@ -5799,7 +5799,7 @@ export class YBinding {
       if (!$isElementNode(node)) {
         return false;
       }
-      for (let key = node.__first; key !== null; ) {
+      for (let key = node.__first; key !== null;) {
         const child = get(key);
         if (child === undefined) {
           return false;
@@ -7495,7 +7495,7 @@ export class YBinding {
     const near = new Map<CS, Set<NodeKey>>();
     const whole = new Set<CS>();
     const note = (key: NodeKey, map: Map<NodeKey, LexicalNode>): void => {
-      for (let child = map.get(key); child !== undefined; ) {
+      for (let child = map.get(key); child !== undefined;) {
         const parent = child.__parent;
         if (parent === null) {
           // A named slot's node is shown by its host: compared where the
@@ -7601,7 +7601,7 @@ export class YBinding {
     ): string => {
       const out: NodeKey[] = [];
       if ($isElementNode(n)) {
-        for (let c = n.__first; c !== null; ) {
+        for (let c = n.__first; c !== null;) {
           out.push(c);
           const cn = get(c);
           c = cn === undefined ? null : cn.__next;
@@ -8208,7 +8208,7 @@ export class YBinding {
       this.toSettle.add(id);
     }
     for (const node of unsettled.claimants) {
-      for (let n: LexicalNode | null = node; n !== null; ) {
+      for (let n: LexicalNode | null = node; n !== null;) {
         const cs = state.csByKey.get(n.getKey());
         if (cs !== undefined) {
           settling.add(cs);
@@ -8248,15 +8248,13 @@ export class YBinding {
     // Skipped when a remote change was applied during the write (remoteSeq
     // moved), or before it and not read yet (see Unread): the shared content
     // is not what was written.
-    if (
-      !(
-        check &&
-        writer !== null &&
-        this.remoteSeq === seq &&
-        this.unread === null &&
-        Math.random() < (this.options.selfCheckSample ?? 1)
-      )
-    ) {
+    if (!(
+      check &&
+      writer !== null &&
+      this.remoteSeq === seq &&
+      this.unread === null &&
+      Math.random() < (this.options.selfCheckSample ?? 1)
+    )) {
       return;
     }
     const problems = $checkWrite(writer);
@@ -8381,7 +8379,7 @@ export class YBinding {
     into: Set<CS>,
   ): boolean {
     const state = this.state;
-    for (let n = map.get(key); n !== undefined; ) {
+    for (let n = map.get(key); n !== undefined;) {
       const parent: NodeKey | null =
         n.__parent ?? (n as {__slotHost?: null | NodeKey}).__slotHost ?? null;
       if (parent === null) {

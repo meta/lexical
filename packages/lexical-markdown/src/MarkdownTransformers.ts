@@ -935,9 +935,9 @@ function $replaceWithQuote(
       return false;
     }
     const previousNode = parentNode.getPreviousSibling();
-    if (
-      !($isQuoteContainerNode(previousNode) || $createQuote().isShadowRoot())
-    ) {
+    if (!(
+      $isQuoteContainerNode(previousNode) || $createQuote().isShadowRoot()
+    )) {
       for (const child of children) {
         if ($isTextNode(child)) {
           child.setTextContent('>' + child.getTextContent());

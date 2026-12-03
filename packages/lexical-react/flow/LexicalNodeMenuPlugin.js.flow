@@ -7,45 +7,16 @@
  * @flow strict
  */
 
-import type {LexicalCommand, LexicalEditor, NodeKey, TextNode} from 'lexical';
+import type {CommandListenerPriority, NodeKey, TextNode} from 'lexical';
+import type {
+  MenuRenderFn,
+  MenuResolution,
+} from '@lexical/react/LexicalTypeaheadMenuPlugin';
+
+import {MenuOption} from '@lexical/react/LexicalMenuOption';
 import * as React from 'react';
 
-export type MenuTextMatch = {
-  leadOffset: number,
-  matchingString: string,
-  replaceableString: string,
-};
-
-export type MenuResolution = {
-  match?: MenuTextMatch,
-  getRect: () => ClientRect,
-};
-
-declare export class MenuOption {
-  key: string;
-  ref: {current: HTMLElement | null};
-  title: string;
-  constructor(key: string): void;
-  setRefElement(element: HTMLElement | null): void;
-}
-
-export type MenuRenderFn<TOption> = (
-  anchorElementRef: {current: HTMLElement | null},
-  itemProps: {
-    selectedIndex: number | null,
-    selectOptionAndCleanUp: (option: TOption) => void,
-    setHighlightedIndex: (index: number) => void,
-    options: TOption[],
-  },
-  matchingString: string,
-) => React$Portal | React.MixedElement | null;
-
-export type TriggerFn = (
-  text: string,
-  editor: LexicalEditor,
-) => MenuTextMatch | null;
-
-type NodeMenuPluginProps<TOption> = {
+export type NodeMenuPluginProps<TOption extends MenuOption> = {
   onSelectOption: (
     option: TOption,
     textNodeContainingQuery: TextNode | null,
@@ -58,8 +29,13 @@ type NodeMenuPluginProps<TOption> = {
   onClose?: () => void,
   onOpen?: (resolution: MenuResolution) => void,
   anchorClassName?: string,
+  commandPriority?: CommandListenerPriority,
+  parent?: HTMLElement,
 };
 
-declare export function LexicalNodeMenuPlugin<TOption>(
-  options: NodeMenuPluginProps<TOption>,
-): React.MixedElement | null;
+declare export function LexicalNodeMenuPlugin<TOption extends MenuOption>(
+  props: NodeMenuPluginProps<TOption>,
+): React.JSX.Element | null;
+
+export {MenuOption};
+export type {MenuRenderFn, MenuResolution};

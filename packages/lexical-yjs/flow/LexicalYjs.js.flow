@@ -7,11 +7,24 @@
  * @flow strict
  */
 
-import type {Doc, RelativePosition, UndoManager, XmlText} from 'yjs';
+import type {
+  Doc,
+  ID,
+  Map as YMap,
+  RelativePosition,
+  Text as YText,
+  Transaction,
+  UndoManager,
+  XmlElement,
+  XmlText,
+  YAbstractType,
+  YEvent,
+} from 'yjs';
 import type {
   DecoratorNode,
   EditorState,
   ElementNode,
+  Klass,
   LexicalCommand,
   LexicalEditor,
   LexicalNode,
@@ -21,8 +34,7 @@ import type {
   TextNode,
 } from 'lexical';
 
-// $FlowFixMe[unclear-type]: todo
-export type YjsEvent = any;
+declare interface Snapshot {}
 
 export type UserState = {
   anchorPos: null | RelativePosition,
@@ -30,14 +42,41 @@ export type UserState = {
   focusing: boolean,
   focusPos: null | RelativePosition,
   name: string,
+  awarenessData: interface {},
+  [key: string]: unknown,
 };
+
+declare export const CONNECTED_COMMAND: LexicalCommand<boolean>;
+declare export const TOGGLE_CONNECT_COMMAND: LexicalCommand<boolean>;
+declare export const DIFF_VERSIONS_COMMAND__EXPERIMENTAL: LexicalCommand<{
+  prevSnapshot?: Snapshot,
+  snapshot?: Snapshot,
+}>;
+declare export const CLEAR_DIFF_VERSIONS_COMMAND__EXPERIMENTAL: LexicalCommand<void>;
+
+type YChange<UserT = unknown> = {
+  id: ID,
+  type: 'removed' | 'added',
+  user: UserT | null,
+};
+
+declare export function $getYChangeState<UserT = unknown>(
+  node: LexicalNode,
+): YChange<UserT> | null;
+
+declare export const renderSnapshot__EXPERIMENTAL: (
+  binding: BindingV2,
+  snapshot?: Snapshot,
+  prevSnapshot?: Snapshot,
+) => void;
 
 export type ProviderAwareness = {
   getLocalState: () => UserState | null,
   getStates: () => Map<number, UserState>,
   off: (type: 'update', cb: () => void) => void,
   on: (type: 'update', cb: () => void) => void,
-  setLocalState: (v: UserState | null) => void,
+  setLocalState: (arg0: UserState | null) => void,
+  setLocalStateField: (field: string, value: unknown) => void,
 };
 
 declare interface Provider {
@@ -45,39 +84,30 @@ declare interface Provider {
   connect(): void | Promise<void>;
   disconnect(): void;
   off(type: 'sync', cb: (isSynced: boolean) => void): void;
-  // $FlowFixMe[unclear-type]: temp
-  off(type: 'update', cb: (v: any) => void): void;
-  off(type: 'status', cb: (v: {status: string}) => void): void;
+  off(type: 'update', cb: (arg0: unknown) => void): void;
+  off(type: 'status', cb: (arg0: {status: string}) => void): void;
   off(type: 'reload', cb: (doc: Doc) => void): void;
   on(type: 'sync', cb: (isSynced: boolean) => void): void;
-  on(type: 'status', cb: (v: {status: string}) => void): void;
-  // $FlowFixMe[unclear-type]: temp
-  on(type: 'update', cb: (v: any) => void): void;
+  on(type: 'status', cb: (arg0: {status: string}) => void): void;
+  on(type: 'update', cb: (arg0: unknown) => void): void;
   on(type: 'reload', cb: (doc: Doc) => void): void;
 }
 
-export type ClientID = number;
-// $FlowFixMe[unclear-type]: work around for internal
-export type XmlElement = Object;
-// $FlowFixMe[unclear-type]: work around for internal
-export type YMap = Object;
-export type TextOperation = {
-  insert?: string | unknown,
-  delete?: number,
-  retain?: number,
-  attributes?: {
-    [x: string]: unknown,
+export type Operation = {
+  attributes: {
+    __type: string,
   },
+  insert: string | Record<string, unknown>,
 };
+export type Delta = Operation[];
+export type YjsNode = Record<string, unknown>;
+export type YjsEvent = Record<string, unknown>;
 
-// CSS Custom Highlight API; lib.dom in TS but not in Flow's bundled defs.
-declare class Highlight {
-  constructor(...initialRanges: Range[]): void;
-  add(range: Range): Highlight;
-  clear(): void;
-}
+export type {Provider};
 
-export type CursorSelection = {
+export type ClientID = number;
+
+type CursorSelection = {
   anchor: {
     key: NodeKey,
     offset: number,
@@ -94,72 +124,78 @@ export type CursorSelection = {
   selections: HTMLElement[],
 };
 
-export type Cursor = {
+type Cursor = {
   color: string,
   name: string,
   selection: null | CursorSelection,
 };
 
-export type BaseBinding = {
-  clientID: number,
-  cursorHighlightSheet: CSSStyleSheet | null,
-  cursors: Map<ClientID, Cursor>,
-  cursorsContainer: null | HTMLElement,
-  doc: Doc,
-  docMap: Map<string, Doc>,
-  editor: LexicalEditor,
-  excludedProperties: ExcludedProperties,
-  id: string,
-  isBootstrapping: boolean,
-  nodeProperties: Map<string, {[property: string]: unknown}>,
-};
+export interface BaseBinding {
+  clientID: number;
+  cursors: Map<ClientID, Cursor>;
+  cursorsContainer: null | HTMLElement;
+  cursorHighlightSheet: CSSStyleSheet | null;
+  doc: Doc;
+  docMap: Map<string, Doc>;
+  editor: LexicalEditor;
+  id: string;
+  nodeProperties: Map<string, {[property: string]: unknown}>;
+  excludedProperties: ExcludedProperties;
+  isBootstrapping: boolean;
+}
 
-export type Binding = {
-  ...BaseBinding,
-  _movedNodeKeys?: Set<NodeKey>,
+export interface Binding extends BaseBinding {
+  _movedNodeKeys?: Set<NodeKey>;
   collabNodeMap: Map<
     NodeKey,
     | CollabElementNode
     | CollabTextNode
     | CollabDecoratorNode
     | CollabLineBreakNode,
-  >,
-  root: CollabElementNode,
-};
+  >;
+  root: CollabElementNode;
+}
 
-// CollabV2Mapping is an internal class with no public TypeScript export; model
-// it as an opaque nominal type (like Highlight above) so the v2 binding's
-// `mapping` field is distinct rather than `any`/`Object`.
-declare class CollabV2Mapping {}
+type SharedType = XmlElement | XmlText;
 
-export type BindingV2 = {
-  ...BaseBinding,
-  mapping: CollabV2Mapping,
-  root: XmlElement,
-};
+declare class CollabV2Mapping {
+  set(sharedType: SharedType, node: LexicalNode | TextNode[]): void;
+  get(sharedType: XmlElement): LexicalNode | undefined;
+  get(sharedType: XmlText): TextNode[] | undefined;
+  get(sharedType: SharedType): LexicalNode | TextNode[] | undefined;
+  getSharedType(node: LexicalNode): SharedType | undefined;
+  delete(sharedType: SharedType): void;
+  deleteNode(nodeKey: NodeKey): void;
+  has(sharedType: SharedType): boolean;
+  clear(): void;
+}
 
-// AnyBinding is not part of the public TypeScript export surface; it is kept
-// local so it can type the binding parameter below.
+export interface BindingV2 extends BaseBinding {
+  mapping: CollabV2Mapping;
+  root: XmlElement;
+}
+
 type AnyBinding = Binding | BindingV2;
 
-export type ExcludedProperties = Map<Class<LexicalNode>, Set<string>>;
+export type ExcludedProperties = Map<Klass<LexicalNode>, Set<string>>;
 
-declare export class CollabDecoratorNode {
+type IntentionallyMarkedAsDirtyElement = boolean;
+
+declare class CollabDecoratorNode {
   _xmlElem: XmlElement;
   _key: NodeKey;
-  _parent: CollabElementNode;
+  _parent: CollabElementNode | CollabDecoratorNode;
   _type: string;
-  _unobservers: Set<() => void>;
 
   constructor(
     xmlElem: XmlElement,
-    parent: CollabElementNode,
+    parent: CollabElementNode | CollabDecoratorNode,
     type: string,
   ): void;
 
-  getPrevNode(nodeMap: null | NodeMap): null | DecoratorNode<{...}>;
+  getPrevNode(nodeMap: null | NodeMap): null | DecoratorNode<unknown>;
 
-  getNode(): null | DecoratorNode<{...}>;
+  getNode(): null | DecoratorNode<unknown>;
 
   getSharedType(): XmlElement;
 
@@ -173,7 +209,7 @@ declare export class CollabDecoratorNode {
 
   syncPropertiesFromLexical(
     binding: Binding,
-    nextLexicalNode: DecoratorNode<{...}>,
+    nextLexicalNode: DecoratorNode<unknown>,
     prevNodeMap: null | NodeMap,
   ): void;
 
@@ -182,22 +218,32 @@ declare export class CollabDecoratorNode {
     keysChanged: null | Set<string>,
   ): void;
 
+  syncSlotsFromYjs(binding: Binding, lexicalNode: DecoratorNode<unknown>): void;
+
+  syncSlotsFromLexical(
+    binding: Binding,
+    nextLexicalNode: DecoratorNode<unknown>,
+    prevNodeMap: null | NodeMap,
+    dirtyElements: null | Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
+    dirtyLeaves: null | Set<NodeKey>,
+  ): void;
+
   destroy(binding: Binding): void;
 }
 
-declare export class CollabLineBreakNode {
-  _map: YMap;
+declare class CollabLineBreakNode {
+  _map: YMap<unknown>;
   _key: NodeKey;
   _parent: CollabElementNode;
   _type: 'linebreak';
 
-  constructor(map: YMap, parent: CollabElementNode): void;
+  constructor(map: YMap<unknown>, parent: CollabElementNode): void;
 
   getNode(): null | LineBreakNode;
 
   getKey(): NodeKey;
 
-  getSharedType(): YMap;
+  getSharedType(): YMap<unknown>;
 
   getType(): string;
 
@@ -208,8 +254,8 @@ declare export class CollabLineBreakNode {
   destroy(binding: Binding): void;
 }
 
-declare export class CollabTextNode {
-  _map: YMap;
+declare class CollabTextNode {
+  _map: YMap<unknown>;
   _key: NodeKey;
   _parent: CollabElementNode;
   _text: string;
@@ -217,7 +263,7 @@ declare export class CollabTextNode {
   _normalized: boolean;
 
   constructor(
-    map: YMap,
+    map: YMap<unknown>,
     text: string,
     parent: CollabElementNode,
     type: string,
@@ -227,7 +273,7 @@ declare export class CollabTextNode {
 
   getNode(): null | TextNode;
 
-  getSharedType(): YMap;
+  getSharedType(): YMap<unknown>;
 
   getType(): string;
 
@@ -253,9 +299,7 @@ declare export class CollabTextNode {
   destroy(binding: Binding): void;
 }
 
-type IntentionallyMarkedAsDirtyElement = boolean;
-
-declare export class CollabElementNode {
+declare class CollabElementNode {
   _key: NodeKey;
   _children: (
     | CollabElementNode
@@ -265,11 +309,11 @@ declare export class CollabElementNode {
   )[];
   _xmlText: XmlText;
   _type: string;
-  _parent: null | CollabElementNode;
+  _parent: null | CollabElementNode | CollabDecoratorNode;
 
   constructor(
     xmlText: XmlText,
-    parent: null | CollabElementNode,
+    parent: null | CollabElementNode | CollabDecoratorNode,
     type: string,
   ): void;
 
@@ -294,9 +338,21 @@ declare export class CollabElementNode {
     keysChanged: null | Set<string>,
   ): void;
 
-  applyChildrenYjsDelta(binding: Binding, deltas: TextOperation[]): void;
+  applyChildrenYjsDelta(
+    binding: Binding,
+    deltas: {
+      insert?: string | {...} | YAbstractType,
+      delete?: number,
+      retain?: number,
+      attributes?: {
+        [x: string]: unknown,
+      },
+    }[],
+  ): void;
 
   syncChildrenFromYjs(binding: Binding): void;
+
+  syncSlotsFromYjs(binding: Binding, lexicalNode: ElementNode): void;
 
   syncPropertiesFromLexical(
     binding: Binding,
@@ -308,6 +364,14 @@ declare export class CollabElementNode {
     binding: Binding,
     index: number,
     key: NodeKey,
+    prevNodeMap: null | NodeMap,
+    dirtyElements: null | Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
+    dirtyLeaves: null | Set<NodeKey>,
+  ): void;
+
+  syncSlotsFromLexical(
+    binding: Binding,
+    nextLexicalNode: ElementNode,
     prevNodeMap: null | NodeMap,
     dirtyElements: null | Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
     dirtyLeaves: null | Set<NodeKey>,
@@ -351,24 +415,19 @@ declare export class CollabElementNode {
   destroy(binding: Binding): void;
 }
 
-declare export function createUndoManager(
-  binding: Binding,
-  root: XmlText,
-): UndoManager;
+export interface CreateYjsBindingOptions {
+  editor: LexicalEditor;
+  id: string;
+  doc: Doc;
+  docMap: Map<string, Doc>;
+  excludedProperties?: ExcludedProperties;
+  rootName?: string;
+  getXmlText?: (doc: Doc) => XmlText;
+}
 
-declare export function initLocalState(
-  provider: Provider,
-  name: string,
-  color: string,
-  focusing: boolean,
-): void;
-
-declare export function setLocalStateFocus(
-  provider: Provider,
-  name: string,
-  color: string,
-  focusing: boolean,
-): void;
+declare export function createYjsBinding(
+  options: CreateYjsBindingOptions,
+): Binding;
 
 declare export function createBinding(
   editor: LexicalEditor,
@@ -379,25 +438,11 @@ declare export function createBinding(
   excludedProperties?: ExcludedProperties,
 ): Binding;
 
-export type CreateYjsBindingOptions = {
-  editor: LexicalEditor,
-  id: string,
-  doc: Doc,
-  docMap: Map<string, Doc>,
-  excludedProperties?: ExcludedProperties,
-  rootName?: string,
-  getXmlText?: (doc: Doc) => XmlText,
-};
-
-declare export function createYjsBinding(
-  options: CreateYjsBindingOptions,
-): Binding;
-
-export type CreateBindingV2Options__EXPERIMENTAL = {
-  excludedProperties?: ExcludedProperties,
-  rootName?: string,
-  getXmlElement?: (doc: Doc) => XmlElement,
-};
+export interface CreateBindingV2Options__EXPERIMENTAL {
+  excludedProperties?: ExcludedProperties;
+  rootName?: string;
+  getXmlElement?: (doc: Doc) => XmlElement;
+}
 
 declare export function createBindingV2__EXPERIMENTAL(
   editor: LexicalEditor,
@@ -407,21 +452,42 @@ declare export function createBindingV2__EXPERIMENTAL(
   options?: CreateBindingV2Options__EXPERIMENTAL,
 ): BindingV2;
 
-export type SyncCursorPositionsOptions = {
-  getAwarenessStates?: (
-    binding: Binding,
-    provider: Provider,
-  ) => Map<number, UserState>,
-  selectionHighlight?: boolean,
-};
+declare export function createUndoManager(
+  binding: BaseBinding,
+  root: XmlText | XmlElement,
+): UndoManager;
 
-declare export function syncCursorPositions(
-  binding: Binding,
+declare export function initLocalState(
   provider: Provider,
-  options?: SyncCursorPositionsOptions,
+  name: string,
+  color: string,
+  focusing: boolean,
+  awarenessData: interface {},
 ): void;
 
-declare export function removeCursorHighlightRule(highlightName: string): void;
+declare export function setLocalStateFocus(
+  provider: Provider,
+  name: string,
+  color: string,
+  focusing: boolean,
+  awarenessData: interface {},
+): void;
+
+type AnyCollabNode =
+  | CollabDecoratorNode
+  | CollabElementNode
+  | CollabTextNode
+  | CollabLineBreakNode;
+
+declare export function getAnchorAndFocusCollabNodesForUserState(
+  binding: Binding,
+  userState: UserState,
+): {
+  anchorCollabNode: AnyCollabNode | null,
+  anchorOffset: number,
+  focusCollabNode: AnyCollabNode | null,
+  focusOffset: number,
+};
 
 declare export function $getAnchorAndFocusForUserState(
   binding: AnyBinding,
@@ -432,6 +498,39 @@ declare export function $getAnchorAndFocusForUserState(
   focusKey: NodeKey | null,
   focusOffset: number,
 };
+
+declare export function removeCursorHighlightRule(
+  binding: BaseBinding,
+  highlightName: string,
+): void;
+
+export type SyncCursorPositionsFn = (
+  binding: AnyBinding,
+  provider: Provider,
+  options?: SyncCursorPositionsOptions,
+) => void;
+
+type SyncCursorPositionsOptions = {
+  getAwarenessStates?: (
+    binding: BaseBinding,
+    provider: Provider,
+  ) => Map<number, UserState>,
+  selectionHighlight?: boolean,
+};
+
+declare export function syncCursorPositions(
+  binding: AnyBinding,
+  provider: Provider,
+  options?: SyncCursorPositionsOptions,
+): void;
+
+declare export function syncYjsChangesToLexical(
+  binding: Binding,
+  provider: Provider,
+  events: YEvent<YText>[],
+  isFromUndoManger: boolean,
+  syncCursorPositionsFn?: SyncCursorPositionsFn,
+): void;
 
 declare export function syncLexicalUpdateToYjs(
   binding: Binding,
@@ -444,13 +543,26 @@ declare export function syncLexicalUpdateToYjs(
   tags: Set<string>,
 ): void;
 
-declare export function syncYjsChangesToLexical(
-  binding: Binding,
+declare export function syncYjsChangesToLexicalV2__EXPERIMENTAL(
+  binding: BindingV2,
   provider: Provider,
-  events: YjsEvent[],
+  events: YEvent<XmlElement | XmlText>[],
+  transaction: Transaction,
+  isFromUndoManger: boolean,
 ): void;
 
-declare export var CONNECTED_COMMAND: LexicalCommand<boolean>;
-declare export var TOGGLE_CONNECT_COMMAND: LexicalCommand<boolean>;
+declare export function syncYjsStateToLexicalV2__EXPERIMENTAL(
+  binding: BindingV2,
+  provider: Provider,
+): void;
 
-export type {Provider};
+declare export function syncLexicalUpdateToYjsV2__EXPERIMENTAL(
+  binding: BindingV2,
+  provider: Provider,
+  prevEditorState: EditorState,
+  currEditorState: EditorState,
+  dirtyElements: Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
+  dirtyLeaves: Set<NodeKey>,
+  normalizedNodes: Set<NodeKey>,
+  tags: Set<string>,
+): void;

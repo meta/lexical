@@ -202,7 +202,7 @@ function inventory(): Map<string, Set<string>> {
     fs.realpathSync(decl.getSourceFile().fileName).startsWith(yDir);
   const nameOf = (decl: ts.Node): string => {
     const parts: string[] = [];
-    for (let p: ts.Node | undefined = decl; p && !ts.isSourceFile(p); ) {
+    for (let p: ts.Node | undefined = decl; p && !ts.isSourceFile(p);) {
       const name = (p as {name?: ts.Node}).name;
       if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name))) {
         parts.unshift(name.text);

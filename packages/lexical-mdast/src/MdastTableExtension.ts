@@ -58,6 +58,7 @@ import {
 import {gfmTableFromMarkdown, gfmTableToMarkdown} from 'mdast-util-gfm-table';
 import {gfmTable} from 'micromark-extension-gfm-table';
 
+import {referenceNeutral} from './compile';
 import {$append, $isBlockLevelNode, inlineMarker} from './handlers';
 import {getExportedLengths, registerTableCellCodeHandler} from './MdastExport';
 import {MdastExtension} from './MdastExtension';
@@ -568,20 +569,18 @@ const $exportTable: MdastExportHandler = (node, ctx) => {
         return header ? gfmAlign($cellFormat(header.cell)) : null;
       }),
       children: written.map(cells => ({
-        children: columns(
-          (column): TableCell => ({
-            children:
-              cells[column] && cells[column].origin
-                ? // The lines of the cell, separated by breaks (which the
-                  // cell writer below writes as `<br>`).
-                  $linesOf(cells[column].cell).flatMap(
-                    (line, i): PhrasingContent[] =>
-                      i > 0 ? [{type: 'break'}, ...line] : line,
-                  )
-                : [],
-            type: 'tableCell',
-          }),
-        ),
+        children: columns((column): TableCell => ({
+          children:
+            cells[column] && cells[column].origin
+              ? // The lines of the cell, separated by breaks (which the
+                // cell writer below writes as `<br>`).
+                $linesOf(cells[column].cell).flatMap(
+                  (line, i): PhrasingContent[] =>
+                    i > 0 ? [{type: 'break'}, ...line] : line,
+                )
+              : [],
+          type: 'tableCell',
+        })),
         type: 'tableRow',
       })),
       type: 'table',
@@ -740,7 +739,9 @@ export const MdastTableExtension = defineExtension({
         /* @__PURE__ */ gfmTableFromMarkdown(),
         gfmTableHtmlFromMarkdown,
       ],
-      micromarkExtensions: [/* @__PURE__ */ gfmTable()],
+      // The rows and cells of a table do not change when a character in a
+      // cell is written as a reference.
+      micromarkExtensions: [referenceNeutral(gfmTable)],
       toMarkdownExtensions: [gfmTableCellsToMarkdown()],
     }),
   ],

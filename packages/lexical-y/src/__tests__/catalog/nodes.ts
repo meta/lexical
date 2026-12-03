@@ -225,10 +225,7 @@ export interface NodeShape {
   readonly classes: readonly Klass<LexicalNode>[];
   /** Where the classes come from. */
   readonly source:
-    | 'lexical'
-    | '@lexical/*'
-    | 'playground'
-    | 'downstream stand-in';
+    'lexical' | '@lexical/*' | 'playground' | 'downstream stand-in';
   /** For text shapes: the TextNode mode. */
   readonly textMode?: TextMode;
   /** Free-form tags the matrix selects on (see TAGS). */
