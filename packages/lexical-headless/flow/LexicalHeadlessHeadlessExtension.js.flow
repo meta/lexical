@@ -10,3 +10,12 @@
 /**
  * LexicalHeadlessHeadlessExtension
  */
+
+import type {ExtensionConfigBase, LexicalExtension} from 'lexical';
+
+declare export const HeadlessExtension: LexicalExtension<
+  ExtensionConfigBase,
+  '@lexical/headless/Headless',
+  void,
+  unknown,
+>;

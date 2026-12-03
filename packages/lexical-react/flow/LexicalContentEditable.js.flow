@@ -7,74 +7,49 @@
  * @flow strict
  */
 
-import type { LexicalEditor } from 'lexical';
-// $FlowFixMe[cannot-resolve-module] - Not able to type this with a flow extension
-import type {TRefFor} from 'CoreTypes.flow';
+import type {LexicalEditor} from 'lexical';
 
 import * as React from 'react';
 
-type InlineStyle = {
-  [key: string]: unknown,
-};
+export type ContentEditableElementProps = {
+  editor: LexicalEditor,
+  ariaActiveDescendant?: React.AriaAttributes['aria-activedescendant'],
+  ariaAutoComplete?: React.AriaAttributes['aria-autocomplete'],
+  ariaControls?: React.AriaAttributes['aria-controls'],
+  ariaDescribedBy?: React.AriaAttributes['aria-describedby'],
+  ariaErrorMessage?: React.AriaAttributes['aria-errormessage'],
+  ariaExpanded?: React.AriaAttributes['aria-expanded'],
+  ariaInvalid?: React.AriaAttributes['aria-invalid'],
+  ariaLabel?: React.AriaAttributes['aria-label'],
+  ariaLabelledBy?: React.AriaAttributes['aria-labelledby'],
+  ariaMultiline?: React.AriaAttributes['aria-multiline'],
+  ariaOwns?: React.AriaAttributes['aria-owns'],
+  ariaRequired?: React.AriaAttributes['aria-required'],
+  autoCapitalize?: HTMLDivElement['autocapitalize'],
+  'data-testid'?: string | null | undefined,
+  ...
+} & Omit<React.AllHTMLAttributes<HTMLDivElement>, 'placeholder'>;
 
-// Due to Flow limitations, we prefer fixed types over the built-in inexact HTMLElement
-type HTMLDivElementDOMProps = Readonly<{
-  'aria-label'?: void | string,
-  'aria-labeledby'?: void | string,
-  'aria-activedescendant'?: void | string,
-  'aria-autocomplete'?: void | string,
-  'aria-describedby'?: void | string,
-  'aria-errormessage'?: void | string,
-  'aria-invalid'?: void | boolean,
-  'aria-owns'?: void | string,
-  'title'?: void | string,
-  onClick?: void | ((e: SyntheticEvent<HTMLDivElement>) => unknown),
-  autoCapitalize?: void | boolean,
-  autoComplete?: void | boolean,
-  autoCorrect?: void | boolean,
-  id?: void | string,
-  className?: void | string,
-  'data-testid'?: void | string,
-  role?: void | string,
-  spellCheck?: void | boolean,
-  suppressContentEditableWarning?: void | boolean,
-  tabIndex?: void | number,
-  style?: void | InlineStyle | CSSStyleDeclaration,
-  'data-testid'?: void | string,
-}>;
+declare export const ContentEditableElement: React.ForwardRefExoticComponent<
+  ContentEditableElementProps & React.RefAttributes<HTMLDivElement>,
+>;
 
-export type PlaceholderProps =
-  | Readonly<{
-      'aria-placeholder'?: void,
-      placeholder?: null,
-    }>
-  | Readonly<{
-      'aria-placeholder': string,
-      placeholder:
-        | ((isEditable: boolean) => null | React.Node)
-        | null
-        | React.Node,
-    }>;
+export type ContentEditableProps = Omit<ContentEditableElementProps, 'editor'> &
+  (
+    | {
+        'aria-placeholder'?: undefined,
+        placeholder?: null,
+        ...
+      }
+    | {
+        'aria-placeholder': string,
+        placeholder:
+          | ((isEditable: boolean) => null | React.JSX.Element)
+          | React.JSX.Element,
+        ...
+      }
+  );
 
-export type ContentEditableProps = Readonly<{
-  ...HTMLDivElementDOMProps,
-  ariaActiveDescendant?: string,
-  ariaAutoComplete?: string,
-  ariaControls?: string,
-  ariaDescribedBy?: string,
-  ariaErrorMessage?: string,
-  ariaExpanded?: boolean,
-  ariaInvalid?: boolean,
-  ariaLabel?: string,
-  ariaLabelledBy?: string,
-  ariaMultiline?: boolean,
-  ariaOwns?: string,
-  ariaRequired?: string,
-  autoCapitalize?: boolean,
-  ...PlaceholderProps,
-}>;
-
-declare export var ContentEditable: component(
-  ref?: React.RefSetter<HTMLDivElement>,
-  ...ContentEditableProps
-);
+declare export const ContentEditable: React.ForwardRefExoticComponent<
+  ContentEditableProps & React.RefAttributes<HTMLDivElement>,
+>;

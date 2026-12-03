@@ -7,15 +7,11 @@
  * @flow strict
  */
 
-type LinkAttributes = {
-  rel?: null | string;
-  target?: null | string;
-  title?: null | string;
-};
+import type {LinkAttributes} from '@lexical/link';
 
-type Props = Readonly<{
+type Props = {
   validateUrl?: (url: string) => boolean,
   attributes?: LinkAttributes,
-}>;
+};
 
 declare export function LinkPlugin(props: Props): null;

@@ -19,6 +19,7 @@ deprecated-type=error
 [options]
 server.max_workers=4
 component_syntax=true
+experimental.tslib_syntax=true
 
 ;; [generated-start update-flowconfig]
 module.name_mapper='^lexical$' -> '<PROJECT_ROOT>/packages/lexical/flow/Lexical.js.flow'

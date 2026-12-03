@@ -7,22 +7,12 @@
  * @flow strict
  */
 
-import type {BaseSelection, EditorState, LexicalEditor} from 'lexical';
+import type {HistoryState} from '@lexical/history';
 
-export type HistoryStateEntry = {
-  editor: LexicalEditor,
-  editorState: EditorState,
-  undoSelection?: BaseSelection | null,
-};
+export {createEmptyHistoryState} from '@lexical/history';
+export type {HistoryState};
 
-export type HistoryState = {
-  current: null | HistoryStateEntry,
-  redoStack: HistoryStateEntry[],
-  undoStack: HistoryStateEntry[],
-};
-
-declare export function HistoryPlugin(v: {
+declare export function HistoryPlugin(props: {
+  delay?: number,
   externalHistoryState?: HistoryState,
-}): React.Node;
-
-declare export function createEmptyHistoryState(): HistoryState;
+}): null;

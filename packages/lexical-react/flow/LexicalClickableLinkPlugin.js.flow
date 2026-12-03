@@ -7,6 +7,7 @@
  * @flow strict
  */
 
-declare export function ClickableLinkPlugin(v: {
+declare export function ClickableLinkPlugin(props: {
   newTab?: boolean,
+  disabled?: boolean,
 }): null;

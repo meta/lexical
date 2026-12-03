@@ -533,6 +533,7 @@ declare export class LexicalNode {
   $config(): BaseStaticNodeConfig;
   constructor(key?: NodeKey): void;
   exportDOM(editor: LexicalEditor): DOMExportOutput;
+  // Single legacy signature: Flow's override check rejects subclass overload sets.
   exportJSON(compact?: false): SerializedLexicalNode;
   updateFromJSON(serializedNode: $FlowFixMe): this;
   getType(): string;
@@ -619,7 +620,7 @@ declare export class LexicalNode {
   getTextContentSize(includeDirectionless?: boolean): number;
   createDOM(config: EditorConfig, editor: LexicalEditor): HTMLElement;
   updateDOM(
-    // $FlowFixMe[unclear-type]
+    // $FlowFixMe[unclear-type] -- Required to be `this`, which Flow's variance model rejects
     prevNode: any,
     dom: HTMLElement,
     config: EditorConfig,
@@ -639,9 +640,9 @@ declare export class LexicalNode {
   selectNext(anchorOffset?: number, focusOffset?: number): RangeSelection;
   markDirty(): void;
   reconcileObservedMutation(dom: HTMLElement, editor: LexicalEditor): void;
-  // $FlowFixMe[unclear-type]
+  // $FlowFixMe[unclear-type] -- Required to be `this`, which Flow's variance model rejects
   afterCloneFrom(prevNode: any): void;
-  // $FlowFixMe[unclear-type]
+  // $FlowFixMe[unclear-type] -- Required to be `this`, which Flow's variance model rejects
   resetOnCopyNodeFrom(original: any): void;
 }
 export type NodeMap = Map<NodeKey, LexicalNode>;
@@ -928,6 +929,7 @@ declare export class LineBreakNode extends LexicalNode {
   createDOM(): HTMLElement;
   updateDOM(): false;
   isInline(): true;
+  // Union kept because Flow object properties are invariant (required != optional).
   static importJSON(
     serializedLineBreakNode:
       | SerializedLineBreakNode
@@ -1199,6 +1201,7 @@ declare export class ParagraphNode extends ElementNode {
     restoreSelection?: boolean,
   ): ParagraphNode;
   collapseAtStart(): boolean;
+  // Union kept because Flow object properties are invariant (required != optional).
   static importJSON(
     serializedParagraphNode:
       | SerializedParagraphNode
@@ -1547,6 +1550,7 @@ export type SerializedPartial<T extends SerializedLexicalNode> = {
   // under any element and `SerializedLexicalNode` is the only honest element
   // type. The conditional only asks *whether* `T` has children, so that a node
   // without them does not gain an optional one it never carries.
+  // Matched as Array: Flow compares array members invariantly (ReadonlyArray matches none).
   ...(T extends {children: Array<infer _C>, ...}
     ? {children?: Array<SerializedPartialNode>}
     : {}),
@@ -1639,7 +1643,7 @@ export interface SerializedEditorState {
 export type SerializedEditor = {
   // Either form: `editor.toJSON()` writes whichever one encloses it, so a
   // nested editor inside a compact document is compact and inside a legacy one
-  // is not.
+  // is not. Union kept because Flow object properties are invariant.
   editorState: SerializedEditorState | CompactSerializedEditorState,
 };
 
@@ -1733,7 +1737,7 @@ export type TextPointCaretSliceTuple<D extends CaretDirection> = Readonly<[
 declare export function $getAdjacentChildCaret<D extends CaretDirection>(caret: null | NodeCaret<D>): null | NodeCaret<D>;
 declare export function $getCaretRange<D extends CaretDirection>(anchor: PointCaret<D>, focus: PointCaret<D>): CaretRange<D>;
 declare export function $getChildCaret<T extends null | ElementNode, D extends CaretDirection>(origin: T, direction: D): ChildCaret<Exclude<T, null>, D> | Extract<T, null>;
-declare export function $getChildCaretOrSelf<Caret extends null | PointCaret<CaretDirection>>(caret: Caret): Caret | ChildCaret<ElementNode, NonNullable<Caret>['direction']>;
+declare export function $getChildCaretOrSelf<D extends CaretDirection = CaretDirection, Caret extends null | PointCaret<D> = null | PointCaret<D>>(caret: Caret): Caret | ChildCaret<ElementNode, D>;
 declare export function $getSiblingCaret<T extends null | LexicalNode, D extends CaretDirection>(origin: T, direction: D): SiblingCaret<Exclude<T, null>, D> | Extract<T, null>;
 declare export function $getTextNodeOffset(origin: TextNode, offset: number | CaretDirection): number;
 declare export function $getTextPointCaret<T extends null | TextNode, D extends CaretDirection>(origin: T, direction: D, offset: number | CaretDirection): TextPointCaret<Exclude<T, null>, D> | Extract<T, null>;
@@ -2447,7 +2451,7 @@ export type LexicalNodeConfig = Class<LexicalNode> | LexicalNodeReplacement;
 declare export function createSharedNodeState(
   nodeConfig: LexicalNodeConfig,
 ): SharedNodeState;
-declare export function createState<K extends string, V>(
+declare export function createState<K extends string | symbol, V>(
   key: K,
   valueConfig: StateValueConfig<V>,
 ): StateConfig<K, V>;
@@ -2595,7 +2599,8 @@ export type LexicalExtensionInit<Extension extends AnyLexicalExtension> =
   NonNullable<Extension['__initType']>;
 /**
  * The phantom brand properties that carry an extension's Config, Output and
- * Init types.
+ * Init types. Named optional read-only properties are used instead of `symbol`
+ * computed keys, which Flow parses as indexers.
  */
 export interface LexicalExtensionInternal<Config, Output, Init> extends LexicalExtensionInternalConfig<Config>, LexicalExtensionInternalOutput<Output> {
   readonly __initType?: Init;
@@ -2746,3 +2751,12 @@ export type {CompiledKeyboardShortcuts};
 declare export function compileKeyboardShortcuts<S extends KeyboardShortcutMatch>(
   shortcuts: Iterable<S>,
 ): CompiledKeyboardShortcuts<S>;
+// $FlowFixMe[unclear-type]
+export type KlassConstructor<Cls extends GenericConstructor<any>> =
+  GenericConstructor<InstanceType<Cls>> & {[k in keyof Cls]: Cls[k]};
+// $FlowFixMe[unclear-type]
+type GenericConstructor<T> = new (...args: any[]) => T;
+export type Klass<T extends LexicalNode> =
+  InstanceType<T['constructor']> extends T
+    ? T['constructor']
+    : GenericConstructor<T> & T['constructor'];
