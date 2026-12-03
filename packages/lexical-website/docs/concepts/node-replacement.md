@@ -53,7 +53,7 @@ returns true, and by default that is only true for the `text` type itself, not
 for subclasses. So unless your replacement overrides `isSimpleText()`:
 
 - when Lexical normalizes the document, it does not merge adjacent text that
-  has the same format and style, and it does not remove empty text;
+  has the same format, style and NodeState, and it does not remove empty text;
 - features that only work in simple text stay off, such as typeahead menus
   (`LexicalTypeaheadMenuPlugin`: mentions, the component picker).
 
@@ -79,6 +79,13 @@ Keep both checks:
 - **The mode check.** Without it, token and segmented text, such as mentions,
   would be simple text too: two mentions next to each other would be merged
   into one, and typeahead menus would open inside a mention.
+
+Once your replacement is simple text, normalization merges two neighboring
+replacement nodes whenever their mode, format, style and NodeState match, and
+the merged node keeps only the surviving node's own fields. If your replacement
+stores per-node data in a field of its own, keep that data in
+[NodeState](./node-state.md) instead, which normalization compares before
+merging, or keep such nodes apart with `toggleUnmergeable()`.
 
 Other `TextNode` subclasses, such as `CodeHighlightNode`, are deliberately not
 simple text.
