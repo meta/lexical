@@ -142,7 +142,10 @@ editor in a positioned container and lay the placeholder over the first line:
 
 The recipe keeps a one-line placeholder on one line and ends it with an
 ellipsis when it is too long. For a placeholder of several lines, leave out
-`white-space: nowrap` and `text-overflow: ellipsis` (and `overflow: hidden`).
+`white-space: nowrap` and `text-overflow: ellipsis` (and `overflow: hidden`),
+and give `.editor-input` a `min-height` that fits it: the placeholder is
+positioned over the editor and adds no height of its own, so a taller
+placeholder would run past the editor's bottom edge.
 
 As with a native `<input>`, the placeholder stays visible while the empty editor
 has focus and goes away as soon as there is content. It is only shown while the
