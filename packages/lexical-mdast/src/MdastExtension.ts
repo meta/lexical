@@ -163,7 +163,8 @@ export interface MdastConfig {
    * typed (`**你好。**世界`, `**你好。**abc`), for readers that follow the
    * CJK-friendly amendment, such as a CJK-friendly import, but keeps the
    * references beside a `_` run, which no reader opens or closes between two
-   * letters (`&#x61;*__。__&#x4E16;*&#x62;`).
+   * letters (`&#x61;*__。__&#x4E16;*&#x62;`), also in CJK text
+   * (`**日&#x672C;_&#x8A9E;_**`).
    */
   readonly exportPunctuation?: MdastPunctuationMode;
 }

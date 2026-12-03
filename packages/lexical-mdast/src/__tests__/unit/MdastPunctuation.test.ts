@@ -184,6 +184,15 @@ describe('Mdast punctuation modes', () => {
       '&#x61;*__。__&#x4E16;*&#x62;',
       '&#x61;*__。__&#x4E16;*&#x62;',
     ],
+    // Also in CJK text, where formatting touches formatting.
+    [
+      [
+        ['日本', bold],
+        ['語', bold | italic],
+      ],
+      '**日&#x672C;_&#x8A9E;_**',
+      '**日&#x672C;_&#x8A9E;_**',
+    ],
     // An escaped marker is no run.
     [
       [

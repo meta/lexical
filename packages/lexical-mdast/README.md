@@ -246,7 +246,8 @@ configExtension(MdastExtension, {exportPunctuation: 'cjk-friendly'});
 
 It keeps the references beside a `_` run, which the export writes where
 formatting touches formatting and which no reader opens or closes between two
-letters (`&#x61;*__。__&#x4E16;*&#x62;`).
+letters (`&#x61;*__。__&#x4E16;*&#x62;`), also in CJK text: bold `日本`
+followed by bold italic `語` exports as `**日&#x672C;_&#x8A9E;_**`.
 
 A CJK-friendly import reads the `~~` runs of `MdastStrikethroughExtension`
 as it reads emphasis. A strikethrough syntax contributed some other way
