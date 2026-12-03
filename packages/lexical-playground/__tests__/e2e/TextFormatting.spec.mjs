@@ -488,21 +488,27 @@ test.describe('TextFormatting', () => {
   }) => {
     await focusEditor(page);
     await page.keyboard.type('Hello world!');
+    await moveLeft(page);
     await selectCharacters(page, 'left', 5);
+    // Not the default 16px, so restoring a default instead would fail.
+    await click(page, '.font-increment');
 
     const fontSizeInput = locate(page, '.font-size-input');
-    const fontSize = await fontSizeInput.inputValue();
+    await expect(fontSizeInput).toHaveValue('18');
     await click(page, '.font-size-input');
     await fill(page, '.font-size-input', '');
-    await focusEditor(page);
+    // Blur without focusing the editor, which would move the caret into 16px text.
+    await fontSizeInput.blur();
 
-    await expect(fontSizeInput).toHaveValue(fontSize);
+    await expect(fontSizeInput).toHaveValue('18');
     await expect(locate(page, '.font-decrement')).toBeEnabled();
     await assertHTML(
       page,
       html`
         <p class="PlaygroundEditorTheme__paragraph" dir="auto">
-          <span data-lexical-text="true">Hello world!</span>
+          <span data-lexical-text="true">Hello</span>
+          <span style="font-size: 18px;" data-lexical-text="true">world</span>
+          <span data-lexical-text="true">!</span>
         </p>
       `,
     );
