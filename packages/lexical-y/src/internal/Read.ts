@@ -1096,19 +1096,61 @@ export class Reader {
   }
 
   /**
+   * When the composing line's own marker is gone (e.g. a peer joined it into
+   * the next line), returns the surviving next line's end marker if
+   * `$materialize` will reuse the composing line node for the merged line
+   * (same rule as `composedLine` in `$materialize`); null otherwise.
+   */
+  private joinedComposingEnd(unit: Unit, hidden: Hidden | null): Item | null {
+    const view = this.view;
+    if (unit.end === null || !isGoneIn(view, unit.end)) {
+      return null;
+    }
+    const units = unit.cs.units;
+    const k = units.indexOf(unit);
+    if (k < 0) {
+      return null;
+    }
+    let j = k + 1;
+    while (
+      j < units.length &&
+      units[j].end !== null &&
+      isGoneIn(view, units[j].end!)
+    ) {
+      j++;
+    }
+    if (
+      j >= units.length ||
+      units[j].end === null ||
+      units[j].kind !== 'line'
+    ) {
+      return null;
+    }
+    const targetEnd = units[j].end!;
+    for (let p = unit.end.right; p !== null && p !== targetEnd; p = p.right) {
+      if (isShownEndIn(view, p, hidden) && !this.state.unitByEnd.has(p)) {
+        return null;
+      }
+    }
+    return targetEnd;
+  }
+
+  /**
    * Hold back what a remote change did to the line (`unit`) or inline
    * container (null) being composed (see Hidden): the items it inserted,
    * those it deleted that were held back already, and, with `attrs`, the
    * attributes it set on the line's marker. Returns whether all of it is
    * held; the line is otherwise read for the rest, without what is held.
    * A change that removes something the editor shows (Yjs does not keep
-   * it) is read whole, its inserts too, so the line never shows a word it
-   * replaced without its replacement; lines it makes before the line are
-   * not the line's, and are read (see $linesBefore). In a document read as
-   * paired runs, a format item it deletes is not such a thing: the line
-   * goes on showing it until the hold ends (see Hidden#keeps), as it goes
-   * on without the format items the change inserted; one the change both
-   * inserted and deleted was never shown. Content it deletes is read whole.
+   * it) must read the line now, its content inserts too, so the line never
+   * shows a word it replaced without its replacement; lines it makes before
+   * the line are not the line's, and are read (see $linesBefore). On a
+   * remote change that must read the line now while composing a TextNode,
+   * in-line `ContentFormat` changes (re-tokenization, wrappers, text formats
+   * and node state) and marker attribute changes are still held back until
+   * composition ends so the composing TextNode and its live DOM text node
+   * are never replaced, reparented or split mid-composition. Local undo/redo
+   * transactions (`change.local`) bypass this selective hold on forced reads.
    */
   private $hold(unit: Unit | null, items: Item[], attrs: boolean): boolean {
     const state = this.state;
@@ -1120,19 +1162,16 @@ export class Reader {
       return false;
     }
     let hidden = state.hidden;
+    let mustRead = false;
     // An item the hold keeps whose run this change makes reach past the
     // line (what bounded it is gone now, or its other half is back): it
     // shows no more, and the line reads the change at once.
     if (hidden !== null && hidden.keepsAny()) {
-      let dropped = false;
       for (const it of [...hidden.keptItems()]) {
         if (!this.runInLine(it)) {
           hidden.drop(it);
-          dropped = true;
+          mustRead = true;
         }
-      }
-      if (dropped) {
-        return false;
       }
     }
     // Deleted format items the line goes on showing (see Hidden#keeps).
@@ -1140,7 +1179,8 @@ export class Reader {
     for (const it of items) {
       if (it.deleted && !isHeld(it, hidden)) {
         if (!(it.content instanceof ContentFormat)) {
-          return false;
+          mustRead = true;
+          continue;
         }
         if (this.change === null || !this.change.insertSet.hasId(it.id)) {
           if (!this.runInLine(it)) {
@@ -1150,7 +1190,8 @@ export class Reader {
             // is removed, and its run would reach on past the line. The
             // line reads the removal now, as it reads any removal outside
             // paired runs.
-            return false;
+            mustRead = true;
+            continue;
           }
           kept.push(it);
         }
@@ -1158,22 +1199,114 @@ export class Reader {
     }
     const before =
       unit === null ? null : this.$linesBefore(unit, new Set(items));
-    const held = items.filter(
-      it => !it.deleted && (before === null || !before.has(it)),
-    );
+    const view = this.view;
+    const isRemote = this.change === null || !this.change.local;
+    const composedKey = state.editor._compositionKey;
+    const composedNode =
+      composedKey === null ? null : $getNodeByKey(composedKey);
+    const hasComposedText = $isTextNode(composedNode);
+    const end =
+      unit === null ||
+      before !== null ||
+      (unit.end !== null && isGoneIn(view, unit.end))
+        ? null
+        : unit.end;
+    const hasLiveSplit =
+      mustRead &&
+      unit !== null &&
+      items.some(it => isShownEndIn(view, it, hidden) && it !== unit.end);
+    let held: Item[];
+    const holdMarker = !mustRead || (isRemote && hasComposedText);
+    if (mustRead) {
+      if (!isRemote || !hasComposedText) {
+        held = [];
+        kept.length = 0;
+      } else {
+        const targetEnd =
+          unit === null ? null : (end ?? this.joinedComposingEnd(unit, hidden));
+        const inTargetLine = (it: Item): boolean => {
+          if (unit === null) {
+            return true;
+          }
+          if (targetEnd === null) {
+            return false;
+          }
+          for (let p: Item | null = it; p !== null; p = p.right) {
+            if (p === targetEnd) {
+              return true;
+            }
+            if (isShownEndIn(view, p, hidden)) {
+              return false;
+            }
+          }
+          return false;
+        };
+        held = items.filter(
+          it =>
+            !it.deleted &&
+            it.content instanceof ContentFormat &&
+            (before === null || !before.has(it)) &&
+            inTargetLine(it),
+        );
+        const filteredKept = kept.filter(inTargetLine);
+        kept.length = 0;
+        for (const it of filteredKept) {
+          kept.push(it);
+        }
+      }
+    } else {
+      held = items.filter(
+        it => !it.deleted && (before === null || !before.has(it)),
+      );
+    }
+    const sameAttr = (a: unknown, b: unknown): boolean =>
+      a === b ||
+      (a !== undefined &&
+        b !== undefined &&
+        stableStringify(a) === stableStringify(b));
+    // Reconcile any existing held marker attributes against the marker's live
+    // stored values so a later revert/undo (even on a transaction that starts
+    // no new hold) never leaves a stale `marker.now` to be written back over
+    // the revert when composition ends. Track keys that reverted back to `was`
+    // so the `changed` loop below does not re-add them with their pre-revert
+    // value as a new `was`.
+    const reconciled = new Set<string>();
+    if (
+      hidden !== null &&
+      hidden.marker !== null &&
+      end !== null &&
+      attrs &&
+      hidden.marker.ends.has(end)
+    ) {
+      const nowAttrs = typeOf(end).getAttrs() as Attrs;
+      for (const k of [...hidden.marker.now.keys()]) {
+        const cur = nowAttrs[k];
+        if (sameAttr(cur, hidden.marker.was.get(k))) {
+          reconciled.add(k);
+          hidden.marker.was.delete(k);
+          hidden.marker.now.delete(k);
+        } else {
+          hidden.marker.now.set(k, cur);
+        }
+      }
+      if (hidden.marker.was.size === 0) {
+        hidden.marker = null;
+      }
+    }
     // The marker's attributes this client owns, with the values they had
     // (the line is read for lines made before it, its marker too); a change
     // of attributes it does not own changes nothing it shows.
-    const end = unit === null || before !== null ? null : unit.end;
     const changed =
-      attrs && end !== null && this.attrsBefore !== null
+      attrs &&
+      holdMarker &&
+      end !== null &&
+      !hasLiveSplit &&
+      this.attrsBefore !== null
         ? this.$ownedChanges(end, hidden)
         : null;
-    if (
-      held.length > 0 ||
-      kept.length > 0 ||
-      (changed !== null && changed.size > 0)
-    ) {
+    const hasNewMarkerChange =
+      changed !== null && [...changed.keys()].some(k => !reconciled.has(k));
+    if (held.length > 0 || kept.length > 0 || hasNewMarkerChange) {
       if (hidden === null) {
         hidden = new Hidden(this.composingKey!);
         state.hidden = hidden;
@@ -1184,7 +1317,7 @@ export class Reader {
       for (const it of kept) {
         hidden.keep(it);
       }
-      if (changed !== null && changed.size > 0) {
+      if (hasNewMarkerChange && changed !== null) {
         const marker = hidden.marker || {
           ends: new Set<Item>(),
           now: new Map<string, unknown>(),
@@ -1192,16 +1325,29 @@ export class Reader {
         };
         const now = typeOf(end!).getAttrs() as Attrs;
         for (const [k, v] of changed) {
+          if (reconciled.has(k)) {
+            continue;
+          }
           if (!marker.was.has(k)) {
             marker.was.set(k, v);
           }
-          marker.now.set(k, now[k]);
+          const cur = now[k];
+          if (sameAttr(cur, marker.was.get(k))) {
+            marker.was.delete(k);
+            marker.now.delete(k);
+          } else {
+            marker.now.set(k, cur);
+          }
         }
-        marker.ends.add(end!);
-        hidden.marker = marker;
+        if (marker.was.size > 0) {
+          marker.ends.add(end!);
+          hidden.marker = marker;
+        } else if (hidden.marker === marker) {
+          hidden.marker = null;
+        }
       }
     }
-    return before === null && (!attrs || changed !== null);
+    return !mustRead && before === null && (!attrs || changed !== null);
   }
 
   /**
