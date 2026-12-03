@@ -35,6 +35,7 @@ import {
   type RegisteredNodes,
   resetEditor,
   type Transform,
+  type UpdateCallbackOwner,
 } from './LexicalEditor';
 import {
   cloneEditorState,
@@ -109,6 +110,10 @@ let infiniteTransformCount = 0;
  */
 const pendingStatesSkippingTransforms =
   /* @__PURE__ */ new WeakSet<EditorState>();
+
+// Keep the queue callable for internal consumers that append their own work.
+const callbackOwner = Symbol('update callback owner');
+type DeferredCallback = (() => void) & {[callbackOwner]?: UpdateCallbackOwner};
 
 /** Whether an update made pending `state` with `skipTransforms`. */
 export function isPendingStateSkippingTransforms(state: EditorState): boolean {
@@ -682,6 +687,7 @@ function $commitPendingUpdatesImpl(
     // the pending editor state before this scheduled commit ran.
     if (!editor._updating && editor._deferred.length > 0) {
       triggerDeferredUpdateCallbacks(editor, editor._deferred);
+      $triggerEnqueuedUpdates(editor);
     }
     return;
   }
@@ -1250,11 +1256,7 @@ function $processNestedUpdates(
       const [nextUpdateFn, options] = queuedUpdate;
       const pendingEditorState = editor._pendingEditorState;
 
-      let onUpdate;
-
       if (options !== undefined) {
-        onUpdate = options.onUpdate;
-
         if (options.skipTransforms) {
           skipTransforms = true;
         }
@@ -1266,17 +1268,26 @@ function $processNestedUpdates(
           pendingEditorState._flushSync = true;
         }
 
-        if (onUpdate) {
-          editor._deferred.push(onUpdate);
-        }
-
         addTags(editor, options.tag);
       }
 
       if (pendingEditorState == null) {
         $beginUpdate(editor, nextUpdateFn, options);
       } else {
-        nextUpdateFn();
+        const previous = editor._updateCallbackState;
+        editor._updateCallbackState = pendingEditorState;
+        try {
+          if (options && options.onUpdate) {
+            registerUpdateCallback(editor, options.onUpdate);
+          }
+          nextUpdateFn();
+          finishUpdateCallbacks(editor, 'completed');
+        } catch (error) {
+          finishUpdateCallbacks(editor, 'discarded');
+          throw error;
+        } finally {
+          editor._updateCallbackState = previous;
+        }
       }
     }
   }
@@ -1296,12 +1307,40 @@ export function $flushSyncAfterUpdate() {
   editorState._flushSync = true;
 }
 
+export function registerUpdateCallback(
+  editor: LexicalEditor,
+  callback: () => void,
+): void {
+  let owner = editor._updateCallbackState;
+  if (owner === null) {
+    editor._deferred.push(callback);
+    return;
+  }
+  if (!('status' in owner)) {
+    owner = editor._updateCallbackState = {state: owner, status: 'running'};
+  }
+  const deferred: DeferredCallback = () => callback();
+  deferred[callbackOwner] = owner;
+  editor._deferred.push(deferred);
+}
+
+function finishUpdateCallbacks(
+  editor: LexicalEditor,
+  status: 'completed' | 'discarded',
+): void {
+  const owner = editor._updateCallbackState;
+  if (owner !== null && 'status' in owner) {
+    owner.status = status;
+  }
+}
+
 /**
  * Discard a failed update: the editor goes back to its committed state, which
  * is committed again to restore the DOM (by the caller). A commit made during
  * the failed update (setEditorState, a read that commits) stays: its
  * listeners have run. The updates the failed one queued (nested updates not
- * run yet) are dropped with it; those queued before it stay.
+ * run yet) are dropped with it; those queued before it stay. Drop completion
+ * callbacks for the discarded edits, keeping those from earlier commits.
  */
 function $discardPendingUpdate(
   editor: LexicalEditor,
@@ -1368,10 +1407,6 @@ function $beginUpdate(
     discrete = options.discrete || false;
   }
 
-  if (onUpdate) {
-    editor._deferred.push(onUpdate);
-  }
-
   const currentEditorState = editor._editorState;
   let pendingEditorState = editor._pendingEditorState;
   let editorStateWasCloned = false;
@@ -1388,11 +1423,13 @@ function $beginUpdate(
     editor._updates.length === 0 ? null : new Set(editor._updates);
 
   const previousActiveEditorState = activeEditorState;
+  const previousCallbackState = editor._updateCallbackState;
   const previousReadOnlyMode = isReadOnlyMode;
   const previousActiveEditor = activeEditor;
   const previouslyUpdating = editor._updating;
   const previouslyNotifiedSelection = editor._lastNotifiedSelection;
   activeEditorState = pendingEditorState;
+  editor._updateCallbackState = pendingEditorState;
   isReadOnlyMode = false;
   editor._updating = true;
   activeEditor = editor;
@@ -1400,6 +1437,9 @@ function $beginUpdate(
   setPendingNodeToClone(null);
 
   try {
+    if (onUpdate) {
+      registerUpdateCallback(editor, onUpdate);
+    }
     if (editorStateWasCloned) {
       if (headless) {
         if (currentEditorState._selection !== null) {
@@ -1480,14 +1520,30 @@ function $beginUpdate(
         pendingEditorState._selection = null;
       }
     }
+    finishUpdateCallbacks(editor, 'completed');
   } catch (error) {
-    // An update nested in the running update whose pending state it shares
-    // leaves the error to that update, which owns the state: it is reported
-    // once, and the update is discarded as a whole.
-    if (
-      !editorStateWasCloned &&
-      previousActiveEditorState === pendingEditorState
-    ) {
+    finishUpdateCallbacks(editor, 'discarded');
+    const sharesPendingState =
+      !editorStateWasCloned && previousActiveEditorState === pendingEditorState;
+    // A shared state can still commit if the enclosing update catches this
+    // error. Otherwise only completed updates whose state committed survive.
+    // Leave running outer updates and the binding's raw cleanup callbacks alone.
+    const deferred: DeferredCallback[] = editor._deferred;
+    let kept = 0;
+    for (const callback of deferred) {
+      const owner = callback[callbackOwner];
+      if (
+        owner === undefined ||
+        owner.status === 'running' ||
+        (owner.status === 'completed' &&
+          (sharesPendingState || owner.state._readOnly))
+      ) {
+        deferred[kept++] = callback;
+      }
+    }
+    deferred.length = kept;
+    if (sharesPendingState) {
+      // The enclosing update owns recovery and reports the error once.
       throw error;
     }
     $discardPendingUpdate(editor, queuedBefore);
@@ -1520,6 +1576,16 @@ function $beginUpdate(
           // Already reported.
         }
       }
+    } finally {
+      // An independent update can have committed inside the failed one.
+      // Drain its callbacks once idle even if no further edit is scheduled.
+      if (!previouslyUpdating && editor._deferred.length > 0) {
+        scheduleMicroTask(() => {
+          if (editor._pendingEditorState === null) {
+            $commitPendingUpdates(editor);
+          }
+        });
+      }
     }
     if (rethrown !== null) {
       throw rethrown.error;
@@ -1527,6 +1593,7 @@ function $beginUpdate(
     return;
   } finally {
     activeEditorState = previousActiveEditorState;
+    editor._updateCallbackState = previousCallbackState;
     isReadOnlyMode = previousReadOnlyMode;
     activeEditor = previousActiveEditor;
     editor._updating = previouslyUpdating;
