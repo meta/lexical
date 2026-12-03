@@ -27,6 +27,8 @@
 
 import {mergeUpdates} from '@y/y';
 
+import {Sha256} from './RecordHash';
+
 /**
  * @experimental The defaults of the optional fields of `@lexical/y/offline`,
  * by name, so code can say which it relies on.
@@ -477,6 +479,163 @@ const fail = <T>(error: YOfflineError): YOfflineResult<T> => ({
 });
 const DONE: YOfflineResult<void> = /* @__PURE__ */ ok(undefined);
 
+/**
+ * Deterministic capture id attached by `Store.captureSlot` to the
+ * `YOfflineStored` passed to its `build` callback, so `recoverYOfflineEdits`
+ * names the same persisted source rows the same way `Slot.moveIntoCapture`
+ * does, without changing public types.
+ */
+const CAPTURE_SLOT_SOURCE_ID = /* @__PURE__ */ new WeakMap<
+  YOfflineStored,
+  string
+>();
+
+/**
+ * Own-enumerable symbols carry internal store coordination on capture objects
+ * so both `Proxy` wrappers and shallow-copying wrappers (`{...c}`) preserve
+ * them, while `toStoredCapture` strips them before writing to IndexedDB.
+ */
+const SOURCE_MOVE_SYM = /* @__PURE__ */ Symbol('lexical-y-offline-source-move');
+const INSERT_IF_ABSENT_SYM = /* @__PURE__ */ Symbol(
+  'lexical-y-offline-insert-if-absent',
+);
+const EXISTING_CAPTURE_UPDATE_SYM = /* @__PURE__ */ Symbol(
+  'lexical-y-offline-existing-capture-update',
+);
+
+export interface SourceMoveMeta {
+  readonly onlyIfSourcePresent: boolean;
+  /** Stored capture when written (possibly rebuilt for partial overlap), or null when skipped. */
+  storedCapture?: YOfflineCapture | null;
+}
+
+export interface InsertIfAbsentToken {
+  inserted: boolean;
+}
+
+export interface ExistingCaptureUpdate {
+  applied: boolean;
+}
+
+type TaggedCapture = YOfflineCapture & {
+  [SOURCE_MOVE_SYM]?: SourceMoveMeta;
+  [INSERT_IF_ABSENT_SYM]?: InsertIfAbsentToken;
+  [EXISTING_CAPTURE_UPDATE_SYM]?: ExistingCaptureUpdate;
+};
+
+function toStoredCapture(
+  capture: YOfflineCapture,
+  id: string = capture.id,
+): YOfflineCapture {
+  const clean: Record<string, unknown> = {};
+  for (const k of Object.keys(capture)) {
+    clean[k] = (capture as unknown as Record<string, unknown>)[k];
+  }
+  clean.id = id;
+  clean.base = capture.base === null ? null : exact(capture.base);
+  clean.state = exact(capture.state);
+  return clean as unknown as YOfflineCapture;
+}
+
+export function sourceIdOf(stored: YOfflineStored): string | undefined {
+  return CAPTURE_SLOT_SOURCE_ID.get(stored);
+}
+
+export function markSourceMove(
+  capture: YOfflineCapture,
+  onlyIfSourcePresent: boolean,
+): {readonly capture: YOfflineCapture; readonly meta: SourceMoveMeta} {
+  const meta: SourceMoveMeta = {onlyIfSourcePresent};
+  const tagged: TaggedCapture = {...capture, [SOURCE_MOVE_SYM]: meta};
+  return {capture: tagged, meta};
+}
+
+export function markInsertIfAbsent(capture: YOfflineCapture): {
+  readonly capture: YOfflineCapture;
+  readonly token: InsertIfAbsentToken;
+} {
+  const token: InsertIfAbsentToken = {inserted: true};
+  const tagged: TaggedCapture = {...capture, [INSERT_IF_ABSENT_SYM]: token};
+  return {capture: tagged, token};
+}
+
+export function markExistingCaptureUpdate(capture: YOfflineCapture): {
+  readonly capture: YOfflineCapture;
+  readonly token: ExistingCaptureUpdate;
+} {
+  const token: ExistingCaptureUpdate = {applied: true};
+  const tagged: TaggedCapture = {
+    ...capture,
+    [EXISTING_CAPTURE_UPDATE_SYM]: token,
+  };
+  return {capture: tagged, token};
+}
+
+function feedString(hash: Sha256, value: string): void {
+  const bytes = new TextEncoder().encode(value);
+  const len = new Uint8Array(4);
+  new DataView(len.buffer).setUint32(0, bytes.length);
+  hash.update(len).update(bytes);
+}
+
+function feedBytes(hash: Sha256, bytes: Uint8Array | null): void {
+  if (bytes === null) {
+    hash.update(new Uint8Array([0]));
+    return;
+  }
+  const header = new Uint8Array(5);
+  header[0] = 1;
+  new DataView(header.buffer).setUint32(1, bytes.length);
+  hash.update(header).update(bytes);
+}
+
+/**
+ * Deterministic capture id derived from the exact persisted slot rows being
+ * consumed (`key`, `epoch`, and each unsynced row's writer, sequence number
+ * and FNV-1a checksum): two tabs restoring the same closed writer compute the
+ * same id, while two distinct writers (different random writer ids) never
+ * collide even for identical edits or deletions.
+ */
+function sourceCaptureId(
+  key: string,
+  epoch: string | null,
+  sinceRows: readonly [RowKey, number][],
+): string {
+  const hash = new Sha256();
+  feedString(hash, 'lexical-y-offline-source-v1');
+  feedString(hash, key);
+  feedString(hash, epoch === null ? '' : `e:${epoch}`);
+  const sorted = [...sinceRows].sort(([a], [b]) =>
+    a[3] < b[3] ? -1 : a[3] > b[3] ? 1 : a[4] - b[4],
+  );
+  for (const [rowKey, h] of sorted) {
+    feedString(hash, rowKey[3]);
+    feedString(hash, String(rowKey[4]));
+    feedString(hash, String(h));
+  }
+  return `src-${hash.hex().slice(0, 32)}`;
+}
+
+/**
+ * Deterministic fallback capture id for stores that do not expose internal
+ * row identity (`captureSlot` / `moveIntoCapture` absent): covers key, epoch,
+ * full CRDT state (including deletions) and base.
+ */
+export function contentCaptureId(
+  key: string,
+  epoch: string | null,
+  state: Uint8Array,
+  base: Uint8Array | null,
+): string {
+  const hash = new Sha256();
+  feedString(hash, 'lexical-y-offline-content-v1');
+  feedString(hash, key);
+  feedString(hash, epoch === null ? '' : `e:${epoch}`);
+  feedBytes(hash, state);
+  feedBytes(hash, base);
+  return `src-${hash.hex().slice(0, 32)}`;
+}
+
 function checksum(bytes: Uint8Array): number {
   let h = 0x811c9dc5;
   for (let i = 0; i < bytes.length; i++) {
@@ -781,14 +940,20 @@ class Store implements YOfflineStore {
           }
           const base: Uint8Array[] = [];
           const since: Uint8Array[] = [];
+          const sinceRows: [RowKey, number][] = [];
           let baseAt: number | null = null;
           let newer = 0;
           let unreadable = 0;
           for (const [rowKey, value] of rows) {
             if (isRow(value)) {
-              (rowKey[2] === 'b' ? base : since).push(value.u);
-              if (rowKey[2] === 'b' && value.c !== undefined) {
-                baseAt = Math.max(baseAt ?? 0, value.c);
+              if (rowKey[2] === 'b') {
+                base.push(value.u);
+                if (value.c !== undefined) {
+                  baseAt = Math.max(baseAt ?? 0, value.c);
+                }
+              } else {
+                since.push(value.u);
+                sinceRows.push([rowKey, value.h]);
               }
             } else if (isNewerRow(value)) {
               newer++;
@@ -823,6 +988,7 @@ class Store implements YOfflineStore {
             rows.map(([rowKey]) => JSON.stringify(rowKey)),
           );
           const remove = () => {
+            this.forget(key);
             const store = tx.objectStore(UPDATES);
             for (const [rowKey] of rows) {
               store.delete(rowKey);
@@ -832,36 +998,54 @@ class Store implements YOfflineStore {
             remove();
             return;
           }
-          const capture = build({
+          const stored: YOfflineStored = {
             base: merge(base),
             baseAt,
             hasUnsyncedEdits: true,
             state: merge([...base, ...since]) as Uint8Array,
-          });
-          this.withinLimits(
-            tx,
-            guard,
-            key,
-            captureBytes(capture),
-            removing,
-            () => {
-              remove();
-              tx.objectStore(CAPTURES).put(
-                {
-                  ...capture,
-                  base: capture.base === null ? null : exact(capture.base),
-                  state: exact(capture.state),
-                },
-                [capture.key, capture.id],
-              );
-              out.value = capture;
-            },
-            capture.id,
+          };
+          CAPTURE_SLOT_SOURCE_ID.set(
+            stored,
+            sourceCaptureId(key, epoch, sinceRows),
           );
+          const capture = build(stored);
+          const capturesStore = tx.objectStore(CAPTURES);
+          const existingReq = capturesStore.get([capture.key, capture.id]);
+          existingReq.onsuccess = guard(() => {
+            if (isCapture(existingReq.result)) {
+              // Already stored under this id (e.g. locks: null where a
+              // restored session already captured the same rows): remove the
+              // stale slot rows and leave the existing capture (and its
+              // claim/resolution) untouched.
+              remove();
+              return;
+            }
+            this.withinLimits(
+              tx,
+              guard,
+              key,
+              captureBytes(capture),
+              removing,
+              () => {
+                remove();
+                capturesStore.put(toStoredCapture(capture), [
+                  capture.key,
+                  capture.id,
+                ]);
+                out.value = capture;
+              },
+              capture.id,
+            );
+          });
         });
       },
       null,
-    );
+    ).then(result => {
+      if (result.ok) {
+        this.forget(key);
+      }
+      return result;
+    });
   }
 
   /**
@@ -1053,32 +1237,56 @@ class Store implements YOfflineStore {
   }
 
   putCapture(capture: YOfflineCapture): Promise<YOfflineResult<void>> {
+    const tagged = capture as TaggedCapture;
+    const existingUpdate = tagged[EXISTING_CAPTURE_UPDATE_SYM];
+    const insertIfAbsent = tagged[INSERT_IF_ABSENT_SYM];
     return this.run<void>(
       this.stores(CAPTURES),
       'readwrite',
       'storing a capture',
       (tx, _out, guard) => {
-        // A capture replaces any of the same id: forget the key's size so
-        // the check reads it.
-        this.forget(capture.key);
-        this.withinLimits(
-          tx,
-          guard,
-          capture.key,
-          captureBytes(capture),
-          new Set(),
-          () => {
-            tx.objectStore(CAPTURES).put(
-              {
-                ...capture,
-                base: capture.base === null ? null : exact(capture.base),
-                state: exact(capture.state),
-              },
-              [capture.key, capture.id],
-            );
-          },
-          capture.id,
-        );
+        const write = () => {
+          // A capture replaces any of the same id: forget the key's size so
+          // the check reads it.
+          this.forget(capture.key);
+          this.withinLimits(
+            tx,
+            guard,
+            capture.key,
+            captureBytes(capture),
+            new Set(),
+            () => {
+              tx.objectStore(CAPTURES).put(toStoredCapture(capture), [
+                capture.key,
+                capture.id,
+              ]);
+              if (existingUpdate !== undefined) {
+                existingUpdate.applied = true;
+              }
+              if (insertIfAbsent !== undefined) {
+                insertIfAbsent.inserted = true;
+              }
+            },
+            capture.id,
+          );
+        };
+        if (existingUpdate !== undefined || insertIfAbsent !== undefined) {
+          const req = tx.objectStore(CAPTURES).get([capture.key, capture.id]);
+          req.onsuccess = guard(() => {
+            const exists = isCapture(req.result);
+            if (existingUpdate !== undefined && !exists) {
+              existingUpdate.applied = false;
+              return;
+            }
+            if (insertIfAbsent !== undefined && exists) {
+              insertIfAbsent.inserted = false;
+              return;
+            }
+            write();
+          });
+          return;
+        }
+        write();
       },
       undefined,
     );
@@ -1301,6 +1509,13 @@ class Slot implements YOfflineSlot {
   private n = 0;
   /** Rows this handle loaded or wrote: its document holds them all. */
   private owned: RowKey[] = [];
+  /**
+   * Unsynced (`'s'`) rows loaded from other writers (and any compacted
+   * replacement this handle made of them), keyed by serialized `RowKey`:
+   * value-keyed so `adopt()`, repeated `load()`, `replace()` and
+   * `moveIntoCapture()` never rely on `RowKey` object identity.
+   */
+  private loadedUnsynced = new Map<string, {key: RowKey; h: number}>();
   private epochValue: string | null;
   /** The writer lock, held from this handle's first write until close(). */
   private holding: Promise<() => void> | null = null;
@@ -1442,8 +1657,16 @@ class Slot implements YOfflineSlot {
         where: 'slot',
       });
     }
-    for (const [key] of read.value) {
-      this.owned.push(key);
+    const ownedIds = new Set(this.owned.map(k => JSON.stringify(k)));
+    for (const [key, value] of read.value) {
+      const id = JSON.stringify(key);
+      if (!ownedIds.has(id)) {
+        ownedIds.add(id);
+        this.owned.push(key);
+      }
+      if (isRow(value) && key[2] === 's' && key[3] !== this.writer) {
+        this.loadedUnsynced.set(id, {h: value.h, key});
+      }
     }
     return ok(stored);
   }
@@ -1495,42 +1718,195 @@ class Slot implements YOfflineSlot {
     if (capture === null) {
       return this.discard();
     }
-    const mine = await this.removable(this.owned);
-    const removing = new Set(mine.map(key => JSON.stringify(key)));
+    const meta = (capture as TaggedCapture)[SOURCE_MOVE_SYM];
+    const live = await this.store.liveWriters();
+    const mine = this.owned.filter(
+      key => key[3] === this.writer || (live !== null && !live.has(key[3])),
+    );
+    const sourceEntries =
+      meta !== undefined && meta.onlyIfSourcePresent
+        ? [...this.loadedUnsynced.entries()].filter(
+            ([, entry]) =>
+              entry.key[3] === this.writer ||
+              live === null ||
+              !live.has(entry.key[3]),
+          )
+        : null;
     this.store.forget(this.key);
+    let removedKeys: RowKey[] = [];
+    let storedCapture: YOfflineCapture | null = toStoredCapture(capture);
     const result = await this.store.run<void>(
       [UPDATES, CAPTURES],
       'readwrite',
       'storing a capture',
       (tx, _out, guard) => {
-        this.store.withinLimits(
-          tx,
-          guard,
-          this.key,
-          captureBytes(capture),
-          removing,
-          () => {
-            const store = tx.objectStore(UPDATES);
-            for (const key of mine) {
-              store.delete(key);
+        const updatesStore = tx.objectStore(UPDATES);
+        const capturesStore = tx.objectStore(CAPTURES);
+        const storeOrSkip = (
+          candidate: YOfflineCapture,
+          checkExisting: boolean,
+        ) => {
+          const writeCandidate = () => {
+            const removing = new Set(mine.map(k => JSON.stringify(k)));
+            this.store.withinLimits(
+              tx,
+              guard,
+              this.key,
+              captureBytes(candidate),
+              removing,
+              () => {
+                this.store.forget(this.key);
+                for (const k of mine) {
+                  updatesStore.delete(k);
+                }
+                removedKeys = mine;
+                capturesStore.put(candidate, [candidate.key, candidate.id]);
+                storedCapture = candidate;
+              },
+              candidate.id,
+            );
+          };
+          if (!checkExisting) {
+            writeCandidate();
+            return;
+          }
+          const existingReq = capturesStore.get([candidate.key, candidate.id]);
+          existingReq.onsuccess = guard(() => {
+            if (isCapture(existingReq.result)) {
+              // A capture for this exact source already exists (e.g. locks:
+              // null where the first tab could not remove the source rows):
+              // keep the existing capture (and its claim/resolution) intact.
+              this.store.forget(this.key);
+              for (const k of mine) {
+                updatesStore.delete(k);
+              }
+              removedKeys = mine;
+              storedCapture = null;
+              return;
             }
-            tx.objectStore(CAPTURES).put(
+            writeCandidate();
+          });
+        };
+        if (sourceEntries === null) {
+          storeOrSkip(storedCapture!, meta !== undefined);
+          return;
+        }
+        readRows(
+          tx,
+          this.store.prefix([this.key, epochKey(this.epochValue)]),
+          guard,
+          allSlotRows => {
+            const presentById = new Map<string, [RowKey, unknown]>();
+            for (const pair of allSlotRows) {
+              presentById.set(JSON.stringify(pair[0]), pair);
+            }
+            const stillPresent = sourceEntries.filter(([id]) =>
+              presentById.has(id),
+            );
+            const dropOwnOnly = () => {
+              // Every loaded gone-writer unsynced row was already consumed
+              // (captured, synced, compacted or cleared). Drop only rows this
+              // handle wrote itself and store no duplicate capture.
+              this.store.forget(this.key);
+              const ownWritten = mine.filter(k => k[3] === this.writer);
+              for (const k of ownWritten) {
+                updatesStore.delete(k);
+              }
+              removedKeys = ownWritten;
+              storedCapture = null;
+            };
+            if (stillPresent.length === 0) {
+              dropOwnOnly();
+              return;
+            }
+            if (stillPresent.length === sourceEntries.length) {
+              const rowsWithChecksums: [RowKey, number][] = stillPresent.map(
+                ([, entry]) => [entry.key, entry.h],
+              );
+              const finalId = sourceCaptureId(
+                this.key,
+                this.epochValue,
+                rowsWithChecksums,
+              );
+              storeOrSkip(toStoredCapture(capture, finalId), true);
+              return;
+            }
+            // Partial overlap: some loaded source rows were already captured
+            // by another tab, while others remain. Rebuild the capture from
+            // only the remaining unconsumed source rows so the already-captured
+            // rows are not duplicated into a second capture.
+            const baseRows: Uint8Array[] = [];
+            let baseAt: number | null = capture.baseAt ?? null;
+            for (const [rowKey, val] of allSlotRows) {
+              if (
+                rowKey[2] === 'b' &&
+                isRow(val) &&
+                (live === null || !live.has(rowKey[3]))
+              ) {
+                baseRows.push(val.u);
+                if (val.c !== undefined) {
+                  baseAt = Math.max(baseAt ?? 0, val.c);
+                }
+              }
+            }
+            const mergedBase =
+              baseRows.length > 0 ? merge(baseRows) : capture.base;
+            const sinceUpdates: Uint8Array[] = [];
+            const sinceWithChecksums: [RowKey, number][] = [];
+            for (const [id, entry] of stillPresent) {
+              const pair = presentById.get(id);
+              if (pair !== undefined && isRow(pair[1])) {
+                sinceUpdates.push(pair[1].u);
+                sinceWithChecksums.push([entry.key, pair[1].h]);
+              }
+            }
+            if (sinceUpdates.length === 0) {
+              dropOwnOnly();
+              return;
+            }
+            const mergedState = merge([
+              ...(mergedBase === null ? [] : [mergedBase]),
+              ...sinceUpdates,
+            ]);
+            if (mergedState === null) {
+              dropOwnOnly();
+              return;
+            }
+            const finalId = sourceCaptureId(
+              this.key,
+              this.epochValue,
+              sinceWithChecksums,
+            );
+            const rebuilt: YOfflineCapture = toStoredCapture(
               {
                 ...capture,
-                base: capture.base === null ? null : exact(capture.base),
-                state: exact(capture.state),
+                base: mergedBase,
+                baseAt: mergedBase === null ? null : baseAt,
+                differs: false,
+                json: null,
+                state: mergedState,
+                text: null,
               },
-              [capture.key, capture.id],
+              finalId,
             );
+            storeOrSkip(rebuilt, true);
           },
-          capture.id,
         );
       },
       undefined,
     );
     if (result.ok) {
-      const removed = new Set(mine);
-      this.owned = this.owned.filter(key => !removed.has(key));
+      this.store.forget(this.key);
+      const removedIds = new Set(removedKeys.map(key => JSON.stringify(key)));
+      this.owned = this.owned.filter(
+        key => !removedIds.has(JSON.stringify(key)),
+      );
+      for (const id of removedIds) {
+        this.loadedUnsynced.delete(id);
+      }
+      if (meta !== undefined) {
+        meta.storedCapture = storedCapture;
+      }
     }
     return result;
   }
@@ -1554,8 +1930,14 @@ class Slot implements YOfflineSlot {
       undefined,
     );
     if (result.ok) {
-      const removed = new Set(mine);
-      this.owned = this.owned.filter(key => !removed.has(key));
+      this.store.forget(this.key);
+      const removedIds = new Set(mine.map(key => JSON.stringify(key)));
+      this.owned = this.owned.filter(
+        key => !removedIds.has(JSON.stringify(key)),
+      );
+      for (const id of removedIds) {
+        this.loadedUnsynced.delete(id);
+      }
     }
     return result;
   }
@@ -1580,6 +1962,7 @@ class Slot implements YOfflineSlot {
       undefined,
     );
     if (result.ok) {
+      this.store.forget(this.key);
       this.owned = this.owned.filter(key => key[3] !== writer);
     }
     return result;
@@ -1607,7 +1990,7 @@ class Slot implements YOfflineSlot {
   ): Promise<YOfflineResult<void>> {
     await this.hold();
     const key = this.nextKey(kind);
-    const removed = new Set(remove);
+    let writtenChecksum: number | null = null;
     const result = await this.store.run<void>(
       this.store.stores(UPDATES),
       'readwrite',
@@ -1622,7 +2005,9 @@ class Slot implements YOfflineSlot {
             }
           }
           if (value !== null) {
-            store.put(this.row(value, confirmedAt), key);
+            const built = this.row(value, confirmedAt);
+            writtenChecksum = built.h;
+            store.put(built, key);
           }
         };
         if (update !== null) {
@@ -1675,8 +2060,29 @@ class Slot implements YOfflineSlot {
       undefined,
     );
     if (result.ok) {
-      this.owned = this.owned.filter(old => !removed.has(old));
+      const removedIds = new Set(remove.map(old => JSON.stringify(old)));
+      this.owned = this.owned.filter(
+        old => !removedIds.has(JSON.stringify(old)),
+      );
       this.owned.push(key);
+      if (kind === 's') {
+        let replacedLoaded = false;
+        for (const id of removedIds) {
+          if (this.loadedUnsynced.delete(id)) {
+            replacedLoaded = true;
+          }
+        }
+        if (replacedLoaded && writtenChecksum !== null) {
+          this.loadedUnsynced.set(JSON.stringify(key), {
+            h: writtenChecksum,
+            key,
+          });
+        }
+      } else {
+        for (const id of removedIds) {
+          this.loadedUnsynced.delete(id);
+        }
+      }
       this.rowsSinceCompaction = 0;
     }
     return result;
@@ -1717,6 +2123,20 @@ class Slot implements YOfflineSlot {
       this.owned = this.owned
         .filter(key => moving.has(JSON.stringify(key)))
         .map((key): RowKey => [key[0], epoch, key[2], key[3], key[4]]);
+      const nextLoaded = new Map<string, {key: RowKey; h: number}>();
+      for (const [oldId, entry] of this.loadedUnsynced) {
+        if (moving.has(oldId)) {
+          const nextKey: RowKey = [
+            entry.key[0],
+            epoch,
+            entry.key[2],
+            entry.key[3],
+            entry.key[4],
+          ];
+          nextLoaded.set(JSON.stringify(nextKey), {h: entry.h, key: nextKey});
+        }
+      }
+      this.loadedUnsynced = nextLoaded;
     }
     return result;
   }
