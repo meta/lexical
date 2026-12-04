@@ -57,8 +57,7 @@ export const RESET_MARKDOWN_COMMAND = createCommand<void>(
  *   JSON, for repros of node/state shapes Markdown can't express.
  */
 type HashDocument =
-  | {kind: 'markdown'; markdown: string}
-  | {kind: 'doc'; hash: string};
+  {kind: 'markdown'; markdown: string} | {kind: 'doc'; hash: string};
 
 function readHashDocument(): HashDocument | null {
   if (typeof window === 'undefined') {
@@ -91,6 +90,7 @@ export async function docShareUrl(editor: LexicalEditor): Promise<string> {
   const url = new URL(window.location.toString());
   url.hash = await docToHash(
     serializedDocumentFromEditorState(editor.getEditorState(), {
+      editor,
       source: 'MdastEditor',
     }),
   );

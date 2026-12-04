@@ -32,8 +32,7 @@ export interface DecoratorComponentProps {
   context: LexicalComposerContextWithEditor;
 }
 export type DecoratorComponentType =
-  | JSX.Element
-  | ((props: DecoratorComponentProps) => JSX.Element | null);
+  JSX.Element | ((props: DecoratorComponentProps) => JSX.Element | null);
 
 export interface EditorComponentProps {
   /**
@@ -123,5 +122,4 @@ export interface ErrorBoundaryProps {
 }
 
 export type ErrorBoundaryType =
-  | React.ComponentClass<ErrorBoundaryProps>
-  | React.FC<ErrorBoundaryProps>;
+  React.ComponentClass<ErrorBoundaryProps> | React.FC<ErrorBoundaryProps>;

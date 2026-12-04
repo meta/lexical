@@ -32,23 +32,36 @@
  */
 
 import type {
+  ChildCaret,
   CompactSerializedEditorState,
   EditorState,
   LexicalEditor,
   LexicalExtensionConfig,
   LexicalExtensionOutput,
   LexicalNode,
+  PointCaret,
   SerializedEditor,
   SerializedEditorState,
   SerializedElementNode,
   SerializedLexicalNode,
   SerializedPartial,
   SerializedPartialNode,
+  SiblingCaret,
+  StateConfig,
   TextNode,
+  TextPointCaret,
 } from 'lexical';
 
 import {
   $exportNodeJSON,
+  $getChildCaret,
+  $getChildCaretOrSelf,
+  $getSiblingCaret,
+  $getState,
+  $getTextPointCaret,
+  $setState,
+  arraySetValue,
+  createState,
   $parseSerializedNode,
   $withCompactExport,
   defineExtension,
@@ -278,3 +291,70 @@ export function flowEnumDefaultIsChecked(): string {
   const wrong = enumValue(['a', 'b'], undefined);
   return [withUndefined('a'), plain('a'), declared('a'), wrong('a')].join(',');
 }
+
+// A set-valued state: `arraySetValue` takes string items only, the value is a
+// read-only array, and `$setState` takes an array or an updater.
+export function flowArraySetValue(node: TextNode): ReadonlyArray<string> {
+  const tagsState = createState('tags', {parse: arraySetValue(stringValue())});
+  const kinds = createState('kinds', {
+    parse: arraySetValue(enumValue(['a', 'b'])),
+  });
+  $setState(node, tagsState, ['b', 'a']);
+  $setState(node, tagsState, prev => [...prev, 'c']);
+  $setState(node, kinds, ['a']);
+  // $FlowExpectedError[incompatible-type] the members are strings
+  arraySetValue(numberValue());
+  const tags: ReadonlyArray<string> = $getState(node, tagsState);
+  // $FlowExpectedError[incompatible-type] the value is read-only
+  const writable: Array<string> = $getState(node, tagsState);
+  return [...tags, ...writable, ...$getState(node, kinds)];
+}
+
+// Caret constructors preserve non-null origins and concrete directions.
+export function flowCaretHelpers(
+  el: ElementNode,
+  maybeEl: null | ElementNode,
+  tn: TextNode,
+  pcNext: TextPointCaret<TextNode, 'next'>,
+  pcMaybeNext: null | PointCaret<'next'>,
+): unknown {
+  const child: ChildCaret<ElementNode, 'next'> = $getChildCaret(el, 'next');
+  const maybeChild: null | ChildCaret<ElementNode, 'next'> = $getChildCaret(
+    maybeEl,
+    'next',
+  );
+  const sibling: SiblingCaret<TextNode, 'previous'> = $getSiblingCaret(
+    tn,
+    'previous',
+  );
+  const textCaret: TextPointCaret<TextNode, 'next'> = $getTextPointCaret(
+    tn,
+    'next',
+    0,
+  );
+  const selfNext:
+    | TextPointCaret<TextNode, 'next'>
+    | ChildCaret<ElementNode, 'next'> = $getChildCaretOrSelf(pcNext);
+  const selfMaybe: null | PointCaret<'next'> | ChildCaret<ElementNode, 'next'> =
+    $getChildCaretOrSelf(pcMaybeNext);
+  const selfNull = $getChildCaretOrSelf(null);
+  // $FlowExpectedError[incompatible-type] wrong direction
+  const wrongDir: ChildCaret<ElementNode, 'previous'> = child;
+  return [
+    child,
+    maybeChild,
+    sibling,
+    textCaret,
+    selfNext,
+    selfMaybe,
+    selfNull,
+    wrongDir,
+  ];
+}
+
+// `createState` accepts symbol keys, matching `StateConfig` and TypeScript.
+declare const symKey: symbol;
+export const flowSymbolState: StateConfig<symbol, string> = createState(
+  symKey,
+  {parse: v => String(v)},
+);
