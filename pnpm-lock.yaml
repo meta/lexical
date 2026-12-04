@@ -10,7 +10,7 @@ overrides:
   react-dom: 19.2.5
   '@types/node': 26.4.1
   postcss: 8.5.15
-  prettier: 3.8.5
+  prettier: 3.10.1
   yaml@^1: ^1.10.3
   uuid: '>=14.0.0'
   webpack-dev-server: '>=5.2.4'
@@ -76,7 +76,7 @@ importers:
         version: 1.63.0
       '@prettier/sync':
         specifier: ^0.6.1
-        version: 0.6.1(prettier@3.8.5)
+        version: 0.6.1(prettier@3.10.1)
       '@rollup/plugin-alias':
         specifier: ^6.0.0
         version: 6.0.0(rollup@4.63.5)
@@ -201,8 +201,14 @@ importers:
         specifier: ^4.10.2
         version: 4.10.2
       flow-bin:
-        specifier: ^0.333.0
-        version: 0.333.0
+        specifier: ^0.343.0
+        version: 0.343.0
+      flow-parser:
+        specifier: ^0.343.0
+        version: 0.343.0
+      flow-transform:
+        specifier: ^0.343.0
+        version: 0.343.0(prettier@3.10.1)
       flow-typed:
         specifier: ^4.1.1
         version: 4.1.1(supports-color@10.2.2)
@@ -221,15 +227,6 @@ importers:
       gzip-size:
         specifier: ^7.0.0
         version: 7.0.0
-      hermes-estree:
-        specifier: ^0.37.0
-        version: 0.37.0
-      hermes-parser:
-        specifier: ^0.37.0
-        version: 0.37.0
-      hermes-transform:
-        specifier: ^0.37.0
-        version: 0.37.0(eslint@10.11.0(jiti@2.7.0)(supports-color@10.2.2))(prettier@3.8.5)
       husky:
         specifier: ^9.1.7
         version: 9.1.7
@@ -258,17 +255,14 @@ importers:
         specifier: ^1.63.0
         version: 1.63.0
       prettier:
-        specifier: 3.8.5
-        version: 3.8.5
-      prettier-plugin-hermes-parser:
-        specifier: ^0.37.0
-        version: 0.37.0(prettier@3.8.5)
+        specifier: 3.10.1
+        version: 3.10.1
       prettier-plugin-organize-attributes:
         specifier: ^1.0.0
-        version: 1.0.0(prettier@3.8.5)
+        version: 1.0.0(prettier@3.10.1)
       prettier-plugin-tailwindcss:
         specifier: ^0.8.1
-        version: 0.8.1(prettier-plugin-organize-attributes@1.0.0(prettier@3.8.5))(prettier@3.8.5)
+        version: 0.8.1(prettier-plugin-organize-attributes@1.0.0(prettier@3.10.1))(prettier@3.10.1)
       proper-lockfile:
         specifier: ^4.1.2
         version: 4.1.2
@@ -1299,8 +1293,8 @@ importers:
         specifier: ^4.18.1
         version: 4.18.1
       prettier:
-        specifier: 3.8.5
-        version: 3.8.5
+        specifier: 3.10.1
+        version: 3.10.1
       react:
         specifier: 19.2.5
         version: 19.2.5
@@ -1325,7 +1319,7 @@ importers:
         version: 8.0.1(@babel/core@8.0.6)
       '@prettier/sync':
         specifier: ^0.6.1
-        version: 0.6.1(prettier@3.8.5)
+        version: 0.6.1(prettier@3.10.1)
       '@rollup/plugin-babel':
         specifier: ^7.1.0
         version: 7.1.0(@babel/core@8.0.6)(@types/babel__core@7.20.5)(rollup@4.63.5)(supports-color@10.2.2)
@@ -1700,7 +1694,7 @@ importers:
         version: 10.1.0
       prettier-plugin-tailwindcss:
         specifier: ^0.8.1
-        version: 0.8.1(prettier-plugin-organize-attributes@1.0.0(prettier@3.8.5))(prettier@3.8.5)
+        version: 0.8.1(prettier-plugin-organize-attributes@1.0.0(prettier@3.10.1))(prettier@3.10.1)
       tailwindcss:
         specifier: ^4.3.3
         version: 4.3.3
@@ -4429,7 +4423,7 @@ packages:
   '@prettier/sync@0.6.1':
     resolution: {integrity: sha512-yF9G8vK/LYUTF3Cijd7VC9La3b20F20/J/fgoR4H0B8JGOWnZVZX6+I6+vODPosjmMcpdlUV+gUqJQZp3kLOcw==}
     peerDependencies:
-      prettier: 3.8.5
+      prettier: 3.10.1
 
   '@protobufjs/aspromise@1.1.2':
     resolution: {integrity: sha512-j+gKExEuLmKwvz3OgROXtrJ2UG2x8Ch2YZUxahh+s1F2HZ+wAceUNLkvy6zKCPVRkU++ZWQrdxsUeQXmcg4uoQ==}
@@ -8530,13 +8524,30 @@ packages:
   flatted@3.4.4:
     resolution: {integrity: sha512-5+ybhBZANEJxaH3X5evAFatUxLfEHSr7n6kYJ+1Qd0mUqr4eu9gIf6GDbWHf8RJijHrjjO8G+la14SlL2SeS1Q==}
 
-  flow-bin@0.333.0:
-    resolution: {integrity: sha512-cDI5lcb0mbWUmkKs09hTaPEprQzrV+XKp1YzBLgNG13uzr1kM3qhYxZFx766f3an7LmD2lD9BzNbNu+hw4YHew==}
+  flow-bin@0.343.0:
+    resolution: {integrity: sha512-JNu0HcN40ffhgWr91AwxNIHMLaEtq6uny2ubdPhH2xXoMba21px930aFmIUw1c5ui9S5LFN/AW04S6RwUkUw6w==}
     engines: {node: '>=0.10.0'}
     hasBin: true
 
   flow-enums-runtime@0.0.6:
     resolution: {integrity: sha512-3PYnM29RFXwvAN6Pc/scUfkI7RwhQ/xqyLUyPNlXUp9S40zI8nup9tUSrTLSVnWGBN38FNiGWbwZOB6uR4OGdw==}
+
+  flow-eslint@0.343.0:
+    resolution: {integrity: sha512-tNwzHtrfV5rToOobQAg3/RvkdLl6vdF/iLYTENObLlLrnuVNE2d2O1zrfL2qd5ggXvyPhREvti9QTEC/6+MUTw==}
+    engines: {node: '>=18'}
+
+  flow-estree@0.343.0:
+    resolution: {integrity: sha512-WepPnlsqo4B0DhxH4sXehcAeEJWYb7fnX97sakTjD9L+OAEuuKiCRkYFsBsrW0CZoReZWNUlwpmqRppf5KMkfA==}
+    engines: {node: '>=18'}
+
+  flow-parser@0.343.0:
+    resolution: {integrity: sha512-/MpABZBIhuz6FgbyQ1egRTgPKunaqHj0BFat5g7EJKTfYNtUbhBGWKiyYqMvDsvoxHHkS/zgqpIqEg5C+nBUgQ==}
+    engines: {node: '>=0.4.0'}
+
+  flow-transform@0.343.0:
+    resolution: {integrity: sha512-CWHyv8Y5TeP2zvdzZGSxeHehQmB06w5EyrLMLFAF2OWpJh8m+BFTUCv+qmYqDhPVsaba9LjkdlZwpUR8/uA1nw==}
+    peerDependencies:
+      prettier: 3.10.1
 
   flow-typed@4.1.1:
     resolution: {integrity: sha512-S1NSkTm81UkoSiuDp9vUAY+jYSB8r/Bec1RFqjK3o+XagFu+OQtm1nh3ZyoshHtg1oPKfrSnslXHlqWiP76BSw==}
@@ -8868,30 +8879,11 @@ packages:
     resolution: {integrity: sha512-F/1DnUGPopORZi0ni+CvrCgHQ5FyEAHRLSApuYWMmrbSwoN2Mn/7k+Gl38gJnR7yyDZk6WLXwiGod1JOWNDKGw==}
     hasBin: true
 
-  hermes-eslint@0.37.0:
-    resolution: {integrity: sha512-GOZ2xpOe28u7hN5e4NMBCEVZ9KwmigPtFZDXoSRgUWL6sFlppxB5T7WBiLRO00c+sW5R0YM4cbOmnWtTK+DQcQ==}
-    peerDependencies:
-      eslint: ^4.0.0 || ^5.0.0 || ^6.0.0 || ^7.0.0 || ^8.0.0 || ^9.0.0 || ^10.0.0
-    peerDependenciesMeta:
-      eslint:
-        optional: true
-
   hermes-estree@0.25.1:
     resolution: {integrity: sha512-0wUoCcLp+5Ev5pDW2OriHC2MJCbwLwuRx+gAqMTOkGKJJiBCLjtrvy4PWUGn6MIVefecRpzoOZ/UV6iGdOr+Cw==}
 
-  hermes-estree@0.37.0:
-    resolution: {integrity: sha512-Frp4+A518C4zZgB2+Qo1srlM3y6nbrFbNNzBF3g7tEuQXHXTb2h39V25JQLNHotxclkD+AZTN/JCCpiTFlhIGg==}
-
   hermes-parser@0.25.1:
     resolution: {integrity: sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA==}
-
-  hermes-parser@0.37.0:
-    resolution: {integrity: sha512-8PuWcyaF6VHQHL2dbU+QEIkbtHYQrTX/6+ep4VcBLJ3f/ehevowr5Zj8LQfYXQQGFG2O+df7hIMtt4PkkhfK3Q==}
-
-  hermes-transform@0.37.0:
-    resolution: {integrity: sha512-wMf/X3dMz8+/7RJSoydAd5BV/ltYCw1lCX/A7wApEmYpWsxipwLZ5T1SMJl0uWrebZM41ua8Z4gut5dLe5dHlQ==}
-    peerDependencies:
-      prettier: 3.8.5
 
   history@4.10.1:
     resolution: {integrity: sha512-36nwAD620w12kuzPAsyINPWJqlNbij+hpK1k9XRloDtym8mxzGYl2c17LnV6IAGB2Dmg4tEa7G7DlawS0+qjew==}
@@ -11251,16 +11243,11 @@ packages:
     resolution: {integrity: sha512-vkcDPrRZo1QZLbn5RLGPpg/WmIQ65qoWWhcGKf/b5eplkkarX0m9z8ppCat4mlOqUsWpyNuYgO3VRyrYHSzX5g==}
     engines: {node: '>= 0.8.0'}
 
-  prettier-plugin-hermes-parser@0.37.0:
-    resolution: {integrity: sha512-qVPK/q4Unp9/sGBTiqkg5aPno7tKgHZK7SEvaWFpy8ircHiapeOM9PUPaS0uu2DvNjgPlINoJHGiHtgEEooT3w==}
-    peerDependencies:
-      prettier: 3.8.5
-
   prettier-plugin-organize-attributes@1.0.0:
     resolution: {integrity: sha512-+NmameaLxbCcylEXsKPmawtzla5EE6ECqvGkpfQz4KM847fXDifB1gFnPQEpoADAq6IXg+cMI8Z0ISJEXa6fhg==}
     engines: {node: '>=14.0.0'}
     peerDependencies:
-      prettier: 3.8.5
+      prettier: 3.10.1
 
   prettier-plugin-tailwindcss@0.8.1:
     resolution: {integrity: sha512-iaFMYqDsE4ffdDkn5qup0j5f2aCEBFZrdrZnvu9QKTlWx/iGPeQ4HHu7b7fCPMxeo9nwQBiOAh2nSypdFYWJkw==}
@@ -11273,7 +11260,7 @@ packages:
       '@shopify/prettier-plugin-liquid': '*'
       '@trivago/prettier-plugin-sort-imports': '*'
       '@zackad/prettier-plugin-twig': '*'
-      prettier: 3.8.5
+      prettier: 3.10.1
       prettier-plugin-astro: '*'
       prettier-plugin-css-order: '*'
       prettier-plugin-jsdoc: '*'
@@ -11317,8 +11304,8 @@ packages:
       prettier-plugin-svelte:
         optional: true
 
-  prettier@3.8.5:
-    resolution: {integrity: sha512-zxcTTCedNGJM4R8sj/Cq/F0W/c4iE0afWBcBwMTRtw4WHYP9TWkYjdiH3npPRUYsXQCPR0hTU9yjovOu+E6EQA==}
+  prettier@3.10.1:
+    resolution: {integrity: sha512-70vp3ZUYoPlFbF9uiTdXHUUCGEIp7d4+6p+8DYbkm2jP7x/3i/paXVF6dopSI3zd/CEitrZN1rc4i85xWmmXlg==}
     engines: {node: '>=14'}
     hasBin: true
 
@@ -17797,10 +17784,10 @@ snapshots:
 
   '@preact/signals-core@1.14.4': {}
 
-  '@prettier/sync@0.6.1(prettier@3.8.5)':
+  '@prettier/sync@0.6.1(prettier@3.10.1)':
     dependencies:
       make-synchronized: 0.8.0
-      prettier: 3.8.5
+      prettier: 3.10.1
 
   '@protobufjs/aspromise@1.1.2': {}
 
@@ -22539,9 +22526,32 @@ snapshots:
 
   flatted@3.4.4: {}
 
-  flow-bin@0.333.0: {}
+  flow-bin@0.343.0: {}
 
   flow-enums-runtime@0.0.6: {}
+
+  flow-eslint@0.343.0:
+    dependencies:
+      esrecurse: 4.3.0
+      flow-estree: 0.343.0
+      flow-parser: 0.343.0
+
+  flow-estree@0.343.0: {}
+
+  flow-parser@0.343.0:
+    dependencies:
+      flow-estree: 0.343.0
+
+  flow-transform@0.343.0(prettier@3.10.1):
+    dependencies:
+      '@babel/code-frame': 7.29.7
+      esquery: 1.7.0
+      flow-enums-runtime: 0.0.6
+      flow-eslint: 0.343.0
+      flow-estree: 0.343.0
+      flow-parser: 0.343.0
+      prettier: 3.10.1
+      string-width: 4.2.3
 
   flow-typed@4.1.1(supports-color@10.2.2):
     dependencies:
@@ -22555,7 +22565,7 @@ snapshots:
       md5: 2.3.0
       mkdirp: 1.0.4
       node-stream-zip: 1.15.0
-      prettier: 3.8.5
+      prettier: 3.10.1
       rimraf: 3.0.2
       semver: 7.7.4
       simple-git: 3.36.0(supports-color@10.2.2)
@@ -22572,7 +22582,7 @@ snapshots:
       '@babel/highlight': 7.25.9
       commander: 6.2.1
       lodash: 4.18.1
-      prettier: 3.8.5
+      prettier: 3.10.1
       shelljs: 0.8.5
       typescript: 4.4.4
       typescript-compiler: 1.4.1-2
@@ -22995,37 +23005,11 @@ snapshots:
 
   he@1.2.0: {}
 
-  hermes-eslint@0.37.0(eslint@10.11.0(jiti@2.7.0)(supports-color@10.2.2)):
-    dependencies:
-      hermes-estree: 0.37.0
-      hermes-parser: 0.37.0
-    optionalDependencies:
-      eslint: 10.11.0(jiti@2.7.0)(supports-color@10.2.2)
-
   hermes-estree@0.25.1: {}
-
-  hermes-estree@0.37.0: {}
 
   hermes-parser@0.25.1:
     dependencies:
       hermes-estree: 0.25.1
-
-  hermes-parser@0.37.0:
-    dependencies:
-      hermes-estree: 0.37.0
-
-  hermes-transform@0.37.0(eslint@10.11.0(jiti@2.7.0)(supports-color@10.2.2))(prettier@3.8.5):
-    dependencies:
-      '@babel/code-frame': 7.29.7
-      esquery: 1.7.0
-      flow-enums-runtime: 0.0.6
-      hermes-eslint: 0.37.0(eslint@10.11.0(jiti@2.7.0)(supports-color@10.2.2))
-      hermes-estree: 0.37.0
-      hermes-parser: 0.37.0
-      prettier: 3.8.5
-      string-width: 4.2.3
-    transitivePeerDependencies:
-      - eslint
 
   history@4.10.1:
     dependencies:
@@ -25717,21 +25701,17 @@ snapshots:
 
   prelude-ls@1.2.1: {}
 
-  prettier-plugin-hermes-parser@0.37.0(prettier@3.8.5):
+  prettier-plugin-organize-attributes@1.0.0(prettier@3.10.1):
     dependencies:
-      prettier: 3.8.5
+      prettier: 3.10.1
 
-  prettier-plugin-organize-attributes@1.0.0(prettier@3.8.5):
+  prettier-plugin-tailwindcss@0.8.1(prettier-plugin-organize-attributes@1.0.0(prettier@3.10.1))(prettier@3.10.1):
     dependencies:
-      prettier: 3.8.5
-
-  prettier-plugin-tailwindcss@0.8.1(prettier-plugin-organize-attributes@1.0.0(prettier@3.8.5))(prettier@3.8.5):
-    dependencies:
-      prettier: 3.8.5
+      prettier: 3.10.1
     optionalDependencies:
-      prettier-plugin-organize-attributes: 1.0.0(prettier@3.8.5)
+      prettier-plugin-organize-attributes: 1.0.0(prettier@3.10.1)
 
-  prettier@3.8.5: {}
+  prettier@3.10.1: {}
 
   pretty-error@4.0.0:
     dependencies:

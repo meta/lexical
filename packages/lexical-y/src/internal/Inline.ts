@@ -1212,7 +1212,7 @@ function withKeptWords(
   const out: [number, number, number][] = [ends[0]];
   let lastA = prefix;
   let lastB = prefix;
-  for (let i = 0; i < pairs.length; ) {
+  for (let i = 0; i < pairs.length;) {
     // Words kept one after the other with the same white space between
     // them in both texts are one stretch.
     let j = i + 1;

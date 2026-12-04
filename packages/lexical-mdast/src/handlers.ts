@@ -730,7 +730,7 @@ const EMPHASIS_FORMATS: readonly [number, 'strong' | 'emphasis'][] = [
  */
 function phrasingFromEmphasisRuns(runs: readonly TextRun[]): PhrasingContent[] {
   const out: PhrasingContent[] = [];
-  for (let i = 0; i < runs.length; ) {
+  for (let i = 0; i < runs.length;) {
     const {format, value} = runs[i];
     let wrapper: 'strong' | 'emphasis' | null = null;
     let wrapperBit = 0;
@@ -790,7 +790,7 @@ export function phrasingFromTextRuns(
   runs: readonly TextRun[],
 ): PhrasingContent[] {
   const out: PhrasingContent[] = [];
-  for (let i = 0; i < runs.length; ) {
+  for (let i = 0; i < runs.length;) {
     const strike = (runs[i].format & FORMAT_STRIKETHROUGH) !== 0;
     let end = i + 1;
     while (

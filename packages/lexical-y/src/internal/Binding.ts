@@ -1380,7 +1380,7 @@ function $reordersTextOfBefore(
       const el = prevMap.get(parent);
       list = [];
       if ($isElementNode(el)) {
-        for (let k = el.__first; k !== null; ) {
+        for (let k = el.__first; k !== null;) {
           list.push(k);
           const next = prevMap.get(k);
           k = next === undefined ? null : next.__next;
@@ -5173,7 +5173,7 @@ export class YBinding {
     setRebuilt(reader.rebuilt);
     // What a composition held back whose hold has ended (see $holds) shows
     // first, before this change is read with the composition now going on.
-    if (state.hidden !== null && !this.$holds(state.hidden)) {
+    if (state.hidden !== null && !this.$holds(state.hidden, tr)) {
       this.$release(state, reader);
     }
     reader.composingKey = this.$composingOwner();
@@ -5779,7 +5779,7 @@ export class YBinding {
     // Attached as the read left it (a node it removed is collected by
     // Lexical as it commits: no change).
     const attached = (node: LexicalNode | undefined): boolean => {
-      for (let at = node; at !== undefined; ) {
+      for (let at = node; at !== undefined;) {
         if (at.__key === 'root') {
           return true;
         }
@@ -5799,7 +5799,7 @@ export class YBinding {
       if (!$isElementNode(node)) {
         return false;
       }
-      for (let key = node.__first; key !== null; ) {
+      for (let key = node.__first; key !== null;) {
         const child = get(key);
         if (child === undefined) {
           return false;
@@ -6325,7 +6325,7 @@ export class YBinding {
    * in it (a local edit, as Enter or Backspace across lines, can take held
    * content out of it).
    */
-  private $holds(hidden: Hidden): boolean {
+  private $holds(hidden: Hidden, pending?: Transaction): boolean {
     if (hidden.missed) {
       return false;
     }
@@ -6341,6 +6341,52 @@ export class YBinding {
     const inLine = new Set<Item>();
     // The binding's view, once: this check changes nothing it depends on.
     const view = this.seer();
+    // Before reading a remote transaction that deleted this composing line's
+    // marker to join it into the next surviving line (`composedLine` in
+    // `Reader#$materialize`), allow held items to walk to that surviving line's
+    // end so we do not release prematurely while `reader.composingKey` is null.
+    // The post-read `$holds(state.hidden)` check (without `pending`) still
+    // validates containment once the join has materialized.
+    let pendingJoinedEnd: Item | null = null;
+    if (
+      unit !== undefined &&
+      unit.end !== null &&
+      isGoneIn(view, unit.end) &&
+      pending !== undefined &&
+      pending.deleteSet.hasId(unit.end.id)
+    ) {
+      const units = unit.cs.units;
+      const k = units.indexOf(unit);
+      if (k >= 0) {
+        let j = k + 1;
+        while (
+          j < units.length &&
+          units[j].end !== null &&
+          isGoneIn(view, units[j].end!)
+        ) {
+          j++;
+        }
+        if (
+          j < units.length &&
+          units[j].end !== null &&
+          units[j].kind === 'line'
+        ) {
+          let merged = true;
+          for (
+            let p = unit.end.right;
+            merged && p !== null && p !== units[j].end;
+            p = p.right
+          ) {
+            if (isShownEndIn(view, p, hidden) && !state.unitByEnd.has(p)) {
+              merged = false;
+            }
+          }
+          if (merged) {
+            pendingJoinedEnd = units[j].end!;
+          }
+        }
+      }
+    }
     for (const [parent, items] of this.hiddenItems(hidden)) {
       for (const it of items) {
         if (isGoneIn(view, it)) {
@@ -6365,7 +6411,9 @@ export class YBinding {
         if (
           end === null
             ? unit.end !== null
-            : !inLine.has(end) && end !== unit.end
+            : !inLine.has(end) &&
+              end !== unit.end &&
+              (pendingJoinedEnd === null || end !== pendingJoinedEnd)
         ) {
           return false;
         }
@@ -7495,7 +7543,7 @@ export class YBinding {
     const near = new Map<CS, Set<NodeKey>>();
     const whole = new Set<CS>();
     const note = (key: NodeKey, map: Map<NodeKey, LexicalNode>): void => {
-      for (let child = map.get(key); child !== undefined; ) {
+      for (let child = map.get(key); child !== undefined;) {
         const parent = child.__parent;
         if (parent === null) {
           // A named slot's node is shown by its host: compared where the
@@ -7601,7 +7649,7 @@ export class YBinding {
     ): string => {
       const out: NodeKey[] = [];
       if ($isElementNode(n)) {
-        for (let c = n.__first; c !== null; ) {
+        for (let c = n.__first; c !== null;) {
           out.push(c);
           const cn = get(c);
           c = cn === undefined ? null : cn.__next;
@@ -8208,7 +8256,7 @@ export class YBinding {
       this.toSettle.add(id);
     }
     for (const node of unsettled.claimants) {
-      for (let n: LexicalNode | null = node; n !== null; ) {
+      for (let n: LexicalNode | null = node; n !== null;) {
         const cs = state.csByKey.get(n.getKey());
         if (cs !== undefined) {
           settling.add(cs);
@@ -8248,15 +8296,13 @@ export class YBinding {
     // Skipped when a remote change was applied during the write (remoteSeq
     // moved), or before it and not read yet (see Unread): the shared content
     // is not what was written.
-    if (
-      !(
-        check &&
-        writer !== null &&
-        this.remoteSeq === seq &&
-        this.unread === null &&
-        Math.random() < (this.options.selfCheckSample ?? 1)
-      )
-    ) {
+    if (!(
+      check &&
+      writer !== null &&
+      this.remoteSeq === seq &&
+      this.unread === null &&
+      Math.random() < (this.options.selfCheckSample ?? 1)
+    )) {
       return;
     }
     const problems = $checkWrite(writer);
@@ -8381,7 +8427,7 @@ export class YBinding {
     into: Set<CS>,
   ): boolean {
     const state = this.state;
-    for (let n = map.get(key); n !== undefined; ) {
+    for (let n = map.get(key); n !== undefined;) {
       const parent: NodeKey | null =
         n.__parent ?? (n as {__slotHost?: null | NodeKey}).__slotHost ?? null;
       if (parent === null) {

@@ -794,34 +794,31 @@ type SettersOf<N> = Extract<
 type AccessorName<A, Role extends 'get' | 'set', T> = A extends {
   readonly field: infer F extends string;
 }
-  ?
-      | `field:${F}`
-      // Which direction this declares, for {@link Conventional}: a direction
-      // no declaration covers is the conventional accessor's, and checked as
-      // such.
-      | `declared:${Role}`
-      | (A extends {readonly method: infer M extends string}
-          ? `${Role}:${M}` | MethodObligation<Role, M, T>
-          : never)
-      | (A extends {readonly when: infer W extends string}
-          ? `when:${W}`
-          : never)
-      // A field whose stored and serialized forms differ says so with a table,
-      // and the table is the declaration of that relationship for the one
-      // direction it serves. `getterTable` maps the stored value on export, so
-      // what has to fit the schema is the table's values, not the field;
-      // `setterTable` maps the parsed value on import, so what has to fit the
-      // field is the table's values, not what the schema parses. A direction
-      // with no table keeps the field's own check: either table once withheld
-      // both, and a `getterTable` alone let import write the parsed string
-      // into the numeric field it was its `setterTable` was declared for.
-      | (Role extends 'get'
-          ? A extends {readonly getterTable: infer D}
-            ? GetterTableMismatch<F, D, T>
-            : FieldReadObligation<F, Returnable<T>>
-          : A extends {readonly setterTable: infer E}
-            ? FieldWriteObligation<F, E[keyof E]> | SetterTableMissing<F, E, T>
-            : FieldWriteObligation<F, T>)
+  ? | `field:${F}`
+    // Which direction this declares, for {@link Conventional}: a direction
+    // no declaration covers is the conventional accessor's, and checked as
+    // such.
+    | `declared:${Role}`
+    | (A extends {readonly method: infer M extends string}
+        ? `${Role}:${M}` | MethodObligation<Role, M, T>
+        : never)
+    | (A extends {readonly when: infer W extends string} ? `when:${W}` : never)
+    // A field whose stored and serialized forms differ says so with a table,
+    // and the table is the declaration of that relationship for the one
+    // direction it serves. `getterTable` maps the stored value on export, so
+    // what has to fit the schema is the table's values, not the field;
+    // `setterTable` maps the parsed value on import, so what has to fit the
+    // field is the table's values, not what the schema parses. A direction
+    // with no table keeps the field's own check: either table once withheld
+    // both, and a `getterTable` alone let import write the parsed string
+    // into the numeric field it was its `setterTable` was declared for.
+    | (Role extends 'get'
+        ? A extends {readonly getterTable: infer D}
+          ? GetterTableMismatch<F, D, T>
+          : FieldReadObligation<F, Returnable<T>>
+        : A extends {readonly setterTable: infer E}
+          ? FieldWriteObligation<F, E[keyof E]> | SetterTableMissing<F, E, T>
+          : FieldWriteObligation<F, T>)
   : A extends string
     ? `${Role}:${A}` | `declared:${Role}` | MethodObligation<Role, A, T>
     : A extends null
@@ -877,15 +874,12 @@ type FieldOptionNames<F, T> =
   // each replaced by its table's check where a table declares that the stored
   // and serialized forms differ in that direction; see {@link AccessorName}.
   | (F extends {readonly field: infer N extends string}
-      ?
-          | (F extends {readonly getterTable: infer D}
-              ? GetterTableMismatch<N, D, T>
-              : FieldReadObligation<N, Returnable<T>>)
-          | (F extends {readonly setterTable: infer E}
-              ?
-                  | FieldWriteObligation<N, E[keyof E]>
-                  | SetterTableMissing<N, E, T>
-              : FieldWriteObligation<N, T>)
+      ? | (F extends {readonly getterTable: infer D}
+            ? GetterTableMismatch<N, D, T>
+            : FieldReadObligation<N, Returnable<T>>)
+        | (F extends {readonly setterTable: infer E}
+            ? FieldWriteObligation<N, E[keyof E]> | SetterTableMissing<N, E, T>
+            : FieldWriteObligation<N, T>)
       : never)
   | (F extends {readonly getter?: infer G extends string}
       ? GetterObligation<G, Returnable<T> | undefined>
@@ -1048,7 +1042,7 @@ export function aliasTableOf(
   index: number,
 ): {readonly [key: string]: unknown} {
   let {meta} = schemaOf(fields, key);
-  for (let seen = 0; ; ) {
+  for (let seen = 0; ;) {
     if (meta.kind === 'aliased') {
       if (seen === index) {
         return nullPrototype(meta.aliases);

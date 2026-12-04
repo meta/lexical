@@ -63,16 +63,14 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function $syncStateEvent(binding: Binding, event: YMapEvent<any>): boolean {
   const {target} = event;
-  if (
-    !(
-      target._item &&
-      target._item.parentSub === '__state' &&
-      getNodeTypeFromSharedType(target) === undefined &&
-      (target.parent instanceof XmlText ||
-        target.parent instanceof XmlElement ||
-        target.parent instanceof YMap)
-    )
-  ) {
+  if (!(
+    target._item &&
+    target._item.parentSub === '__state' &&
+    getNodeTypeFromSharedType(target) === undefined &&
+    (target.parent instanceof XmlText ||
+      target.parent instanceof XmlElement ||
+      target.parent instanceof YMap)
+  )) {
     // TODO there might be a case to handle in here when a YMap
     // is used as a value  of __state? It would probably be desirable
     // to mark the node as dirty when that happens.
