@@ -32,14 +32,14 @@ import {
   $getRoot,
   $getSelection,
   $isRangeSelection,
-  $isTextNode,
   $setSelection,
   COMMAND_PRIORITY_LOW,
   COMMAND_PRIORITY_NORMAL,
   DELETE_CHARACTER_COMMAND,
-  type ElementNode,
   KEY_BACKSPACE_COMMAND,
   type LexicalEditor,
+  type LexicalNode,
+  type PointType,
   UNDO_COMMAND,
 } from 'lexical';
 import {
@@ -68,21 +68,23 @@ const LIST_CASES: {
 }[] = [
   {
     $setup: () => {
-      const second = $createListItemNode().append($createTextNode('cd'));
+      const text = $createTextNode('cd');
+      const second = $createListItemNode().append(text);
       $getRoot().append(
         $createListNode('bullet').append(
           $createListItemNode().append($createTextNode('ab')),
           second,
         ),
       );
-      $selectStartOfFirstText(second);
+      text.select(0, 0);
     },
     name: 'second item',
     rootTypes: ['list', 'paragraph'],
   },
   {
     $setup: () => {
-      const second = $createListItemNode().append($createTextNode('cd'));
+      const text = $createTextNode('cd');
+      const second = $createListItemNode().append(text);
       $getRoot().append(
         $createListNode('bullet').append(
           $createListItemNode().append($createTextNode('x')),
@@ -94,14 +96,15 @@ const LIST_CASES: {
           ),
         ),
       );
-      $selectStartOfFirstText(second);
+      text.select(0, 0);
     },
     name: 'second item of a nested list',
     rootTypes: ['list'],
   },
   {
     $setup: () => {
-      const first = $createListItemNode().append($createTextNode('ab'));
+      const text = $createTextNode('ab');
+      const first = $createListItemNode().append(text);
       $getRoot().append(
         $createParagraphNode().append($createTextNode('p')),
         $createListNode('number').append(
@@ -109,7 +112,7 @@ const LIST_CASES: {
           $createListItemNode().append($createTextNode('cd')),
         ),
       );
-      $selectStartOfFirstText(first);
+      text.select(0, 0);
     },
     name: 'first item after a paragraph',
     rootTypes: ['paragraph', 'paragraph', 'list'],
@@ -145,37 +148,38 @@ const LIST_CASES: {
   },
   {
     $setup: () => {
-      const link = $createLinkNode('https://lexical.dev').append(
-        $createTextNode('cd'),
-      );
+      const text = $createTextNode('cd');
+      const link = $createLinkNode('https://lexical.dev').append(text);
       $getRoot().append(
         $createListNode('bullet').append(
           $createListItemNode().append($createTextNode('ab')),
           $createListItemNode().append(link),
         ),
       );
-      $selectStartOfFirstText(link);
+      text.select(0, 0);
     },
     name: 'item that starts with a link',
     rootTypes: ['list', 'paragraph'],
   },
   {
     $setup: () => {
-      const checked = $createListItemNode(true).append($createTextNode('cd'));
+      const text = $createTextNode('cd');
+      const checked = $createListItemNode(true).append(text);
       $getRoot().append(
         $createListNode('check').append(
           $createListItemNode(false).append($createTextNode('ab')),
           checked,
         ),
       );
-      $selectStartOfFirstText(checked);
+      text.select(0, 0);
     },
     name: 'checked check list item',
     rootTypes: ['list', 'paragraph'],
   },
   {
     $setup: () => {
-      const first = $createListItemNode().append($createTextNode('ab'));
+      const text = $createTextNode('ab');
+      const first = $createListItemNode().append(text);
       $getRoot().append(
         $createTestDecoratorNode().setIsInline(false),
         $createListNode('bullet').append(
@@ -183,18 +187,12 @@ const LIST_CASES: {
           $createListItemNode().append($createTextNode('cd')),
         ),
       );
-      $selectStartOfFirstText(first);
+      text.select(0, 0);
     },
     name: 'first item after a block decorator',
     rootTypes: ['test_decorator', 'paragraph', 'list'],
   },
 ];
-
-function $selectStartOfFirstText(element: ElementNode) {
-  const text = element.getFirstChildOrThrow();
-  assert($isTextNode(text));
-  text.select(0, 0);
-}
 
 function $clearAndSetup($setup: () => void) {
   $getRoot().clear();
@@ -216,7 +214,29 @@ function deleteBackward(
     editor.dispatchCommand(DELETE_CHARACTER_COMMAND, true);
   }
   // editor.read() commits the update the command started before reading.
-  return editor.read(() => JSON.stringify(editor.getEditorState().toJSON()));
+  return editor.read(() => {
+    const selection = $getSelection();
+    assert($isRangeSelection(selection));
+    return JSON.stringify({
+      anchor: $describePoint(selection.anchor),
+      focus: $describePoint(selection.focus),
+      state: editor.getEditorState().toJSON(),
+    });
+  });
+}
+
+// Node keys differ between runs, so a point is described by the child indices
+// that lead to its node from the root.
+function $describePoint(point: PointType): string {
+  const indices: number[] = [];
+  for (
+    let node: LexicalNode = point.getNode(), parent = node.getParent();
+    parent !== null;
+    node = parent, parent = node.getParent()
+  ) {
+    indices.unshift(node.getIndexWithinParent());
+  }
+  return `${indices.join('.')} ${point.type} ${point.offset}`;
 }
 
 function rootTypes(editor: LexicalEditor): string[] {
@@ -533,11 +553,12 @@ describe('Deleting backward at the start of a list item', () => {
     );
     child.update(
       () => {
-        const second = $createParagraphNode().append($createTextNode('y'));
+        const text = $createTextNode('y');
+        const second = $createParagraphNode().append(text);
         $getRoot()
           .clear()
           .append($createParagraphNode().append($createTextNode('x')), second);
-        $selectStartOfFirstText(second);
+        text.select(0, 0);
       },
       {discrete: true},
     );
@@ -571,11 +592,12 @@ describe('Deleting backward at the start of a list item', () => {
     using editor = buildEditorFromExtensions(testExtension);
     editor.update(
       () => {
-        const block = $create().append($createTextNode('cd'));
+        const text = $createTextNode('cd');
+        const block = $create().append(text);
         $getRoot()
           .clear()
           .append($createParagraphNode().append($createTextNode('ab')), block);
-        $selectStartOfFirstText(block);
+        text.select(0, 0);
       },
       {discrete: true},
     );
