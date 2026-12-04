@@ -5173,7 +5173,7 @@ export class YBinding {
     setRebuilt(reader.rebuilt);
     // What a composition held back whose hold has ended (see $holds) shows
     // first, before this change is read with the composition now going on.
-    if (state.hidden !== null && !this.$holds(state.hidden)) {
+    if (state.hidden !== null && !this.$holds(state.hidden, tr)) {
       this.$release(state, reader);
     }
     reader.composingKey = this.$composingOwner();
@@ -6325,7 +6325,7 @@ export class YBinding {
    * in it (a local edit, as Enter or Backspace across lines, can take held
    * content out of it).
    */
-  private $holds(hidden: Hidden): boolean {
+  private $holds(hidden: Hidden, pending?: Transaction): boolean {
     if (hidden.missed) {
       return false;
     }
@@ -6341,6 +6341,52 @@ export class YBinding {
     const inLine = new Set<Item>();
     // The binding's view, once: this check changes nothing it depends on.
     const view = this.seer();
+    // Before reading a remote transaction that deleted this composing line's
+    // marker to join it into the next surviving line (`composedLine` in
+    // `Reader#$materialize`), allow held items to walk to that surviving line's
+    // end so we do not release prematurely while `reader.composingKey` is null.
+    // The post-read `$holds(state.hidden)` check (without `pending`) still
+    // validates containment once the join has materialized.
+    let pendingJoinedEnd: Item | null = null;
+    if (
+      unit !== undefined &&
+      unit.end !== null &&
+      isGoneIn(view, unit.end) &&
+      pending !== undefined &&
+      pending.deleteSet.hasId(unit.end.id)
+    ) {
+      const units = unit.cs.units;
+      const k = units.indexOf(unit);
+      if (k >= 0) {
+        let j = k + 1;
+        while (
+          j < units.length &&
+          units[j].end !== null &&
+          isGoneIn(view, units[j].end!)
+        ) {
+          j++;
+        }
+        if (
+          j < units.length &&
+          units[j].end !== null &&
+          units[j].kind === 'line'
+        ) {
+          let merged = true;
+          for (
+            let p = unit.end.right;
+            merged && p !== null && p !== units[j].end;
+            p = p.right
+          ) {
+            if (isShownEndIn(view, p, hidden) && !state.unitByEnd.has(p)) {
+              merged = false;
+            }
+          }
+          if (merged) {
+            pendingJoinedEnd = units[j].end!;
+          }
+        }
+      }
+    }
     for (const [parent, items] of this.hiddenItems(hidden)) {
       for (const it of items) {
         if (isGoneIn(view, it)) {
@@ -6365,7 +6411,9 @@ export class YBinding {
         if (
           end === null
             ? unit.end !== null
-            : !inLine.has(end) && end !== unit.end
+            : !inLine.has(end) &&
+              end !== unit.end &&
+              (pendingJoinedEnd === null || end !== pendingJoinedEnd)
         ) {
           return false;
         }
