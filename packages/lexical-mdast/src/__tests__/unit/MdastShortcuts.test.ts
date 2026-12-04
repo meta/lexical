@@ -465,7 +465,8 @@ describe('@lexical/mdast streaming shortcuts', () => {
     // CommonMark opens a `*` or `~` run inside a word too, so `2*3*4` reads
     // as emphasis on import. Typed, it is math or an identifier, so the
     // shortcut leaves it alone; `_` runs never open inside a word anyway. A
-    // letter, digit or mark of any script counts as inside a word.
+    // letter or decimal digit of any script, with any marks after it, counts
+    // as inside a word.
     function expectTypedAsText(text: string) {
       using editor = createEditor();
       type(editor, [text.slice(0, -1), text.slice(-1)]);
@@ -485,6 +486,8 @@ describe('@lexical/mdast streaming shortcuts', () => {
       'λέξη*πλάγια*',
       'café**x**',
       'café~~x~~',
+      // U+02BC, the apostrophe Ukrainian writes inside a word, is a letter.
+      'об\u02BC*єкт*',
     ])(
       'a closing delimiter after a mid-word opener leaves %s as text',
       expectTypedAsText,
@@ -499,7 +502,8 @@ describe('@lexical/mdast streaming shortcuts', () => {
     // reads them), and the scripts Unicode breaks into words by dictionary
     // (Thai, Lao, Khmer, Myanmar and the other Tai scripts). A symbol is not
     // in a word either, with a variation selector or a keycap after it, and
-    // neither is an ideograph with an ideographic variation selector.
+    // neither is an ideograph with an ideographic variation selector, or a
+    // number that is not a decimal digit, such as ① or ½.
     it.each([
       ['a *b*', 'a b'],
       ['(*b*', '(b'],
@@ -521,6 +525,8 @@ describe('@lexical/mdast streaming shortcuts', () => {
       ['\u2764\uFE0F*x*', '\u2764\uFE0Fx'],
       ['1\uFE0F\u20E3*x*', '1\uFE0F\u20E3x'],
       ['\u845B\u{E0100}*強調*', '\u845B\u{E0100}強調'],
+      ['手順①*注意*', '手順①注意'],
+      ['½*x*', '½x'],
     ])(
       'still applies emphasis after a space, punctuation, a symbol or text written without spaces: %s',
       (text, result) => {

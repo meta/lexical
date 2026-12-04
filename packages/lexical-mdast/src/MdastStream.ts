@@ -58,10 +58,12 @@ function contentStartOffset(node: MdastNode, line: string): number {
 
 // Scripts written without spaces between words, beside the CJK of the
 // CJK-friendly amendment: those Unicode breaks into words by dictionary
-// (Line_Break=SA).
+// (Line_Break=SA). Matched by script, not by script extension, which also
+// takes in letters other scripts share, such as the apostrophe U+02BC.
 const UNSPACED_SCRIPT =
-  /[\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\p{scx=Tai_Le}\p{scx=New_Tai_Lue}\p{scx=Tai_Tham}\p{scx=Tai_Viet}\p{scx=Ahom}]/u;
-const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+  /[\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Tai_Le}\p{sc=New_Tai_Lue}\p{sc=Tai_Tham}\p{sc=Tai_Viet}\p{sc=Ahom}]/u;
+// A letter or a decimal digit: a number such as ① or ½ is not in a word.
+const WORD_CHARACTER = /[\p{L}\p{Nd}]/u;
 const MARK = /\p{M}/u;
 // An emoji presentation selector or an enclosing mark (a keycap) makes the
 // character before it a symbol.
@@ -69,10 +71,10 @@ const SYMBOL_MARK = /[\uFE0F\p{Me}]/u;
 
 /**
  * Whether the character before `offset` in `value` is inside a word of a
- * script written with spaces between words: a letter or digit of any script
- * but CJK and those Unicode breaks by dictionary (Thai, Lao, Khmer, Myanmar
- * and the other Tai scripts), with any marks after it. A character that an
- * emoji presentation selector or a keycap follows is a symbol instead.
+ * script written with spaces between words: a letter or decimal digit of any
+ * script but CJK and those Unicode breaks by dictionary (Thai, Lao, Khmer,
+ * Myanmar and the other Tai scripts), with any marks after it. A character
+ * that an emoji presentation selector or a keycap follows is a symbol instead.
  */
 function followsWordCharacter(value: string, offset: number): boolean {
   let end = offset;
