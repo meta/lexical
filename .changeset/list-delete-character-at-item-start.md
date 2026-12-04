@@ -4,7 +4,7 @@
 
 [breaking] `DELETE_CHARACTER_COMMAND` backward at the start of a list item does what Backspace does: the item becomes a paragraph, or is outdented when nested
 
-Migration: to merge a list item into the previous item or block as before, call `deleteCharacter(true)` on the `RangeSelection` instead of dispatching `DELETE_CHARACTER_COMMAND` with `true`. A `DELETE_CHARACTER_COMMAND` handler that has to see this deletion registers at `COMMAND_PRIORITY_NORMAL` or higher.
+Migration: to merge a list item into the previous item or block as before, call `deleteCharacter(true)` on the `RangeSelection` instead of dispatching `DELETE_CHARACTER_COMMAND` with `true`; this also skips the other `DELETE_CHARACTER_COMMAND` handlers, such as the empty-overflow cleanup in `useCharacterLimit` or an app's own guard. A `DELETE_CHARACTER_COMMAND` handler that has to see this deletion registers at `COMMAND_PRIORITY_NORMAL` or higher.
 
 Detect: code that dispatches `DELETE_CHARACTER_COMMAND` with `true` to join a list item to the line above, and `DELETE_CHARACTER_COMMAND` handlers at `COMMAND_PRIORITY_LOW` or below that expect that deletion at the start of a list item.
 
