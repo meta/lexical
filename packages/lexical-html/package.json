@@ -8,7 +8,7 @@
     "html"
   ],
   "license": "MIT",
-  "version": "0.54.0",
+  "version": "0.54.1-nightly.20261204.0",
   "types": "./dist/typescript-too-old.d.ts",
   "repository": {
     "type": "git",
