@@ -30,9 +30,10 @@ export type ContentEditableElementProps = {
   ...
 } & Omit<React.AllHTMLAttributes<HTMLDivElement>, 'placeholder'>;
 
-declare export const ContentEditableElement: React.ForwardRefExoticComponent<
-  ContentEditableElementProps & React.RefAttributes<HTMLDivElement>,
->;
+declare export const ContentEditableElement: React.ForwardRefExoticComponent<{
+  ...ContentEditableElementProps,
+  ...React.RefAttributes<HTMLDivElement>,
+}>;
 
 export type ContentEditableProps = Omit<ContentEditableElementProps, 'editor'> &
   (
@@ -50,6 +51,7 @@ export type ContentEditableProps = Omit<ContentEditableElementProps, 'editor'> &
       }
   );
 
-declare export const ContentEditable: React.ForwardRefExoticComponent<
-  ContentEditableProps & React.RefAttributes<HTMLDivElement>,
->;
+declare export const ContentEditable: React.ForwardRefExoticComponent<{
+  ...ContentEditableProps,
+  ...React.RefAttributes<HTMLDivElement>,
+}>;
