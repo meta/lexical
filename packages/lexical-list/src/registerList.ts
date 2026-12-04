@@ -136,6 +136,11 @@ export function registerList(
       },
       COMMAND_PRIORITY_LOW,
     ),
+    // Kept beside the DELETE_CHARACTER_COMMAND handler below: on iOS, rich
+    // text's Backspace handler returns false without preventing the keydown,
+    // and the beforeinput that follows removes the range across the items
+    // without dispatching DELETE_CHARACTER_COMMAND, so this handler is what
+    // collapses the item there.
     editor.registerCommand(
       KEY_BACKSPACE_COMMAND,
       event => {
