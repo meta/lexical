@@ -529,7 +529,9 @@ By default a shadow root (a table, a layout container, ...) is dragged as one un
 - `'transparent'`: the block gets no handle, but the blocks nested in it can.
 - `'ignored'`: neither the block nor anything inside it gets a handle.
 
-Return `null` to keep the default for a node. To keep the handle on top-level blocks only, pass `$getBlockBehavior={() => 'atomic'}`:
+Return `null` to keep the default for a node. To keep the handle on top-level blocks only, pass `$getBlockBehavior={() => 'atomic'}`.
+
+The example below uses the collapsible nodes from the playground; `$isCollapsibleContainerNode` and the other guards stand for the type guards of your own nodes and are not exported by a Lexical package:
 
 ```jsx
 function $getBlockBehavior(node) {
