@@ -49,26 +49,31 @@ import {
 } from '@lexical/table';
 import * as Y from '@y/y';
 import {
+  $create,
   $createParagraphNode,
   $createTextNode,
   $getNodeByKey,
   $getRoot,
   $isElementNode,
+  $isParagraphNode,
   $isTextNode,
   $setCompositionKey,
   $setState,
   configExtension,
   defineExtension,
+  ElementNode,
   type InitialEditorStateType,
   type Klass,
   type LexicalEditor,
   type LexicalNode,
+  type LexicalUpdateJSON,
   ParagraphNode,
+  type SerializedElementNode,
   TextNode,
 } from 'lexical';
 import {describe, expect, onTestFinished, test, vi} from 'vitest';
 
-import {createYDoc, YCollabExtension, type YDoc} from '../../..';
+import {createYDoc, YCollabExtension, type YDoc, type YStatus} from '../../..';
 import {readYState, seedYState} from '../../../headless';
 import {
   BlockIdIndex,
@@ -179,6 +184,7 @@ function bindPeer(
   let seq = 0;
   const gen = options.generateId ?? (() => `p${id}_${++seq}`);
   const writes: number[] = [];
+  const statuses: YStatus[] = [];
   const warnings: unknown[] = [];
   const errors: unknown[] = [];
   doc.on('update', (update: Uint8Array, origin: unknown) => {
@@ -202,7 +208,9 @@ function bindPeer(
           : []),
         configExtension(YCollabExtension, {
           doc,
-          onYStatus: null,
+          onYStatus: s => {
+            statuses.push(s);
+          },
           schemaVersion: 1,
           selfCheck,
         }),
@@ -230,8 +238,12 @@ function bindPeer(
       },
     }),
   );
-  const binding = getExtensionDependencyFromEditor(editor, YCollabExtension)
-    .output.binding;
+  const collabOutput = getExtensionDependencyFromEditor(
+    editor,
+    YCollabExtension,
+  ).output;
+  const binding = collabOutput.binding;
+  const collab = collabOutput.collab;
   const blockIdsOutput = blockIds
     ? getExtensionDependencyFromEditor(editor, BlockIdExtension).output
     : null;
@@ -239,7 +251,17 @@ function bindPeer(
     binding.dispose();
     doc.destroy();
   });
-  return {binding, blockIdsOutput, doc, editor, errors, warnings, writes};
+  return {
+    binding,
+    blockIdsOutput,
+    collab,
+    doc,
+    editor,
+    errors,
+    statuses,
+    warnings,
+    writes,
+  };
 }
 
 function deliver(from: {doc: Y.Doc}, to: {doc: Y.Doc}): void {
@@ -386,9 +408,17 @@ describe('FirstLoadBlockIdSettlement', () => {
 
       const loadedIds = collectTypedIds(loaded.editor);
       expect(loadedIds).toEqual(freshIds);
-      expect(loadedIds.length).toBeGreaterThan(300);
+      expect(loadedIds).toHaveLength(seq + 1);
+      expect(loadedIds.slice(0, 3)).toEqual([
+        'heading:yV2Q4QYdu_-lckETHqioD',
+        'paragraph:b_0000000000000000001',
+        'paragraph:b_0000000000000000002',
+      ]);
       const uniqueLoaded = loadedIds.map(x => x.split(':')[1]);
       expect(new Set(uniqueLoaded).size).toBe(uniqueLoaded.length);
+      expect(uniqueLoaded.slice(1).every(id => /^b_\d{19}$/.test(id))).toBe(
+        true,
+      );
 
       loaded.editor.read(() => {
         for (const id of uniqueLoaded) {
@@ -437,6 +467,80 @@ describe('FirstLoadBlockIdSettlement', () => {
     expect(new Set(got.map(x => x.split(':')[1])).size).toBe(got.length);
     expect(p.writes).toEqual([]);
     expect(p.warnings).toEqual([]);
+
+    p.editor.read(() => {
+      const kids = $getRoot().getChildren();
+      expect($getBlockId(kids[0])).toBe('explicit_0');
+      expect($getBlockId(kids[1])).toMatch(/^y/);
+      expect($getBlockId(kids[2])).toBe('explicit_dup');
+      expect($getBlockId(kids[3])).toMatch(/^y/);
+      expect($getBlockId(kids[4])).toMatch(/^y/);
+      expect($getBlockId(kids[4])).not.toBe('explicit_dup');
+    });
+
+    // Store an explicit s:blockId on a non-identified nested list while a later
+    // identified root paragraph stores the same id: the nested list keeps no
+    // block id ($placeGroupIds clears it), and the root paragraph claims it.
+    const nestedState = seedYState(
+      {extensions: [], nodes: MIXED_NODES, onWarn: null, schemaVersion: 1},
+      () => {
+        const outerList = $createListNode('bullet', 1);
+        const outerItem1 = $createListItemNode().append(
+          $createTextNode('outer item'),
+        );
+        const nestedList = $createListNode('check', 1);
+        $setState(nestedList, blockIdState, 'non_identified_list_id');
+        nestedList.append(
+          $createListItemNode(true).append($createTextNode('nested check')),
+        );
+        const outerItem2 = $createListItemNode().append(nestedList);
+        outerList.append(outerItem1, outerItem2);
+
+        const claimingPara = $createParagraphNode().append(
+          $createTextNode('claiming root para'),
+        );
+        $setState(claimingPara, blockIdState, 'non_identified_list_id');
+
+        $getRoot().append(outerList, claimingPara);
+      },
+    );
+
+    const nestedPeer = bindPeer(12, {nodes: MIXED_NODES, state: nestedState});
+    nestedPeer.binding.initialize();
+    await idle();
+
+    expect(nestedPeer.writes).toEqual([]);
+    expect(nestedPeer.warnings).toEqual([]);
+    const nestedExpected = readYState(
+      nestedState,
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: MIXED_NODES,
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    expect(collectTypedIds(nestedPeer.editor)).toEqual(nestedExpected);
+    nestedPeer.editor.read(() => {
+      const [outerList, claimingPara] = $getRoot().getChildren() as [
+        ListNode,
+        ParagraphNode,
+      ];
+      const [outerItem1, outerItem2] = outerList.getChildren() as [
+        ListItemNode,
+        ListItemNode,
+      ];
+      const nestedList = outerItem2.getFirstChild() as ListNode;
+      expect($getBlockId(outerList)).toMatch(/^y/);
+      expect($getBlockId(outerItem1)).toMatch(/^y/);
+      expect($getBlockId(outerItem2)).toMatch(/^y/);
+      expect($getBlockId(nestedList)).toBeNull();
+      expect($getBlockId(claimingPara)).toBe('non_identified_list_id');
+      expect($getBlockById('non_identified_list_id')).toBe(claimingPara);
+    });
   });
 
   test('stored derived id colliding with a deriving block before or after it on first load and incremental read', async () => {
@@ -623,7 +727,13 @@ describe('FirstLoadBlockIdSettlement', () => {
           .map(n => $getBlockId(n)),
     );
     expect(pIds).toEqual(expected);
-    expect(pIds[0]).toBe('valid_id_1');
+    expect(pIds).toEqual([
+      'valid_id_1',
+      '7OCBqSxy8VmTDKaosaarh',
+      'pOQiyB1E7cgFkZtBULnhs',
+      'lhHLzjY1C8Q2CiL0_9dEd',
+      'vrZYeWkx7T7jQykiRd43j',
+    ]);
     expect(p.errors).toEqual([]);
   });
 
@@ -838,6 +948,13 @@ describe('FirstLoadBlockIdSettlement', () => {
     expect(collectTypedIds(a.editor)).toEqual(fresh);
     expect(collectTypedIds(b.editor)).toEqual(fresh);
     expect(new Set(fresh.map(x => x.split(':')[1])).size).toBe(fresh.length);
+    b.editor.read(() => {
+      const kids = $getRoot().getChildren() as ElementNode[];
+      expect($getBlockId(kids[0].getFirstChild()!)).toMatch(/^y/);
+      expect($getBlockId(kids[0].getFirstChild()!)).not.toBe('dup_nested');
+      expect($getBlockId(kids[1].getFirstChild()!)).toBe('dup_nested');
+      expect(kids[2].getTextContent()).toBe('middle clean');
+    });
   });
 
   test.each([1, 2, 3, 7, 13])(
@@ -1357,8 +1474,22 @@ describe('FirstLoadBlockIdSettlement', () => {
     );
     expect(collectTypedIds(p1.editor)).toEqual(fresh);
     expect(collectTypedIds(p2.editor)).toEqual(fresh);
+    expect(fresh).toEqual([
+      'paragraph:txt_2',
+      'text:dup_text_id',
+      'paragraph:dup_text_id',
+      'paragraph:txt_1',
+    ]);
     expect(p1.errors).toEqual([]);
     expect(p2.errors).toEqual([]);
+    p2.editor.read(() => {
+      const [movedP3, movedP1, keptP2] =
+        $getRoot().getChildren() as ParagraphNode[];
+      expect($getBlockId(movedP3)).toBe('txt_2');
+      expect($getBlockId(movedP3.getFirstChild()!)).toBe('dup_text_id');
+      expect($getBlockId(movedP1)).toBe('dup_text_id');
+      expect($getBlockId(keptP2)).toBe('txt_1');
+    });
   });
 
   test('skipExternalHolders replaces pre-populated $initialEditorState colliding ids, restores on mid-read failure, and catches incremental external holders', async () => {
@@ -1829,5 +1960,290 @@ describe('FirstLoadBlockIdSettlement', () => {
         .getEditorState()
         .read(() => $getBlockId($getRoot().getFirstChild()!)),
     ).toBe('remote_added_during_comp');
+  });
+
+  test('read-only placeholder for unregistered block type preserves stored blockId across initial and subsequent reads', async () => {
+    const writer = bindPeer(110, {
+      nodes: [HeadingNode, ParagraphNode, TextNode],
+    });
+    writer.binding.initialize();
+    await idle();
+    writer.editor.update(() => {
+      const heading = $createHeadingNode('h2').append(
+        $createTextNode('Missing heading'),
+      );
+      $setState(heading, blockIdState, 'heading_id');
+      const para = $createParagraphNode().append($createTextNode('Known para'));
+      $setState(para, blockIdState, 'para_id');
+      $getRoot().append(heading, para);
+    });
+    await idle();
+
+    // Reader omits HeadingNode -> opens read-only with a placeholder paragraph.
+    const reader = bindPeer(111, {
+      nodes: [ParagraphNode, TextNode],
+      state: Y.encodeStateAsUpdate(writer.doc),
+    });
+    reader.binding.initialize();
+    await idle();
+
+    expect(reader.errors).toEqual([]);
+    expect(reader.writes).toEqual([]);
+    expect(reader.binding.status).toBe('readonly');
+    expect(reader.collab.status).toEqual({
+      cause: {code: 'unknown-node-types', types: ['heading']},
+      kind: 'readonly',
+    });
+
+    reader.editor.read(() => {
+      const children = $getRoot().getChildren();
+      expect(children).toHaveLength(2);
+      const placeholder = children[0];
+      const para = children[1];
+      expect($isParagraphNode(placeholder)).toBe(true);
+      expect(placeholder.getType()).toBe('paragraph');
+      expect(placeholder.getTextContent()).toBe('Missing heading');
+      expect($getBlockId(placeholder)).toBe('heading_id');
+      expect($getBlockById('heading_id')).toBe(placeholder);
+      expect($getBlockId(para)).toBe('para_id');
+      expect($getBlockById('para_id')).toBe(para);
+    });
+
+    // Updating the unknown heading remotely re-reads into the placeholder and
+    // must still keep stored blockId 'heading_id' without writing back to Yjs.
+    writer.editor.update(() => {
+      const h = $getRoot().getFirstChild() as HeadingNode;
+      (h.getFirstChild() as TextNode).setTextContent('Updated heading');
+    });
+    await idle();
+    deliver(writer, reader);
+    await idle();
+
+    expect(reader.writes).toEqual([]);
+    expect(reader.errors).toEqual([]);
+    expect(reader.binding.status).toBe('readonly');
+    reader.editor.read(() => {
+      const placeholder = $getRoot().getFirstChild()!;
+      expect($isParagraphNode(placeholder)).toBe(true);
+      expect(placeholder.getTextContent()).toBe('Updated heading');
+      expect($getBlockId(placeholder)).toBe('heading_id');
+      expect($getBlockById('heading_id')).toBe(placeholder);
+    });
+  });
+
+  test('read-only fallback when node class throws on importJSON or updateFromJSON preserves stored blockId', async () => {
+    type SerializedSkew = SerializedElementNode & {mode?: string};
+    function makeSkewClasses(type: string, base: typeof ElementNode) {
+      class SkewV2 extends base {
+        __mode = 'ok';
+        static getType(): string {
+          return type;
+        }
+        static clone(node: SkewV2): SkewV2 {
+          const copy = new SkewV2(node.__key);
+          copy.__mode = node.__mode;
+          return copy;
+        }
+        static importJSON(json: SerializedSkew): SkewV2 {
+          return new SkewV2().updateFromJSON(json);
+        }
+        updateFromJSON(json: LexicalUpdateJSON<SerializedSkew>): this {
+          const self = super.updateFromJSON(json);
+          self.__mode = json.mode ?? 'ok';
+          return self;
+        }
+        exportJSON(): SerializedSkew {
+          return {...super.exportJSON(), mode: this.__mode, type};
+        }
+        createDOM(): HTMLElement {
+          throw new Error('headless');
+        }
+        updateDOM(): boolean {
+          return false;
+        }
+      }
+      class SkewV1 extends SkewV2 {
+        static getType(): string {
+          return type;
+        }
+        static clone(node: SkewV1): SkewV1 {
+          const copy = new SkewV1(node.__key);
+          copy.__mode = node.__mode;
+          return copy;
+        }
+        static importJSON(json: SerializedSkew): SkewV1 {
+          return new SkewV1().updateFromJSON(json);
+        }
+        updateFromJSON(json: LexicalUpdateJSON<SerializedSkew>): this {
+          if (json.mode !== undefined && json.mode !== 'ok') {
+            throw new Error(`unsupported mode: ${json.mode}`);
+          }
+          return super.updateFromJSON(json);
+        }
+      }
+      return {SkewV1, SkewV2};
+    }
+
+    const skewLine = makeSkewClasses(
+      'skew_line',
+      ParagraphNode as unknown as typeof ElementNode,
+    );
+    const skewBox = makeSkewClasses('skew_box', ElementNode);
+
+    const writer = bindPeer(112, {
+      nodes: [ParagraphNode, TextNode, skewLine.SkewV2, skewBox.SkewV2],
+    });
+    writer.binding.initialize();
+    await idle();
+    writer.editor.update(() => {
+      const line = $create(skewLine.SkewV2).append(
+        $createTextNode('future line'),
+      );
+      line.__mode = 'future';
+      $setState(line, blockIdState, 'throwing_line_id');
+
+      const box = $create(skewBox.SkewV2);
+      box.__mode = 'future';
+      $setState(box, blockIdState, 'throwing_box_id');
+      const inner = $createParagraphNode().append($createTextNode('inner ok'));
+      $setState(inner, blockIdState, 'child_ok_id');
+      box.append(inner);
+
+      // Third block starts readable without stored id; later writer adds
+      // both an unsupported mode and a stored id in one update.
+      const incLine = $create(skewLine.SkewV2).append(
+        $createTextNode('inc start'),
+      );
+      $getRoot().append(line, box, incLine);
+    });
+    await idle();
+
+    // Strip incLine's stored id so updateFromJSON throw leaves an in-place
+    // read starting from no prior storedIdOf entry.
+    const docClean = createYDoc(Y.encodeStateAsUpdate(writer.doc), {
+      gc: false,
+    });
+    const noExtWriter = bindPeer(113, {
+      blockIds: false,
+      doc: docClean,
+      nodes: [ParagraphNode, TextNode, skewLine.SkewV2, skewBox.SkewV2],
+    });
+    noExtWriter.binding.initialize();
+    await idle();
+    noExtWriter.editor.update(() => {
+      const inc = $getRoot().getChildAtIndex(2)!;
+      $setState(inc, blockIdState, undefined);
+    });
+    await idle();
+
+    // Reader 1: standalone throwing line class -> falls back to ParagraphNode.
+    const writerLineOnly = bindPeer(115, {
+      nodes: [ParagraphNode, TextNode, skewLine.SkewV2],
+    });
+    writerLineOnly.binding.initialize();
+    await idle();
+    writerLineOnly.editor.update(() => {
+      const line = $create(skewLine.SkewV2).append(
+        $createTextNode('future line only'),
+      );
+      line.__mode = 'future';
+      $setState(line, blockIdState, 'throwing_line_only_id');
+      $getRoot().append(line);
+    });
+    await idle();
+    let spy19LineOnly!: ReturnType<typeof vi.spyOn>;
+    const readerLineOnly = bindPeer(116, {
+      nodes: [ParagraphNode, TextNode, skewLine.SkewV1],
+      onBlockIdOutput: out => {
+        spy19LineOnly = vi.spyOn(out, '$getBlockById');
+      },
+      state: Y.encodeStateAsUpdate(writerLineOnly.doc),
+    });
+    readerLineOnly.binding.initialize();
+    await idle();
+    expect(spy19LineOnly.mock.calls).toEqual([['throwing_line_only_id']]);
+    spy19LineOnly.mockRestore();
+    expect(readerLineOnly.errors).toEqual([]);
+    expect(readerLineOnly.writes).toEqual([]);
+    expect(readerLineOnly.collab.status).toEqual({
+      cause: {code: 'unreadable-content', type: 'skew_line'},
+      kind: 'readonly',
+    });
+    readerLineOnly.editor.read(() => {
+      const fallback = $getRoot().getFirstChild()!;
+      expect(fallback.getType()).toBe('skew_line');
+      expect($isParagraphNode(fallback)).toBe(true);
+      expect(fallback.getTextContent()).toBe('future line only');
+      expect($getBlockId(fallback)).toBe('throwing_line_only_id');
+      expect($getBlockById('throwing_line_only_id')).toBe(fallback);
+    });
+
+    // Reader 2: combined throwing stored container + line + incremental
+    // updateFromJSON throw on existing line.
+    let spy19Reader!: ReturnType<typeof vi.spyOn>;
+    const reader = bindPeer(114, {
+      nodes: [ParagraphNode, TextNode, skewLine.SkewV1, skewBox.SkewV1],
+      onBlockIdOutput: out => {
+        spy19Reader = vi.spyOn(out, '$getBlockById');
+      },
+      state: Y.encodeStateAsUpdate(noExtWriter.doc),
+    });
+    reader.binding.initialize();
+    await idle();
+    expect(spy19Reader.mock.calls).toEqual([
+      ['y34_z'],
+      ['throwing_box_id'],
+      ['throwing_line_id'],
+    ]);
+    spy19Reader.mockRestore();
+
+    expect(reader.errors).toEqual([]);
+    expect(reader.writes).toEqual([]);
+    expect(reader.binding.status).toBe('readonly');
+    expect(reader.collab.status).toEqual({
+      cause: {code: 'unreadable-content', type: 'skew_box'},
+      kind: 'readonly',
+    });
+
+    reader.editor.read(() => {
+      const children = $getRoot().getChildren();
+      expect(children).toHaveLength(3);
+      const fallbackLine = children[0];
+      const fallbackBox = children[1] as ElementNode;
+      const inner = fallbackBox.getFirstChild()!;
+      expect(fallbackLine.getType()).toBe('skew_line');
+      expect($isParagraphNode(fallbackLine)).toBe(true);
+      expect(fallbackLine.getTextContent()).toBe('future line');
+      expect($getBlockId(fallbackLine)).toBe('throwing_line_id');
+      expect($getBlockById('throwing_line_id')).toBe(fallbackLine);
+
+      expect(fallbackBox.getType()).toBe('skew_box');
+      expect($getBlockId(fallbackBox)).toBe('throwing_box_id');
+      expect($getBlockById('throwing_box_id')).toBe(fallbackBox);
+      expect($getBlockId(inner)).toBe('child_ok_id');
+      expect($getBlockById('child_ok_id')).toBe(inner);
+    });
+
+    // Incremental update on child 2 (storedId was undefined -> 'inc_throw_id'
+    // + mode: 'future') throws inside updateFromJSON; $restoreNode keeps prior
+    // state and ensureStoredShown still settles 'inc_throw_id'.
+    noExtWriter.editor.update(() => {
+      const inc = $getRoot().getChildAtIndex(2) as InstanceType<
+        typeof skewLine.SkewV2
+      >;
+      inc.getWritable().__mode = 'future';
+      $setState(inc, blockIdState, 'inc_throw_id');
+    });
+    await idle();
+    deliver(noExtWriter, reader);
+    await idle();
+
+    expect(reader.writes).toEqual([]);
+    expect(reader.errors).toEqual([]);
+    reader.editor.read(() => {
+      const inc = $getRoot().getChildAtIndex(2)!;
+      expect($getBlockId(inc)).toBe('inc_throw_id');
+      expect($getBlockById('inc_throw_id')).toBe(inc);
+    });
   });
 });

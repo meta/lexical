@@ -689,6 +689,32 @@ export class BlockIdSettler {
   }
 
   /**
+   * Record a read node's stored block id in the index, and mark that id for
+   * settlement when the constructed or reused node does not carry it (for
+   * example, a placeholder paragraph for an unregistered line type or a
+   * fallback node after stored content threw).
+   */
+  noteStored(node: LexicalNode, stored: unknown): void {
+    this.state.ids.noteStoredId(node.getKey(), stored);
+    this.ensureStoredShown(node, stored);
+  }
+
+  /**
+   * Mark `stored` for settlement if applying attributes left `node` without
+   * that stored id (for example, when a throwing `updateFromJSON` restored
+   * prior state).
+   */
+  ensureStoredShown(node: LexicalNode, stored: unknown): void {
+    if (
+      this.state.blockIds !== null &&
+      typeof stored === 'string' &&
+      $getState(node, blockIdState) !== stored
+    ) {
+      this.state.ids.touchedIds.add(stored);
+    }
+  }
+
+  /**
    * A wrapper item's fields (`$`: its NodeState) get the id it derives from
    * its nested group's first item (`firstDerived`) and its level when they
    * store none. Whether it keeps that id is known once it is in place: an
