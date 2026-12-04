@@ -13,8 +13,10 @@ import {
   $isRangeSelection,
   $isTextNode,
   COMMAND_PRIORITY_BEFORE_EDITOR,
+  COMMAND_PRIORITY_BEFORE_LOW,
   COMMAND_PRIORITY_LOW,
   createCommand,
+  DELETE_CHARACTER_COMMAND,
   INSERT_PARAGRAPH_COMMAND,
   KEY_BACKSPACE_COMMAND,
   type LexicalCommand,
@@ -22,6 +24,7 @@ import {
   type LexicalNode,
   mergeRegister,
   type NodeKey,
+  type RangeSelection,
   TextNode,
 } from 'lexical';
 
@@ -50,6 +53,34 @@ export const REMOVE_LIST_COMMAND: LexicalCommand<void> = createCommand(
 
 export interface RegisterListOptions {
   restoreNumbering?: boolean;
+}
+
+/**
+ * The list item that a collapsed selection is at the very start of, reached
+ * from the anchor through first children only, or null.
+ */
+function $getListItemAtCollapsedStart(
+  selection: RangeSelection,
+): ListItemNode | null {
+  if (!selection.isCollapsed()) {
+    return null;
+  }
+  const {anchor} = selection;
+  if (anchor.offset !== 0) {
+    return null;
+  }
+  let current: LexicalNode = anchor.getNode();
+  while (!$isListItemNode(current)) {
+    if (current.getPreviousSibling() !== null) {
+      return null;
+    }
+    const parent = current.getParent();
+    if (parent === null) {
+      return null;
+    }
+    current = parent;
+  }
+  return current;
 }
 
 export function registerList(
@@ -109,31 +140,42 @@ export function registerList(
       KEY_BACKSPACE_COMMAND,
       event => {
         const selection = $getSelection();
-        if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
+        if (!$isRangeSelection(selection)) {
           return false;
         }
-        const {anchor} = selection;
-        if (anchor.offset !== 0) {
-          return false;
-        }
-        let current: LexicalNode = anchor.getNode();
-        while (!$isListItemNode(current)) {
-          if (current.getPreviousSibling() !== null) {
-            return false;
-          }
-          const parent = current.getParent();
-          if (parent === null) {
-            return false;
-          }
-          current = parent;
-        }
-        if ($isListItemNode(current) && current.collapseAtStart(selection)) {
+        const listItem = $getListItemAtCollapsedStart(selection);
+        if (listItem !== null && listItem.collapseAtStart(selection)) {
           event.preventDefault();
           return true;
         }
         return false;
       },
       COMMAND_PRIORITY_BEFORE_EDITOR,
+    ),
+    // Deleting backward without a Backspace keydown (mac Ctrl+H, a
+    // beforeinput deleteContentBackward that Lexical dispatches, or app code)
+    // reaches this command directly, and RangeSelection.deleteCharacter would
+    // delete across the start of the item instead (merging it into the
+    // previous block, for example). Collapse it the way the Backspace handler
+    // above does. BEFORE_LOW rather than BEFORE_EDITOR because a LOW
+    // handler such as the one in useCharacterLimit performs the deletion
+    // itself and stops propagation; the key path already runs ahead of it.
+    editor.registerCommand(
+      DELETE_CHARACTER_COMMAND,
+      (isBackward, fromEditor) => {
+        // A nested editor's deletion propagates here before that editor's own
+        // EDITOR-priority handler runs; it is not about this editor's list.
+        if (!isBackward || fromEditor !== editor) {
+          return false;
+        }
+        const selection = $getSelection();
+        if (!$isRangeSelection(selection)) {
+          return false;
+        }
+        const listItem = $getListItemAtCollapsedStart(selection);
+        return listItem !== null && listItem.collapseAtStart(selection);
+      },
+      COMMAND_PRIORITY_BEFORE_LOW,
     ),
     editor.registerNodeTransform(ListItemNode, node => {
       const firstChild = node.getFirstChild();
