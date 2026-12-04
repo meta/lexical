@@ -30,9 +30,6 @@ export type SerializedLineBreakNode = SerializedLexicalNode;
  * character to the editor's text content. It is an inline leaf node and
  * cannot contain children.
  *
- * Create one with {@link $createLineBreakNode} instead of calling the
- * constructor directly.
- *
  * @noInheritDoc
  */
 export class LineBreakNode extends LexicalNode {
@@ -75,7 +72,10 @@ export class LineBreakNode extends LexicalNode {
     return false;
   }
 
-  /** Returns true because line breaks live within block elements. */
+  /**
+   * Returns true because a line break is inline content that flows with its
+   * siblings, inside a block or an inline element such as a link.
+   */
   isInline(): true {
     return true;
   }
@@ -168,7 +168,8 @@ export function isLastChildInBlockNode(node: Node): boolean {
     const lastChild = parentElement.lastChild!;
     if (
       lastChild === node ||
-      (lastChild.previousSibling === node && isWhitespaceDomTextNode(lastChild))
+      (lastChild.previousSibling === node &&
+        isWhitespaceDomTextNode(lastChild))
     ) {
       return true;
     }
