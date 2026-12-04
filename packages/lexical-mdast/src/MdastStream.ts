@@ -17,6 +17,7 @@ import type {
   ThematicBreak,
 } from 'mdast';
 
+import isCjkCharacter from '@lexical/internal/isCjkCharacter';
 import {fromMarkdown} from 'mdast-util-from-markdown';
 
 import {createNodeImporter} from './MdastImport';
@@ -53,6 +54,48 @@ function contentStartOffset(node: MdastNode, line: string): number {
     }
     current = current.children[0];
   }
+}
+
+// Scripts written without spaces between words, beside the CJK of the
+// CJK-friendly amendment: those Unicode breaks into words by dictionary
+// (Line_Break=SA). Matched by script, not by script extension, which also
+// takes in letters other scripts share, such as the apostrophe U+02BC.
+const UNSPACED_SCRIPT =
+  /[\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}\p{sc=Tai_Le}\p{sc=New_Tai_Lue}\p{sc=Tai_Tham}\p{sc=Tai_Viet}\p{sc=Ahom}]/u;
+// A letter or a decimal digit: a number such as ① or ½ is not in a word.
+const WORD_CHARACTER = /[\p{L}\p{Nd}]/u;
+const MARK = /\p{M}/u;
+// An emoji presentation selector or an enclosing mark (a keycap) makes the
+// character before it a symbol.
+const SYMBOL_MARK = /[\uFE0F\p{Me}]/u;
+
+/**
+ * Whether the character before `offset` in `value` is inside a word of a
+ * script written with spaces between words: a letter or decimal digit of any
+ * script but CJK and those Unicode breaks by dictionary (Thai, Lao, Khmer,
+ * Myanmar and the other Tai scripts), with any marks after it. A character
+ * that an emoji presentation selector or a keycap follows is a symbol instead.
+ */
+function followsWordCharacter(value: string, offset: number): boolean {
+  let end = offset;
+  while (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    const start =
+      code >= 0xdc00 && code <= 0xdfff && end > 1 ? end - 2 : end - 1;
+    const character = value.slice(start, end);
+    if (!MARK.test(character)) {
+      return (
+        WORD_CHARACTER.test(character) &&
+        !isCjkCharacter(character) &&
+        !UNSPACED_SCRIPT.test(character)
+      );
+    }
+    if (SYMBOL_MARK.test(character)) {
+      return false;
+    }
+    end = start;
+  }
+  return false;
 }
 
 /**
@@ -234,15 +277,15 @@ export class MarkdownStreamScanner {
     // CommonMark also opens a `*` or `~` run inside a word, so `2*3*4` and
     // `x*y*z` read as emphasis. Typed, they are math or names, so emphasis,
     // strong and strikethrough convert only at the start of a word. (`_` runs
-    // never open inside a word.) Only ASCII letters and digits count, so text
-    // without spaces between words, such as Chinese or Japanese, still
-    // converts.
+    // never open inside a word.) A letter or digit of any script counts, with
+    // any marks after it (`café*x*`, `слово*курсив*`), except in scripts
+    // written without spaces between words, such as Chinese, Japanese or
+    // Thai, where it still converts.
     if (
-      start > 0 &&
       (last.type === 'emphasis' ||
         last.type === 'strong' ||
         last.type === 'delete') &&
-      /[A-Za-z0-9]/.test(value[start - 1])
+      followsWordCharacter(value, start)
     ) {
       return null;
     }
