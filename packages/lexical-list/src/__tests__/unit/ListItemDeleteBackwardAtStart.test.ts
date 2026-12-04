@@ -32,20 +32,21 @@ import {
   $getRoot,
   $getSelection,
   $isRangeSelection,
+  $isTextNode,
   $setSelection,
   COMMAND_PRIORITY_LOW,
   COMMAND_PRIORITY_NORMAL,
   DELETE_CHARACTER_COMMAND,
+  type ElementNode,
   KEY_BACKSPACE_COMMAND,
   type LexicalEditor,
-  type TextNode,
   UNDO_COMMAND,
 } from 'lexical';
 import {
   $createTestDecoratorNode,
   TestDecoratorNode,
 } from 'lexical/src/__tests__/utils';
-import {describe, expect, test} from 'vitest';
+import {assert, describe, expect, test} from 'vitest';
 
 const testExtension = defineExtension({
   dependencies: [
@@ -74,7 +75,7 @@ const LIST_CASES: {
           second,
         ),
       );
-      second.getFirstChildOrThrow<TextNode>().select(0, 0);
+      $selectStartOfFirstText(second);
     },
     name: 'second item',
     rootTypes: ['list', 'paragraph'],
@@ -93,7 +94,7 @@ const LIST_CASES: {
           ),
         ),
       );
-      second.getFirstChildOrThrow<TextNode>().select(0, 0);
+      $selectStartOfFirstText(second);
     },
     name: 'second item of a nested list',
     rootTypes: ['list'],
@@ -108,7 +109,7 @@ const LIST_CASES: {
           $createListItemNode().append($createTextNode('cd')),
         ),
       );
-      first.getFirstChildOrThrow<TextNode>().select(0, 0);
+      $selectStartOfFirstText(first);
     },
     name: 'first item after a paragraph',
     rootTypes: ['paragraph', 'paragraph', 'list'],
@@ -153,7 +154,7 @@ const LIST_CASES: {
           $createListItemNode().append(link),
         ),
       );
-      link.getFirstChildOrThrow<TextNode>().select(0, 0);
+      $selectStartOfFirstText(link);
     },
     name: 'item that starts with a link',
     rootTypes: ['list', 'paragraph'],
@@ -167,7 +168,7 @@ const LIST_CASES: {
           checked,
         ),
       );
-      checked.getFirstChildOrThrow<TextNode>().select(0, 0);
+      $selectStartOfFirstText(checked);
     },
     name: 'checked check list item',
     rootTypes: ['list', 'paragraph'],
@@ -182,12 +183,18 @@ const LIST_CASES: {
           $createListItemNode().append($createTextNode('cd')),
         ),
       );
-      first.getFirstChildOrThrow<TextNode>().select(0, 0);
+      $selectStartOfFirstText(first);
     },
     name: 'first item after a block decorator',
     rootTypes: ['test_decorator', 'paragraph', 'list'],
   },
 ];
+
+function $selectStartOfFirstText(element: ElementNode) {
+  const text = element.getFirstChildOrThrow();
+  assert($isTextNode(text));
+  text.select(0, 0);
+}
 
 function $clearAndSetup($setup: () => void) {
   $getRoot().clear();
@@ -530,7 +537,7 @@ describe('Deleting backward at the start of a list item', () => {
         $getRoot()
           .clear()
           .append($createParagraphNode().append($createTextNode('x')), second);
-        second.getFirstChildOrThrow<TextNode>().select(0, 0);
+        $selectStartOfFirstText(second);
       },
       {discrete: true},
     );
@@ -568,7 +575,7 @@ describe('Deleting backward at the start of a list item', () => {
         $getRoot()
           .clear()
           .append($createParagraphNode().append($createTextNode('ab')), block);
-        block.getFirstChildOrThrow<TextNode>().select(0, 0);
+        $selectStartOfFirstText(block);
       },
       {discrete: true},
     );
