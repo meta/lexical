@@ -948,12 +948,58 @@ describe('FirstLoadBlockIdSettlement', () => {
   );
 
   test('BlockIdExtension disabled and editor without BlockIdExtension keep expected read semantics', async () => {
-    let n = 0;
     const state = seedYState(
+      {
+        extensions: [],
+        nodes: [ParagraphNode, TextNode, ListNode, ListItemNode],
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      () => {
+        const storedPara = $createParagraphNode().append(
+          $createTextNode('stored hello'),
+        );
+        $setState(storedPara, blockIdState, 'stored_p1');
+        const unnamedPara = $createParagraphNode().append(
+          $createTextNode('unnamed hello'),
+        );
+        const list = $createListNode('bullet', 1).append(
+          $createListItemNode().append($createTextNode('li')),
+        );
+        $setState(list, blockIdState, 'stored_list');
+        $getRoot().append(storedPara, unnamedPara, list);
+      },
+    );
+
+    const enabledIds = readYState(
+      state,
+      {
+        extensions: [
+          configExtension(BlockIdExtension, {repairTransforms: false}),
+        ],
+        nodes: [ParagraphNode, TextNode, ListNode, ListItemNode],
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    expect(enabledIds).toHaveLength(4);
+    expect(enabledIds[0]).toBe('paragraph:stored_p1');
+    expect(enabledIds[1]).toMatch(/^paragraph:y/);
+    expect(enabledIds[2]).toBe('list:stored_list');
+    expect(enabledIds[3]).toMatch(/^listitem:y/);
+
+    // 1. Disabled BlockIdExtension: Binding sets state.blockIds to a predicate
+    // returning false while disabled is true (and state.blockIdHolder to
+    // () => null), so lines keep stored s:blockId NodeState, unnamed blocks
+    // do not receive derived y... ids, $placeGroupIds clears un-identified group
+    // ids, Yjs is not mutated, and the read matches fresh readYState.
+    const disabledFreshIds = readYState(
+      state,
       {
         extensions: [
           configExtension(BlockIdExtension, {
-            generateId: () => `fixed_${++n}`,
+            disabled: true,
             repairTransforms: false,
           }),
         ],
@@ -961,17 +1007,10 @@ describe('FirstLoadBlockIdSettlement', () => {
         onWarn: null,
         schemaVersion: 1,
       },
-      () => {
-        $getRoot().append(
-          $createParagraphNode().append($createTextNode('hello')),
-          $createListNode('bullet', 1).append(
-            $createListItemNode().append($createTextNode('li')),
-          ),
-        );
-      },
+      $collectTypedIds,
     );
+    expect(disabledFreshIds).toEqual(['paragraph:stored_p1']);
 
-    // 1. Disabled BlockIdExtension
     const disabledPeer = bindPeer(60, {
       disabled: true,
       nodes: [ParagraphNode, TextNode, ListNode, ListItemNode],
@@ -981,15 +1020,28 @@ describe('FirstLoadBlockIdSettlement', () => {
     await idle();
     expect(disabledPeer.writes).toEqual([]);
     expect(disabledPeer.errors).toEqual([]);
-    // While BlockIdExtension is disabled, state.blockIds is null, so only
-    // stored ids are read and nothing is written back to Yjs.
     expect(
       disabledPeer.editor
         .getEditorState()
         .read(() => $getRoot().getChildrenSize()),
-    ).toBe(2);
+    ).toBe(3);
+    expect(collectTypedIds(disabledPeer.editor)).toEqual(disabledFreshIds);
 
-    // 2. Editor without BlockIdExtension in its dependencies reads stored ids as NodeState.
+    // 2. Editor without BlockIdExtension in its dependencies (state.blockIds and
+    // state.blockIdHolder are null) reads stored ids only as plain NodeState
+    // without deriving y... ids and matches fresh readYState.
+    const noExtFreshIds = readYState(
+      state,
+      {
+        extensions: [],
+        nodes: [ParagraphNode, TextNode, ListNode, ListItemNode],
+        onWarn: null,
+        schemaVersion: 1,
+      },
+      $collectTypedIds,
+    );
+    expect(noExtFreshIds).toEqual(['paragraph:stored_p1', 'list:stored_list']);
+
     const noExtPeer = bindPeer(61, {
       blockIds: false,
       nodes: [ParagraphNode, TextNode, ListNode, ListItemNode],
@@ -999,6 +1051,7 @@ describe('FirstLoadBlockIdSettlement', () => {
     await idle();
     expect(noExtPeer.writes).toEqual([]);
     expect(noExtPeer.errors).toEqual([]);
+    expect(collectTypedIds(noExtPeer.editor)).toEqual(noExtFreshIds);
   });
 
   test('group and wrapper explicit stored ids whose derived ids are claimed by other blocks converge in both delivery orders and match readYState', async () => {
@@ -1553,15 +1606,7 @@ describe('FirstLoadBlockIdSettlement', () => {
           $createTextNode('stored'),
         );
         $setState(storedPara, blockIdState, 'orig_comp_id');
-        // Unidentified table cell paragraph (default identified) & inner paragraph with no stored id:
-        const table = $createTableNode().append(
-          $createTableRowNode().append(
-            $createTableCellNode(TableCellHeaderStates.NO_STATUS).append(
-              $createParagraphNode().append($createTextNode('cell line')),
-            ),
-          ),
-        );
-        $getRoot().append(storedPara, table);
+        $getRoot().append(storedPara);
       },
     );
 
@@ -1579,8 +1624,8 @@ describe('FirstLoadBlockIdSettlement', () => {
     peerB.binding.initialize();
     await idle();
 
-    // Case 1: peerA composes on storedPara (orig_comp_id) while peerB changes it to 'remote_changed'
-    // and then deletes s:blockId; peerA keeps 'orig_comp_id' until composition ends.
+    // Case 1: peerA composes on storedPara (orig_comp_id) while peerB changes it
+    // to 'remote_changed'; peerA keeps 'orig_comp_id' until composition ends.
     let compTextKey = '';
     peerA.editor.update(() => {
       const p = $getRoot().getFirstChild() as ParagraphNode;
