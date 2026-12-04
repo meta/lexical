@@ -229,3 +229,15 @@ export function flowMountsReactPluginHost(editor: LexicalEditor): void {
     props: {label: 42},
   });
 }
+
+// `ref` has to be one of `ContentEditable`'s own props. Rendering
+// `<ContentEditable ref={divRef} />` above does not prove it: the declaration
+// is read through `React.RefAttributes`, so the JSX passes either way, and a
+// `ref` missing from the props type is only visible by reading it off them.
+// Without this, a declaration that drops `ref` again type-checks, and only the
+// downstream www copies fail.
+export function flowContentEditableRefProp(
+  props: React.ComponentProps<typeof ContentEditable>,
+): React.Ref<HTMLDivElement> | void {
+  return props.ref;
+}
