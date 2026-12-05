@@ -32,8 +32,8 @@ declare export class MarkNode extends ElementNode {
 
   hasID(id: string): boolean;
   getIDs(): string[];
-  addID(id: string): void;
-  deleteID(id: string): void;
+  addID(id: string): this;
+  deleteID(id: string): this;
   canInsertTextBefore(): false;
   canInsertTextAfter(): false;
   isInline(): true;

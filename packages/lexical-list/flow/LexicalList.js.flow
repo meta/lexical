@@ -89,6 +89,7 @@ declare export class ListNode extends ElementNode {
   append(...nodesToAppend: LexicalNode[]): this;
   getTag(): ListNodeTagType;
   getStart(): number;
+  setStart(start: number): this;
   getListType(): ListType;
   // Both forms, because a Flow object property is invariant: `SerializedPartial`
   // makes each property optional, and an optional property is not a supertype
