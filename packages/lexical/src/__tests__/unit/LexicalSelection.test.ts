@@ -24,7 +24,7 @@ import {
   type ListItemNode,
   type ListNode,
 } from '@lexical/list';
-import {$createQuoteNode, QuoteNode} from '@lexical/rich-text';
+import {$createQuoteNode, $isQuoteNode, QuoteNode} from '@lexical/rich-text';
 import {
   $caretRangeFromSelection,
   $comparePointCaretNext,
@@ -1498,6 +1498,65 @@ describe('Deleting an empty block next to a block of another type', () => {
       });
     },
   );
+
+  test('forward delete takes the format and style of the next block', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createParagraphNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createQuoteNode().append($createTextNode('other')),
+            empty,
+            $createQuoteNode().append(
+              $createTextNode('quote')
+                .toggleFormat('bold')
+                .setStyle('color: red'),
+            ),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(false);
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'Expected RangeSelection');
+      expect(selection.format).toBe(IS_BOLD);
+      expect(selection.style).toBe('color: red');
+    });
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const children = $assertNodeType(
+        $getRoot().getLastChildOrThrow(),
+        $isQuoteNode,
+      ).getChildren();
+      expect(children).toHaveLength(1);
+      const text = $assertNodeType(children[0], $isTextNode);
+      expect(text.getTextContent()).toBe('xquote');
+      expect(text.getFormat()).toBe(IS_BOLD);
+      expect(text.getStyle()).toBe('color: red');
+    });
+  });
 });
 
 describe('Regression tests for #9095', () => {

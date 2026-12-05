@@ -1932,6 +1932,7 @@ export class RangeSelection implements BaseSelection {
             return;
           }
           const removesEmptyBlock = !caret.origin.isEmpty() && block.isEmpty();
+          const previousAnchorKey = this.anchor.key;
           $updateRangeSelectionFromCaretRange(
             this,
             $getCaretRange(
@@ -1951,6 +1952,7 @@ export class RangeSelection implements BaseSelection {
               this,
               $getCaretRange(edge, edge),
             );
+            $internalRefreshSelectionFormatAndStyle(this, previousAnchorKey);
           }
           return;
         }
