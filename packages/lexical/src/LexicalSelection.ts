@@ -3998,15 +3998,6 @@ export function $getElementAndOffsetForPoint(
 }
 
 /**
- * The DOM node that a caret at an element point is measured on to scroll it
- * into view: the child at `offset` in the element's slot, which the caret is
- * just before. When that child is the keyed DOM of a leaf node whose DOM slot
- * is an element inside it, like a <br> that a DOMRenderExtension override
- * wraps in a <span>, the caret is next to that inner element. The wrapper
- * can be much wider, for example when it also draws something at the start
- * of the next line, so it is not measured.
- */
-/**
  * The caret at the near edge of the block that `caret` points into,
  * descending through nested blocks (a list into its first item) but never
  * into an inline element such as a link, so the caret stays beside it.
@@ -4025,6 +4016,15 @@ function $getBlockEdgeCaret<D extends CaretDirection>(
   return $isTextNode(edge.getNodeAtCaret()) ? $normalizeCaret(edge) : edge;
 }
 
+/**
+ * The DOM node that a caret at an element point is measured on to scroll it
+ * into view: the child at `offset` in the element's slot, which the caret is
+ * just before. When that child is the keyed DOM of a leaf node whose DOM slot
+ * is an element inside it, like a <br> that a DOMRenderExtension override
+ * wraps in a <span>, the caret is next to that inner element. The wrapper
+ * can be much wider, for example when it also draws something at the start
+ * of the next line, so it is not measured.
+ */
 function $getElementPointScrollTarget(
   editor: LexicalEditor,
   slotElement: Node,

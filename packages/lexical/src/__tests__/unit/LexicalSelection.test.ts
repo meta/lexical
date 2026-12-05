@@ -1506,6 +1506,7 @@ describe('Deleting an empty block next to a block of another type', () => {
     '$direction delete keeps the caret outside a link at the neighbouring edge',
     ({isBackward}) => {
       using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+      let neighbourKey = '';
       editor.update(
         () => {
           const empty = $createParagraphNode();
@@ -1515,6 +1516,7 @@ describe('Deleting an empty block next to a block of another type', () => {
           const neighbour = isBackward
             ? $createParagraphNode().append($createTextNode('one '), link)
             : $createParagraphNode().append(link, $createTextNode(' two'));
+          neighbourKey = neighbour.getKey();
           $getRoot()
             .clear()
             .append(
@@ -1539,10 +1541,10 @@ describe('Deleting an empty block next to a block of another type', () => {
       editor.read(() => {
         const selection = $getSelection();
         assert($isRangeSelection(selection), 'Expected RangeSelection');
-        const anchorNode = selection.anchor.getNode();
-        expect([anchorNode, ...anchorNode.getParents()].some($isLinkNode)).toBe(
-          false,
-        );
+        // Beside the link: before it going forward, after it going back.
+        expect(selection.anchor.type).toBe('element');
+        expect(selection.anchor.key).toBe(neighbourKey);
+        expect(selection.anchor.offset).toBe(isBackward ? 2 : 0);
       });
 
       editor.update(
@@ -1564,6 +1566,53 @@ describe('Deleting an empty block next to a block of another type', () => {
       });
     },
   );
+
+  test('forward delete in an empty list item leaves the caret in the next item', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createListItemNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $createListItemNode().append($createTextNode('one')),
+              empty,
+              $createListItemNode().append($createTextNode('two')),
+            ),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(false);
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const list = $assertNodeType($getRoot().getFirstChild(), $isListNode);
+      expect(
+        list
+          .getChildren()
+          .map(child => `${child.getType()} ${child.getTextContent()}`),
+      ).toEqual(['listitem one', 'listitem xtwo']);
+    });
+  });
 
   test('forward delete takes the format and style of the next block', () => {
     using editor = buildEditorFromExtensions(emptyBlockTestExtension);
