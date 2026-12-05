@@ -1177,7 +1177,7 @@ declare export function isDOMCapturingSelection(
  * LexicalDecoratorNode
  */
 
-declare export class DecoratorNode<X> extends LexicalNode {
+declare export class DecoratorNode<out X> extends LexicalNode {
   constructor(key?: NodeKey): void;
   decorate(editor: LexicalEditor, config: EditorConfig): X;
   isIsolated(): boolean;
