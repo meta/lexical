@@ -1931,16 +1931,28 @@ export class RangeSelection implements BaseSelection {
             caret.origin.remove(true);
             return;
           }
+          const removesEmptyBlock = !caret.origin.isEmpty() && block.isEmpty();
           $updateRangeSelectionFromCaretRange(
             this,
             $getCaretRange(
-              !caret.origin.isEmpty() && block.isEmpty()
+              removesEmptyBlock
                 ? $rewindSiblingCaret($getSiblingCaret(block, caret.direction))
                 : initialRange.anchor,
               caret,
             ),
           );
-          return this.removeText();
+          this.removeText();
+          // Removing the empty block from just outside it collapses the
+          // range onto the parent, between two blocks. Typing there creates
+          // a new paragraph, so land on the near edge of the adjacent block.
+          if (removesEmptyBlock && caret.origin.isAttached()) {
+            const edge = $normalizeCaret(caret);
+            $updateRangeSelectionFromCaretRange(
+              this,
+              $getCaretRange(edge, edge),
+            );
+          }
+          return;
         }
         // No text lies in the deletion direction and nothing in scope was
         // found to delete, so the caret sits at a slot edge. A slot value is

@@ -1421,6 +1421,85 @@ describe('Regression tests for #8075', () => {
   });
 });
 
+describe('Deleting an empty block next to a block of another type', () => {
+  // The empty block is removed by deleting from just outside it, so the
+  // selection used to collapse onto the parent between the two remaining
+  // blocks (an element point on the root). Typing there created a new
+  // paragraph instead of writing into the block that kept its type.
+  const emptyBlockTestExtension = defineExtension({
+    dependencies: [selectionTestExtension],
+    name: '@test/selection-empty-block',
+    nodes: [QuoteNode],
+  });
+
+  test.each([
+    {direction: 'forward', isBackward: false},
+    {direction: 'backward', isBackward: true},
+  ])(
+    '$direction delete leaves the caret in the neighbouring block',
+    ({isBackward}) => {
+      using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+      editor.update(
+        () => {
+          const empty = $createParagraphNode();
+          $getRoot()
+            .clear()
+            .append(
+              $createQuoteNode().append(
+                $createTextNode(isBackward ? 'quote' : 'other'),
+              ),
+              empty,
+              $createQuoteNode().append(
+                $createTextNode(isBackward ? 'other' : 'quote'),
+              ),
+            );
+          empty.selectStart();
+        },
+        {discrete: true},
+      );
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.deleteCharacter(isBackward);
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        expect(selection.isCollapsed()).toBe(true);
+        expect(selection.anchor.type).toBe('text');
+        expect(selection.anchor.getNode().getTextContent()).toBe('quote');
+        expect(selection.anchor.offset).toBe(isBackward ? 5 : 0);
+      });
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.insertText('x');
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        expect(
+          $getRoot()
+            .getChildren()
+            .map(child => `${child.getType()} ${child.getTextContent()}`),
+        ).toEqual(
+          isBackward
+            ? ['quote quotex', 'quote other']
+            : ['quote other', 'quote xquote'],
+        );
+      });
+    },
+  );
+});
+
 describe('Regression tests for #9095', () => {
   // insertNodes with block-level content at a collapsed selection first
   // splits the target paragraph (insertParagraph), then tries to merge the
