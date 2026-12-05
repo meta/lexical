@@ -2822,6 +2822,7 @@ export type {CompiledKeyboardShortcuts};
 declare export function compileKeyboardShortcuts<S extends KeyboardShortcutMatch>(
   shortcuts: Iterable<S>,
 ): CompiledKeyboardShortcuts<S>;
+export type Spread<T1, T2> = Omit<T2, keyof T1> & T1;
 // $FlowFixMe[unclear-type]
 export type KlassConstructor<Cls extends GenericConstructor<any>> =
   GenericConstructor<InstanceType<Cls>> & {[k in keyof Cls]: Cls[k]};
