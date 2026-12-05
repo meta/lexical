@@ -67,13 +67,13 @@ test.describe('HTML Image CopyAndPaste', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="sample image alt"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit" />
-              </div>
+              </span>
               <div class="image-caption-container">
                 <div
                   class="ImageNode__contentEditable"
@@ -153,13 +153,13 @@ test.describe('HTML Image CopyAndPaste', () => {
             class="editor-image"
             contenteditable="false"
             data-lexical-decorator="true">
-            <div draggable="false">
+            <span draggable="false">
               <img
                 alt="file"
                 draggable="false"
                 src="${LEXICAL_IMAGE_BASE64}"
                 style="height: inherit; max-width: 500px; width: inherit" />
-            </div>
+            </span>
           </span>
           <span data-lexical-text="true">inline image</span>
         </p>
@@ -188,25 +188,25 @@ test.describe('HTML Image CopyAndPaste', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="file"
                   draggable="false"
                   src="${LEXICAL_IMAGE_BASE64}"
                   style="height: inherit; max-width: 500px; width: inherit" />
-              </div>
+              </span>
             </span>
             <span
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="file"
                   draggable="false"
                   src="${LEXICAL_IMAGE_BASE64}"
                   style="height: inherit; max-width: 500px; width: inherit" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
