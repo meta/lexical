@@ -273,6 +273,7 @@ declare export class LexicalEditor {
   _updateTags: Set<UpdateTag>;
   _observer: null | MutationObserver;
   _key: string;
+  _window: null | Window;
   _editable: boolean;
   _headless: boolean;
   _recordNodeMoves: boolean;
