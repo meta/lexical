@@ -40,11 +40,11 @@
     "@rollup/plugin-babel": "^7.1.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^6.1.1",
+    "@vitejs/plugin-react": "^6.3.0",
     "lexical": "workspace:*",
     "typescript": "^6.0.3",
-    "vite": "^8.3.3",
-    "wxt": "^0.21.4"
+    "vite": "^8.4.0",
+    "wxt": "^0.21.5"
   },
   "sideEffects": false
 }
