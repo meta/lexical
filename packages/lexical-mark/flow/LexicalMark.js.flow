@@ -9,9 +9,14 @@
 
 import type {
   BaseSelection,
+  BaseStaticNodeConfig,
   DecoratorNode,
+  GeneratedJSONFactory,
   NodeKey,
+  NodeSerializationSchema,
   RangeSelection,
+  StaticNodeConfigAccessor,
+  StaticNodeTypeAccessor,
   TextNode,
   SerializedElementNode,
   LexicalEditor,
@@ -28,6 +33,54 @@ export type SerializedMarkNode = SerializedElementNode & {
 declare export class MarkNode extends ElementNode {
   __ids: string[];
 
+  $config(): BaseStaticNodeConfig &
+    StaticNodeConfigAccessor<{
+      readonly $transform: (node: ElementNode) => void,
+      readonly extends: typeof LexicalNode,
+      readonly generated: GeneratedJSONFactory,
+      readonly json: NodeSerializationSchema<
+        ElementNode,
+        {
+          readonly direction?: 'ltr' | 'rtl' | null | undefined,
+          readonly format?:
+            | ''
+            | 'left'
+            | 'start'
+            | 'center'
+            | 'right'
+            | 'end'
+            | 'justify'
+            | undefined,
+          readonly indent?: string | number | undefined,
+          readonly textFormat?: string | number | undefined,
+          readonly textStyle?: string | undefined,
+        },
+      >,
+    }> & {
+      readonly mark?:
+        | {
+            readonly children: 'inline',
+            readonly extends: typeof ElementNode,
+            readonly generated: GeneratedJSONFactory,
+            readonly inline: true,
+            readonly json: NodeSerializationSchema<
+              MarkNode,
+              {readonly ids?: ReadonlyArray<string> | undefined},
+            >,
+          }
+        | undefined,
+      ...
+    } & StaticNodeTypeAccessor<'mark'> &
+    StaticNodeConfigAccessor<{
+      readonly children: 'inline',
+      readonly extends: typeof ElementNode,
+      readonly generated: GeneratedJSONFactory,
+      readonly inline: true,
+      readonly json: NodeSerializationSchema<
+        MarkNode,
+        {readonly ids?: ReadonlyArray<string> | undefined},
+      >,
+    }>;
   constructor(ids?: string[], key?: NodeKey): void;
 
   hasID(id: string): boolean;
