@@ -239,7 +239,6 @@ const ARROW_KEY_COMMANDS_WITH_DIRECTION = [
 ] as const;
 const DELETE_TEXT_COMMANDS = [
   DELETE_WORD_COMMAND,
-  DELETE_LINE_COMMAND,
   DELETE_CHARACTER_COMMAND,
 ] as const;
 const DELETE_KEY_COMMANDS = [
@@ -874,7 +873,7 @@ export function applyTableHandlers(
     ),
   );
 
-  const $deleteTextHandler = () => {
+  const $deleteLineHandler = () => {
     const selection = $getSelection();
 
     if (!$isSelectionInTable(selection, tableNode)) {
@@ -890,15 +889,15 @@ export function applyTableHandlers(
     return false;
   };
 
-  for (const command of DELETE_TEXT_COMMANDS) {
-    tableObserver.listenersToRemove.add(
-      editor.registerCommand(
-        command,
-        $deleteTextHandler,
-        COMMAND_PRIORITY_HIGH,
-      ),
-    );
-  }
+  // Line deletion keeps its existing behavior and does not expand the
+  // selection around the table
+  tableObserver.listenersToRemove.add(
+    editor.registerCommand(
+      DELETE_LINE_COMMAND,
+      $deleteLineHandler,
+      COMMAND_PRIORITY_HIGH,
+    ),
+  );
 
   const $deleteCellHandler = (
     event: KeyboardEvent | ClipboardEvent | null,
@@ -916,15 +915,25 @@ export function applyTableHandlers(
     if (isAnchorInside !== isFocusInside) {
       const tablePoint = isAnchorInside ? 'anchor' : 'focus';
       const outerPoint = isAnchorInside ? 'focus' : 'anchor';
+      const isBefore = selection[tablePoint].isBefore(selection[outerPoint]);
+      const sibling = isBefore
+        ? tableNode.getPreviousSibling()
+        : tableNode.getNextSibling();
+      // selectPrevious/selectNext would put the point inside an adjacent
+      // table, whose handler would then expand around that table too, or
+      // could not leave a table at the edge of a cell. Point at the parent
+      // beside this table instead.
+      if (sibling === null || $isTableNode(sibling)) {
+        const parent = tableNode.getParentOrThrow();
+        const index = tableNode.getIndexWithinParent() + (isBefore ? 0 : 1);
+        selection[tablePoint].set(parent.getKey(), index, 'element');
+        return false;
+      }
       // Preserve the outer point
       const {key, offset, type} = selection[outerPoint];
       // Expand the selection around the table
       const newSelection =
-        tableNode[
-          selection[tablePoint].isBefore(selection[outerPoint])
-            ? 'selectPrevious'
-            : 'selectNext'
-        ]();
+        tableNode[isBefore ? 'selectPrevious' : 'selectNext']();
       // Restore the outer point of the selection
       newSelection[outerPoint].set(key, offset, type);
       // Let the base implementation handle the rest
@@ -953,6 +962,16 @@ export function applyTableHandlers(
       editor.registerCommand(
         command,
         $deleteCellHandler,
+        COMMAND_PRIORITY_HIGH,
+      ),
+    );
+  }
+
+  for (const command of DELETE_TEXT_COMMANDS) {
+    tableObserver.listenersToRemove.add(
+      editor.registerCommand(
+        command,
+        () => $deleteCellHandler(null),
         COMMAND_PRIORITY_HIGH,
       ),
     );
