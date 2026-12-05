@@ -201,14 +201,14 @@ importers:
         specifier: ^4.10.2
         version: 4.10.2
       flow-bin:
-        specifier: ^0.343.0
-        version: 0.343.0
+        specifier: ^0.346.0
+        version: 0.346.0
       flow-parser:
-        specifier: ^0.343.0
-        version: 0.343.0
+        specifier: ^0.346.0
+        version: 0.346.0
       flow-transform:
-        specifier: ^0.343.0
-        version: 0.343.0(prettier@3.10.1)
+        specifier: ^0.346.0
+        version: 0.346.0(prettier@3.10.1)
       flow-typed:
         specifier: ^4.1.1
         version: 4.1.1(supports-color@10.2.2)
@@ -8524,28 +8524,28 @@ packages:
   flatted@3.4.4:
     resolution: {integrity: sha512-5+ybhBZANEJxaH3X5evAFatUxLfEHSr7n6kYJ+1Qd0mUqr4eu9gIf6GDbWHf8RJijHrjjO8G+la14SlL2SeS1Q==}
 
-  flow-bin@0.343.0:
-    resolution: {integrity: sha512-JNu0HcN40ffhgWr91AwxNIHMLaEtq6uny2ubdPhH2xXoMba21px930aFmIUw1c5ui9S5LFN/AW04S6RwUkUw6w==}
+  flow-bin@0.346.0:
+    resolution: {integrity: sha512-mywlFpKg7/piahf0TS8vWZPDNNMbVY7ZXMIuicqJ0lTiD+jJgib1dFZ1Ka2ULd58lCHXSmWtCmrfAtLeg+TJzA==}
     engines: {node: '>=0.10.0'}
     hasBin: true
 
   flow-enums-runtime@0.0.6:
     resolution: {integrity: sha512-3PYnM29RFXwvAN6Pc/scUfkI7RwhQ/xqyLUyPNlXUp9S40zI8nup9tUSrTLSVnWGBN38FNiGWbwZOB6uR4OGdw==}
 
-  flow-eslint@0.343.0:
-    resolution: {integrity: sha512-tNwzHtrfV5rToOobQAg3/RvkdLl6vdF/iLYTENObLlLrnuVNE2d2O1zrfL2qd5ggXvyPhREvti9QTEC/6+MUTw==}
+  flow-eslint@0.346.0:
+    resolution: {integrity: sha512-aN+32v1U9cogMZMiMRvMEAUzTb6YVhNU4/QXPf4nJ4SIbQF7lxXQXksd8R9K/hhfyI82ScMrl50jvp/UQ7vhPQ==}
     engines: {node: '>=18'}
 
-  flow-estree@0.343.0:
-    resolution: {integrity: sha512-WepPnlsqo4B0DhxH4sXehcAeEJWYb7fnX97sakTjD9L+OAEuuKiCRkYFsBsrW0CZoReZWNUlwpmqRppf5KMkfA==}
+  flow-estree@0.346.0:
+    resolution: {integrity: sha512-N8JA91oKiEYz73t+kHtDHMYvHjHJXQDrl6PEItAmc1ejujzEGiWSV8KE4QDFt/HVp6aehCdngR7Ctmx5OhKp6g==}
     engines: {node: '>=18'}
 
-  flow-parser@0.343.0:
-    resolution: {integrity: sha512-/MpABZBIhuz6FgbyQ1egRTgPKunaqHj0BFat5g7EJKTfYNtUbhBGWKiyYqMvDsvoxHHkS/zgqpIqEg5C+nBUgQ==}
+  flow-parser@0.346.0:
+    resolution: {integrity: sha512-rKC1hda4ovqMg0Fcw8eEd3W69eZVnZdOMeJooJekxgiC8Bf7S99nkESzaLXjLk8sjDnIRWTdVqZ0dGVnlC9+UA==}
     engines: {node: '>=0.4.0'}
 
-  flow-transform@0.343.0:
-    resolution: {integrity: sha512-CWHyv8Y5TeP2zvdzZGSxeHehQmB06w5EyrLMLFAF2OWpJh8m+BFTUCv+qmYqDhPVsaba9LjkdlZwpUR8/uA1nw==}
+  flow-transform@0.346.0:
+    resolution: {integrity: sha512-ASeFtvNgRMLVHNsjNRqCVaST19/EzTf0ln+/SCIwtHpt5+hIzyW3LDzTDsfLsChJJ1xMx15spGXq6qHpOQh2kQ==}
     peerDependencies:
       prettier: 3.10.1
 
@@ -22526,30 +22526,30 @@ snapshots:
 
   flatted@3.4.4: {}
 
-  flow-bin@0.343.0: {}
+  flow-bin@0.346.0: {}
 
   flow-enums-runtime@0.0.6: {}
 
-  flow-eslint@0.343.0:
+  flow-eslint@0.346.0:
     dependencies:
       esrecurse: 4.3.0
-      flow-estree: 0.343.0
-      flow-parser: 0.343.0
+      flow-estree: 0.346.0
+      flow-parser: 0.346.0
 
-  flow-estree@0.343.0: {}
+  flow-estree@0.346.0: {}
 
-  flow-parser@0.343.0:
+  flow-parser@0.346.0:
     dependencies:
-      flow-estree: 0.343.0
+      flow-estree: 0.346.0
 
-  flow-transform@0.343.0(prettier@3.10.1):
+  flow-transform@0.346.0(prettier@3.10.1):
     dependencies:
       '@babel/code-frame': 7.29.7
       esquery: 1.7.0
       flow-enums-runtime: 0.0.6
-      flow-eslint: 0.343.0
-      flow-estree: 0.343.0
-      flow-parser: 0.343.0
+      flow-eslint: 0.346.0
+      flow-estree: 0.346.0
+      flow-parser: 0.346.0
       prettier: 3.10.1
       string-width: 4.2.3
 

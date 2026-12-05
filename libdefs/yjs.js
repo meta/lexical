@@ -128,7 +128,7 @@ declare module 'yjs' {
     _currentNode: Item;
     _firstCall: boolean;
     next(): IteratorResult<XmlElement | XmlText | XmlHook>;
-    @@iterator(): YXmlTreeWalker;
+    [Symbol.iterator](): YXmlTreeWalker;
   }
 
   declare export class XmlFragment implements YAbstractType {
@@ -404,7 +404,7 @@ declare module 'yjs' {
      * Returns an Iterator of values for the Y.Array. This allows you to iterate
      * over the yarray using a for..of loop: for (const value of yarray) { .. }
      */
-    @@iterator<T>(): Iterator<T>;
+    [Symbol.iterator](): IterableIterator<T>;
 
     /**
      * Clone all values into a fresh Y.Array instance. The returned type can be
@@ -542,7 +542,7 @@ declare module 'yjs' {
      * Returns an Iterator of [key, value] pairs. This allows you to iterate over
      * the ymap using a for..of loop: for (const [key, value] of ymap) { .. }
      */
-    @@iterator(): Iterator<[string, MapType]>;
+    [Symbol.iterator](): IterableIterator<[string, MapType]>;
 
     /**
      * Removes all elements from this YMap.
