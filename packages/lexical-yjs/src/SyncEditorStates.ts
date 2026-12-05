@@ -13,12 +13,10 @@ import invariant from '@lexical/internal/invariant';
 import {
   $addUpdateTag,
   $createParagraphNode,
-  $getNodeByKey,
   $getRoot,
   $getSelection,
   $getWritableNodeState,
   $isRangeSelection,
-  $isTextNode,
   COLLABORATION_TAG,
   type EditorState,
   HISTORIC_TAG,
@@ -77,6 +75,13 @@ function $syncStateEvent(binding: Binding, event: YMapEvent<any>): boolean {
     return false;
   }
   const collabNode = $getOrInitCollabNodeFromSharedType(binding, target.parent);
+  if (
+    collabNode instanceof CollabTextNode &&
+    collabNode._parent._normalizedText !== null
+  ) {
+    collabNode._parent.syncChildrenFromYjs(binding);
+    return true;
+  }
   const node = collabNode.getNode();
   if (node) {
     const state = $getWritableNodeState(node.getWritable());
@@ -163,7 +168,12 @@ function $syncEvent(binding: Binding, event: any): void {
 
     // Update
     if (keysChanged.size > 0) {
-      collabNode.syncPropertiesAndTextFromYjs(binding, keysChanged);
+      if (collabNode._parent._normalizedText !== null) {
+        // The changed run may be hidden inside a merged Lexical text node.
+        collabNode._parent.syncChildrenFromYjs(binding);
+      } else {
+        collabNode.syncPropertiesAndTextFromYjs(binding, keysChanged);
+      }
     }
   } else if (
     collabNode instanceof CollabDecoratorNode &&
@@ -296,51 +306,61 @@ function $syncCursorFromYjs(
 function $handleNormalizationMergeConflicts(
   binding: Binding,
   normalizedNodes: Set<NodeKey>,
+  dirtyElements: Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
 ): void {
-  // We handle the merge operations here
-  const normalizedNodesKeys = Array.from(normalizedNodes);
-  const collabNodeMap = binding.collabNodeMap;
-  const mergedNodes: [CollabTextNode, string][] = [];
-  const removedNodes: CollabTextNode[] = [];
+  const parents = new Set<CollabElementNode>();
+  for (const key of normalizedNodes) {
+    const node = binding.collabNodeMap.get(key);
+    if (node instanceof CollabTextNode) {
+      parents.add(node._parent);
+    }
+  }
 
-  for (let i = 0; i < normalizedNodesKeys.length; i++) {
-    const nodeKey = normalizedNodesKeys[i];
-    const lexicalNode = $getNodeByKey(nodeKey);
-    const collabNode = collabNodeMap.get(nodeKey);
-
-    if (collabNode instanceof CollabTextNode) {
-      if ($isTextNode(lexicalNode)) {
-        // We mutate the text collab nodes after removing
-        // all the dead nodes first, otherwise offsets break.
-        mergedNodes.push([collabNode, lexicalNode.__text]);
-      } else {
-        const offset = collabNode.getOffset();
-
-        if (offset === -1) {
-          continue;
-        }
-
-        const parent = collabNode._parent;
-        collabNode._normalized = true;
-        parent._xmlText.delete(offset, 1);
-
-        removedNodes.push(collabNode);
+  // Removing an empty run need not merge its neighbors. This also covers a
+  // run created and removed in one update, whose key is absent from dirtyLeaves.
+  for (const [key, intentionallyDirty] of dirtyElements) {
+    if (!intentionallyDirty) {
+      continue;
+    }
+    const parent = binding.collabNodeMap.get(key);
+    if (parent instanceof CollabElementNode) {
+      const element = parent.getNode();
+      if (
+        element !== null &&
+        element.getChildrenSize() < parent._children.length
+      ) {
+        parents.add(parent);
       }
     }
   }
 
-  for (let i = 0; i < removedNodes.length; i++) {
-    const collabNode = removedNodes[i];
-    const nodeKey = collabNode.getKey();
-    collabNodeMap.delete(nodeKey);
-    const parentChildren = collabNode._parent._children;
-    const index = parentChildren.indexOf(collabNode);
-    parentChildren.splice(index, 1);
-  }
-
-  for (let i = 0; i < mergedNodes.length; i++) {
-    const [collabNode, text] = mergedNodes[i];
-    collabNode._text = text;
+  for (const parent of parents) {
+    if (parent.$preserveEmptyTextRuns(binding) || normalizedNodes.size === 0) {
+      continue;
+    }
+    const children = [];
+    let offset = 0;
+    for (const child of parent._children) {
+      // Offsets still refer to the text runs before Lexical merged them.
+      const size = child.getSize();
+      if (
+        child instanceof CollabTextNode &&
+        normalizedNodes.has(child.getKey())
+      ) {
+        const node = child.getNode();
+        if (node === null) {
+          parent._xmlText.delete(offset, 1);
+          child._normalized = true;
+          child.destroy(binding);
+          offset += size - 1;
+          continue;
+        }
+        child._text = node.__text;
+      }
+      offset += size;
+      children.push(child);
+    }
+    parent._children = children;
   }
 }
 
@@ -375,9 +395,11 @@ export function syncLexicalUpdateToYjs(
       // the same character again. The exception to this heuristic is
       // when we need to handle normalization merge conflicts.
       if (tags.has(COLLABORATION_TAG) || tags.has(HISTORIC_TAG)) {
-        if (normalizedNodes.size > 0) {
-          $handleNormalizationMergeConflicts(binding, normalizedNodes);
-        }
+        $handleNormalizationMergeConflicts(
+          binding,
+          normalizedNodes,
+          dirtyElements,
+        );
 
         return null;
       }
