@@ -1194,7 +1194,62 @@ declare export function $isLexicalNode(
 /**
  * LexicalParagraphNode
  */
+declare function $convertParagraphElement(
+  element: HTMLElement,
+): DOMConversionOutput;
 declare export class ParagraphNode extends ElementNode {
+  $config(): BaseStaticNodeConfig &
+    StaticNodeConfigAccessor<{
+      readonly $transform: (node: ElementNode) => void,
+      readonly extends: typeof LexicalNode,
+      readonly generated: GeneratedJSONFactory,
+      readonly json: NodeSerializationSchema<
+        ElementNode,
+        {
+          readonly direction?: 'ltr' | 'rtl' | null | undefined,
+          readonly format?:
+            | ''
+            | 'left'
+            | 'start'
+            | 'center'
+            | 'right'
+            | 'end'
+            | 'justify'
+            | undefined,
+          readonly indent?: string | number | undefined,
+          readonly textFormat?: string | number | undefined,
+          readonly textStyle?: string | undefined,
+        },
+      >,
+    }> & {
+      readonly paragraph?:
+        | {
+            readonly children: 'inline',
+            readonly extends: typeof ElementNode,
+            readonly generated: GeneratedJSONFactory,
+            readonly importDOM: {
+              readonly p: () => {
+                conversion: typeof $convertParagraphElement,
+                priority: 0,
+              },
+            },
+          }
+        | undefined,
+      ...
+    } & StaticNodeTypeAccessor<'paragraph'> &
+    StaticNodeConfigAccessor<{
+      readonly children: 'inline',
+      readonly extends: typeof ElementNode,
+      readonly generated: GeneratedJSONFactory,
+      // $FlowFixMe[incompatible-variance]
+      readonly importDOM: {
+        // $FlowFixMe[incompatible-type]
+        readonly p: () => {
+          conversion: typeof $convertParagraphElement,
+          priority: 0,
+        },
+      },
+    }>;
   constructor(key?: NodeKey): void;
   createDOM(config: EditorConfig): HTMLElement;
   insertNewAfter(
@@ -2131,9 +2186,13 @@ export type NodeSchemaMeta = {
   readonly kind: 'node',
   readonly fields: SerializationSchemaFields,
 };
-export type NodeSerializationSchema = {
-  readonly meta: NodeSchemaMeta,
-};
+declare const INPUT: unique symbol;
+declare const CHECKED_AGAINST: unique symbol;
+export interface NodeSerializationSchema<in N = unknown, out In = unknown> {
+  readonly meta: NodeSchemaMeta;
+  readonly [INPUT]?: In;
+  readonly [CHECKED_AGAINST]?: (node: N) => void;
+}
 // A node's serialization schema, checked against the node it is for.
 // Called in two steps: the node is named explicitly, and the fields are
 // inferred on the second call. TypeScript cannot infer both on one call, and
@@ -2288,7 +2347,7 @@ export interface StaticNodeConfigValue<
   readonly $transform?: (node: T) => void;
   readonly $importJSON?: (serializedNode: SerializedLexicalNode) => T;
   readonly importDOM?: DOMConversionMap;
-  readonly json?: AnySerializationSchema;
+  readonly json?: NodeSerializationSchema<T>;
   readonly generated?: GeneratedJSONFactory;
   readonly stateConfigs?: ReadonlyArray<RequiredNodeStateConfig>;
   readonly slots?: ReadonlyArray<string>;
@@ -2347,6 +2406,17 @@ export type StaticNodeConfig<
 
 // $FlowFixMe[unclear-type]
 export type AnyStaticNodeConfigValue = StaticNodeConfigValue<any, any>;
+
+declare const STATIC_NODE_TYPE: unique symbol;
+export interface StaticNodeTypeAccessor<Type extends string> {
+  readonly [STATIC_NODE_TYPE]: () => Type;
+}
+declare const STATIC_NODE_CONFIG: unique symbol;
+export interface StaticNodeConfigAccessor<
+  Config extends AnyStaticNodeConfigValue,
+> {
+  readonly [STATIC_NODE_CONFIG]: () => Config;
+}
 
 export type StaticNodeConfigRecord<
   Type extends string,
