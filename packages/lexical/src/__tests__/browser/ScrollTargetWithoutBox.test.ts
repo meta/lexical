@@ -14,10 +14,10 @@ import {
   $createTextNode,
   $getNodeByKey,
   $getRoot,
+  $isElementNode,
   DecoratorNode,
-  type ElementNode,
 } from 'lexical';
-import {expect, onTestFinished, test} from 'vitest';
+import {assert, expect, onTestFinished, test} from 'vitest';
 
 class InlineDecoratorNode extends DecoratorNode<null> {
   $config() {
@@ -100,7 +100,8 @@ test('a caret right after a decorator whose line break is hidden does not scroll
 
   editor.update(
     () => {
-      const target = $getNodeByKey<ElementNode>(targetKey)!;
+      const target = $getNodeByKey(targetKey);
+      assert($isElementNode(target));
       target.select(2, 2);
     },
     {discrete: true},
