@@ -917,13 +917,11 @@ block-beta
   style a fill:none,stroke:none
 ```
 
-**Adjacent equal links merge** (same URL, target, rel and title), and so do
-adjacent lists of the same type. Nested lists of the same type in adjacent
+**Adjacent equal links merge** (same URL, target, rel and title). In a collaborative editor, retargeting the merged link or typing at the junction between the original links acts on the merged link, unlike in an unbound editor, where the links remain separate. Adjacent lists of the same type merge too. Nested lists of the same type in adjacent
 list items merge too, keeping the first list's start: turning a nested bullet
 list into a number list right after another item's nested number list makes
 it part of that list. Inline content directly in the root or in a table cell
 (text, a link, a mark) is wrapped in a paragraph.
-
 ```mermaid
 block-beta
   columns 5
