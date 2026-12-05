@@ -6,7 +6,7 @@
  *
  */
 
-import type {BlockContent} from 'mdast';
+import type {BlockContent, Root} from 'mdast';
 
 import {
   $createHorizontalRuleNode,
@@ -56,7 +56,7 @@ import {
 } from 'lexical';
 import {$assertNodeType} from 'lexical/src/__tests__/utils';
 import {fromMarkdown} from 'mdast-util-from-markdown';
-import {describe, expect, it} from 'vitest';
+import {assert, describe, expect, it} from 'vitest';
 
 import {
   $convertFromMarkdownString,
@@ -754,6 +754,201 @@ describe('MdastHtmlExtension', () => {
         }
       },
     );
+
+    describe('text that GFM autolink splits', () => {
+      // The extension listed later runs its mdast transform first, so the
+      // two orders run the autolink transform after or before the HTML one.
+      const orders = [
+        [MdastCommonMarkExtension, MdastGfmExtension, MdastHtmlExtension],
+        [MdastCommonMarkExtension, MdastHtmlExtension, MdastGfmExtension],
+      ];
+      const italicLinkY = [
+        ['x ', 'italic', 'text'],
+        ['a@b.co', 'italic', 'link'],
+        [' y', 'italic', 'text'],
+      ];
+
+      it.for([
+        ['<i>x a\\@b.co y</i>', italicLinkY],
+        ['# <i>x a\\@b.co y</i>', italicLinkY],
+        [
+          '| h |\n| - |\n| <i>x a\\@b.co y</i> |',
+          [['h', '', 'text'], ...italicLinkY],
+        ],
+        ['*<i>x a\\@b.co y</i>*', italicLinkY],
+        [
+          '<i>x <b>a\\@b.co z</b> y</i>',
+          [
+            ['x ', 'italic', 'text'],
+            ['a@b.co', 'bold italic', 'link'],
+            [' z', 'bold italic', 'text'],
+            [' y', 'italic', 'text'],
+          ],
+        ],
+        [
+          '<i>x a\\@b.co</i><b>c\\@d.co y</b>',
+          [
+            ['x ', 'italic', 'text'],
+            ['a@b.co', 'italic', 'link'],
+            ['c@d.co', 'bold', 'link'],
+            [' y', 'bold', 'text'],
+          ],
+        ],
+        // A www link exists before the HTML transform runs, so nothing
+        // splits here; this row pins that it stays a link in both orders.
+        [
+          '<i>x www.a.com y</i>',
+          [
+            ['x ', 'italic', 'text'],
+            ['www.a.com', 'italic', 'link'],
+            [' y', 'italic', 'text'],
+          ],
+        ],
+      ] as const)('keeps all text of %j in both orders', ([markdown, want]) => {
+        for (const dependencies of orders) {
+          using editor = buildEditorFromExtensions(
+            defineExtension({dependencies, name: '[root]'}),
+          );
+          editor.update(
+            () => {
+              $convertFromMarkdownString(markdown);
+            },
+            {discrete: true},
+          );
+          editor.read(() => {
+            expect(
+              $collectTextNodes().map(node => [
+                node.getTextContent(),
+                (['bold', 'italic'] as const)
+                  .filter(format => node.hasFormat(format))
+                  .join(' '),
+                $isLinkNode(node.getParent()) ? 'link' : 'text',
+              ]),
+            ).toEqual(want);
+          });
+        }
+      });
+    });
+
+    it('groups the phrasing between two tags in one htmlInlineRun', () => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [MdastCommonMarkExtension, MdastHtmlExtension],
+          name: '[root]',
+        }),
+      );
+      const {registry} = getExtensionDependencyFromEditor(
+        editor,
+        MdastExtension,
+      ).output;
+      // The tree a transform that runs after the HTML one would see.
+      const tree = fromMarkdown('p <kbd>Ctrl *x*</kbd> q', {
+        extensions: registry.micromarkExtensions,
+        mdastExtensions: registry.mdastExtensions,
+      });
+      const [paragraph] = tree.children;
+      assert(paragraph.type === 'paragraph');
+      const htmlInline = paragraph.children[1];
+      assert(htmlInline.type === 'htmlInline');
+      expect(
+        htmlInline.children.map(child => [
+          child.type,
+          'children' in child ? child.children.map(({type}) => type) : [],
+        ]),
+      ).toEqual([['htmlInlineRun', ['text', 'emphasis']]]);
+    });
+
+    it('keeps a run of only whitespace between two tags', () => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [MdastCommonMarkExtension, MdastHtmlExtension],
+          name: '[root]',
+        }),
+      );
+      editor.update(
+        () => {
+          $convertFromMarkdownString('<span><i>a</i> <b>b</b></span>');
+        },
+        {discrete: true},
+      );
+      editor.read(() => {
+        expect(
+          $collectTextNodes().map(node => [
+            node.getTextContent(),
+            (['bold', 'italic'] as const)
+              .filter(format => node.hasFormat(format))
+              .join(' '),
+          ]),
+        ).toEqual([
+          ['a', 'italic'],
+          [' ', ''],
+          ['b', 'bold'],
+        ]);
+      });
+    });
+
+    it('imports the children of an htmlInlineRun past an import rule for its type', () => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            MdastCommonMarkExtension,
+            MdastHtmlExtension,
+            configExtension(MdastExtension, {
+              importRules: [{$import: () => null, type: 'htmlInlineRun'}],
+            }),
+          ],
+          name: '[root]',
+        }),
+      );
+      editor.update(
+        () => {
+          $convertFromMarkdownString('p <i>x *y*</i> q');
+        },
+        {discrete: true},
+      );
+      expect(editor.read(() => $getRoot().getTextContent())).toBe('p x y q');
+    });
+
+    it('imports a phrasing child of an htmlInline built without runs', () => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [MdastCommonMarkExtension, MdastHtmlExtension],
+          name: '[root]',
+        }),
+      );
+      const tree: Root = {
+        children: [
+          {
+            children: [
+              {type: 'text', value: 'a '},
+              {
+                children: [
+                  {children: [{type: 'text', value: 'hello'}], type: 'strong'},
+                ],
+                type: 'htmlInline',
+                value: '<i><span data-mdast-child="0">&#8203;</span></i>',
+              },
+            ],
+            type: 'paragraph',
+          },
+        ],
+        type: 'root',
+      };
+      editor.update(() => $convertFromMdast(tree), {discrete: true});
+      editor.read(() => {
+        expect(
+          $collectTextNodes().map(node => [
+            node.getTextContent(),
+            (['bold', 'italic'] as const)
+              .filter(format => node.hasFormat(format))
+              .join(' '),
+          ]),
+        ).toEqual([
+          ['a ', ''],
+          ['hello', 'bold italic'],
+        ]);
+      });
+    });
   });
 
   describe('interaction with plain spans and templates', () => {
