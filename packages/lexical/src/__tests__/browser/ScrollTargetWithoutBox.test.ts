@@ -43,7 +43,10 @@ class InlineDecoratorNode extends DecoratorNode<null> {
 
 // The editor is taller than the scroller that holds it, and the scroller sits
 // below the top of the window. The line Lexical adds after an inline decorator
-// that ends a paragraph is hidden by the page's stylesheet.
+// that ends a paragraph is hidden by the page's stylesheet. On WebKit the
+// managed line break is an <img> kept inline before that <br>, so the caret is
+// measured on the <img> and the page never moved there; Chromium and Firefox
+// exercise the fix.
 test('a caret right after a decorator whose line break is hidden does not scroll the page', async () => {
   const style = document.createElement('style');
   style.textContent = 'br[data-lexical-managed-linebreak] { display: none; }';
