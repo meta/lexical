@@ -2,6 +2,6 @@
 '@lexical/y': patch
 ---
 
-[perf] Skip redundant block-id settlement and derived-id synthesis on reads of stored documents
+[perf] Reduce block ID work when opening stored documents
 
-When reading stored documents into `@lexical/y` with `BlockIdExtension` enabled, skips settlement for stored `s:blockId` values that are already unique, valid, non-derived, not held by another live block, and present on the read node; skips unaffected dirty nodes in `$touchChanged` when no ID is repeated; and avoids synthesizing `derivedLineId()` when a block already stores `s:blockId`. Block IDs, read-only placeholder and fallback IDs, document order, and fresh-read state remain unchanged.
+Opening a stored document with `BlockIdExtension` performs less block ID work while preserving block IDs, their order, and the document contents, including read-only placeholder and fallback IDs.
