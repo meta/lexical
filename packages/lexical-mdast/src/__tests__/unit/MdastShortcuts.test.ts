@@ -395,6 +395,35 @@ describe('@lexical/mdast streaming shortcuts', () => {
       expect(inlineFormats(editor).some(f => f !== 0)).toBe(true);
     });
 
+    // Inside another construct, a name keeps its underscores when the outer
+    // construct's closing delimiter is typed.
+    it.each([
+      ['*the __init__*', 'the __init__', 2],
+      ['~~old __init__~~', 'old __init__', 4],
+      ['**__init__**', '__init__', 1],
+    ])('a name inside %s keeps its underscores', (text, result, format) => {
+      using editor = createEditor();
+      type(editor, [text.slice(0, -1), text.slice(-1)]);
+      editor.read(() => {
+        expect($getRoot().getTextContent()).toBe(result);
+      });
+      expect(inlineFormats(editor)).toEqual([format]);
+    });
+
+    it('a name inside a link keeps its underscores', () => {
+      using editor = createEditor();
+      type(editor, ['[see __init__](https://example.com', ')']);
+      editor.read(() => {
+        const paragraph = $assertNodeType(
+          $getRoot().getFirstChild(),
+          $isParagraphNode,
+        );
+        const link = $assertNodeType(paragraph.getFirstChild(), $isLinkNode);
+        expect(link.getURL()).toBe('https://example.com');
+        expect(link.getTextContent()).toBe('see __init__');
+      });
+    });
+
     it('*italic* applies italic', () => {
       using editor = createEditor();
       type(editor, ['*italic', '*']);

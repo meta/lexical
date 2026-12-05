@@ -99,6 +99,51 @@ function followsWordCharacter(value: string, offset: number): boolean {
 }
 
 /**
+ * Whether `node` is a `__` run around one word of ASCII letters, digits and
+ * underscores. CommonMark reads `__init__` as a bold "init", but typed it is
+ * more often a name, like Python's `__init__`.
+ */
+function isTypedName(node: PhrasingContent, value: string): boolean {
+  if (
+    node.type !== 'strong' ||
+    !node.position ||
+    value[node.position.start.offset ?? 0] !== '_' ||
+    node.children.length !== 1
+  ) {
+    return false;
+  }
+  const only = node.children[0];
+  return only.type === 'text' && /^[A-Za-z0-9_]+$/.test(only.value);
+}
+
+/**
+ * Turns each name (see `isTypedName`) inside `node` back into the text that
+ * was typed, so `*the __init__*` keeps its underscores when its emphasis
+ * converts.
+ */
+function keepTypedNames(node: PhrasingContent, value: string): void {
+  if (!('children' in node)) {
+    return;
+  }
+  const children: PhrasingContent[] = node.children;
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (isTypedName(child, value) && child.position) {
+      children[i] = {
+        position: child.position,
+        type: 'text',
+        value: value.slice(
+          child.position.start.offset,
+          child.position.end.offset,
+        ),
+      };
+    } else {
+      keepTypedNames(child, value);
+    }
+  }
+}
+
+/**
  * `MarkdownStreamScanner` is the streaming heart of the shortcut engine. Each
  * keystroke feeds the growing line/inline buffer back through micromark (via
  * `mdast-util-from-markdown`), so shortcut recognition uses the *exact* same
@@ -250,16 +295,10 @@ export class MarkdownStreamScanner {
     // CommonMark reads `__init__` as a bold "init", but a `__` run around one
     // word of ASCII letters, digits and underscores is more often a name, like
     // Python's `__init__`, so typed it stays as typed. `**word**`,
-    // `__two words__` and `_word_` still convert.
-    if (
-      last.type === 'strong' &&
-      value[last.position.start.offset ?? 0] === '_' &&
-      last.children.length === 1
-    ) {
-      const only = last.children[0];
-      if (only.type === 'text' && /^[A-Za-z0-9_]+$/.test(only.value)) {
-        return null;
-      }
+    // `__two words__` and `_word_` still convert. Inside another construct it
+    // stays as typed too (see `keepTypedNames` below).
+    if (isTypedName(last, value)) {
+      return null;
     }
     // Guard against firing mid-delimiter: while typing `**bold*` the parser
     // briefly sees emphasis (`*bold*`) closing at the caret with a stray `*`
@@ -289,6 +328,7 @@ export class MarkdownStreamScanner {
     ) {
       return null;
     }
+    keepTypedNames(last, value);
     return last;
   }
 }
