@@ -323,7 +323,7 @@ declare export class LexicalEditor {
   read<V>(callbackFn: () => V): V;
   read<V>(editorState: EditorState, callbackFn: () => V): V;
   read<V>(mode: EditorReadMode, callbackFn: () => V): V;
-  update(updateFn: () => void, options?: EditorUpdateOptions): boolean;
+  update(updateFn: () => void, options?: EditorUpdateOptions): void;
   focus(callbackFn?: () => void, options?: EditorFocusOptions): void;
   blur(): void;
   isEditable(): boolean;
