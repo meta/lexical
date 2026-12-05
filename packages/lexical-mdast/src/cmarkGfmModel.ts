@@ -20,6 +20,7 @@ import {
 } from './cjkFriendly';
 import {
   hasCjkFriendlyVariant,
+  isAsMarked,
   isOwnReferenceAgnostic,
   isReferenceNeutral,
 } from './compile';
@@ -52,8 +53,8 @@ const MARKER_TYPES =
  * @internal
  */
 export const PAIR_TYPES = /^(?:emphasis|strikethrough|strong)$/;
-// A footnote definition needs footnote syntax, whose `[^` construct turns
-// the model off, so only a definition is read.
+// A footnote definition is of syntax of your own, beside which the pass
+// does not run (see `isKnownSyntax`), so only a link definition is read.
 const DEFINITION_TYPE = 'definition';
 /**
  * ASCII punctuation, which a reference may take the place of in other
@@ -544,6 +545,18 @@ function hasEntries(
   );
 }
 
+// The constructs that a syntax may disable beside the model, as MDX does:
+// none starts at a character that an edit writes, `&`, or writes a token that
+// the model reads. Without one, micromark reads `<` and an indented line
+// otherwise, which the reading the model starts from already holds, and
+// which no edit changes, as an edit writes no `<` and no indent.
+const DISABLES_BESIDE_MODEL = new Set([
+  'autolink',
+  'codeIndented',
+  'htmlFlow',
+  'htmlText',
+]);
+
 // What an extension is to the model.
 const EMPHASIS = 'emphasis';
 const STRIKETHROUGH_SYNTAX = 'strikethrough';
@@ -556,13 +569,14 @@ const NEUTRAL = 'neutral';
  * strikethrough syntax (from `getStrikethroughSyntax`, with its tokenizer at
  * `~` and as its span resolver, `~` as an attention marker, and nothing
  * else), or syntax that does not change how attention pairs: no construct
- * at a marker, no attention marker, no span resolver, text constructs only
- * if marked by `referenceAgnostic` (GFM literals, whose email literal
- * starts at `_`, and task list items), and other constructs only if marked
- * by `referenceNeutral` (GFM tables): a flow construct may read a line
- * otherwise once its first character is a reference. null for anything
- * else, which turns the model off, as does an extension that disables a
- * construct.
+ * at a marker or at the `&` that an edit writes, no attention marker, no
+ * span resolver, and a disable of only the constructs in
+ * {@link DISABLES_BESIDE_MODEL}. Such syntax is neutral where its text
+ * constructs are marked by `referenceAgnostic` (GFM literals, whose email
+ * literal starts at `_`, and task list items) and its other constructs by
+ * `referenceNeutral` (GFM tables: a flow construct may read a line
+ * otherwise once its first character is a reference). null for anything
+ * else, syntax of your own among it, which turns the model off.
  */
 function classifyExtension(
   extension: MicromarkExtension,
@@ -591,14 +605,24 @@ function classifyExtension(
       ? STRIKETHROUGH_SYNTAX
       : null;
   }
-  for (const [hook, code] of entries) {
+  for (const [hook, code, values] of entries) {
     if (
-      hook === 'disable' ||
+      (hook === 'disable' &&
+        !values.every(name => DISABLES_BESIDE_MODEL.has(name as string))) ||
       hook === 'attentionMarkers' ||
       hook === 'insideSpan' ||
-      (hook === 'text'
-        ? code === '42' || code === '126' || !isOwnReferenceAgnostic(extension)
-        : !isReferenceNeutral(extension))
+      // A construct at a marker, or at the `&` that an edit writes. One at
+      // `_`, where GFM's email literal starts, is told as any other text
+      // construct is, below.
+      (hook === 'text' && (code === '42' || code === '126' || code === '38'))
+    ) {
+      return null;
+    }
+    if (
+      hook !== 'disable' &&
+      !(hook === 'text'
+        ? isOwnReferenceAgnostic(extension)
+        : isReferenceNeutral(extension))
     ) {
       return null;
     }
@@ -607,10 +631,34 @@ function classifyExtension(
 }
 
 /**
+ * Whether `extensions` hold only syntax that {@link classifyExtension} knows:
+ * micromark's constructs, some of them disabled, and lexical's alone.
+ * Lexical's syntax is told by its marks, so one that holds other constructs
+ * than it did when lexical marked it is not. Beside any other, syntax of
+ * your own, a strict export runs no cmark-gfm pass.
+ *
+ * @internal
+ */
+export function isKnownSyntax(
+  extensions: readonly MicromarkExtension[],
+): boolean {
+  return extensions.every(extension => {
+    const kind = classifyExtension(extension);
+    return (
+      kind !== null &&
+      ((!isOwnReferenceAgnostic(extension) &&
+        !isReferenceNeutral(extension) &&
+        !hasCjkFriendlyVariant(extension)) ||
+        isAsMarked(extension))
+    );
+  });
+}
+
+/**
  * Whether the model reads micromark with `extensions`, a strict import's, as
- * micromark does: they hold the strict emphasis and lexical's strikethrough
- * syntax, and otherwise only syntax that {@link classifyExtension} finds
- * neutral.
+ * micromark does: they hold the strict emphasis, and otherwise only
+ * lexical's strikethrough syntax and syntax that {@link classifyExtension}
+ * finds neutral.
  *
  * @internal
  */
@@ -618,16 +666,28 @@ export function isModelConfiguration(
   extensions: readonly MicromarkExtension[],
 ): boolean {
   let hasEmphasis = false;
-  let hasStrikethrough = false;
   for (const extension of extensions) {
     const kind = classifyExtension(extension);
     if (kind === null) {
       return false;
     }
     hasEmphasis ||= kind === EMPHASIS;
-    hasStrikethrough ||= kind === STRIKETHROUGH_SYNTAX;
   }
-  return hasEmphasis && hasStrikethrough;
+  return hasEmphasis;
+}
+
+/**
+ * Whether `extensions` hold lexical's strikethrough syntax, without which
+ * micromark reads every `~` as text.
+ *
+ * @internal
+ */
+export function hasStrikethroughSyntax(
+  extensions: readonly MicromarkExtension[],
+): boolean {
+  return extensions.some(
+    extension => classifyExtension(extension) === STRIKETHROUGH_SYNTAX,
+  );
 }
 
 // A number for each construct that a configuration holds, so that a key of
@@ -958,7 +1018,14 @@ interface AcceptedEdits {
 
 /**
  * The model of `markdown`, from `events`, micromark's reading of it with a
- * configuration that {@link isModelConfiguration} accepts.
+ * configuration that {@link isModelConfiguration} accepts, which holds
+ * lexical's strikethrough syntax if `hasStrikethrough`: without it, a `~` is
+ * text, and a `*` or `_` run beside one reads it as any other character.
+ * With `judgesLabels`, the caller checks what an edit in brackets matches
+ * of the definitions, and the model judges it as any other. With
+ * `literalReads`, what the literal autolinks of the reading read (see
+ * `recordLiteralReads`), a parse judges an edit there rather than in any
+ * run that may hold a literal.
  *
  * Items are the maximal runs of markers in the text of a subject outside
  * code, links' destinations, references, escapes and autolinks; a character
@@ -986,6 +1053,15 @@ interface AcceptedEdits {
 export function createCmarkGfmModel(
   markdown: string,
   events: readonly Event[],
+  {
+    hasStrikethrough,
+    judgesLabels,
+    literalReads,
+  }: {
+    readonly hasStrikethrough: boolean;
+    readonly judgesLabels: boolean;
+    readonly literalReads: Uint8Array | null;
+  },
 ): CmarkGfmModel {
   const {length} = markdown;
   // The characters that may be markers, and those in the text of a subject,
@@ -1125,7 +1201,7 @@ export function createCmarkGfmModel(
       const after = classifyCode(code);
       if (marker === '~') {
         // micromark reads a run of three or more as text.
-        if (j - i <= 2) {
+        if (hasStrikethrough && j - i <= 2) {
           items.push({
             canClose: !before || (before === PUNCTUATION && Boolean(after)),
             canOpen: !after || (after === PUNCTUATION && Boolean(before)),
@@ -1138,11 +1214,13 @@ export function createCmarkGfmModel(
       } else {
         // Beside a `~`, an attention marker of the strikethrough syntax.
         const open =
-          !after || (after === PUNCTUATION && Boolean(before)) || code === 126;
+          !after ||
+          (after === PUNCTUATION && Boolean(before)) ||
+          (hasStrikethrough && code === 126);
         const close =
           !before ||
           (before === PUNCTUATION && Boolean(after)) ||
-          previous === 126;
+          (hasStrikethrough && previous === 126);
         items.push({
           canClose: marker === '*' ? close : close && (Boolean(after) || !open),
           canOpen: marker === '*' ? open : open && (Boolean(before) || !close),
@@ -1798,19 +1876,36 @@ export function createCmarkGfmModel(
     return marks[offset - subject.start] === 1;
   };
   // Whether a reference at `offset` may change what the model does not read:
-  // ASCII punctuation; a space or a tab, which ends an autolink (`<ab:c d>`)
-  // and a link destination (`[a](b c)`); or, where a literal autolink may
-  // be, whitespace, which ends such a literal and may precede `www.`, or a
-  // character of a run that may hold one. Control characters end them too,
-  // but have no lossless reference, so the search never proposes them.
-  const needsParse = (subject: ModelSubject, offset: number): boolean =>
+  // ASCII punctuation; or a space or a tab, which ends an autolink
+  // (`<ab:c d>`) and a link destination (`[a](b c)`). Control characters end
+  // them too, but have no lossless reference, so the search never proposes
+  // them.
+  const needsParse = (offset: number): boolean =>
     ASCII_PUNCTUATION.test(markdown[offset]) ||
     markdown[offset] === ' ' ||
-    markdown[offset] === '\t' ||
+    markdown[offset] === '\t';
+  // Or, where a literal autolink may be, whitespace, which ends such a
+  // literal and may precede `www.`, or a character of a run that may hold
+  // one. A literal reads only its run and the character before it, and a
+  // run without a trigger makes none: an edit in a run, once a parse keeps
+  // it, leaves the edits of other runs to the model, but one of whitespace
+  // joins two runs, and a parse judges from then on.
+  const isLiteralBreak = (offset: number) =>
+    hasLiterals &&
+    (classifyCjkCode(markdown.codePointAt(offset) ?? null) & WHITESPACE) !== 0;
+  // Whether an edit that a parse kept leaves a parse to judge the subject
+  // from then on: one of ASCII punctuation may start or end other syntax
+  // anywhere after it, and one of whitespace joins two runs. A `&` that a
+  // parse kept started no reference, and a reference after it, which ends
+  // itself, starts none with it.
+  const isParsedAccepted = (offset: number) =>
+    (needsParse(offset) && markdown[offset] !== '&') || isLiteralBreak(offset);
+  const needsLiteralParse = (subject: ModelSubject, offset: number) =>
+    isLiteralBreak(offset) ||
     (hasLiterals &&
-      ((classifyCjkCode(markdown.codePointAt(offset) ?? null) & WHITESPACE) !==
-        0 ||
-        isInLiteralRun(subject, offset)));
+      (literalReads
+        ? literalReads[offset] === 1
+        : isInLiteralRun(subject, offset)));
   const readAccepted = (
     subject: ModelSubject,
     accepted: ReadonlySet<number>,
@@ -1835,7 +1930,7 @@ export function createCmarkGfmModel(
       let hasParsedEdit = false;
       stateWork += accepted.size;
       for (const offset of accepted) {
-        hasParsedEdit ||= needsParse(subject, offset);
+        hasParsedEdit ||= isParsedAccepted(offset);
       }
       known = {edits: accepted, hasParsedEdit, size: accepted.size};
     }
@@ -1861,8 +1956,9 @@ export function createCmarkGfmModel(
     }
     for (const offset of proposed) {
       if (
-        needsParse(subject, offset) ||
-        (hasDefinitions && isInBrackets(subject, offset))
+        needsParse(offset) ||
+        needsLiteralParse(subject, offset) ||
+        (hasDefinitions && !judgesLabels && isInBrackets(subject, offset))
       ) {
         return null;
       }

@@ -278,8 +278,19 @@ link (`see readme.md→_x_`), in a bare URL that cmark-gfm reads across a
 space other than an ASCII space, tab or line ending, such as U+3000, in a
 paragraph with a backtick or a marker beside it that micromark does not read
 as syntax (``a`b ©_a_``), where cmark-gfm pairs markers that micromark leaves
-literal (`**a©**x`, which only an export rule writes), and where the export's
-bounded search finds no repair.
+literal (`**a©**x`, which only an export rule writes), and where the search
+finds no repair.
+
+A strict export writes these references only where every micromark
+extension of the import is syntax that lexical provides (that of
+`MdastStrikethroughExtension`, `MdastTaskListExtension`,
+`MdastAutolinkLiteralExtension` and `MdastTableExtension`), or one in
+`micromarkExtensions` that only disables `autolink`, `codeIndented`,
+`htmlFlow` or `htmlText`. Any other extension turns them off for the whole
+export, even one that the document never uses, and even a GFM extension
+added directly, such as `gfmTable()` or `gfmFootnote()`: the export then
+leaves the text as it is (`x ©_a_`). Such syntax may read across blocks, so
+that matching cmark-gfm beside it would take parses of the whole document.
 
 ### Raw HTML (`MdastHtmlExtension`)
 
