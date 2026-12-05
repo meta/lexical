@@ -206,3 +206,20 @@ to omit fields that parsing restores to their default values, and keeps the JSON
 indented for readability:
 
 <GettingStartedExample example="vanilla-js" />
+
+## Single HTML file, no build step
+
+If you want to try Lexical without npm, TypeScript, or a bundler, a single
+HTML file is enough. This community example builds the same kind of editor
+as above — rich text, history, and a live JSON state view — with plain
+JavaScript and an import map:
+
+- [Live demo](https://khushalsai28.github.io/lexical-vanilla-quickstart/)
+- [Source](https://github.com/khushalsai28/lexical-vanilla-quickstart)
+
+It loads a pinned Lexical release from esm.sh, so no install step is needed.
+Keep every import-map entry on the same, current version: your app must load
+[one copy of each package](../concepts/one-lexical-per-app.md). A
+[self-hosted version](https://khushalsai28.github.io/lexical-vanilla-quickstart/github-pages/)
+loads the same editor from vendored ESM files instead of a CDN, and a
+`file.html` variant opens directly from `file:///`.
