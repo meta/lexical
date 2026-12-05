@@ -2286,7 +2286,12 @@ export class YBinding {
       '@lexical/extension/BlockId',
     );
     this.state.blockIdHolder =
-      blockIds === undefined ? null : id => blockIds.output.$getBlockById(id);
+      blockIds === undefined
+        ? null
+        : id =>
+            blockIds.output.disabled.peek()
+              ? null
+              : blockIds.output.$getBlockById(id);
     this.state.blockIds =
       blockIds === undefined
         ? null
@@ -4503,28 +4508,37 @@ export class YBinding {
   ): void {
     const reader = new Reader(this.state, this.seer);
     let cs = this.state.containers.get(this._root);
+    const initialLoad =
+      cs === undefined &&
+      this.state.yByKey.size === 0 &&
+      this.state.csByKey.size === 0;
     if (cs === undefined) {
       cs = this.state.newCS(this._root, 'root', 'b');
     }
     const rootCS = cs;
-    reader.$reading(() => {
-      reader.$readFull(rootCS, $getRoot());
-      if (deep) {
-        // The containers of the stored nodes the read kept (see
-        // initializeInner).
-        for (const inner of [...this.state.csByKey.values()]) {
-          const el = $getNodeByKey(inner.key);
-          if (
-            inner !== rootCS &&
-            this.state.csByKey.get(inner.key) === inner &&
-            $isElementNode(el) &&
-            el.isAttached()
-          ) {
-            reader.$readFull(inner, el);
+    this.state.ids.skipExternalHolders = initialLoad;
+    try {
+      reader.$reading(() => {
+        reader.$readFull(rootCS, $getRoot());
+        if (deep) {
+          // The containers of the stored nodes the read kept (see
+          // initializeInner).
+          for (const inner of [...this.state.csByKey.values()]) {
+            const el = $getNodeByKey(inner.key);
+            if (
+              inner !== rootCS &&
+              this.state.csByKey.get(inner.key) === inner &&
+              $isElementNode(el) &&
+              el.isAttached()
+            ) {
+              reader.$readFull(inner, el);
+            }
           }
         }
-      }
-    });
+      });
+    } finally {
+      this.state.ids.skipExternalHolders = false;
+    }
     $setSelection(null);
     if (cursor !== null) {
       this.$restoreSelection(cursor);
