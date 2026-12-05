@@ -1499,6 +1499,72 @@ describe('Deleting an empty block next to a block of another type', () => {
     },
   );
 
+  test.each([
+    {direction: 'forward', isBackward: false},
+    {direction: 'backward', isBackward: true},
+  ])(
+    '$direction delete keeps the caret outside a link at the neighbouring edge',
+    ({isBackward}) => {
+      using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+      editor.update(
+        () => {
+          const empty = $createParagraphNode();
+          const link = $createLinkNode('https://example.com').append(
+            $createTextNode('link'),
+          );
+          const neighbour = isBackward
+            ? $createParagraphNode().append($createTextNode('one '), link)
+            : $createParagraphNode().append(link, $createTextNode(' two'));
+          $getRoot()
+            .clear()
+            .append(
+              ...(isBackward
+                ? [neighbour, empty, $createParagraphNode()]
+                : [$createParagraphNode(), empty, neighbour]),
+            );
+          empty.selectStart();
+        },
+        {discrete: true},
+      );
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.deleteCharacter(isBackward);
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        const anchorNode = selection.anchor.getNode();
+        expect([anchorNode, ...anchorNode.getParents()].some($isLinkNode)).toBe(
+          false,
+        );
+      });
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.insertText('x');
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        const link = $getRoot()
+          .getAllTextNodes()
+          .map(node => node.getParent())
+          .find($isLinkNode);
+        assert(link !== undefined, 'Expected a LinkNode');
+        expect(link.getTextContent()).toBe('link');
+      });
+    },
+  );
+
   test('forward delete takes the format and style of the next block', () => {
     using editor = buildEditorFromExtensions(emptyBlockTestExtension);
     editor.update(

@@ -47,6 +47,7 @@ import {
   $setSelectionFromCaretRange,
   $splitTextPointCaretSlice,
   $updateRangeSelectionFromCaretRange,
+  type CaretDirection,
   type CaretRange,
   type ChildCaret,
   COLLABORATION_TAG,
@@ -1947,7 +1948,7 @@ export class RangeSelection implements BaseSelection {
           // range onto the parent, between two blocks. Typing there creates
           // a new paragraph, so land on the near edge of the adjacent block.
           if (removesEmptyBlock && caret.origin.isAttached()) {
-            const edge = $normalizeCaret(caret);
+            const edge = $getBlockEdgeCaret(caret);
             $updateRangeSelectionFromCaretRange(
               this,
               $getCaretRange(edge, edge),
@@ -4005,6 +4006,25 @@ export function $getElementAndOffsetForPoint(
  * can be much wider, for example when it also draws something at the start
  * of the next line, so it is not measured.
  */
+/**
+ * The caret at the near edge of the block that `caret` points into,
+ * descending through nested blocks (a list into its first item) but never
+ * into an inline element such as a link, so the caret stays beside it.
+ */
+function $getBlockEdgeCaret<D extends CaretDirection>(
+  caret: ChildCaret<ElementNode, D>,
+): PointCaret<D> {
+  let edge: ChildCaret<ElementNode, D> = caret;
+  for (
+    let node = edge.getNodeAtCaret();
+    $isElementNode(node) && !node.isInline();
+    node = edge.getNodeAtCaret()
+  ) {
+    edge = $getChildCaret(node, edge.direction);
+  }
+  return $isTextNode(edge.getNodeAtCaret()) ? $normalizeCaret(edge) : edge;
+}
+
 function $getElementPointScrollTarget(
   editor: LexicalEditor,
   slotElement: Node,
