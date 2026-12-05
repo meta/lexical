@@ -148,7 +148,7 @@ declare class DequeSet<T> {
   delete(v: T): boolean;
   toArray(): T[];
   toReadonlyArray(): ReadonlyArray<T>;
-  @@iterator(): Iterator<T>;
+  [Symbol.iterator](): IterableIterator<T>;
 }
 type Tuple5<T> = Readonly<[T, T, T, T, T]>;
 // $FlowFixMe[unclear-type]
