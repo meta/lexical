@@ -102,13 +102,16 @@ type IntentionallyMarkedAsDirtyElement = boolean;
 
 type MutationListeners = Map<MutationListener, Class<LexicalNode>>;
 export type NodeMutation = 'created' | 'updated' | 'destroyed';
+type MutatedNodes = Map<Klass<LexicalNode>, Map<NodeKey, NodeMutation>>;
 export type UpdateListenerPayload = {
-  tags: Set<string>,
-  prevEditorState: EditorState,
-  editorState: EditorState,
-  dirtyLeaves: Set<NodeKey>,
   dirtyElements: Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
+  dirtyLeaves: Set<NodeKey>,
+  editorState: EditorState,
+  mutatedNodes: null | MutatedNodes,
   normalizedNodes: Set<NodeKey>,
+  prevEditorState: EditorState,
+  tags: Set<string>,
+  ...
 };
 export type UpdateListener = (payload: UpdateListenerPayload) => void;
 type DecoratorListener = (decorator: {
@@ -647,8 +650,8 @@ declare export class LexicalNode {
   selectNext(anchorOffset?: number, focusOffset?: number): RangeSelection;
   markDirty(): void;
   reconcileObservedMutation(dom: HTMLElement, editor: LexicalEditor): void;
-  // $FlowFixMe[unclear-type] -- Required to be `this`, which Flow's variance model rejects
-  afterCloneFrom(prevNode: any): void;
+  // $FlowFixMe[incompatible-variance]
+  afterCloneFrom(prevNode: this): void;
   // $FlowFixMe[unclear-type] -- Required to be `this`, which Flow's variance model rejects
   resetOnCopyNodeFrom(original: any): void;
 }

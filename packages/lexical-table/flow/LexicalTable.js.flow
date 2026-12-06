@@ -192,8 +192,8 @@ declare export function $getElementForTableNode(
 ): TableDOMTable;
 
 declare export function getTableObserverFromTableElement(
-  tableElement: HTMLElement,
-): null | TableObserver;
+  tableElement: HTMLTableElementWithWithTableSelectionState,
+): TableObserver | null;
 
 declare export function getDOMCellFromTarget(node: Node): null | TableDOMCell;
 
