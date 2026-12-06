@@ -132,6 +132,12 @@ export interface TextNodeThemeClasses {
   [key: string]: EditorThemeClassName | undefined;
 }
 
+/** @internal Shared by completion callbacks registered in the same update. */
+export type UpdateCallbackOwner = {
+  state: EditorState;
+  status: 'running' | 'completed' | 'discarded';
+};
+
 export type EditorUpdateOptions = {
   /**
    * A function to run once the update is complete. See also {@link $onUpdate}.
@@ -1217,6 +1223,8 @@ export class LexicalEditor {
   _compositionMergeHeld: null | NodeKey;
   /** @internal */
   _deferred: (() => void)[];
+  /** @internal The running update allocates an owner on its first registration. */
+  _updateCallbackState: EditorState | UpdateCallbackOwner | null;
   /** @internal */
   _keyToDOMMap: Map<NodeKey, HTMLElement & LexicalPrivateDOM>;
   /** @internal */
@@ -1309,6 +1317,7 @@ export class LexicalEditor {
     this._compositionKey = null;
     this._compositionMergeHeld = null;
     this._deferred = [];
+    this._updateCallbackState = null;
     // Used during reconciliation
     this._keyToDOMMap = new GenMap();
     this._updates = [];
@@ -1855,6 +1864,14 @@ export class LexicalEditor {
     }
 
     this._pendingEditorState = writableEditorState;
+    const owner = this._updateCallbackState;
+    if (owner !== null) {
+      if ('status' in owner) {
+        owner.state = writableEditorState;
+      } else {
+        this._updateCallbackState = writableEditorState;
+      }
+    }
     this._dirtyType = FULL_RECONCILE;
     this._dirtyElements.set('root', false);
     this._compositionKey = null;
