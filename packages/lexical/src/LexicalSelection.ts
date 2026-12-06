@@ -4264,7 +4264,16 @@ export function $updateDOMSelection(
       nextSelection.anchor.type === 'element'
         ? $getElementPointScrollTarget(editor, nextAnchorNode, nextAnchorOffset)
         : getCurrentRange();
-    if (selectionTarget !== null) {
+    if (
+      selectionTarget !== null &&
+      // An element that renders no box (e.g. `display: none` from a
+      // stylesheet) measures as an empty rect at the viewport's origin,
+      // which says nothing about where the caret is.
+      !(
+        isHTMLElement(selectionTarget) &&
+        selectionTarget.getClientRects().length === 0
+      )
+    ) {
       let selectionRect: DOMRect;
       if (isDOMTextNode(selectionTarget)) {
         const range = selectionTarget.ownerDocument.createRange();
