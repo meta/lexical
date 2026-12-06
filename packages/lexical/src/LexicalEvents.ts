@@ -1358,8 +1358,13 @@ function $handleBeforeInput(event: InputEvent): boolean {
         const hasSelectedAllTextInNode =
           selection.anchor.offset === 0 &&
           selection.focus.offset === selectedNodeText.length;
+        const isVirtualkeyboarInput =
+          inputState.lastKeyCodeNumeric === 229 &&
+          event.timeStamp >= inputState.lastKeyDownTimeStamp &&
+          event.timeStamp - inputState.lastKeyDownTimeStamp <
+            ANDROID_COMPOSITION_LATENCY;
         let shouldLetBrowserHandleDelete =
-          IS_ANDROID_CHROME &&
+          (IS_ANDROID_CHROME || isVirtualkeyboarInput) &&
           isSelectionAnchorSameAsFocus &&
           !hasSelectedAllTextInNode &&
           selectedNodeCanInsertTextAfter;
@@ -2062,6 +2067,7 @@ function onKeyDown(event: KeyboardEvent, editor: LexicalEditor): void {
   }
   inputState.lastKeyDownTimeStamp = event.timeStamp;
   inputState.lastKeyCode = event.key;
+  inputState.lastKeyCodeNumeric = event.keyCode;
   if (event.key !== 'Backspace') {
     clearHandledSelectionCommandInsertText(inputState);
   }
