@@ -91,7 +91,11 @@ import {
   importInlineCode,
   importText,
 } from './handlers';
-import {createMdastExport} from './MdastExport';
+import {
+  createMdastExport,
+  registerLexicalEscapes,
+  registerLexicalWriters,
+} from './MdastExport';
 import {createMdastImport} from './MdastImport';
 import {registerMarkdownShortcuts} from './MdastShortcuts';
 import {hrMarkerState} from './state';
@@ -428,6 +432,22 @@ export const MdastListExtension = defineExtension({
 });
 
 /**
+ * The task list item serializer of mdast-util-gfm, with its handlers and
+ * escapes recorded with `registerLexicalWriters` and
+ * `registerLexicalEscapes`, so that a strict export beside them searches the
+ * blocks of a document one by one without loading the serializer when the
+ * extension is not used.
+ *
+ * @__NO_SIDE_EFFECTS__
+ */
+function lexicalTaskListItemToMarkdown(): ToMarkdownExtension {
+  const extension = gfmTaskListItemToMarkdown();
+  registerLexicalWriters(extension.handlers || {});
+  registerLexicalEscapes(extension.unsafe);
+  return extension;
+}
+
+/**
  * Opt-in: GFM task lists (`- [x] done`), layered on
  * {@link MdastListExtension}. Contributes the `gfmTaskListItem` grammar; the
  * list import/export handlers already understand `checked`, and the typing
@@ -446,7 +466,7 @@ export const MdastTaskListExtension = defineExtension({
       // right after it, where a check needs its `]`, and one before the `[`
       // leaves the `[` where it was.
       micromarkExtensions: [referenceAgnostic(gfmTaskListItem)],
-      toMarkdownExtensions: [/* @__PURE__ */ gfmTaskListItemToMarkdown()],
+      toMarkdownExtensions: [lexicalTaskListItemToMarkdown()],
     }),
   ],
   name: '@lexical/mdast/TaskList',
@@ -493,6 +513,20 @@ export const MdastLinkExtension = defineExtension({
 });
 
 /**
+ * The literal autolink serializer of mdast-util-gfm, with its escapes
+ * recorded with `registerLexicalEscapes`, so that a strict export beside
+ * them searches the blocks of a document one by one without loading the
+ * serializer when the extension is not used.
+ *
+ * @__NO_SIDE_EFFECTS__
+ */
+function lexicalAutolinkLiteralToMarkdown(): ToMarkdownExtension {
+  const extension = gfmAutolinkLiteralToMarkdown();
+  registerLexicalEscapes(extension.unsafe);
+  return extension;
+}
+
+/**
  * Opt-in: GFM literal autolinks — bare `https://…` / `www.…` URLs and email
  * addresses in prose become links, the way GitHub renders them in comments.
  * A URL links only where micromark finds one in the Markdown as written, so
@@ -518,7 +552,7 @@ export const MdastAutolinkLiteralExtension = defineExtension({
       // literal, and the mdast transform finds email literals, and no URL
       // literal, in the decoded text, where a reference is its character.
       micromarkExtensions: [referenceAgnostic(gfmAutolinkLiteral)],
-      toMarkdownExtensions: [/* @__PURE__ */ gfmAutolinkLiteralToMarkdown()],
+      toMarkdownExtensions: [lexicalAutolinkLiteralToMarkdown()],
     }),
   ],
   name: '@lexical/mdast/AutolinkLiteral',
