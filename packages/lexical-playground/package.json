@@ -62,16 +62,16 @@
     "@prettier/sync": "^0.6.1",
     "@rollup/plugin-babel": "^7.1.0",
     "@rollup/plugin-commonjs": "^29.0.3",
-    "@types/lodash": "^4.17.25",
+    "@types/lodash": "^4.17.28",
     "@types/lodash-es": "^4.14.182",
-    "@vitejs/plugin-react": "^6.1.1",
-    "@y/protocols": "1.0.6-rc.1",
-    "lib0": "1.0.0-rc.36",
+    "@vitejs/plugin-react": "^6.3.0",
+    "@y/protocols": "1.0.6-0",
+    "lib0": "1.0.0-0",
     "rollup-plugin-copy": "^3.5.0",
-    "terser": "^5.51.2",
-    "vite": "^8.3.3",
+    "terser": "^5.51.4",
+    "vite": "^8.4.0",
     "vite-plugin-static-copy": "^4.1.1",
-    "ws": "^8.20.0"
+    "ws": "^8.23.1"
   },
   "sideEffects": false
 }
