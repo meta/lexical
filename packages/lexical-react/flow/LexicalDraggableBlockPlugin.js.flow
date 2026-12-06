@@ -7,7 +7,15 @@
  * @flow strict
  */
 
+import type {LexicalNode} from 'lexical';
+
 import * as React from 'react';
+
+export type DraggableBlockBehavior =
+  | 'draggable'
+  | 'atomic'
+  | 'transparent'
+  | 'ignored';
 
 declare export function DraggableBlockPlugin_EXPERIMENTAL(props: {
   anchorElem?: HTMLElement,
@@ -17,4 +25,7 @@ declare export function DraggableBlockPlugin_EXPERIMENTAL(props: {
   targetLineComponent: React.Node,
   isOnMenu: (element: HTMLElement) => boolean,
   onElementChanged?: (element: HTMLElement | null) => void,
+  $getBlockBehavior?: (
+    node: LexicalNode,
+  ) => DraggableBlockBehavior | null | undefined,
 }): React.JSX.Element;
