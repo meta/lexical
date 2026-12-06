@@ -516,10 +516,14 @@ export type DOMConversionOutput = {
   forChild?: DOMChildConversion,
   node: null | LexicalNode | LexicalNode[],
 };
-export type DOMExportOutput = {
-  after?: (generatedElement: ?HTMLElement) => ?HTMLElement,
-  element?: HTMLElement | null,
-};
+export interface DOMExportOutput {
+  after?: (
+    generatedElement: HTMLElement | DocumentFragment | Text | null | undefined,
+  ) => HTMLElement | DocumentFragment | Text | null | undefined;
+  element: HTMLElement | DocumentFragment | Text | null;
+  append?: (element: HTMLElement | DocumentFragment | Text) => void;
+  $getChildNodes?: () => Iterable<LexicalNode>;
+}
 export type NodeKey = string;
 declare export class LexicalNode {
   __type: string;
