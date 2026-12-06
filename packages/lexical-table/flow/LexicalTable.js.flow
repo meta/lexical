@@ -140,6 +140,8 @@ declare export function $getTableAndElementByKey(
 declare export class TableRowNode extends ElementNode {
   constructor(height?: ?number, key?: NodeKey): void;
   createDOM(config: EditorConfig): HTMLElement;
+  // $FlowFixMe[incompatible-variance]
+  updateDOM(prevNode: this): boolean;
   setHeight(height: number): ?number;
   getHeight(): ?number;
   insertNewAfter(

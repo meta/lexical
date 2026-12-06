@@ -637,6 +637,8 @@ declare export class LexicalNode {
     nodeToInsert: LexicalNode,
     restoreSelection?: boolean,
   ): LexicalNode;
+  selectStart(): RangeSelection;
+  selectEnd(): RangeSelection;
   selectPrevious(anchorOffset?: number, focusOffset?: number): RangeSelection;
   selectNext(anchorOffset?: number, focusOffset?: number): RangeSelection;
   markDirty(): void;
@@ -1047,14 +1049,6 @@ declare export class ElementNode extends LexicalNode {
    */
   getFirstChild<T extends LexicalNode>(): null | T;
   getFirstChildOrThrow(): LexicalNode;
-  /**
-   * @deprecated The type parameter is an unchecked and unsafe cast. The
-   * TypeScript overload was removed in v0.53.0; this Flow overload is kept
-   * until the Flow call sites that pass a type argument are migrated. Call
-   * this method without a type argument and narrow the result with a type
-   * guard instead.
-   */
-  getFirstChildOrThrow<T extends LexicalNode>(): T;
   getLastChild(): null | LexicalNode;
   /**
    * @deprecated The type parameter is an unchecked and unsafe cast. The
@@ -1065,14 +1059,6 @@ declare export class ElementNode extends LexicalNode {
    */
   getLastChild<T extends LexicalNode>(): null | T;
   getLastChildOrThrow(): LexicalNode;
-  /**
-   * @deprecated The type parameter is an unchecked and unsafe cast. The
-   * TypeScript overload was removed in v0.53.0; this Flow overload is kept
-   * until the Flow call sites that pass a type argument are migrated. Call
-   * this method without a type argument and narrow the result with a type
-   * guard instead.
-   */
-  getLastChildOrThrow<T extends LexicalNode>(): T;
   getChildAtIndex(index: number): null | LexicalNode;
   /**
    * @deprecated The type parameter is an unchecked and unsafe cast. The
