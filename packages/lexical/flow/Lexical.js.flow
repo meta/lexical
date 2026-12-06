@@ -534,6 +534,8 @@ declare export class LexicalNode {
   __parent: null | NodeKey;
   __next: null | NodeKey;
   __prev: null | NodeKey;
+  // $FlowFixMe[incompatible-variance]
+  __state?: NodeState<this>;
   static getType(): string;
   static clone(data: $FlowFixMe): LexicalNode;
   static importDOM(): DOMConversionMap | null;
@@ -624,7 +626,7 @@ declare export class LexicalNode {
   getLatest<T extends LexicalNode>(this: T): T;
   // $FlowFixMe[incompatible-type]
   getWritable<T extends LexicalNode>(this: T): T;
-  getTextContent(includeDirectionless?: boolean): string;
+  getTextContent(): string;
   getTextContentSize(includeDirectionless?: boolean): number;
   createDOM(config: EditorConfig, editor: LexicalEditor): HTMLElement;
   updateDOM(
@@ -1785,7 +1787,7 @@ export type TextPointCaretSliceTuple<D extends CaretDirection> = Readonly<[
 ]>;
 declare export function $getAdjacentChildCaret<D extends CaretDirection>(caret: null | NodeCaret<D>): null | NodeCaret<D>;
 declare export function $getCaretRange<D extends CaretDirection>(anchor: PointCaret<D>, focus: PointCaret<D>): CaretRange<D>;
-declare export function $getChildCaret<T extends null | ElementNode, D extends CaretDirection>(origin: T, direction: D): ChildCaret<Exclude<T, null>, D> | Extract<T, null>;
+declare export function $getChildCaret<T extends ElementNode, D extends CaretDirection>(origin: T, direction: D): ChildCaret<T, D>;
 declare export function $getChildCaretOrSelf<D extends CaretDirection = CaretDirection, Caret extends null | PointCaret<D> = null | PointCaret<D>>(caret: Caret): Caret | ChildCaret<ElementNode, D>;
 declare export function $getSiblingCaret<T extends null | LexicalNode, D extends CaretDirection>(origin: T, direction: D): SiblingCaret<Exclude<T, null>, D> | Extract<T, null>;
 declare export function $getTextNodeOffset(origin: TextNode, offset: number | CaretDirection): number;

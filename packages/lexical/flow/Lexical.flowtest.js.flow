@@ -319,10 +319,8 @@ export function flowCaretHelpers(
   pcMaybeNext: null | PointCaret<'next'>,
 ): unknown {
   const child: ChildCaret<ElementNode, 'next'> = $getChildCaret(el, 'next');
-  const maybeChild: null | ChildCaret<ElementNode, 'next'> = $getChildCaret(
-    maybeEl,
-    'next',
-  );
+  // $FlowExpectedError[incompatible-type] null origin
+  const maybeChild = $getChildCaret(maybeEl, 'next');
   const sibling: SiblingCaret<TextNode, 'previous'> = $getSiblingCaret(
     tn,
     'previous',
