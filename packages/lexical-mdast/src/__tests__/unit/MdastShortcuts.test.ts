@@ -386,6 +386,10 @@ describe('@lexical/mdast streaming shortcuts', () => {
       ['**init**', 'init'],
       ['__two words__', 'two words'],
       ['_init_', 'init'],
+      // `___word___` and `____word____` are delimiter runs (bold italic, and
+      // bold around a name), not a standalone name, so they still convert.
+      ['___both___', 'both'],
+      ['____init____', 'init'],
     ])('%s still converts', (text, result) => {
       using editor = createEditor();
       type(editor, [text.slice(0, -1), text.slice(-1)]);
@@ -393,6 +397,42 @@ describe('@lexical/mdast streaming shortcuts', () => {
         expect($getRoot().getTextContent()).toBe(result);
       });
       expect(inlineFormats(editor).some(f => f !== 0)).toBe(true);
+    });
+
+    // Inside another construct, a name keeps its underscores when the outer
+    // construct's closing delimiter is typed.
+    it.each([
+      ['*the __init__*', 'the __init__', 2, '*the \\_\\_init\\_\\_*'],
+      ['~~old __init__~~', 'old __init__', 4, '~~old \\_\\_init\\_\\_~~'],
+      ['**__init__**', '__init__', 1, '**\\_\\_init\\_\\_**'],
+    ])(
+      'a name inside %s keeps its underscores',
+      (text, result, format, markdown) => {
+        using editor = createEditor();
+        type(editor, [text.slice(0, -1), text.slice(-1)]);
+        editor.read(() => {
+          expect($getRoot().getTextContent()).toBe(result);
+          expect($convertToMarkdownString().trim()).toBe(markdown);
+        });
+        expect(inlineFormats(editor)).toEqual([format]);
+      },
+    );
+
+    it('a name inside a link keeps its underscores', () => {
+      using editor = createEditor();
+      type(editor, ['[see __init__](https://example.com', ')']);
+      editor.read(() => {
+        const paragraph = $assertNodeType(
+          $getRoot().getFirstChild(),
+          $isParagraphNode,
+        );
+        const link = $assertNodeType(paragraph.getFirstChild(), $isLinkNode);
+        expect(link.getURL()).toBe('https://example.com');
+        expect(link.getTextContent()).toBe('see __init__');
+        expect($convertToMarkdownString().trim()).toBe(
+          '[see \\_\\_init\\_\\_](https://example.com)',
+        );
+      });
     });
 
     it('*italic* applies italic', () => {
