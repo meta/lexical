@@ -8,9 +8,19 @@
 
 import type {Token, TokenStream} from 'prismjs';
 
-// Side-effect import: loads prismjs and sets up the global `Prism` that the
-// component imports below extend. Must stay separate from the type-only import
-// above so it is not elided.
+// Side-effect import: loads the Prism core and sets up the global `Prism`
+// that the component imports below extend. Must stay separate from the
+// type-only import above so it is not elided, and must stay a bare import
+// of 'prismjs' itself: loaders that defer named requires until their first
+// use (Metro `inlineRequires`, Babel `lazy`) evaluate the core after the
+// components without it, and the components throw `Prism is not defined`
+// (#9877).
+//
+// Loading the core from 'prismjs/components/prism-core' instead does not
+// work: prism-core builds a second, separate Prism object, so the
+// components extend that object while the `Prism` exported below is
+// prism.js's, and the component languages (go, python, ...) go missing
+// from it.
 import 'prismjs';
 import 'prismjs/components/prism-clike';
 import 'prismjs/components/prism-diff';
@@ -39,6 +49,12 @@ import {
   type NodeKey,
   tokenizeRawText,
 } from 'lexical';
+// Namespace import: the bare import above is dropped by bundlers that
+// tree-shake with `moduleSideEffects: false`, because nothing uses its value.
+// Reading the core through this binding keeps prism.js in the bundle in that
+// layout, so `Prism` is defined and the languages built into prism.js
+// (markup, css, clike, javascript) are present (#9857).
+import * as PrismCore from 'prismjs';
 
 declare global {
   interface Window {
@@ -47,8 +63,7 @@ declare global {
 }
 
 export const Prism: typeof import('prismjs') =
-  // eslint-disable-next-line no-restricted-syntax
-  (globalThis as {Prism?: typeof import('prismjs')}).Prism || window.Prism;
+  (globalThis as {Prism?: typeof import('prismjs')}).Prism ?? PrismCore;
 
 export const CODE_LANGUAGE_FRIENDLY_NAME_MAP: Record<string, string> = {
   c: 'C',
