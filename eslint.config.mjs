@@ -98,6 +98,12 @@ export default [
       '**/.wxt/',
       '**/*.www.cjs',
       '**/typedoc-sidebar.cjs',
+      // The evaluation's app and the files a task's workspace starts with are
+      // the agent's project, checked by the evaluation itself, not by Lexical.
+      'scripts/evals/app/',
+      'scripts/evals/tasks/*/*/files/',
+      'scripts/evals/tasks/*/*/reference/',
+      'scripts/evals/tasks/*/*/mistake/',
       '**/.next/',
     ],
   },

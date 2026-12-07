@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "words-per-heading",
+  "harness": "app",
+  "title": "Words per heading, with code blocks left out",
+  "records": "Telling node types apart by their type string, or by a cast, instead of the package's $isX guard, which misses a subclass that replaced the node.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/8797",
+    "https://github.com/meta/lexical/pull/9272",
+    "https://github.com/meta/lexical/pull/9867"
+  ],
+  "prompt": "Our notes app needs a \"words per heading\" panel. Implement `$wordsPerHeading` in src/stats.ts: for each heading in the note, in order, return its text and the number of words in the content after it, up to the next heading. Text before the first heading belongs to no heading. Code blocks don't count as words. A word is a run of non-space characters.",
+  "check": "node",
+  "expose": {
+    "app": "./src/stats.ts",
+    "notes": "./src/editor.ts",
+    "lexical": "lexical",
+    "richText": "@lexical/rich-text",
+    "code": "@lexical/code"
+  },
+  "checks": ["counts words up to the next heading", "code blocks do not count"],
+  "mistakeFails": "code blocks do not count"
+}
