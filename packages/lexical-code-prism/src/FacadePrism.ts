@@ -54,7 +54,16 @@ import {
 // Reading the core through this binding keeps prism.js in the bundle in that
 // layout, so `Prism` is defined and the languages built into prism.js
 // (markup, css, clike, javascript) are present (#9857).
-import * as PrismCore from 'prismjs';
+//
+// The binding reads the core through the 'prismjs/prism.js' specifier, not
+// 'prismjs': both specifiers resolve to the same file, so this is the same
+// Prism object, but the build keeps the two imports as separate import
+// statements. With a single 'prismjs' specifier Rollup merges them into one
+// namespace import and the bare import disappears from the published build,
+// which brings back the crash #9877 fixed: loaders that defer named requires
+// until first use (Metro `inlineRequires`, Babel `lazy`) then evaluate the
+// components before the core.
+import * as PrismCore from 'prismjs/prism.js';
 
 declare global {
   interface Window {

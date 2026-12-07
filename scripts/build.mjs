@@ -122,6 +122,14 @@ const wwwMappings = {
   'prismjs/components/prism-sql': 'prism-sql',
   'prismjs/components/prism-swift': 'prism-swift',
   'prismjs/components/prism-typescript': 'prism-typescript',
+  // @lexical/code-prism reads the Prism core through this specifier as
+  // well as the bare 'prismjs' import (see FacadePrism.ts): both must stay
+  // external in the npm build so they resolve to the same module, and in
+  // www they map to the same 'prismjs' module. Without this entry Rollup
+  // inlines prism.js into the bundle, and the inlined copy overwrites the
+  // global Prism (with the component grammars attached) when the module
+  // body runs, which brings back the #9877 crash layout.
+  'prismjs/prism.js': 'prismjs',
   'react-dom': 'ReactDOM',
   'react-dom/client': 'ReactDOM',
   // The react entrypoint in fb includes the jsx runtime

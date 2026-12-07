@@ -67,17 +67,18 @@ function stripTypesPlugin(): Plugin {
   };
 }
 
-// Bundle the real FacadePrism with the aggressive tree-shaking layout from
-// #9857 — `treeshake.moduleSideEffects: false`, as in a Vite/Rolldown
-// production build — and read the Prism export out of the finished bundle.
-// The language components read the bare `Prism` global, which Rollup reports
-// as unresolved; that is expected, so warnings are silenced here.
-async function bundleFacade(): Promise<unknown> {
+// Bundle the real FacadePrism and read the Prism export out of the finished
+// bundle. The language components read the bare `Prism` global, which
+// Rollup reports as unresolved; that is expected, so warnings are silenced
+// here.
+async function bundleFacade(
+  treeshake: {moduleSideEffects: boolean} | boolean,
+): Promise<unknown> {
   const build = await rollup({
     input: FACADE_PATH,
     onwarn: () => {},
     plugins: [stubPlugin(), stripTypesPlugin(), nodeResolve(), commonjs()],
-    treeshake: {moduleSideEffects: false},
+    treeshake,
   });
   const {output} = await build.generate({format: 'cjs'});
   const moduleExports: Record<string, unknown> = {};
@@ -94,15 +95,37 @@ async function bundleFacade(): Promise<unknown> {
   return moduleExports.Prism;
 }
 
+type PrismShape = {
+  languages?: Record<string, unknown>;
+};
+
+async function bundledPrism(
+  treeshake: {moduleSideEffects: boolean} | boolean,
+): Promise<PrismShape | null | undefined> {
+  return (await bundleFacade(treeshake)) as PrismShape | null | undefined;
+}
+
 describe('FacadePrism with moduleSideEffects: false (#9857)', () => {
   test('keeps the Prism core and its language grammars', async () => {
-    const Prism = (await bundleFacade()) as
-      | {
-          languages?: Record<string, unknown>;
-        }
-      | null
-      | undefined;
+    const Prism = await bundledPrism({moduleSideEffects: false});
     expect(Prism).toBeDefined();
+    // Only the grammars built into prism.js itself survive this layout:
+    // the component languages are side-effect-only imports too, so the
+    // bundler drops them, and an app that sets moduleSideEffects: false
+    // has to exempt prismjs to get them back.
     expect(Prism?.languages?.clike).toBeDefined();
+    expect(Prism?.languages?.javascript).toBeDefined();
+    expect(Prism?.languages?.markup).toBeDefined();
+  });
+});
+
+describe('FacadePrism with default tree-shaking (#9857)', () => {
+  test('keeps the component language grammars', async () => {
+    const Prism = await bundledPrism(true);
+    expect(Prism).toBeDefined();
+    // A component grammar proves the side-effect-only component imports
+    // survive a normal production bundle.
+    expect(Prism?.languages?.python).toBeDefined();
+    expect(Prism?.languages?.diff).toBeDefined();
   });
 });
