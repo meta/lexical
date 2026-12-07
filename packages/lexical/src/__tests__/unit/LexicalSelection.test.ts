@@ -1614,6 +1614,56 @@ describe('Deleting an empty block next to a block of another type', () => {
     });
   });
 
+  test('forward delete moves the caret into a shadow root that opens the next block', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createParagraphNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createQuoteNode().append($createTextNode('other')),
+            empty,
+            $createQuoteNode().append(
+              $createTestShadowRootNode().append(
+                $createParagraphNode().append($createTextNode('inside')),
+              ),
+            ),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(false);
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const quote = $assertNodeType($getRoot().getLastChild(), $isQuoteNode);
+      expect(quote.getChildrenSize()).toBe(1);
+      const shadow = $assertNodeType(
+        quote.getFirstChild(),
+        $isTestShadowRootNode,
+      );
+      expect(shadow.getTextContent()).toBe('xinside');
+    });
+  });
+
   test('forward delete takes the format and style of the next block', () => {
     using editor = buildEditorFromExtensions(emptyBlockTestExtension);
     editor.update(

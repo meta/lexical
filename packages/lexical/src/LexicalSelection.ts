@@ -3998,9 +3998,10 @@ export function $getElementAndOffsetForPoint(
 }
 
 /**
- * The caret at the near edge of the block that `caret` points into,
- * descending through nested blocks (a list into its first item) but never
- * into an inline element such as a link, so the caret stays beside it.
+ * The caret at the near edge of the block that `caret` points into. It
+ * descends into a block-level child at that edge, such as a shadow root that
+ * opens the block, but never into an inline element such as a link, so the
+ * caret stays beside it.
  */
 function $getBlockEdgeCaret<D extends CaretDirection>(
   caret: ChildCaret<ElementNode, D>,
