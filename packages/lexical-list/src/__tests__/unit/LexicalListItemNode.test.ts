@@ -6,6 +6,7 @@
  *
  */
 import {$generateNodesFromDOM} from '@lexical/html';
+import {$createLinkNode, LinkNode} from '@lexical/link';
 import {
   $createListItemNode,
   $createListNode,
@@ -30,6 +31,7 @@ import {
   $isElementNode,
   $isParagraphNode,
   $isRangeSelection,
+  createEditor,
   TextNode,
 } from 'lexical';
 import {
@@ -1955,6 +1957,40 @@ describe('LexicalListItemNode tests', () => {
             'orphan',
           );
         });
+      });
+
+      test('repairs orphan ListItemNode inside a LinkNode that is the only child of the first ListItemNode', () => {
+        const editor = createEditor({
+          nodes: [ListNode, ListItemNode, LinkNode],
+          onError: error => {
+            throw error;
+          },
+        });
+
+        editor.update(
+          () => {
+            $getRoot()
+              .clear()
+              .append(
+                $createListNode('bullet').append(
+                  $createListItemNode().append(
+                    $createLinkNode('https://lexical.dev').append(
+                      $createListItemNode().append($createTextNode('item')),
+                    ),
+                  ),
+                ),
+              );
+          },
+          {discrete: true},
+        );
+
+        expect(
+          editor.getEditorState().read(() =>
+            $getRoot()
+              .getChildren()
+              .map(n => [n.getType(), n.getTextContent()]),
+          ),
+        ).toEqual([['list', 'item']]);
       });
     });
   });

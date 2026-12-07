@@ -856,7 +856,9 @@ export function $splitAtPointCaretNext(
     if ($isChildCaret(pointCaret)) {
       const beforeParentCaret = $rewindSiblingCaret(parentCaret);
       if (removeEmptyDestination && origin.isEmpty()) {
-        origin.remove();
+        // Preserve empty ancestors here because the caller loop continues via
+        // beforeParentCaret and removes any newly emptied parents in turn.
+        origin.remove(true);
         return beforeParentCaret;
       }
       if (!(origin.canBeEmpty() && $shouldSplit(origin, 'first'))) {
