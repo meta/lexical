@@ -1,7 +1,7 @@
 {
   "name": "@lexical/dev-node-state-identity-example",
   "private": true,
-  "version": "0.54.0",
+  "version": "0.54.1-nightly.20261207.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,14 +9,14 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@lexical/extension": "0.54.0",
-    "@lexical/history": "0.54.0",
-    "@lexical/rich-text": "0.54.0",
-    "@lexical/utils": "0.54.0",
-    "lexical": "0.54.0"
+    "@lexical/extension": "0.54.1-nightly.20261207.0",
+    "@lexical/history": "0.54.1-nightly.20261207.0",
+    "@lexical/rich-text": "0.54.1-nightly.20261207.0",
+    "@lexical/utils": "0.54.1-nightly.20261207.0",
+    "lexical": "0.54.1-nightly.20261207.0"
   },
   "devDependencies": {
-    "@lexical/clipboard": "0.54.0",
+    "@lexical/clipboard": "0.54.1-nightly.20261207.0",
     "typescript": "^6.0.3",
     "vite": "^8.2.2"
   }

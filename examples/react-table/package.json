@@ -1,7 +1,7 @@
 {
   "name": "@lexical/react-table-example",
   "private": true,
-  "version": "0.54.0",
+  "version": "0.54.1-nightly.20261207.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,10 +10,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@lexical/react": "0.54.0",
-    "@lexical/table": "0.54.0",
-    "@lexical/utils": "0.54.0",
-    "lexical": "0.54.0",
+    "@lexical/react": "0.54.1-nightly.20261207.0",
+    "@lexical/table": "0.54.1-nightly.20261207.0",
+    "@lexical/utils": "0.54.1-nightly.20261207.0",
+    "lexical": "0.54.1-nightly.20261207.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5"
   },
