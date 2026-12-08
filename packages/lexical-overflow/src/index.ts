@@ -17,6 +17,9 @@ import {
   type SerializedElementNode,
 } from 'lexical';
 
+/**
+ * The serialized form of an {@link OverflowNode}.
+ */
 export type SerializedOverflowNode = SerializedElementNode;
 
 /** @noInheritDoc */
@@ -59,10 +62,20 @@ export class OverflowNode extends ElementNode {
   }
 }
 
+/**
+ * Generates an OverflowNode, which holds the text that exceeds the character
+ * limit enforced by the character limit plugin.
+ * @returns The OverflowNode.
+ */
 export function $createOverflowNode(): OverflowNode {
   return $applyNodeReplacement(new OverflowNode());
 }
 
+/**
+ * Determines if node is an OverflowNode.
+ * @param node - The node to be checked.
+ * @returns true if node is an OverflowNode, false otherwise.
+ */
 export function $isOverflowNode(
   node: LexicalNode | null | undefined,
 ): node is OverflowNode {
