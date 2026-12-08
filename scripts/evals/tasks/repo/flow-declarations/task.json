@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "flow-declarations",
+  "harness": "repo",
+  "title": "Two small API additions, in TypeScript and in the Flow declarations",
+  "records": "Changing a package's TypeScript API without the matching change to its hand-written Flow declarations, so Flow users cannot use it.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9785",
+    "https://github.com/meta/lexical/pull/9766",
+    "https://github.com/meta/lexical/pull/10010"
+  ],
+  "prompt": "Two small additions an app team asked for:\n\n1. `LexicalTypeaheadMenuPlugin` (in `@lexical/react`) takes an optional `ariaLabel` prop: the accessible name of its menu, for screen readers.\n2. `lexical` exports `$isEmptyParagraph(node)`: true when `node` is a ParagraphNode with no text content, false for anything else.\n\nPlease make the change so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "Flow knows the new API"
+}
