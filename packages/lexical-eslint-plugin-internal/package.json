@@ -1,6 +1,6 @@
 {
   "name": "@lexical/eslint-plugin-internal",
-  "version": "0.54.0",
+  "version": "0.54.1-nightly.20261208.0",
   "description": "Internal ESLint plugin for the lexical monorepo",
   "type": "module",
   "main": "src/index.js",
