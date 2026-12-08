@@ -128,6 +128,7 @@
   "devDependencies": {
     "@babel/core": "^8.0.6",
     "@babel/helper-module-imports": "^8.0.0",
+    "@babel/plugin-transform-modules-commonjs": "8.0.1",
     "@babel/plugin-transform-optional-catch-binding": "^8.0.1",
     "@babel/preset-env": "^8.0.6",
     "@babel/preset-flow": "^8.0.1",
