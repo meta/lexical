@@ -1,0 +1,12 @@
+/**
+ * @flow strict
+ */
+
+// A downstream Flow app that uses the new name.
+import type {LexicalNode} from 'lexical';
+
+import {$isInlineLeafNode} from 'lexical';
+
+export function isLeaf(node: LexicalNode): boolean {
+  return $isInlineLeafNode(node);
+}

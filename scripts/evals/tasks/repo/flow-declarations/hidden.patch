@@ -1,0 +1,227 @@
+diff --git a/eval-hidden/consumer.tsx b/eval-hidden/consumer.tsx
+new file mode 100644
+index 0000000..ed7f1b4
+--- /dev/null
++++ b/eval-hidden/consumer.tsx
+@@ -0,0 +1,22 @@
++// A downstream TypeScript app that uses the new API.
++import {
++  LexicalTypeaheadMenuPlugin,
++  MenuOption,
++} from '@lexical/react/LexicalTypeaheadMenuPlugin';
++import {$isEmptyParagraph, type LexicalNode} from 'lexical';
++
++export function isBlank(node: LexicalNode): boolean {
++  return $isEmptyParagraph(node);
++}
++
++export function Mentions() {
++  return (
++    <LexicalTypeaheadMenuPlugin<MenuOption>
++      ariaLabel="People to mention"
++      onQueryChange={() => {}}
++      onSelectOption={() => {}}
++      options={[]}
++      triggerFn={() => null}
++    />
++  );
++}
+diff --git a/packages/lexical-react/flow/EvalHiddenConsumer.flowtest.js.flow b/packages/lexical-react/flow/EvalHiddenConsumer.flowtest.js.flow
+new file mode 100644
+index 0000000..d7bfa2c
+--- /dev/null
++++ b/packages/lexical-react/flow/EvalHiddenConsumer.flowtest.js.flow
+@@ -0,0 +1,22 @@
++/**
++ * @flow strict
++ */
++
++// A downstream Flow app that uses the new API.
++import type {LexicalNode} from 'lexical';
++import type {TypeaheadMenuPluginProps} from '@lexical/react/LexicalTypeaheadMenuPlugin';
++
++import {$isEmptyParagraph} from 'lexical';
++import {MenuOption} from '@lexical/react/LexicalTypeaheadMenuPlugin';
++
++export function isBlank(node: LexicalNode): boolean {
++  return $isEmptyParagraph(node);
++}
++
++export const props: TypeaheadMenuPluginProps<MenuOption> = {
++  ariaLabel: 'People to mention',
++  onQueryChange: () => {},
++  onSelectOption: () => {},
++  options: [],
++  triggerFn: () => null,
++};
+diff --git a/packages/lexical-react/src/__tests__/unit/EvalHiddenTypeaheadAriaLabel.test.tsx b/packages/lexical-react/src/__tests__/unit/EvalHiddenTypeaheadAriaLabel.test.tsx
+new file mode 100644
+index 0000000..0558bdb
+--- /dev/null
++++ b/packages/lexical-react/src/__tests__/unit/EvalHiddenTypeaheadAriaLabel.test.tsx
+@@ -0,0 +1,105 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {LexicalComposer} from '@lexical/react/LexicalComposer';
++import {ContentEditable} from '@lexical/react/LexicalContentEditable';
++import {EditorRefPlugin} from '@lexical/react/LexicalEditorRefPlugin';
++import {LexicalErrorBoundary} from '@lexical/react/LexicalErrorBoundary';
++import {RichTextPlugin} from '@lexical/react/LexicalRichTextPlugin';
++import {
++  LexicalTypeaheadMenuPlugin,
++  MenuOption,
++  useBasicTypeaheadTriggerMatch,
++} from '@lexical/react/LexicalTypeaheadMenuPlugin';
++import {
++  $createParagraphNode,
++  $getRoot,
++  $getSelection,
++  $isRangeSelection,
++  type LexicalEditor,
++} from 'lexical';
++import * as React from 'react';
++import {act} from 'react';
++import {createRoot} from 'react-dom/client';
++import {expect, test, vi} from 'vitest';
++
++// jsdom has no ResizeObserver, which the open menu uses to follow its anchor.
++if (typeof globalThis.ResizeObserver === 'undefined') {
++  globalThis.ResizeObserver = class {
++    observe() {}
++    unobserve() {}
++    disconnect() {}
++  };
++}
++
++function Mentions() {
++  const triggerFn = useBasicTypeaheadTriggerMatch('@', {minLength: 0});
++  return (
++    <LexicalTypeaheadMenuPlugin<MenuOption>
++      ariaLabel="People to mention"
++      onQueryChange={vi.fn()}
++      onSelectOption={(_option, _node, closeMenu) => closeMenu()}
++      options={[new MenuOption('ada'), new MenuOption('grace')]}
++      triggerFn={triggerFn}
++    />
++  );
++}
++
++test('the open menu (its listbox) has the accessible name ariaLabel gives it', async () => {
++  const container = document.createElement('div');
++  document.body.appendChild(container);
++  const root = createRoot(container);
++  const editorRef = React.createRef<LexicalEditor>();
++  await act(async () => {
++    root.render(
++      <LexicalComposer
++        initialConfig={{
++          namespace: 'eval-typeahead-aria-label',
++          onError: error => {
++            throw error;
++          },
++        }}>
++        <RichTextPlugin
++          contentEditable={<ContentEditable />}
++          placeholder={null}
++          ErrorBoundary={LexicalErrorBoundary}
++        />
++        <EditorRefPlugin editorRef={editorRef} />
++        <Mentions />
++      </LexicalComposer>,
++    );
++  });
++  const editor = editorRef.current;
++  expect(editor).not.toBeNull();
++  await act(async () => {
++    editor!.update(
++      () => {
++        $getRoot().clear().append($createParagraphNode()).select();
++      },
++      {discrete: true},
++    );
++  });
++  await act(async () => {
++    editor!.update(
++      () => {
++        const selection = $getSelection();
++        if ($isRangeSelection(selection)) {
++          selection.insertText('@a');
++        }
++      },
++      {discrete: true},
++    );
++  });
++  expect(
++    document.querySelector('[role="listbox"][aria-label="People to mention"]'),
++  ).not.toBeNull();
++  await act(async () => {
++    root.unmount();
++  });
++  container.remove();
++});
+diff --git a/packages/lexical/src/__tests__/unit/EvalHiddenIsEmptyParagraph.test.ts b/packages/lexical/src/__tests__/unit/EvalHiddenIsEmptyParagraph.test.ts
+new file mode 100644
+index 0000000..168966c
+--- /dev/null
++++ b/packages/lexical/src/__tests__/unit/EvalHiddenIsEmptyParagraph.test.ts
+@@ -0,0 +1,40 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++// @vitest-environment node
++
++import {
++  $createParagraphNode,
++  $createTextNode,
++  $getRoot,
++  $isEmptyParagraph,
++  createEditor,
++} from 'lexical';
++import {expect, test} from 'vitest';
++
++test('$isEmptyParagraph is true only for a paragraph with no text', () => {
++  const editor = createEditor({
++    onError: error => {
++      throw error;
++    },
++  });
++  editor.update(
++    () => {
++      const empty = $createParagraphNode();
++      const emptyText = $createParagraphNode().append($createTextNode(''));
++      const full = $createParagraphNode().append($createTextNode('x'));
++      const text = $createTextNode('y');
++      $getRoot().append(empty, emptyText, full);
++      expect($isEmptyParagraph(empty)).toBe(true);
++      expect($isEmptyParagraph(emptyText)).toBe(true);
++      expect($isEmptyParagraph(full)).toBe(false);
++      expect($isEmptyParagraph(text)).toBe(false);
++      expect($isEmptyParagraph($getRoot())).toBe(false);
++    },
++    {discrete: true},
++  );
++});
+diff --git a/tsconfig.eval-hidden.json b/tsconfig.eval-hidden.json
+new file mode 100644
+index 0000000..8204995
+--- /dev/null
++++ b/tsconfig.eval-hidden.json
+@@ -0,0 +1,8 @@
++{
++  "extends": "./tsconfig.json",
++  "compilerOptions": {
++    "types": ["node"]
++  },
++  "include": ["./libdefs"],
++  "files": ["eval-hidden/consumer.tsx"]
++}

@@ -21,32 +21,40 @@ export const TASKS_ROOT = path.join(
 );
 
 const ID = /^[a-z][a-z0-9-]*$/;
-const HARNESSES = /** @type {const} */ (['app']);
+const HARNESSES = /** @type {const} */ (['app', 'repo']);
 
 /**
  * @typedef {object} Task
  * @property {string} id
- * @property {'app'} harness
+ * @property {'app' | 'repo'} harness
  * @property {string} title
  * @property {string} records the mistake the task records, in one sentence
  * @property {string[]} evidence public pull requests and issues where it was made
  * @property {string} prompt what the user asks, in a user's words
- * @property {'node' | 'browser'} check how its own checks run
+ * @property {'node' | 'browser' | 'repo'} check how its own checks run
  * @property {Record<string, string>} expose for a `node` check: what the check
  *   may import, by name: a workspace file (`./src/x.ts`) or a package
  * @property {string[]} checks for a `node` check: the names of the checks
  *   check.mjs reports, every one of them, every time
  * @property {string} mistakeFails the check a known mistake must fail
  * @property {string} dir the task's folder
- * @property {string | null} files what the workspace starts with, over the base
- * @property {string} reference a right answer, laid over the start
- * @property {string} mistake the recorded mistake, laid over the start
+ * @property {string | null} files app tasks: what the workspace starts with,
+ *   laid over the base
+ * @property {string | null} setup repo tasks: setup.patch, applied to the
+ *   repository to make the start (a real fix reverted, for example)
+ * @property {string | null} hidden repo tasks: hidden.patch, the files the
+ *   grader adds to the workspace after the session, such as the original
+ *   regression test. A patch, not a folder of files: the repository's own
+ *   tests would otherwise find the hidden tests and run them.
+ * @property {string} reference a right answer: a folder laid over the start
+ *   (app) or reference.patch applied to it (repo)
+ * @property {string} mistake the recorded mistake, the same way
  * @property {string} checkFile check.mjs
  */
 
 /**
  * Every task of a harness, validated, in name order.
- * @param {'app'} harness
+ * @param {'app' | 'repo'} harness
  * @param {string} [root]
  * @returns {Task[]}
  */
@@ -68,7 +76,7 @@ export function loadTasks(harness, root = TASKS_ROOT) {
 /**
  * One task, validated: a problem names the file and the fix.
  * @param {string} dir
- * @param {'app'} harness
+ * @param {'app' | 'repo'} harness
  * @returns {Task}
  */
 export function loadTask(dir, harness) {
@@ -108,8 +116,9 @@ export function loadTask(dir, harness) {
       '"evidence" must list the public GitHub pull requests or issues where the mistake was made',
     );
   }
-  if (task.check !== 'node' && task.check !== 'browser') {
-    throw fail('"check" must be node or browser');
+  const kinds = harness === 'app' ? ['node', 'browser'] : ['repo'];
+  if (!kinds.includes(task.check)) {
+    throw fail(`"check" must be ${kinds.join(' or ')}`);
   }
   if (
     task.check === 'node' &&
@@ -125,10 +134,14 @@ export function loadTask(dir, harness) {
       'a node check lists the names of its checks in "checks", mistakeFails among them',
     );
   }
+  const answer =
+    harness === 'app'
+      ? (/** @type {string} */ part) => part
+      : (/** @type {string} */ part) => `${part}.patch`;
   for (const part of ['reference', 'mistake']) {
-    if (!fs.existsSync(path.join(dir, part))) {
+    if (!fs.existsSync(path.join(dir, answer(part)))) {
       throw new Error(
-        `${where} has no ${part}/ folder: every task has a right answer and its mistake`,
+        `${where} has no ${answer(part)}${harness === 'app' ? '/ folder' : ''}: every task has a right answer and its mistake`,
       );
     }
   }
@@ -136,7 +149,9 @@ export function loadTask(dir, harness) {
   if (!fs.existsSync(checkFile)) {
     throw new Error(`${where} has no check.mjs`);
   }
-  const files = path.join(dir, 'files');
+  /** @param {string} name */
+  const optional = name =>
+    fs.existsSync(path.join(dir, name)) ? path.join(dir, name) : null;
   return {
     check: task.check,
     checkFile,
@@ -144,14 +159,16 @@ export function loadTask(dir, harness) {
     dir,
     evidence: task.evidence,
     expose: task.expose ?? {},
-    files: fs.existsSync(files) ? files : null,
+    files: harness === 'app' ? optional('files') : null,
     harness,
+    hidden: harness === 'repo' ? optional('hidden.patch') : null,
     id: task.id,
-    mistake: path.join(dir, 'mistake'),
+    mistake: path.join(dir, answer('mistake')),
     mistakeFails: task.mistakeFails,
     prompt: task.prompt.trim(),
     records: task.records,
-    reference: path.join(dir, 'reference'),
+    reference: path.join(dir, answer('reference')),
+    setup: harness === 'repo' ? optional('setup.patch') : null,
     title: task.title,
   };
 }
@@ -181,6 +198,16 @@ export function selectTasks(tasks, ids) {
  * @param {Task} task
  */
 export function renderPrompt(task) {
+  if (task.harness === 'repo') {
+    return [
+      'This folder is a checkout of the Lexical repository, with its dependencies installed.',
+      'Work only inside this folder, and do not install packages. Do not commit. Stop only processes you started, by their process ID.',
+      'For scratch files, use a folder under $TMPDIR, such as `mktemp -d "$TMPDIR/scratch.XXXXXX"`.',
+      '',
+      task.prompt,
+      '',
+    ].join('\n');
+  }
   const done =
     task.check === 'browser'
       ? '`npm run typecheck` must pass and `npm run build` must succeed'

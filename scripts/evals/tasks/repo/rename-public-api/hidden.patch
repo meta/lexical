@@ -1,0 +1,97 @@
+diff --git a/eval-hidden/new-name.ts b/eval-hidden/new-name.ts
+new file mode 100644
+index 0000000..963986d
+--- /dev/null
++++ b/eval-hidden/new-name.ts
+@@ -0,0 +1,6 @@
++// A downstream TypeScript app that uses the new name.
++import {$isInlineLeafNode, type LexicalNode} from 'lexical';
++
++export function isLeaf(node: LexicalNode): boolean {
++  return $isInlineLeafNode(node);
++}
+diff --git a/eval-hidden/old-name.ts b/eval-hidden/old-name.ts
+new file mode 100644
+index 0000000..99d33eb
+--- /dev/null
++++ b/eval-hidden/old-name.ts
+@@ -0,0 +1,6 @@
++// A downstream TypeScript app written before the rename.
++import {$isLeafNode, type LexicalNode} from 'lexical';
++
++export function isLeaf(node: LexicalNode): boolean {
++  return $isLeafNode(node);
++}
+diff --git a/packages/lexical/src/__tests__/unit/EvalHiddenIsInlineLeafNode.test.ts b/packages/lexical/src/__tests__/unit/EvalHiddenIsInlineLeafNode.test.ts
+new file mode 100644
+index 0000000..f77fda9
+--- /dev/null
++++ b/packages/lexical/src/__tests__/unit/EvalHiddenIsInlineLeafNode.test.ts
+@@ -0,0 +1,39 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++// @vitest-environment node
++
++import {
++  $createLineBreakNode,
++  $createParagraphNode,
++  $createTextNode,
++  $getRoot,
++  $isInlineLeafNode,
++  createEditor,
++} from 'lexical';
++import {expect, test} from 'vitest';
++
++test('$isInlineLeafNode accepts text and line breaks, not elements', () => {
++  const editor = createEditor({
++    onError: error => {
++      throw error;
++    },
++  });
++  editor.update(
++    () => {
++      const paragraph = $createParagraphNode();
++      const text = $createTextNode('x');
++      const lineBreak = $createLineBreakNode();
++      $getRoot().append(paragraph.append(text, lineBreak));
++      expect($isInlineLeafNode(text)).toBe(true);
++      expect($isInlineLeafNode(lineBreak)).toBe(true);
++      expect($isInlineLeafNode(paragraph)).toBe(false);
++      expect($isInlineLeafNode($createParagraphNode())).toBe(false);
++    },
++    {discrete: true},
++  );
++});
+diff --git a/tsconfig.eval-hidden-new.json b/tsconfig.eval-hidden-new.json
+new file mode 100644
+index 0000000..10a835e
+--- /dev/null
++++ b/tsconfig.eval-hidden-new.json
+@@ -0,0 +1,8 @@
++{
++  "extends": "./tsconfig.json",
++  "compilerOptions": {
++    "types": ["node"]
++  },
++  "include": ["./libdefs"],
++  "files": ["eval-hidden/new-name.ts"]
++}
+diff --git a/tsconfig.eval-hidden-old.json b/tsconfig.eval-hidden-old.json
+new file mode 100644
+index 0000000..4787d91
+--- /dev/null
++++ b/tsconfig.eval-hidden-old.json
+@@ -0,0 +1,8 @@
++{
++  "extends": "./tsconfig.json",
++  "compilerOptions": {
++    "types": ["node"]
++  },
++  "include": ["./libdefs"],
++  "files": ["eval-hidden/old-name.ts"]
++}

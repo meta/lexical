@@ -6,6 +6,7 @@
  *
  */
 
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -29,8 +30,14 @@ import {
   sandboxUnavailable,
 } from '../../evals/lib/confine.mjs';
 import {looseCode, nodeCasts} from '../../evals/lib/grade-app.mjs';
+import {
+  isTest,
+  vitestCounts,
+  withoutSourceChanges,
+} from '../../evals/lib/grade-repo.mjs';
 import {summarise, wilson} from '../../evals/lib/report.mjs';
 import {closure} from '../../evals/lib/stage-app.mjs';
+import {LEFT_OUT, scrubMentions} from '../../evals/lib/stage-repo.mjs';
 import {loadTasks, renderPrompt} from '../../evals/lib/tasks.mjs';
 import {
   assertOutsideRepo,
@@ -724,6 +731,159 @@ describe('tasks', () => {
     ]);
     expect(() => closure(['@lexical/nope'], packages)).toThrow(
       /no public package/,
+    );
+  });
+});
+
+describe('repo harness', () => {
+  it('reads the counts of a Vitest JSON report, test files that failed to load among them', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-vitest-'));
+    const report = path.join(dir, 'report.json');
+    fs.writeFileSync(
+      report,
+      JSON.stringify({
+        numFailedTests: 2,
+        numPassedTests: 5,
+        testResults: [
+          {assertionResults: [{status: 'failed'}], status: 'failed'},
+          {assertionResults: [], status: 'failed'},
+          {assertionResults: [{status: 'passed'}], status: 'passed'},
+        ],
+      }),
+    );
+    try {
+      expect(vitestCounts(report)).toEqual({broken: 1, failed: 2, passed: 5});
+      expect(vitestCounts(path.join(dir, 'missing.json'))).toEqual({
+        broken: 0,
+        failed: 0,
+        passed: 0,
+      });
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  });
+
+  it('undoes only the change outside __tests__, then puts the session back as it was', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-mutation-'));
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+        {
+          cwd: dir,
+          encoding: 'utf8',
+        },
+      ).trim();
+    const write = (file: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), {recursive: true});
+      fs.writeFileSync(path.join(dir, file), text);
+    };
+    try {
+      git('init', '-q');
+      write('src/fix.ts', 'broken');
+      write('src/old.ts', 'old');
+      git('add', '-A');
+      git('commit', '-q', '-m', 'start');
+      // The session: a fix, a new source file, a removed one, a test and a
+      // helper beside it, and a commit of part of it.
+      write('src/fix.ts', 'fixed');
+      git('commit', '-q', '-am', 'session commit');
+      write('src/new.ts', 'new');
+      fs.rmSync(path.join(dir, 'src/old.ts'));
+      write('src/__tests__/unit/fix.test.ts', 'test');
+      write('src/__tests__/utils/helper.ts', 'helper');
+      const head = git('rev-parse', 'HEAD');
+      const changed = [
+        'src/__tests__/unit/fix.test.ts',
+        'src/__tests__/utils/helper.ts',
+        'src/fix.ts',
+        'src/new.ts',
+        'src/old.ts',
+      ];
+      const read = (file: string) =>
+        fs.existsSync(path.join(dir, file))
+          ? fs.readFileSync(path.join(dir, file), 'utf8')
+          : null;
+      const during = await withoutSourceChanges(dir, changed, async () =>
+        changed.map(read),
+      );
+      expect(during).toEqual(['test', 'helper', 'broken', null, 'old']);
+      expect(changed.map(read)).toEqual([
+        'test',
+        'helper',
+        'fixed',
+        'new',
+        null,
+      ]);
+      expect(git('rev-parse', 'HEAD')).toBe(head);
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  });
+
+  it('tells a test file from the code it tests', () => {
+    expect(
+      isTest('packages/lexical-table/src/__tests__/unit/Paste.test.ts'),
+    ).toBe(true);
+    expect(isTest('packages/lexical-table/src/__tests__/utils/index.ts')).toBe(
+      false,
+    );
+    expect(isTest('packages/lexical-table/src/LexicalTableCellNode.ts')).toBe(
+      false,
+    );
+  });
+
+  it('leaves the evaluation, and every mention of it, out of the repository a session gets', () => {
+    expect(LEFT_OUT).toContain('scripts/evals');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-scrub-'));
+    try {
+      for (const file of [
+        'package.json',
+        'eslint.config.mjs',
+        'tsconfig.scripts.json',
+      ]) {
+        fs.copyFileSync(path.join(REPO_ROOT, file), path.join(dir, file));
+      }
+      scrubMentions(dir);
+      for (const file of [
+        'package.json',
+        'eslint.config.mjs',
+        'tsconfig.scripts.json',
+      ]) {
+        const text = fs.readFileSync(path.join(dir, file), 'utf8');
+        expect(text).not.toMatch(/scripts\/evals|evaluation/);
+      }
+      JSON.parse(
+        fs.readFileSync(path.join(dir, 'tsconfig.scripts.json'), 'utf8'),
+      );
+      expect(
+        JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
+          .scripts.eval,
+      ).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  });
+
+  it('loads every repo task, each with a reference patch, its mistake and public evidence', () => {
+    const tasks = loadTasks('repo');
+    expect(tasks.length).toBeGreaterThan(0);
+    for (const task of tasks) {
+      expect(task.reference).toMatch(/reference\.patch$/);
+      expect(task.mistake).toMatch(/mistake\.patch$/);
+      expect(task.evidence.length).toBeGreaterThan(0);
+      expect(renderPrompt(task)).toMatch(
+        /^This folder is a checkout of the Lexical repository/,
+      );
+    }
+  });
+
+  it('accepts the repo harness', () => {
+    expect(parseOptions(['--self-test', '--harness', 'repo']).harness).toBe(
+      'repo',
+    );
+    expect(() => parseOptions(['--self-test', '--harness', 'web'])).toThrow(
+      /app or repo/,
     );
   });
 });
