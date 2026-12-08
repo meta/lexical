@@ -11,6 +11,8 @@
 import {buildEditorFromExtensions} from '@lexical/extension';
 import {
   $isAutoLinkNode,
+  type AutoLinkConfig,
+  autoLinkEmailMatcher,
   AutoLinkExtension,
   type AutoLinkNode,
   createLinkMatcherWithRegExp,
@@ -28,6 +30,7 @@ import {
   ElementNode,
   type LexicalEditor,
   type LexicalNode,
+  type TextNode,
 } from 'lexical';
 import {$assertNodeType} from 'lexical/src/__tests__/utils';
 import {assert, describe, expect, test} from 'vitest';
@@ -405,6 +408,251 @@ describe('LexicalAutoLinkExtension tests', () => {
       // ChangeHandler is documented as (url, prevUrl). Every reported pair must
       // be a url, never a rel/target/title carried over from the same edit.
       expect(changes).toEqual([['https://b.com', 'https://a.com']]);
+    });
+  });
+
+  describe('excludeTextNodes', () => {
+    const $isInlineCode = (node: TextNode) => node.hasFormat('code');
+
+    function buildEditor(
+      $initialEditorState: () => void,
+      config: Partial<AutoLinkConfig>,
+    ) {
+      return buildEditorFromExtensions({
+        $initialEditorState,
+        dependencies: [
+          TestLexicalAutoLinkExtension,
+          configExtension(AutoLinkExtension, config),
+        ],
+        name: '[test excludeTextNodes]',
+      });
+    }
+
+    function $getParagraphChildren(): LexicalNode[] {
+      const paragraphNode = $getRoot().getFirstChild();
+      assert(
+        $isParagraphNode(paragraphNode),
+        'first root child must be a ParagraphNode',
+      );
+      return paragraphNode.getChildren();
+    }
+
+    function $describeChildren(): string[] {
+      return $getParagraphChildren().map(
+        node =>
+          `${$isAutoLinkNode(node) ? 'autolink' : node.getType()}:${node.getTextContent()}`,
+      );
+    }
+
+    const $appendInlineCodeExample = () => {
+      $getRoot().append(
+        $createParagraphNode().append(
+          $createTextNode('Run '),
+          $createTextNode('ssh user@example.com').setFormat('code'),
+          $createTextNode(' now.'),
+        ),
+      );
+    };
+
+    test('inline code is linked when the option is not set', () => {
+      using editor = buildEditor($appendInlineCodeExample, {
+        matchers: [autoLinkEmailMatcher],
+      });
+      editor.read(() => {
+        expect($describeChildren()).toEqual([
+          'text:Run ',
+          'text:ssh ',
+          'autolink:user@example.com',
+          'text: now.',
+        ]);
+      });
+    });
+
+    test('a match inside an excluded text node is not linked', () => {
+      using editor = buildEditor($appendInlineCodeExample, {
+        excludeTextNodes: [$isInlineCode],
+        matchers: [autoLinkEmailMatcher],
+      });
+      editor.read(() => {
+        expect($describeChildren()).toEqual([
+          'text:Run ',
+          'text:ssh user@example.com',
+          'text: now.',
+        ]);
+        const codeNode = $getParagraphChildren()[1];
+        assert($isTextNode(codeNode), 'second child must be a TextNode');
+        expect(codeNode.hasFormat('code')).toBe(true);
+      });
+    });
+
+    test('a match after an excluded text node is still linked', () => {
+      using editor = buildEditor(
+        () => {
+          $getRoot().append(
+            $createParagraphNode().append(
+              $createTextNode('a@example.com').setFormat('code'),
+              $createTextNode(' b@example.com'),
+            ),
+          );
+        },
+        {
+          excludeTextNodes: [$isInlineCode],
+          matchers: [autoLinkEmailMatcher],
+        },
+      );
+      editor.read(() => {
+        expect($describeChildren()).toEqual([
+          'text:a@example.com',
+          'text: ',
+          'autolink:b@example.com',
+        ]);
+      });
+    });
+
+    test('a match that only partly touches an excluded text node is not linked', () => {
+      using editor = buildEditor(
+        () => {
+          $getRoot().append(
+            $createParagraphNode().append(
+              $createTextNode('https://exa'),
+              $createTextNode('mple.com').setFormat('code'),
+            ),
+          );
+        },
+        {
+          excludeTextNodes: [$isInlineCode],
+          matchers: [URL_MATCHER],
+        },
+      );
+      editor.read(() => {
+        expect($describeChildren()).toEqual([
+          'text:https://exa',
+          'text:mple.com',
+        ]);
+      });
+    });
+
+    test('a link is removed when its text becomes excluded', () => {
+      const changes: [string | null, string | null][] = [];
+      using editor = buildEditor(
+        () => {
+          $getRoot().append(
+            $createParagraphNode().append(
+              $createTextNode('https://example.com'),
+            ),
+          );
+        },
+        {
+          changeHandlers: [
+            (url, prevUrl) => {
+              changes.push([url, prevUrl]);
+            },
+          ],
+          excludeTextNodes: [$isInlineCode],
+          matchers: [URL_MATCHER],
+        },
+      );
+      editor.read(() => {
+        expect($describeChildren()).toEqual(['autolink:https://example.com']);
+      });
+      changes.length = 0;
+
+      editor.update(
+        () => {
+          const autoLinkNode = $getParagraphChildren()[0];
+          assert(
+            $isAutoLinkNode(autoLinkNode),
+            'first child must be an AutoLinkNode',
+          );
+          const textNode = autoLinkNode.getFirstChild();
+          assert($isTextNode(textNode), 'link child must be a TextNode');
+          textNode.setFormat('code');
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        expect($describeChildren()).toEqual(['text:https://example.com']);
+      });
+      expect(changes).toEqual([[null, 'https://example.com']]);
+    });
+
+    test('an excluded text node after a link does not join it', () => {
+      const $appendAfterLink = (editor: LexicalEditor) => {
+        editor.update(
+          () => {
+            const paragraphNode = $getRoot().getFirstChild();
+            assert(
+              $isParagraphNode(paragraphNode),
+              'first root child must be a ParagraphNode',
+            );
+            paragraphNode.append($createTextNode('.au').setFormat('code'));
+          },
+          {discrete: true},
+        );
+      };
+      const $initialEditorState = () => {
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode('https://example.com')),
+        );
+      };
+
+      using editor = buildEditor($initialEditorState, {
+        matchers: [URL_MATCHER],
+      });
+      $appendAfterLink(editor);
+      editor.read(() => {
+        expect($describeChildren()).toEqual([
+          'autolink:https://example.com.au',
+        ]);
+      });
+
+      using excludingEditor = buildEditor($initialEditorState, {
+        excludeTextNodes: [$isInlineCode],
+        matchers: [URL_MATCHER],
+      });
+      $appendAfterLink(excludingEditor);
+      excludingEditor.read(() => {
+        expect($describeChildren()).toEqual([
+          'autolink:https://example.com',
+          'text:.au',
+        ]);
+      });
+    });
+
+    test('predicates from several configs are merged', () => {
+      using editor = buildEditorFromExtensions({
+        $initialEditorState() {
+          $getRoot().append(
+            $createParagraphNode().append(
+              $createTextNode('a@example.com').setFormat('code'),
+              $createTextNode(' '),
+              $createTextNode('b@example.com').setFormat('bold'),
+              $createTextNode(' c@example.com'),
+            ),
+          );
+        },
+        dependencies: [
+          TestLexicalAutoLinkExtension,
+          configExtension(AutoLinkExtension, {
+            excludeTextNodes: [$isInlineCode],
+            matchers: [autoLinkEmailMatcher],
+          }),
+          configExtension(AutoLinkExtension, {
+            excludeTextNodes: [node => node.hasFormat('bold')],
+          }),
+        ],
+        name: '[test excludeTextNodes merge]',
+      });
+      editor.read(() => {
+        expect($describeChildren()).toEqual([
+          'text:a@example.com',
+          'text: ',
+          'text:b@example.com',
+          'text: ',
+          'autolink:c@example.com',
+        ]);
+      });
     });
   });
 });
