@@ -1,0 +1,62 @@
+name: Close stale pull requests
+
+# Closes a pull request that has had no activity for two months, labels it
+# `stale-pr` and leaves one comment saying the branch is kept. Drafts are
+# exempt. Issues are never touched.
+#
+# `days-before-pr-close: 0` closes in the same run that marks the pull
+# request, so there is no warning period: the one comment is
+# `stale-pr-message`, and `close-pr-message` is deliberately unset so the
+# action does not add a second. `stale-pr-message` is also what makes the
+# action act at all — without it nothing is ever marked, and so nothing is
+# ever closed.
+#
+# The branch is left in place (`delete-branch` defaults to false), which is
+# what lets a contributor reopen the pull request and carry on.
+
+on:
+  schedule:
+    # Monday and Thursday, 07:40 UTC.
+    - cron: '40 7 * * 1,4'
+  workflow_dispatch:
+    inputs:
+      debug-only:
+        description: 'Report what would be closed without closing anything'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  # Closing the pull request.
+  pull-requests: write
+  # The comment and the label, which GitHub serves from the issues API.
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  stale:
+    name: Close stale pull requests
+    runs-on: ubuntu-latest
+    steps:
+      # First-party, like the repo's other actions. The 2024 close-stale-pr
+      # workflow was removed in #8504 because a `pull_request` trigger gets a
+      # read-only token on a fork's pull request; a scheduled run executes in
+      # the base repository with the permissions above, whichever repository
+      # the pull request came from.
+      - uses: actions/stale@v11
+        with:
+          days-before-pr-stale: 60
+          days-before-pr-close: 0
+          stale-pr-label: stale-pr
+          exempt-draft-pr: true
+          stale-pr-message: >
+            Closing as stale (no activity for over a month). Thanks for the
+            work here; the branch is kept, so this can be reopened or picked
+            up again any time.
+          # Issues are out of scope; -1 turns both halves off.
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          debug-only: ${{ inputs.debug-only || false }}
