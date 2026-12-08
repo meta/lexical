@@ -9,6 +9,7 @@
 import type {Provider, UserState} from '@lexical/yjs';
 import type {LexicalEditor} from 'lexical';
 
+import {LinkNode} from '@lexical/link';
 import {
   LexicalCollaboration,
   useCollaborationContext,
@@ -196,6 +197,7 @@ export class Client implements Provider {
             initialConfig={{
               editorState: null,
               namespace: '',
+              nodes: [LinkNode],
               onError: e => {
                 throw e;
               },

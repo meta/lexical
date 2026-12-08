@@ -226,7 +226,7 @@ test.describe('Collaboration', () => {
     });
   });
 
-  test('Remove dangling text from YJS when there is no preceding text node', async ({
+  test('Preserve remote text when undo removes its preceding text', async ({
     isRichText,
     page,
     isCollab,
@@ -244,7 +244,9 @@ test.describe('Collaboration', () => {
     await page.keyboard.type('Line 1');
     await page.keyboard.press('Enter');
     await advanceHistoryClock(page);
-    await page.keyboard.type('This is a test. ');
+    await page.keyboard.type('This is a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.type('a test. ');
 
     // Right collaborator types at the end of paragraph 2. Click into that
     // paragraph to place the caret — a real remote user positions the cursor
@@ -278,8 +280,7 @@ test.describe('Collaboration', () => {
     await expect(undoButton).toBeEnabled();
     await undoButton.click();
 
-    // The undo also removed the text node from YJS.
-    // Check that the dangling text from right user was also removed.
+    // Removing the local insertion must preserve the remote writer's text.
     await assertHTML(
       page,
       html`
@@ -287,10 +288,25 @@ test.describe('Collaboration', () => {
           <span data-lexical-text="true">Line 1</span>
         </p>
         <p class="PlaygroundEditorTheme__paragraph" dir="auto">
-          <br data-lexical-managed-linebreak="true" />
+          <span data-lexical-text="true">Word</span>
         </p>
       `,
     );
+
+    // Redo restores local text exactly once, including after the other client reloads.
+    await page.frameLocator('iframe[name="left"]').getByLabel('Redo').click();
+    const restoredHTML = html`
+      <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+        <span data-lexical-text="true">Line 1</span>
+      </p>
+      <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+        <span data-lexical-text="true">This is a test. Word</span>
+      </p>
+    `;
+    await assertHTML(page, restoredHTML);
+    await reloadCollabFrame(page, 'right');
+    await assertHTML(page, restoredHTML);
+    await undoButton.click();
 
     // Left collaborator refreshes their page
     await reloadCollabFrame(page, 'left');
@@ -303,7 +319,22 @@ test.describe('Collaboration', () => {
           <span data-lexical-text="true">Line 1</span>
         </p>
         <p class="PlaygroundEditorTheme__paragraph" dir="auto">
-          <br data-lexical-managed-linebreak="true" />
+          <span data-lexical-text="true">Word</span>
+        </p>
+      `,
+    );
+    // A native edit after reload must still synchronize the preserved content.
+    await rightFrame.locator('p').nth(1).click();
+    await moveToLineEnd(page);
+    await page.keyboard.type(' next');
+    await assertHTML(
+      page,
+      html`
+        <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+          <span data-lexical-text="true">Line 1</span>
+        </p>
+        <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+          <span data-lexical-text="true">Word next</span>
         </p>
       `,
     );

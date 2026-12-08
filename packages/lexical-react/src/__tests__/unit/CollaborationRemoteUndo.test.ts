@@ -80,6 +80,14 @@ it.each([
       expect(b.getEditorState().read(() => $getRoot().getTextContent())).toBe(
         text(),
       );
+      await waitForReact(() =>
+        b.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
+      );
+      expect(text()).toBe('Release notes\n\n');
+      await waitForReact(() =>
+        b.getEditor().dispatchCommand(REDO_COMMAND, undefined),
+      );
+      expect(text()).toBe('Release notes\n\nWord');
       reloaded = connection.createClient('3');
       reloaded._updates.push(encodeStateAsUpdate(a.getDoc()));
       reloaded.start(container);
@@ -91,6 +99,16 @@ it.each([
         a.getEditor().dispatchCommand(REDO_COMMAND, undefined),
       );
       expect(text()).toBe('Release notes\n\nThis is a test. Word');
+      await waitForReact(() =>
+        b.update(() => {
+          $getRoot().getLastChildOrThrow().selectEnd().insertText(' Later');
+        }),
+      );
+      for (const client of [a, b, reloaded]) {
+        expect(
+          client.getEditorState().read(() => $getRoot().getTextContent()),
+        ).toBe('Release notes\n\nThis is a test. Word Later');
+      }
     } finally {
       reloaded?.stop();
       a.stop();

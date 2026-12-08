@@ -109,6 +109,39 @@ export function createUndoManager(
     captureTransaction: () => !binding.isBootstrapping,
 
     deleteFilter: item => {
+      // Limit preservation to paragraph content and its first text node.
+      // A later text node can be the suffix of an inline/formatting split;
+      // keeping that split alive changes normalization and invalidates Redo.
+      const retainedType =
+        item.content instanceof ContentType ? item.content.type : item.parent;
+      if (
+        retainedType instanceof YMap ||
+        retainedType instanceof XmlText ||
+        retainedType instanceof XmlElement
+      ) {
+        const collabNode = retainedType._collabNode;
+        if (collabNode instanceof CollabElementNode) {
+          if (collabNode._type !== 'paragraph') return true;
+        } else if (retainedType instanceof XmlElement) {
+          if (retainedType.nodeName !== 'paragraph') return true;
+        } else {
+          const marker = retainedType._item;
+          const parent = marker === null ? null : marker.parent;
+          const parentIsParagraph =
+            parent instanceof XmlElement
+              ? parent.nodeName === 'paragraph'
+              : parent instanceof XmlText &&
+                parent._collabNode instanceof CollabElementNode &&
+                parent._collabNode._type === 'paragraph';
+          if (!parentIsParagraph) return true;
+          let previous = marker === null ? null : marker.left;
+          while (previous) {
+            if (!previous.deleted && previous.countable) return true;
+            previous = previous.left;
+          }
+        }
+      }
+
       // Initial V1 node properties must survive as long as the node does.
       if (
         item.left === null &&
