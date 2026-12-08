@@ -63,8 +63,8 @@ export class OverflowNode extends ElementNode {
 }
 
 /**
- * Generates an OverflowNode, which holds the text that exceeds the character
- * limit enforced by the character limit plugin.
+ * Generates an OverflowNode, which wraps the content past the character limit
+ * so it can be styled.
  * @returns The OverflowNode.
  */
 export function $createOverflowNode(): OverflowNode {
