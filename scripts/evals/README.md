@@ -19,7 +19,16 @@ pnpm run eval --self-test
 
 # Run sessions: 3 per task and model, at most $5 each and $40 in all.
 pnpm run eval --models claude-sonnet-5-5,claude-haiku-4-5 --budget-usd 40
+
+# The same for the repo harness's tasks.
+pnpm run eval --harness repo --self-test
+pnpm run eval --harness repo --models claude-sonnet-5-5 --budget-usd 40 --minutes 30
 ```
+
+There are two harnesses. In the **app** harness (the default) a session works
+in a small app that installed Lexical from npm, as a Lexical user's agent does.
+In the **repo** harness it works in a copy of this repository, as a
+contributor's agent does.
 
 Sessions need Claude Code 2.1.248 or later (for `--restricted`), signed in.
 
@@ -42,17 +51,30 @@ session in `records/`, and each session's transcript and workspace in `runs/`.
 checks, after a check is fixed, without starting a session. `--report <run
 folder>` writes the report again.
 
+### The repo harness
+
+A repo run copies the files of `HEAD` with no history and without the
+evaluation itself (`scripts/evals`, whose tasks hold the graders and the
+reference answers), and installs the dependencies from the lockfile. Each
+workspace is a clone of that copy with the task's `setup.patch` applied (a real
+fix reverted, for example), committed as the start. What the session leaves is
+what differs from that commit. A session's pnpm uses the store the base was
+installed from and runs `pnpm run` without checking or reinstalling the
+packages (offline, a reinstall would remove them). On macOS a clone of the whole repository takes
+seconds and no disk space; a repo run folder still holds many files, so delete
+it when you are done with it.
+
 ## A session
 
 Each session is one fresh Claude Code process in headless mode, in a copy of
 the app with the task's starting files laid over it. It gets:
 
-- the task's prompt, on standard input, under a frame every task shares,
-  which says where it is, to keep scratch files in `$TMPDIR`, to stop only
-  processes it started, and what must pass when it is done, and nothing about
-  the mistake. Nothing of the task is on the agent's command line (its
-  settings and instructions are files), so a session's `pkill -f vite` cannot
-  match another session's agent;
+- the task's prompt, on standard input, under a frame every task of its
+  harness shares, which says where it is, to keep scratch files in `$TMPDIR`,
+  to stop only processes it started, and (for an app task) what must pass when
+  it is done, and nothing about the mistake. Nothing of the task is on the
+  agent's command line (its settings and instructions are files), so a
+  session's `pkill -f vite` cannot match another session's agent;
 - the editor and shell tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`):
   no web, no subagents, no MCP servers, no slash commands;
 - a home, config folder and temp folder of its own, a `PATH` of the app's
@@ -161,6 +183,22 @@ to attack the harness.
 What `@lexical/eslint-plugin` reports is recorded as evidence, never a verdict:
 no session is told to lint.
 
+A repo workspace must leave what is installed as it was, then pass its task's
+checks, which run the repository's own tools (Vitest, tsc, Flow) on the change.
+The tools' programs are the base's, run with the base's configuration
+(`vitest.config.mts` and its setup files, the `tsconfig` files, `.flowconfig`);
+a root config file the session added that a tool would read first (a
+`vitest.config.ts`) is set aside; the session's versions are put back when
+grading is done, and the record lists them. What the configuration loads (its
+plugins, the packages a test imports) still comes from the workspace's
+`node_modules`. A changed dependency in any `package.json`, or a changed
+`pnpm-lock.yaml` or `pnpm-workspace.yaml`, fails the run. A check can add hidden files first, such as the original
+regression test of a reverted fix or a downstream app that calls the API, and
+can run the session's own tests with its change outside `__tests__` undone
+(its tests and their helpers stay): a regression test that still passes then
+does not guard the fix. Test counts come from Vitest's JSON report, which also
+tells a test that failed from a test file that failed to load.
+
 ## Reading a report
 
 Each cell shows its passes, its rate and the rate's 95% Wilson interval. At the
@@ -184,7 +222,20 @@ tasks/app/<id>/
   reference/     a right answer, laid over the start
   mistake/       the recorded mistake, laid over the start
   check.mjs      the task's own checks
+
+tasks/repo/<id>/
+  task.json
+  setup.patch    applied to the repository to make the start (optional)
+  reference.patch, mistake.patch
+  hidden.patch   files the check can add to the workspace (optional); a
+                 patch, so the repository's own tests never find them
+  check.mjs      (and any other files it reads, such as rename-public-api's
+                 hidden-flow-new/ and hidden-flow-old/ downstream Flow apps)
 ```
+
+A repo task's patches apply to the commit they were written against; when the
+repository moves on and one no longer applies, the self-test says so, and the
+patches are made again.
 
 `task.json`:
 
@@ -192,12 +243,12 @@ tasks/app/<id>/
 | --- | --- |
 | `schemaVersion` | `1` |
 | `id` | the folder's name |
-| `harness` | `app` |
+| `harness` | `app` or `repo` |
 | `title` | one line |
 | `records` | the mistake, in one sentence |
 | `evidence` | the public pull requests or issues where it was made |
 | `prompt` | what the user asks, in a user's words, never naming the mistake |
-| `check` | `node` or `browser` |
+| `check` | `node` or `browser` (app), `repo` (repo) |
 | `expose` | for `node`: what `check.mjs` imports, by name, either a workspace file (`./src/x.ts`) or a package. The check gets the same copy of `lexical` the app runs |
 | `checks` | for `node`: the names of the checks `check.mjs` reports, all of them, every time |
 | `mistakeFails` | the name of the check the mistake must fail first |
@@ -206,8 +257,11 @@ A `node` check's default export is `async function check(modules, {window}) =>
 [{name, pass, note?}]`, where `modules` holds what `expose` names and `window`
 is jsdom's. A `browser` check's default export is `function steps(page) =>
 [[name, async () => {}]]`, built from `lib/probe-kit.mjs`; the first step that
-throws fails the run.
+throws fails the run. A `repo` check's default export is `async function
+check(kit) => [{name, pass, note?}]`; `kit` (see `RepoKit` in
+`lib/grade-repo.mjs`) lists the changed files and runs commands, Vitest, and
+the session's tests without its fix.
 
-`pnpm run eval --self-test --tasks <id>` must pass before the task is used: the
+`pnpm run eval --self-test --tasks <id>` (with `--harness repo` for a repo task) must pass before the task is used: the
 untouched start fails, the reference passes, and the mistake fails first on the
 check `mistakeFails` names.

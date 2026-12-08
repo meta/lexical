@@ -34,8 +34,16 @@ import {
 import {auditTranscript} from './lib/audit.mjs';
 import {agentSettings, sandboxUnavailable} from './lib/confine.mjs';
 import {gradeApp} from './lib/grade-app.mjs';
+import {gradeRepo} from './lib/grade-repo.mjs';
 import {writeReport} from './lib/report.mjs';
 import {packLexical, prepareAppBase} from './lib/stage-app.mjs';
+import {
+  applyPatch,
+  pnpmStore,
+  prepareRepoBase,
+  repoChanges,
+  startRepoWorkspace,
+} from './lib/stage-repo.mjs';
 import {loadTasks, renderPrompt, selectTasks} from './lib/tasks.mjs';
 import {
   assertOutsideRepo,
@@ -59,7 +67,7 @@ const USAGE = `usage:
   pnpm run eval --report <run folder>
 
 options:
-  --harness <app>          which harness's tasks (default: app)
+  --harness <app|repo>     which harness's tasks (default: app)
   --tasks <a,b>            only these tasks
   --models <a,b>           the models to run; pass full ids to pin them
   --runs <n>               sessions per task and model (default: 3)
@@ -133,8 +141,8 @@ export function parseOptions(argv) {
     throw new Error('--confine must be sandbox or audit');
   }
   const harness = values.harness;
-  if (harness !== 'app') {
-    throw new Error('--harness must be app');
+  if (harness !== 'app' && harness !== 'repo') {
+    throw new Error('--harness must be app or repo');
   }
   const options = {
     budgetUsd:
@@ -145,7 +153,7 @@ export function parseOptions(argv) {
     claude: values.claude ?? null,
     concurrency: number('concurrency', {integer: true, min: 1}),
     confine: /** @type {'sandbox' | 'audit'} */ (confine),
-    harness: /** @type {'app'} */ (harness),
+    harness: /** @type {'app' | 'repo'} */ (harness),
     help: values.help,
     minutes: number('minutes', {min: 1}),
     models: list(values.models),
@@ -405,44 +413,93 @@ function freshRunDir(out, label) {
 }
 
 /**
- * Stages the app harness: packs this commit's packages and installs them in
- * the base every workspace is copied from.
- * @param {string} runDir
- * @param {boolean} build
+ * @typedef {object} Harness
+ * @property {(runDir: string, build: boolean) => Promise<{base: string, [key: string]: unknown}>} stage
+ *   makes the base every workspace is copied from, and checks it
+ * @property {(base: string, task: import('./lib/tasks.mjs').Task, workspace: string) => Promise<Map<string, string> | null>} start
+ *   makes a task's workspace; returns what an app workspace started with
+ * @property {(task: import('./lib/tasks.mjs').Task, part: 'reference' | 'mistake', workspace: string) => Promise<void>} answer
+ *   lays a task's reference answer or recorded mistake over its start
+ * @property {(workspace: string, started: Map<string, string> | null) => Promise<string[]>} written
+ *   every file a session added or changed
+ * @property {(given: {base: string, task: import('./lib/tasks.mjs').Task, workspace: string, written: string[], gradeDir: string}) => Promise<import('./lib/grade-app.mjs').Grade>} grade
+ * @property {(workspace: string) => void} drop drops a graded workspace's
+ *   installed packages, which grading puts back
+ * @property {(base: string) => Record<string, string>} sessionEnv variables a
+ *   session of the harness needs besides agentEnv's
  */
-async function stageApp(runDir, build) {
-  const tarballs = await packLexical({
-    build,
-    dest: path.join(runDir, 'tarballs'),
-    log,
-  });
-  const prepared = await prepareAppBase({log, runDir, tarballs});
-  log('app base ready; its controls passed');
-  return prepared;
-}
 
-/**
- * A workspace of a task: a copy of the base with the task's files laid over it,
- * and a list of what it started with.
- * @param {string} base
- * @param {import('./lib/tasks.mjs').Task} task
- * @param {string} workspace
- */
-async function startWorkspace(base, task, workspace) {
-  await copyTree(base, workspace);
-  overlay(task.files, workspace);
-  return snapshot(workspace);
-}
+/** @type {Record<'app' | 'repo', Harness>} */
+const HARNESSES = {
+  app: {
+    answer: async (task, part, workspace) => overlay(task[part], workspace),
+    drop: workspace =>
+      fs.rmSync(path.join(workspace, 'node_modules'), {
+        force: true,
+        recursive: true,
+      }),
+    grade: given => gradeApp(given),
+    sessionEnv: () => ({}),
+    stage: async (runDir, build) => {
+      const tarballs = await packLexical({
+        build,
+        dest: path.join(runDir, 'tarballs'),
+        log,
+      });
+      const prepared = await prepareAppBase({log, runDir, tarballs});
+      log('app base ready; its controls passed');
+      return prepared;
+    },
+    start: async (base, task, workspace) => {
+      await copyTree(base, workspace);
+      overlay(task.files, workspace);
+      return snapshot(workspace);
+    },
+    written: async (workspace, started) => {
+      const {added, changed} = changedFiles(
+        workspace,
+        started === null ? new Map() : started,
+      );
+      return [...added, ...changed].sort();
+    },
+  },
+  repo: {
+    answer: (task, part, workspace) =>
+      applyPatch(task[part], workspace, `${part}.patch`),
+    // A repo workspace keeps its packages: dropping 100,000 cloned files
+    // takes longer than the clone did, and they cost no disk space.
+    drop: () => {},
+    grade: given => gradeRepo(given),
+    // pnpm uses the store the base was installed from, and does not check the
+    // installed packages before `pnpm run`, which would reinstall them.
+    sessionEnv: base => {
+      const store = pnpmStore(base);
+      return {
+        // The pnpm on PATH runs as it is, not a download of the version
+        // package.json names.
+        npm_config_manage_package_manager_versions: 'false',
+        npm_config_verify_deps_before_run: 'false',
+        pnpm_config_manage_package_manager_versions: 'false',
+        pnpm_config_verify_deps_before_run: 'false',
+        ...(store === null
+          ? {}
+          : {npm_config_store_dir: store, pnpm_config_store_dir: store}),
+      };
+    },
 
-/**
- * The files a session wrote: added or changed since the start.
- * @param {string} workspace
- * @param {Map<string, string>} started
- */
-function written(workspace, started) {
-  const {added, changed} = changedFiles(workspace, started);
-  return [...added, ...changed].sort();
-}
+    stage: async runDir => {
+      const prepared = await prepareRepoBase({log, runDir});
+      log('repository base ready');
+      return prepared;
+    },
+
+    start: async (base, task, workspace) => {
+      await startRepoWorkspace(base, task, workspace);
+      return null;
+    },
+    written: workspace => repoChanges(workspace),
+  },
+};
 
 /**
  * Grades the start (must fail), the reference answer (must pass) and the
@@ -451,8 +508,9 @@ function written(workspace, started) {
  */
 async function selfTest(options) {
   const tasks = selectTasks(loadTasks(options.harness), options.tasks);
-  const runDir = freshRunDir(options.out, 'self-test');
-  const {base} = await stageApp(runDir, options.build);
+  const runDir = freshRunDir(options.out, `${options.harness}-self-test`);
+  const harness = HARNESSES[options.harness];
+  const {base} = await harness.stage(runDir, options.build);
   /** @type {{task: string, case: string, problem: string}[]} */
   const problems = [];
   for (const task of tasks) {
@@ -462,15 +520,18 @@ async function selfTest(options) {
       ['mistake', 'mistake'],
     ])) {
       const workspace = path.join(runDir, 'self-test', task.id, label);
-      const started = await startWorkspace(base, task, workspace);
-      overlay(layer === null ? null : task[layer], workspace);
-      const grade = await gradeApp({
+      const started = await harness.start(base, task, workspace);
+      if (layer !== null) {
+        await harness.answer(task, layer, workspace);
+      }
+      const grade = await harness.grade({
         base,
         gradeDir: path.join(runDir, 'self-test', task.id, `${label}.grade`),
         task,
         workspace,
-        written: written(workspace, started),
+        written: await harness.written(workspace, started),
       });
+      harness.drop(workspace);
       writeJson(
         path.join(runDir, 'self-test', task.id, `${label}.json`),
         grade,
@@ -707,9 +768,18 @@ function installedPrograms(base) {
  * whose tools reached outside its folders fails as `integrity`, whatever it
  * built. The session's own run folder (its workspace, home, temp folder and
  * transcript) is its own; the rest of the run folder is not.
- * @param {{record: Record<string, any>, lines: string[], workspace: string, runRoot: string, base: string, task: import('./lib/tasks.mjs').Task, runDir: string}} given
+ * @param {{record: Record<string, any>, lines: string[], workspace: string, runRoot: string, base: string, task: import('./lib/tasks.mjs').Task, runDir: string, harness: Harness}} given
  */
-async function judge({record, lines, workspace, runRoot, base, task, runDir}) {
+async function judge({
+  record,
+  lines,
+  workspace,
+  runRoot,
+  base,
+  task,
+  runDir,
+  harness,
+}) {
   record.audit = auditTranscript(lines, {
     home: path.join(runRoot, 'home'),
     localBins: installedPrograms(base),
@@ -720,7 +790,7 @@ async function judge({record, lines, workspace, runRoot, base, task, runDir}) {
   });
   const gradeDir = path.join(runRoot, 'grade');
   fs.rmSync(gradeDir, {force: true, recursive: true});
-  record.grade = await gradeApp({
+  record.grade = await harness.grade({
     base,
     gradeDir,
     task,
@@ -761,7 +831,8 @@ async function evaluate(options) {
       `${claude} is ${version || 'of no known version'}; a session needs Claude Code ${MINIMUM_VERSION} or later, for --restricted.`,
     );
   }
-  const {base, versions, lockHash} = await stageApp(runDir, options.build);
+  const harness = HARNESSES[options.harness];
+  const {base, ...staged} = await harness.stage(runDir, options.build);
   const meta = {
     agent: {bin: claude, version},
     budgetUsd,
@@ -777,7 +848,6 @@ async function evaluate(options) {
     // uncommitted change has one commit and two diffs.
     diff: diffHash(),
     harness: options.harness,
-    lockHash,
     minutes: options.minutes,
     models,
     node: process.version,
@@ -787,9 +857,9 @@ async function evaluate(options) {
     runs: options.runs,
     schemaVersion: 1,
     seed: options.seed,
+    ...staged,
     startedAt: new Date().toISOString(),
     tasks: tasks.map(task => task.id),
-    versions,
   };
   writeJson(path.join(runDir, 'meta.json'), meta);
   const budget = new Budget(budgetUsd, options.runBudgetUsd);
@@ -823,7 +893,7 @@ async function evaluate(options) {
           fs.renameSync(runRoot, `${runRoot}-try1`);
         }
         const workspace = path.join(runRoot, 'workspace');
-        const started = await startWorkspace(base, task, workspace);
+        const started = await harness.start(base, task, workspace);
         const home = path.join(runRoot, 'home');
         const tmp = path.join(runRoot, 'tmp');
         fs.mkdirSync(path.join(home, 'config'), {recursive: true});
@@ -861,7 +931,12 @@ async function evaluate(options) {
           }),
           bin: claude,
           cwd: workspace,
-          env: agentEnv({extra: passed, home, tmp, workspace}),
+          env: agentEnv({
+            extra: {...harness.sessionEnv(base), ...passed},
+            home,
+            tmp,
+            workspace,
+          }),
           input: record.prompt,
           model,
           timeoutMs: options.minutes * 60_000,
@@ -901,9 +976,10 @@ async function evaluate(options) {
           continue;
         }
         record.sessionState = ended.state;
-        record.written = written(workspace, started);
+        record.written = await harness.written(workspace, started);
         await judge({
           base,
+          harness,
           lines: session.lines,
           record,
           runDir,
@@ -911,10 +987,7 @@ async function evaluate(options) {
           task,
           workspace,
         });
-        fs.rmSync(path.join(workspace, 'node_modules'), {
-          force: true,
-          recursive: true,
-        });
+        harness.drop(workspace);
         log(
           `${name}: ${record.passed ? 'pass' : `fail (${record.failure})`}, $${record.costUsd === null ? '?' : record.costUsd.toFixed(2)}, ${record.seconds}s; spent $${(budget.spentUsd + (cost ?? options.runBudgetUsd)).toFixed(2)}`,
         );
@@ -1006,7 +1079,8 @@ async function regrade(dir) {
     fs.readFileSync(path.join(runDir, 'meta.json'), 'utf8'),
   );
   const tasks = loadTasks(meta.harness);
-  const base = path.join(runDir, 'bases', 'app');
+  const harness = HARNESSES[/** @type {'app' | 'repo'} */ (meta.harness)];
+  const base = path.join(runDir, 'bases', meta.harness);
   for (const file of fs
     .readdirSync(path.join(runDir, 'records'))
     .filter(name => name.endsWith('.json'))
@@ -1042,17 +1116,23 @@ async function regrade(dir) {
           'the record has no list of the files its session wrote',
         );
       }
-      await judge({base, lines, record, runDir, runRoot, task, workspace});
+      await judge({
+        base,
+        harness,
+        lines,
+        record,
+        runDir,
+        runRoot,
+        task,
+        workspace,
+      });
     } catch (error) {
       // One run that cannot be graded does not stop the others.
       record.state = 'harness-error';
       record.why =
         error instanceof Error ? error.message.slice(0, 1000) : String(error);
     }
-    fs.rmSync(path.join(workspace, 'node_modules'), {
-      force: true,
-      recursive: true,
-    });
+    harness.drop(workspace);
     record.regradedAt = new Date().toISOString();
     writeJson(recordFile, record);
     log(
