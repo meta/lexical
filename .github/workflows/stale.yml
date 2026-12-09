@@ -31,6 +31,9 @@ permissions:
   pull-requests: write
   # The comment and the label, which GitHub serves from the issues API.
   issues: write
+  # The action caches which items it has already walked, so a run that stops
+  # at `operations-per-run` resumes where it left off instead of starting over.
+  actions: write
 
 concurrency:
   group: ${{ github.workflow }}
@@ -56,7 +59,15 @@ jobs:
             Closing as stale (no activity for over a month). Thanks for the
             work here; the branch is kept, so this can be reopened or picked
             up again any time.
-          # Issues are out of scope; -1 turns both halves off.
+          # Issues are out of scope; -1 turns both halves off. The action
+          # still walks them, because GitHub serves pull requests and issues
+          # from one list, so they count towards the budget below.
           days-before-issue-stale: -1
           days-before-issue-close: -1
+          # The repository has ~570 open items, and the default budget of 30
+          # would stop the run long before it reached the old ones.
+          operations-per-run: 1000
+          # Oldest first, so the pull requests this exists for are reached
+          # first rather than last.
+          ascending: true
           debug-only: ${{ inputs.debug-only || false }}
