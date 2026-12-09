@@ -37,8 +37,10 @@ import {userEvent} from 'vitest/browser';
 // the caret sits between two visual lines: "end of line N" and "start of
 // line N+1" are the same DOM position, and the only thing that tells them
 // apart, the caret's affinity, is not exposed in the DOM. A collapsed range
-// there reports its bounding rect at the end of the *previous* line in every
-// engine (it is the first of the client rects). That stale rect made
+// there even reports its bounding rect on a different side of the boundary
+// per engine (the end of the previous line on Chromium and Firefox, the
+// start of the next one on WebKit), so that rect is not a portable signal.
+// Trusting it made
 //
 // - ArrowDown keep the native movement on Chromium when the caret is at the
 //   start of the last visual line, landing in the cell to the right
@@ -47,13 +49,15 @@ import {userEvent} from 'vitest/browser';
 // - ArrowUp hijack the caret out of the table on every engine, instead of
 //   moving up one visual line within the cell.
 //
-// The affinity cannot be guessed, only detected as ambiguous: when the
-// collapsed range's rect and its adjacent character's rect sit on different
-// lines, the native movement runs (the engine knows the affinity) and a
-// landing outside the original cell's column is corrected to the cell the
-// exit detection would have chosen. Away from the boundary the caret rect
-// decision is unchanged, so a caret placed at the end of a wrapped line
-// (End key, or a click past the line's last word) keeps exiting the cell.
+// The affinity cannot be guessed, only detected as ambiguous: when the two
+// characters on either side of the caret render on different lines, the
+// caret sits at a wrap boundary, the native movement runs (the engine knows
+// the affinity) and a landing outside the original cell's column is
+// corrected to the cell the exit detection would have chosen. A caret
+// placed at the end of a wrapped line (End key, or a click past the line's
+// last word) sits at a boundary and stays in the cell; away from a boundary
+// the caret rect decision is unchanged, so a caret at the very end of the
+// cell's text still exits below.
 //
 // The engine's vertical caret movement is layout-driven, so these tests run
 // in a real browser (see the `browser` project in vitest.config.mts) against
@@ -447,11 +451,12 @@ describe('arrow keys across soft-wrapped cell text', () => {
     const {c4Key, editor} = await setUpWithC4();
     await setUpC4CaretAtEndOfFirstLine(ctx, editor, c4Key);
 
-    // The caret's end-of-line-one affinity is invisible to the DOM: its
-    // collapsed rect and the adjacent character's rect sit on different
-    // lines. The ambiguity must let the native movement run, which moves
-    // down one visual line within c4; forcing the adjacent character's line
-    // instead would treat the caret as on the second line and exit to c7.
+    // The caret's end-of-line-one affinity is invisible to the DOM: the
+    // characters on either side of the caret render on different lines, so
+    // the position is a wrap boundary. The ambiguity must let the native
+    // movement run, which moves down one visual line within c4; forcing the
+    // adjacent character's line instead would treat the caret as on the
+    // second line and exit to c7.
     await press(editor, '{ArrowDown}');
     expect(anchorText(editor)).toBe(C4_TEXT);
   });
