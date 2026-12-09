@@ -11,7 +11,10 @@
 // the edge of a <del> or an <ins> is the browser's, and so is the DOM of
 // text that the editor lets the browser insert.
 
+import {$createCodeNode} from '@lexical/code';
+import {CodePrismExtension} from '@lexical/code-prism';
 import {buildEditorFromExtensions} from '@lexical/extension';
+import {HashtagExtension} from '@lexical/hashtag';
 import {
   $getNodeMarkIDs,
   SuggestedDeletionExtension,
@@ -26,11 +29,16 @@ import {
   $createTextNode,
   $getRoot,
   $isElementNode,
+  type AnyLexicalExtensionArgument,
   BEFORE_INPUT_COMMAND,
   COMMAND_PRIORITY_LOW,
+  COMPOSITION_END_COMMAND,
   configExtension,
   defineExtension,
+  type ElementNode,
   IS_APPLE,
+  IS_CHROME,
+  IS_FIREFOX,
   type LexicalEditor,
   type LexicalNode,
 } from 'lexical';
@@ -61,8 +69,16 @@ function tree(editor: LexicalEditor): string {
   );
 }
 
-/** An editor in Suggesting mode with `text`, the caret at `offset`. */
-async function setup(text: string, offset: number) {
+/**
+ * An editor in Suggesting mode with `text` in a paragraph (or in the block
+ * `$block` makes), the caret at `offset`.
+ */
+async function setup(
+  text: string,
+  offset: number,
+  extensions: AnyLexicalExtensionArgument[] = [],
+  $block: () => ElementNode = $createParagraphNode,
+) {
   const root = document.createElement('div');
   root.contentEditable = 'true';
   root.style.whiteSpace = 'pre-wrap';
@@ -78,6 +94,7 @@ async function setup(text: string, offset: number) {
           suggesting: true,
         }),
         SuggestionMarkupExtension,
+        ...extensions,
       ],
       name: 'MarkSuggestionsKeyboard',
     }),
@@ -91,20 +108,14 @@ async function setup(text: string, offset: number) {
   editor.update(
     () => {
       const node = $createTextNode(text);
-      $getRoot().clear().append($createParagraphNode().append(node));
+      $getRoot().clear().append($block().append(node));
       node.select(offset, offset);
     },
     {discrete: true},
   );
   window.focus();
   root.focus();
-  const textNode = root.querySelector('span')!.firstChild!;
-  await expect
-    .poll(() => {
-      const selection = window.getSelection()!;
-      return [selection.anchorNode, selection.anchorOffset];
-    })
-    .toEqual([textNode, offset]);
+  await expect.poll(() => caret(root)).toBe(offset);
   return {editor, root};
 }
 
@@ -124,6 +135,10 @@ function caret(root: HTMLElement): number {
 }
 
 const wordModifier = IS_APPLE ? 'Alt' : 'Control';
+// Deleting a word forward on Windows also takes the whitespace after it in
+// Chromium, as the platform's word deletion does
+const deletesSpaceAfterWord =
+  IS_CHROME && /Win/.test(navigator.userAgent) && !IS_FIREFOX;
 
 describe('Suggesting mode with the keyboard', () => {
   test('deleting a word backward marks it and leaves the caret before it', async () => {
@@ -136,8 +151,13 @@ describe('Suggesting mode with the keyboard', () => {
   test('deleting a word forward marks it and leaves the caret after it', async () => {
     const {editor, root} = await setup('Revenue grew 4%', 8);
     await userEvent.keyboard(`{${wordModifier}>}{Delete}{/${wordModifier}}`);
-    expect(tree(editor)).toBe('paragraph("Revenue " "grew"[-s1] " 4%")');
-    expect(caret(root)).toBe(12);
+    if (deletesSpaceAfterWord) {
+      expect(tree(editor)).toBe('paragraph("Revenue " "grew "[-s1] "4%")');
+      expect(caret(root)).toBe(13);
+    } else {
+      expect(tree(editor)).toBe('paragraph("Revenue " "grew"[-s1] " 4%")');
+      expect(caret(root)).toBe(12);
+    }
   });
 
   test('typing at the start of a <del> goes after it, in an <ins> of the same suggestion', async () => {
@@ -159,6 +179,10 @@ describe('Suggesting mode with the keyboard', () => {
   });
 
   test('a tab input as text, with no key event, is refused and leaves the text as it was', async () => {
+    // Chromium and WebKit insert it as text input, which is refused before
+    // the browser inserts it. Firefox commits it as a composition, which
+    // cannot be refused: the tab is taken out of the composed text when it
+    // ends.
     const {editor, root} = await setup('indent me', 1);
     const refused: unknown[] = [];
     editor.registerCommand(
@@ -172,12 +196,63 @@ describe('Suggesting mode with the keyboard', () => {
     // Chromium would put the tab in an element of its own inside the text's,
     // which the editor reads back as the text being replaced
     await commands.insertText('\t');
-    expect(refused).toEqual([BEFORE_INPUT_COMMAND, 'unsupported']);
+    expect(refused).toEqual(
+      IS_FIREFOX
+        ? [COMPOSITION_END_COMMAND, 'unsupported']
+        : [BEFORE_INPUT_COMMAND, 'unsupported'],
+    );
     expect(tree(editor)).toBe('paragraph("indent me")');
     expect(root.textContent).toBe('indent me');
     expect(caret(root)).toBe(1);
     // Text input that is not a tab is recorded as usual
     await commands.insertText('x');
-    expect(tree(editor)).toBe('paragraph("i" "x"[+s1] "ndent me")');
+    // In Firefox the composed tab was given an id before it was taken out,
+    // which is not reused
+    expect(tree(editor)).toBe(
+      `paragraph("i" "x"[+${IS_FIREFOX ? 's2' : 's1'}] "ndent me")`,
+    );
   });
+  test.each([
+    [
+      'at the end of a hashtag',
+      'Ship #plan now',
+      10,
+      [HashtagExtension],
+      $createParagraphNode,
+    ],
+    [
+      'inside a code token',
+      'const total = 1;',
+      9,
+      [CodePrismExtension],
+      () => $createCodeNode('javascript'),
+    ],
+  ] as [
+    string,
+    string,
+    number,
+    AnyLexicalExtensionArgument[],
+    () => ElementNode,
+  ][])(
+    'typing %s is refused, and leaves the text as it was',
+    async (_label, text, offset, extensions, $block) => {
+      const {editor, root} = await setup(text, offset, extensions, $block);
+      const before = tree(editor);
+      const reasons: string[] = [];
+      editor.registerCommand(
+        SUGGESTION_REFUSED_COMMAND,
+        ({reason}) => {
+          reasons.push(reason);
+          return false;
+        },
+        COMMAND_PRIORITY_LOW,
+      );
+      await userEvent.keyboard('s');
+      expect(tree(editor)).toBe(before);
+      expect(root.textContent).toBe(text);
+      expect(reasons.length).toBeGreaterThan(0);
+      expect(new Set(reasons)).toEqual(new Set(['unsplittable-text']));
+      expect(caret(root)).toBe(offset);
+    },
+  );
 });

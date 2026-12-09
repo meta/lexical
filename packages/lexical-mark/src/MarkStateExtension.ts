@@ -275,6 +275,27 @@ interface MarkFlavor {
     null | ((context: MarkInsertedTextContext) => readonly string[]);
   /** The `__textChanges` of the definition, or `null` */
   readonly textChanges: null | MarkTextChangePolicy;
+  /** The `__unsplittableText` of the definition, or `null` */
+  readonly unsplittableText: null | MarkUnsplittableTextPolicy;
+}
+
+/**
+ * How a flavor treats a TextNode that cannot be split into nodes of its own
+ * class (a code highlighting token, a hashtag, a token or segmented node)
+ * when the units of its text get different ids. Without one, the node gets
+ * every id any of its units gets, so that none of its text loses an id.
+ * With one (the flavors of Suggesting mode), none of its text gains an id it
+ * was not given: the node gets only the ids all of its units get, and while
+ * `$takesOutInsertions` says so, text that a local edit inserted into such a
+ * node, beside text that was there, is taken back out of it instead.
+ *
+ * @internal
+ */
+export interface MarkUnsplittableTextPolicy {
+  /** Whether inserted text is taken back out (in Suggesting mode) */
+  readonly $takesOutInsertions: () => boolean;
+  /** Called when inserted text was taken back out of such a node */
+  readonly $onInsertionRemoved: () => void;
 }
 
 /**
@@ -2333,9 +2354,13 @@ export function $splitsIntoOwnClass(node: TextNode): boolean {
 /**
  * Set the ids of the units `[start, end)` of `flat`, which are all the units
  * of one node, to `ids[start, end)`. A TextNode is split where they differ
- * when its pieces are of its own class; another TextNode (a token or
+ * when its pieces are of its own class. Another TextNode (a token or
  * segmented node, a hashtag, a code token) gets all of them, so that none of
- * its text loses an id it had.
+ * its text loses an id it had, or, for a flavor with a
+ * {@link MarkUnsplittableTextPolicy} (the flavors of Suggesting mode), only
+ * those all of its units get, so that none of its text gains an id it was
+ * not given: a pending insertion or deletion never covers text that it did
+ * not insert or delete.
  */
 function $setUnitIDs(
   flavor: MarkFlavor,
@@ -2358,9 +2383,10 @@ function $setUnitIDs(
     }
   }
   if (offsets.length > 0 && !$splitsIntoOwnClass(node)) {
-    let all = NO_IDS;
-    for (let i = start; i < end; i++) {
-      all = union(all, ids[i]);
+    const isIntersection = flavor.unsplittableText !== null;
+    let all = ids[start];
+    for (let i = start + 1; i < end; i++) {
+      all = isIntersection ? intersect(all, ids[i]) : union(all, ids[i]);
     }
     if (!state.isEqual($readNodeMarkIDs(flavor, node), all)) {
       $setState(node, state, all);
@@ -2391,8 +2417,10 @@ function $setUnitIDs(
  * at each end. With `caret` (an offset in `text`, -1 when the caret is
  * elsewhere), the insertion ends at the caret when the text after the caret
  * is the end of `prevText`. Neither end splits a surrogate pair.
+ *
+ * @internal
  */
-function getInsertedRange(
+export function getInsertedRange(
   prevText: string,
   text: string,
   caret: number,
@@ -2977,6 +3005,8 @@ function $applyInsertedTextMarkIDs(
   ) {
     return;
   }
+  // The units of `after` that the edit inserted
+  const insertedUnits = new Set<number>();
   for (const [g0, g1, r0, r1] of gaps) {
     if (g1 === g0) {
       continue;
@@ -3004,6 +3034,9 @@ function $applyInsertedTextMarkIDs(
       let end = start + 1;
       while (end < g1 && !kept[end - g0]) {
         end++;
+      }
+      for (let i = start; i < end; i++) {
+        insertedUnits.add(i);
       }
       const beforeIDs = unitIDs(start - 1);
       const afterIDs = unitIDs(end);
@@ -3056,6 +3089,16 @@ function $applyInsertedTextMarkIDs(
       start = end;
     }
   }
+  if (
+    flavor.unsplittableText !== null &&
+    insertedUnits.size > 0 &&
+    flavor.unsplittableText.$takesOutInsertions() &&
+    $takeOutUnsplittableInsertions(flavor, after, ids, insertedUnits, caret)
+  ) {
+    // The document changed: the transform runs again on the result
+    flavor.unsplittableText.$onInsertionRemoved();
+    return;
+  }
   for (let i = 0; i < n;) {
     let end = i + 1;
     while (end < n && after.nodes[end] === after.nodes[i]) {
@@ -3072,6 +3115,71 @@ function $applyInsertedTextMarkIDs(
     }
     i = end;
   }
+}
+
+/**
+ * For a flavor with a {@link MarkUnsplittableTextPolicy}: take the units in
+ * `inserted` back out of each TextNode that cannot be split into its own
+ * class and also holds units that were there, when its units are to get
+ * different ids (`ids`, by unit of `after`): one id for all of the node
+ * would cover text that the edit did not insert, or leave the inserted text
+ * without the id it was given. `caret` (the collapsed selection) stays
+ * where it was relative to the text that remains. Returns whether it took
+ * any out.
+ */
+function $takeOutUnsplittableInsertions(
+  flavor: MarkFlavor,
+  after: Flattened,
+  ids: readonly (readonly string[])[],
+  inserted: ReadonlySet<number>,
+  caret: PointType,
+): boolean {
+  const n = after.codes.length;
+  let changed = false;
+  for (let i = 0; i < n;) {
+    const node = after.nodes[i];
+    let end = i + 1;
+    while (end < n && after.nodes[end] === node) {
+      end++;
+    }
+    const start = i;
+    i = end;
+    if (!$isTextNode(node) || $splitsIntoOwnClass(node)) {
+      continue;
+    }
+    let hasInserted = false;
+    let hasKept = false;
+    let isMixed = false;
+    for (let u = start; u < end; u++) {
+      if (inserted.has(u)) {
+        hasInserted = true;
+      } else {
+        hasKept = true;
+      }
+      isMixed = isMixed || !flavor.state.isEqual(ids[u], ids[start]);
+    }
+    if (!hasInserted || !hasKept || !isMixed) {
+      continue;
+    }
+    const isCaretNode = caret.type === 'text' && caret.key === node.getKey();
+    let caretOffset = caret.offset;
+    // From the end, so that the offsets before each unit hold
+    for (let u = end - 1; u >= start; u--) {
+      if (inserted.has(u) && after.kinds[u] === CHAR) {
+        const offset = after.offsets[u];
+        const size = after.codes[u].length;
+        node.spliceText(offset, size, '');
+        if (isCaretNode && caretOffset > offset) {
+          caretOffset -= Math.min(size, caretOffset - offset);
+        }
+        changed = true;
+      }
+    }
+    if (isCaretNode) {
+      node.select(caretOffset, caretOffset);
+    }
+  }
+  return changed;
 }
 
 /** The ancestor of `node` (or `node`) that is a child of the node `parentKey`. */
@@ -3589,6 +3697,8 @@ export interface MarkFlavorDefinition<Name extends string, Key extends string> {
   $getInsertedTextIDs?: (context: MarkInsertedTextContext) => readonly string[];
   /** @internal */
   __textChanges?: MarkTextChangePolicy;
+  /** @internal */
+  __unsplittableText?: MarkUnsplittableTextPolicy;
 }
 
 /** `commentIds` to `data-lexical-comment-ids` */
@@ -3668,6 +3778,7 @@ function createMarkFlavorExtension<Name extends string, Key extends string>(
   configDefaults: Partial<MarkStateConfig>,
   $getInsertedTextIDs: MarkFlavor['$getInsertedTextIDs'],
   textChanges: null | MarkTextChangePolicy,
+  unsplittableText: null | MarkUnsplittableTextPolicy = null,
 ): MarkFlavorExtension<Name, Key> {
   const flavor: MarkFlavor = {
     $getInsertedTextIDs,
@@ -3680,6 +3791,7 @@ function createMarkFlavorExtension<Name extends string, Key extends string>(
     state: createMarkIDsState(stateKey),
     stateKey,
     textChanges,
+    unsplittableText,
   };
   // A guard rather than the predicate itself: narrowing a `LexicalNode`
   // with `node is LexicalNode` leaves `never` where it returns `false`
@@ -3854,6 +3966,7 @@ export function defineMarkExtension<
     config,
     definition.$getInsertedTextIDs || null,
     definition.__textChanges || null,
+    definition.__unsplittableText || null,
   );
 }
 

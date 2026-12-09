@@ -7,11 +7,14 @@
  */
 
 import {$getClipboardDataFromSelection} from '@lexical/clipboard';
+import {$createCodeNode} from '@lexical/code';
+import {CodePrismExtension} from '@lexical/code-prism';
 import {
   buildEditorFromExtensions,
   getExtensionDependencyFromEditor,
   TabIndentationExtension,
 } from '@lexical/extension';
+import {HashtagExtension} from '@lexical/hashtag';
 import {HistoryExtension} from '@lexical/history';
 import {$generateHtmlFromNodes} from '@lexical/html';
 import {$createLinkNode, $isLinkNode, LinkExtension} from '@lexical/link';
@@ -64,9 +67,11 @@ import {
   $parseSerializedNode,
   $setCompositionKey,
   $setSelection,
+  type AnyLexicalExtensionArgument,
   BEFORE_INPUT_COMMAND,
   COLLABORATION_TAG,
   COMMAND_PRIORITY_LOW,
+  COMPOSITION_END_COMMAND,
   COMPOSITION_START_COMMAND,
   configExtension,
   CONTROLLED_TEXT_INSERTION_COMMAND,
@@ -93,7 +98,7 @@ import {
   REMOVE_TEXT_COMMAND,
   type SerializedEditorState,
   type SerializedTextNode,
-  type TextNode,
+  TextNode,
   UNDO_COMMAND,
 } from 'lexical';
 import {readdirSync, readFileSync} from 'node:fs';
@@ -229,6 +234,17 @@ class ChipNode extends DecoratorNode<null> {
   }
 }
 
+/** A token-mode TextNode, as a mention that a typeahead inserts */
+class TokenNode extends TextNode {
+  $config() {
+    return this.config('test-suggestion-token', {extends: TextNode});
+  }
+}
+
+function $createTokenNode(text: string): TokenNode {
+  return $create(TokenNode).setTextContent(text).setMode('token');
+}
+
 function createTestEditor(
   options: {
     suggesting?: boolean;
@@ -236,6 +252,10 @@ function createTestEditor(
     isOwnSuggestion?: (id: string, author: string) => boolean;
     exportIDsToHTML?: boolean;
     withRoot?: boolean;
+    /** More extensions, such as code highlighting */
+    extensions?: AnyLexicalExtensionArgument[];
+    /** The first block, in place of a paragraph with `text` */
+    $block?: () => ElementNode;
   } = {},
 ): TestEditor {
   let count = 0;
@@ -254,9 +274,10 @@ function createTestEditor(
           isOwnSuggestion: options.isOwnSuggestion ?? null,
           suggesting: options.suggesting ?? true,
         }),
+        ...(options.extensions ?? []),
       ],
       name: '[root]',
-      nodes: () => [ChipNode],
+      nodes: () => [ChipNode, TokenNode],
     }),
   );
   if (options.withRoot) {
@@ -282,7 +303,9 @@ function createTestEditor(
     $getRoot()
       .clear()
       .append(
-        $createParagraphNode().append($createTextNode(options.text ?? P)),
+        options.$block
+          ? options.$block()
+          : $createParagraphNode().append($createTextNode(options.text ?? P)),
       );
   });
   return {editor, refusals};
@@ -2394,5 +2417,282 @@ describe('$getInsertedTextIDs of a mark flavor', () => {
       replacedIDs: ['r1'],
     });
     expect(editor.read(() => replacing.node.getTextContent())).toContain('Y');
+  });
+});
+
+describe('text that cannot be split into nodes of its own class', () => {
+  // A pending insertion or deletion of part of such a TextNode could only
+  // cover all of it: Suggesting mode refuses those edits instead
+  const CODE = 'const total = 1;';
+  const CODE_TREE = 'code("const" " total " "=" " " "1" ";")';
+
+  function createCodeEditor(): TestEditor {
+    const testEditor = createTestEditor({
+      $block: () => $createCodeNode('javascript').append($createTextNode(CODE)),
+      extensions: [CodePrismExtension],
+    });
+    expect(tree(testEditor.editor)).toBe(CODE_TREE);
+    return testEditor;
+  }
+
+  /** What stays when every suggestion is rejected, and when accepted */
+  function projections(editor: LexicalEditor): [string, string] {
+    return editor.read(() => [
+      $getAcceptedTextContent(),
+      $getSuggestionPreviewTextContent(),
+    ]);
+  }
+
+  describe('highlighted code', () => {
+    test.each([
+      ['inside a token', 9],
+      ['at the end of a token', 12],
+      ['at the start of a token', 13],
+    ])('typing %s is refused, and nothing changes', (_label, offset) => {
+      const {editor, refusals} = createCodeEditor();
+      select(editor, offset);
+      typeText(editor, 's');
+      expect(tree(editor)).toBe(CODE_TREE);
+      expect(projections(editor)).toEqual([CODE, CODE]);
+      expect(refusals).toEqual(['unsplittable-text']);
+    });
+
+    test('Backspace, Delete, a paste and typing over part of a token are refused', () => {
+      const {editor, refusals} = createCodeEditor();
+      select(editor, 9);
+      backspace(editor);
+      deleteForward(editor);
+      dispatch(
+        editor,
+        PASTE_COMMAND,
+        clipboardEvent('paste', {'text/plain': 'x'}),
+      );
+      select(editor, 7, 9);
+      typeText(editor, 'x');
+      expect(tree(editor)).toBe(CODE_TREE);
+      expect(projections(editor)).toEqual([CODE, CODE]);
+      expect(refusals).toEqual([
+        'unsplittable-text',
+        'unsplittable-text',
+        'unsplittable-text',
+        'unsplittable-text',
+      ]);
+    });
+
+    test('a token that the range covers whole is a pending deletion of exactly it', () => {
+      const {editor, refusals} = createCodeEditor();
+      select(editor, 16);
+      backspace(editor);
+      expect(tree(editor)).toBe('code("const" " total " "=" " " "1" ";"[-s1])');
+      // Typing after it would write into the token
+      typeText(editor, 'x');
+      expect(refusals).toEqual(['unsplittable-text']);
+      expect(projections(editor)).toEqual([CODE, 'const total = 1']);
+      update(editor, () => {
+        expect($rejectSuggestion('s1')).toBe(true);
+      });
+      expect(tree(editor)).toBe(CODE_TREE);
+      select(editor, 16);
+      backspace(editor);
+      update(editor, () => {
+        expect($acceptSuggestion('s2')).toBe(true);
+      });
+      expect(tree(editor)).toBe('code("const" " total " "=" " " "1")');
+    });
+
+    test('text that no command inserts in a token is taken back out, and marks none of the code', () => {
+      const {editor, refusals} = createCodeEditor();
+      // An input method or autocorrect, read back from the DOM
+      update(editor, () => {
+        const token = $paragraph().getChildAtIndex(1) as TextNode;
+        token.select(3, 3);
+        token.spliceText(3, 0, 'X', true);
+      });
+      expect(tree(editor)).toBe(CODE_TREE);
+      expect(caret(editor)).toBe(8);
+      expect(refusals).toEqual(['unsplittable-text']);
+    });
+
+    test('text that no command deletes in a token is put back, and no decision removes other code', () => {
+      const {editor} = createCodeEditor();
+      update(editor, () => {
+        const token = $paragraph().getChildAtIndex(1) as TextNode;
+        token.select(4, 4);
+        token.spliceText(3, 1, '', true);
+      });
+      // Put back as a pending deletion of exactly the deleted text, which
+      // the highlighter keeps on a token of its own
+      expect(tree(editor)).toBe(
+        'code("const" " to" "t"[-s1] "al " "=" " " "1" ";")',
+      );
+      expect(projections(editor)).toEqual([CODE, 'const toal = 1;']);
+      update(editor, () => {
+        expect($rejectSuggestion('s1')).toBe(true);
+      });
+      expect(editor.read(() => $getRoot().getTextContent())).toBe(CODE);
+      expect(tree(editor)).not.toMatch(/\[[+-]/);
+    });
+    test('a composition inside a token cannot be refused: its text is taken out when it ends', () => {
+      const {editor, refusals} = createCodeEditor();
+      select(editor, 9);
+      startComposition(editor);
+      compose(editor, 'ab');
+      endComposition(editor);
+      expect(tree(editor)).toBe(CODE_TREE);
+      expect(refusals).toEqual(['unsplittable-text', 'unsplittable-text']);
+    });
+  });
+
+  describe('hashtags', () => {
+    const TEXT = 'Ship #plan now';
+    const TREE = 'paragraph("Ship " "#plan" " now")';
+
+    function createHashtagEditor(text = TEXT): TestEditor {
+      return createTestEditor({extensions: [HashtagExtension], text});
+    }
+
+    test.each([
+      ['at the end of a hashtag', 10],
+      ['inside a hashtag', 7],
+      ['right before a hashtag', 5],
+    ])('typing %s is refused, and nothing changes', (_label, offset) => {
+      const {editor, refusals} = createHashtagEditor();
+      expect(editor.read(() => $paragraph().getChildrenSize())).toBe(3);
+      select(editor, offset);
+      typeText(editor, 's');
+      expect(tree(editor)).toBe(TREE);
+      expect(projections(editor)).toEqual([TEXT, TEXT]);
+      expect(refusals).toEqual(['unsplittable-text']);
+    });
+
+    test('Backspace and Delete inside a hashtag are refused', () => {
+      const {editor, refusals} = createHashtagEditor();
+      select(editor, 10);
+      backspace(editor);
+      select(editor, 5);
+      deleteForward(editor);
+      expect(tree(editor)).toBe(TREE);
+      expect(refusals).toEqual(['unsplittable-text', 'unsplittable-text']);
+    });
+
+    test('a hashtag the typist typed is their own: they type and delete in it, and rejecting removes only it', () => {
+      const {editor, refusals} = createHashtagEditor('Ship  now');
+      select(editor, 5);
+      typeText(editor, '#plaxn');
+      expect(tree(editor)).toBe('paragraph("Ship " "#plaxn"[+s1] " now")');
+      select(editor, 10);
+      backspace(editor);
+      expect(tree(editor)).toBe('paragraph("Ship " "#plan"[+s1] " now")');
+      expect(caret(editor)).toBe(9);
+      expect(refusals).toEqual([]);
+      update(editor, () => {
+        expect($rejectSuggestion('s1')).toBe(true);
+      });
+      expect(tree(editor)).toBe('paragraph("Ship  now")');
+    });
+
+    test('text that a transform merges with existing text into a hashtag is taken back out', () => {
+      // Typing "#" right before a word makes a hashtag of both
+      const {editor, refusals} = createHashtagEditor('Ship now');
+      select(editor, 5);
+      typeText(editor, '#');
+      expect(tree(editor)).toBe('paragraph("Ship now")');
+      expect(caret(editor)).toBe(5);
+      expect(refusals).toEqual(['unsplittable-text']);
+    });
+
+    test('text that no command deletes in a hashtag is put back, as a pending deletion or as it was', () => {
+      const {editor} = createHashtagEditor();
+      update(editor, () => {
+        const hashtag = $paragraph().getChildAtIndex(1) as TextNode;
+        hashtag.select(4, 4);
+        hashtag.spliceText(3, 1, '', true);
+      });
+      // The hashtag's transform merges the text put back into it again,
+      // which leaves it without the deletion's id
+      expect(tree(editor)).toBe(TREE);
+    });
+
+    test('a whole hashtag that a selection covers can be deleted, and is decided exactly', () => {
+      const {editor} = createHashtagEditor();
+      select(editor, 5, 10);
+      dispatch(editor, REMOVE_TEXT_COMMAND, null);
+      expect(tree(editor)).toBe('paragraph("Ship " "#plan"[-s1] " now")');
+      update(editor, () => {
+        expect($acceptSuggestion('s1')).toBe(true);
+      });
+      expect(tree(editor)).toBe('paragraph("Ship  now")');
+    });
+  });
+
+  describe('token nodes', () => {
+    function createTokenEditor(): TestEditor {
+      return createTestEditor({
+        $block: () =>
+          $createParagraphNode().append(
+            $createTextNode('Hi '),
+            $createTokenNode('@ana'),
+            $createTextNode(' there'),
+          ),
+      });
+    }
+
+    test('Backspace after a token marks it whole, as the editor deletes it, and the text typed next goes after it', () => {
+      const {editor, refusals} = createTokenEditor();
+      select(editor, 7);
+      backspace(editor);
+      expect(tree(editor)).toBe('paragraph("Hi " "@ana"[-s1] " there")');
+      typeText(editor, 'Bo');
+      expect(tree(editor)).toBe(
+        'paragraph("Hi " "@ana"[-s1] "Bo"[+s1] " there")',
+      );
+      expect(refusals).toEqual([]);
+      update(editor, () => {
+        expect($rejectSuggestion('s1')).toBe(true);
+      });
+      expect(tree(editor)).toBe('paragraph("Hi " "@ana" " there")');
+      select(editor, 7);
+      backspace(editor);
+      update(editor, () => {
+        expect($acceptSuggestion('s2')).toBe(true);
+      });
+      expect(tree(editor)).toBe('paragraph("Hi  there")');
+    });
+
+    test('typing inside a token is refused, as the editor would replace it', () => {
+      const {editor, refusals} = createTokenEditor();
+      select(editor, 5);
+      typeText(editor, 'x');
+      expect(tree(editor)).toBe('paragraph("Hi " "@ana" " there")');
+      expect(refusals).toEqual(['unsplittable-text']);
+    });
+  });
+
+  test('a tab in composed text is taken out when the composition ends, and refused', () => {
+    const {editor, refusals} = createTestEditor({text: 'abcd'});
+    const commands: unknown[] = [];
+    editor.registerCommand(
+      SUGGESTION_REFUSED_COMMAND,
+      ({command}) => {
+        commands.push(command);
+        return false;
+      },
+      COMMAND_PRIORITY_LOW,
+    );
+    select(editor, 2);
+    startComposition(editor);
+    compose(editor, 'x\ty');
+    endComposition(editor);
+    expect(tree(editor)).toBe('paragraph("ab" "xy"[+s1] "cd")');
+    expect(refusals).toEqual(['unsupported']);
+    expect(commands).toEqual([COMPOSITION_END_COMMAND]);
+    expect(caret(editor)).toBe(4);
+    // A tab alone leaves the text as it was
+    select(editor, 1);
+    startComposition(editor);
+    compose(editor, '\t');
+    endComposition(editor);
+    expect(tree(editor)).toBe('paragraph("ab" "xy"[+s1] "cd")');
+    expect(refusals).toEqual(['unsupported', 'unsupported']);
   });
 });

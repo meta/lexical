@@ -718,7 +718,7 @@ describe('MarkStateExtension with collaboration: concurrent changes to the same 
  * marked, or be dropped. The two-peer versions of the races above are
  * correct.
  */
-describe('SuggestionExtension with collaboration v2', () => {
+describe('SuggestionExtension with collaboration', () => {
   /** `+id` for a pending insertion, `-id` for a pending deletion */
   function $describeSuggestions(node: LexicalNode): string {
     if ($isElementNode(node)) {
@@ -745,12 +745,14 @@ describe('SuggestionExtension with collaboration v2', () => {
       );
   }
 
-  for (const order of CLIENT_ID_ORDERS) {
-    test(`typing inside a peer's pending deletion, then accepting the deletion (client ids ${order.join(',')})`, async () => {
+  for (const [version, order] of (['v2', 'v1'] as const).flatMap(v =>
+    CLIENT_ID_ORDERS.map(o => [v, o] as const),
+  )) {
+    test(`${version}: typing inside a peer's pending deletion, then accepting the deletion (client ids ${order.join(',')})`, async () => {
       const ctx = await setupPeers(
         order,
         () => {},
-        'v2',
+        version,
         [],
         index => {
           const author = index === 0 ? 'a' : 'b';

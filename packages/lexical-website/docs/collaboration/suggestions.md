@@ -95,12 +95,13 @@ suggestions it minted since it was created.
 | --- | --- |
 | Typing | Goes into your own pending insertion. Text typed inside someone else's suggestion gets your own id; it never joins theirs. |
 | Backspace, Delete (character, word, line), deleting a selection | Marks the text as your pending deletion and moves the caret past it. Text already pending deletion is stepped over. |
-| Deleting your own pending insertion | Removes it for real. |
+| Deleting your own pending insertion | Removes the text you delete for real, and nothing else. No other text is ever removed for real while suggesting. |
 | Deleting someone else's pending insertion | Marks your pending deletion on top of it (see [Deciding](#deciding)). |
 | Selecting text and typing, or deleting and then typing | One replacement: the old text pending deletion, then the new text pending insertion, under one id, also right next to an earlier insertion of your own. |
 | Paste | Inserted as plain text, as your pending insertion. Suggestion ids carried by the pasted content are dropped. A paste of several lines, of text with a tab, or of nothing that is text (an image, a file) is refused. |
 | Cut and copy | The clipboard gets the preview of the selection: pending deletions left out, pending insertions kept, in `text/plain`, `text/html` and the Lexical format, without suggestion ids. |
-| Paragraph breaks, inserting or deleting a line break, tabs (typed, or input as text by an input method or dictation), formatting, indent, drag and drop | Refused in this version. |
+| Editing part of a code highlighting token, a hashtag or another TextNode that cannot be split | Refused (see [Text that cannot be split](#text-that-cannot-be-split)). |
+| Paragraph breaks, inserting or deleting a line break, tabs (typed, input as text by an input method or dictation, or composed), formatting, indent, drag and drop | Refused in this version. A tab in composed text is taken out of it when the composition ends. |
 
 The clipboard gets the preview in Editing mode as well. Moving text that
 holds suggestions there, by cut and paste or by dragging it within the
@@ -122,7 +123,50 @@ Unregister them while suggesting.
 One refusal is not complete. A composition (IME) cannot be cancelled, so
 when it starts over a selection that cannot be marked (one that holds a line
 break, or spans blocks), the refusal is dispatched and the text is composed
-after the selection instead of over it.
+after the selection instead of over it. A tab in composed text is taken out
+when the composition ends, and the refusal is dispatched as
+`COMPOSITION_END_COMMAND`. Firefox delivers text that an automation inserts
+(Playwright's `insertText`), and that some input methods commit, as a
+composition.
+
+### Text that cannot be split
+
+A suggestion is an id on whole leaves, so a pending insertion or deletion of
+part of a TextNode needs the node split where the suggestion starts and
+ends. Some TextNodes cannot be split into nodes of their own class: a code
+highlighting token (`CodeHighlightNode` of `@lexical/code`), a hashtag or
+another text entity, a token or segmented node. The pieces would be plain
+text, which their transforms merge back, so a suggestion on part of one would
+cover all of it, and deciding it would remove text that was not part of it.
+Suggesting mode refuses those edits, with the reason `unsplittable-text`:
+
+- typing, pasting, Backspace or Delete inside one, and typing over a
+  selection that holds one;
+- typing right next to one that is not a token or segmented node, where the
+  editor or a transform would add the text to it: at the end of a hashtag,
+  right before one, anywhere between the tokens of highlighted code.
+
+Deleting one whole is recorded: a code token or a hashtag that the range
+covers entirely is a pending deletion of exactly it. Backspace or Delete next
+to a token marks the whole token, which is what the editor deletes in
+Editing mode, and the text typed next goes after it. A hashtag or a code
+token that is all your own pending insertion (one you typed while
+suggesting) takes your typing and deleting like the rest of your own text.
+In practice, the existing text of highlighted code cannot be edited while
+suggesting.
+
+Text that no command inserted is held to the same rule: text that an input
+method, autocorrect or a composition writes into such a node, beside text
+that was there, is taken back out, and so is text that a transform merges
+with existing text into one (typing `#` right before a word makes a hashtag
+of both). The refusal is dispatched as `CONTROLLED_TEXT_INSERTION_COMMAND`. A
+composition inside one cannot be refused when it starts: its text is taken
+out when it ends. Text deleted from one without a command is put back as a
+pending deletion of exactly that text, in a leaf of its own (code
+highlighting keeps it as a token of its own); where the node's transform
+merges it back, as a hashtag's does, the text is put back without a
+suggestion. In every case none of the node's text gets an id that it was not
+given.
 
 Text that no command inserted or deleted (IME composition, autocorrect,
 spellcheck, and Android keyboards that edit the DOM directly) is recorded
@@ -306,6 +350,11 @@ assistive technology.
 - Text inside one paragraph. Suggested paragraph breaks and line breaks,
   new or deleted blocks, formatting suggestions, tables and moves (drag and
   drop) are not supported yet.
+- Part of a TextNode that cannot be split into its own class: a code
+  highlighting token, a hashtag or another text entity, a token or segmented
+  node. Editing part of one, or typing next to one where the text would join
+  it, is refused, so highlighted code is effectively read-only while
+  suggesting (see [Text that cannot be split](#text-that-cannot-be-split)).
 - With the [Yjs 14 binding](./y.md), a pending deletion is a pair of marks
   around its characters, so text that a collaborator inserts inside the
   range at the same time, before they have seen the deletion, ends up under

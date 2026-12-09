@@ -384,6 +384,7 @@ export type SuggestionRefusalReason =
   | 'block-boundary'
   | 'formatting'
   | 'multiline'
+  | 'unsplittable-text'
   | 'unsupported';
 
 /**

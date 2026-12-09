@@ -27,18 +27,22 @@ import {
   $getSlot,
   $getSlotNames,
   $getState,
+  $hasUpdateTag,
   $isDecoratorNode,
   $isElementNode,
   $isLineBreakNode,
   $isRangeSelection,
+  $isTabNode,
   $isTextNode,
   $setSelection,
   $setState,
   type AnyLexicalExtensionArgument,
   type BaseSelection,
   BEFORE_INPUT_COMMAND,
+  COLLABORATION_TAG,
   COMMAND_PRIORITY_BEFORE_CRITICAL,
   COMMAND_PRIORITY_CRITICAL,
+  COMPOSITION_END_COMMAND,
   COMPOSITION_START_COMMAND,
   configExtension,
   CONTROLLED_TEXT_INSERTION_COMMAND,
@@ -54,6 +58,7 @@ import {
   FORMAT_ELEMENT_COMMAND,
   FORMAT_TEXT_COMMAND,
   getDOMSelection,
+  HISTORIC_TAG,
   INDENT_CONTENT_COMMAND,
   INSERT_LINE_BREAK_COMMAND,
   INSERT_PARAGRAPH_COMMAND,
@@ -71,9 +76,11 @@ import {
   type PointType,
   type RangeSelection,
   REMOVE_TEXT_COMMAND,
+  RootNode,
   safeCast,
   type SerializedEditorState,
   type SerializedLexicalNode,
+  type TextNode,
 } from 'lexical';
 
 import {
@@ -86,9 +93,11 @@ import {
   $reviseTextChange,
   $splitsIntoOwnClass,
   defineMarkExtension,
+  getInsertedRange,
   type MarkDeletedTextContext,
   type MarkFlavorExtension,
   type MarkInsertedTextContext,
+  type MarkUnsplittableTextPolicy,
 } from './MarkStateExtension';
 
 /**
@@ -120,16 +129,26 @@ const SUGGESTION_NAME = '@lexical/mark/Suggestion';
  *   spans more than one (Enter, Backspace at the start of a paragraph).
  * - `formatting`: it changes formatting, alignment or indentation.
  * - `multiline`: it pastes or drops text of more than one line.
+ * - `unsplittable-text`: it would change part of a TextNode that cannot be
+ *   split into nodes of its own class, so that only the text the edit
+ *   inserts or deletes would carry the suggestion: a code highlighting
+ *   token, a hashtag or another text entity, typing inside a token or
+ *   segmented node, or typing right next to one of these where the editor
+ *   or its transforms would add the text to it.
  * - `unsupported`: anything else that cannot be recorded as a suggestion
  *   yet (a selection that is not a text range, inserting or deleting a line
- *   break, a tab typed, pasted or input as text, content that cannot carry
- *   suggestion ids, a paste or drop of nothing that is text, a drag and
- *   drop).
+ *   break, a tab typed, pasted, input as text or composed, content that
+ *   cannot carry suggestion ids, a paste or drop of nothing that is text, a
+ *   drag and drop).
  *
  * @experimental
  */
 export type SuggestionRefusalReason =
-  'block-boundary' | 'formatting' | 'multiline' | 'unsupported';
+  | 'block-boundary'
+  | 'formatting'
+  | 'multiline'
+  | 'unsplittable-text'
+  | 'unsupported';
 
 /**
  * The payload of {@link SUGGESTION_REFUSED_COMMAND}.
@@ -232,6 +251,12 @@ interface SuggestionSession {
    * that removed is not put back as a pending deletion
    */
   decided: Set<string>;
+  /**
+   * The editor state from before the composition in progress, to tell the
+   * text it composed (see {@link $removeComposedTabs}); `null` when there is
+   * none
+   */
+  compositionBase: null | EditorState;
 }
 
 /**
@@ -445,6 +470,29 @@ function $isInsertedTextMovedPastDeletion(
 }
 
 /**
+ * In Suggesting mode, text that a local edit inserted into a TextNode that
+ * cannot be split into its own class, beside text that was there, is taken
+ * back out: a pending insertion of it would cover all of the node. That is
+ * text that no command inserted (an input method, autocorrect, a
+ * composition), or that a transform merged into such a node (typing `#`
+ * right before a word makes a hashtag of both). It is refused as
+ * `unsplittable-text`, as `CONTROLLED_TEXT_INSERTION_COMMAND`.
+ */
+const UNSPLITTABLE_TEXT_POLICY: MarkUnsplittableTextPolicy = {
+  $onInsertionRemoved: () => {
+    const editor = $getEditor();
+    editor.dispatchCommand(SUGGESTION_REFUSED_COMMAND, {
+      command: CONTROLLED_TEXT_INSERTION_COMMAND as LexicalCommand<unknown>,
+      reason: 'unsplittable-text',
+    });
+  },
+  $takesOutInsertions: () => {
+    const dep = getSuggestionDependency($getEditor());
+    return dep !== undefined && dep.output.suggesting.peek();
+  },
+};
+
+/**
  * The mark flavor of pending insertions: the ids of the suggestions that
  * propose to insert a leaf, stored under `suggestedInsertionIds`. A
  * replacement is a pending deletion and a pending insertion with the same
@@ -463,6 +511,7 @@ export const SuggestedInsertionExtension: MarkFlavorExtension<
   typeof SUGGESTED_INSERTION_STATE_KEY
 > = defineMarkExtension({
   $getInsertedTextIDs: $getInsertedTextInsertionIDs,
+  __unsplittableText: UNSPLITTABLE_TEXT_POLICY,
   name: SUGGESTED_INSERTION_NAME,
   stateKey: SUGGESTED_INSERTION_STATE_KEY,
 });
@@ -487,6 +536,7 @@ export const SuggestedDeletionExtension: MarkFlavorExtension<
     $isInsertedTextMovedPast: $isInsertedTextMovedPastDeletion,
     $revise: $reviseTextChange,
   },
+  __unsplittableText: UNSPLITTABLE_TEXT_POLICY,
   name: SUGGESTED_DELETION_NAME,
   stateKey: SUGGESTED_DELETION_STATE_KEY,
 });
@@ -659,6 +709,62 @@ function $skipPendingDeletions(
 }
 
 /**
+ * Whether `node` is a TextNode that cannot hold part of a suggestion: it
+ * does not split into nodes of its own class (see `$splitsIntoOwnClass`), so
+ * a pending insertion or deletion of part of its text could only cover all
+ * of it. A code highlighting token, a hashtag or another text entity, a
+ * token or segmented node.
+ */
+function $isUnsplittableText(node: null | LexicalNode): node is TextNode {
+  return $isTextNode(node) && !$splitsIntoOwnClass(node);
+}
+
+/**
+ * Whether all of `node`'s text is the typist's own pending insertion and
+ * none of it a pending deletion: text typed into it, or deleted from it,
+ * changes only their own suggestion, as anywhere in their own insertion.
+ */
+function $isOwnInsertionOnly(
+  dep: SuggestionDependency,
+  node: LexicalNode,
+): boolean {
+  const insertionIDs = $insertionIDs(node);
+  return (
+    $deletionIDs(node).length === 0 &&
+    insertionIDs.length > 0 &&
+    insertionIDs.every(id => isOwnSuggestionID(dep, id))
+  );
+}
+
+/**
+ * Whether text typed at the collapsed caret `point` could land in a TextNode
+ * that cannot be split into its own class, so that the suggestion would
+ * cover text it did not insert: the caret is inside one (also a token or a
+ * segmented node, which the editor replaces with plain text there), or
+ * right next to one that is not a token or segmented node (whose edges the
+ * editor writes text into, or a transform merges it with, as a hashtag and
+ * code highlighting do). Such a node that is all the typist's own pending
+ * insertion takes their text like any other.
+ */
+function $isTypingIntoUnsplittableText(
+  dep: SuggestionDependency,
+  point: PointType,
+): boolean {
+  const [before, after] = $getCaretLeaves(point);
+  const isInside = before !== null && before === after;
+  for (const leaf of isInside ? [before] : [before, after]) {
+    if (
+      $isUnsplittableText(leaf) &&
+      (isInside || (!leaf.isToken() && !leaf.isSegmented())) &&
+      !$isOwnInsertionOnly(dep, leaf)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * The units `[from, to)` that deleting by `granularity` from the caret at
  * `offset` covers, without a DOM: a character, a word (the whitespace next
  * to the caret, then the letters or the punctuation that follow), or up to
@@ -686,8 +792,11 @@ function $getDeletionRange(
   let far = near;
   if (granularity === 'character') {
     const {node} = leaf;
+    // A token is deleted whole, as the editor deletes it. A character of
+    // other text that cannot be split is refused unless it is all of it, or
+    // the typist's own pending insertion (see `$deleteAsSuggestion`).
     far =
-      $isTextNode(node) && $splitsIntoOwnClass(node)
+      $isTextNode(node) && !node.isToken()
         ? near +
           step *
             characterSize(node.getTextContent(), near - leaf.start, isBackward)
@@ -782,6 +891,11 @@ function $extendSelectionNatively(
 interface DeletionStep {
   /** `mark` as a pending deletion, `remove` for real, or `skip` */
   action: 'mark' | 'remove' | 'skip';
+  /**
+   * For `remove`: the units are taken out of the TextNode (which cannot be
+   * split into its own class) rather than split off it and removed
+   */
+  splice: boolean;
   /** The units of the leaf that the range covers */
   from: number;
   to: number;
@@ -798,6 +912,14 @@ interface DeletionStep {
  * deletion is stepped over. The caret is left at the start or at the end of
  * what was deleted.
  *
+ * A TextNode that cannot be split into its own class (see
+ * {@link $isUnsplittableText}) is marked only when the range covers all of
+ * it, and a token always is, as the editor deletes it whole. The typist's
+ * own pending insertion in one is taken out of its text. With `replacing`
+ * (the selection that typed or pasted text replaces), the range holds none
+ * that is not their own pending insertion or a token: the text would be
+ * inserted into it.
+ *
  * Nothing changes when it returns a reason to refuse: the range leaves the
  * block, or holds content that cannot be marked.
  */
@@ -806,6 +928,7 @@ function $deleteAsSuggestion(
   isBackward: boolean,
   granularity: null | Granularity,
   collapseTo: 'start' | 'end',
+  replacing = false,
 ): null | SuggestionRefusalReason {
   const selection = $getSelection();
   if (!$isRangeSelection(selection)) {
@@ -884,6 +1007,7 @@ function $deleteAsSuggestion(
       action: 'mark',
       from: Math.max(from, leaf.start) - leaf.start,
       leaf,
+      splice: false,
       target: node,
       to: Math.min(to, end) - leaf.start,
     };
@@ -893,14 +1017,24 @@ function $deleteAsSuggestion(
     } else if ($insertionIDs(node).some(id => isOwnSuggestionID(dep, id))) {
       step.action = 'remove';
     }
-    if (
-      step.action !== 'skip' &&
-      $isTextNode(node) &&
-      !$splitsIntoOwnClass(node)
-    ) {
-      // A token, a segmented node or a text entity is deleted whole
-      step.from = 0;
-      step.to = leaf.size;
+    if ($isUnsplittableText(node)) {
+      if (node.isToken()) {
+        // Deleted whole, as the editor deletes a token
+        if (step.action !== 'skip') {
+          step.from = 0;
+          step.to = leaf.size;
+        }
+      } else if (step.action === 'remove' && $isOwnInsertionOnly(dep, node)) {
+        // Only the typist's own text: what the range covers is taken out
+        step.splice = step.from > 0 || step.to < leaf.size;
+      } else if (
+        replacing ||
+        (step.action !== 'skip' && (step.from > 0 || step.to < leaf.size))
+      ) {
+        // A pending deletion of part of it would cover all of it, and so
+        // would text inserted into it
+        return $refuse('unsplittable-text');
+      }
     }
     steps.push(step);
   }
@@ -908,7 +1042,7 @@ function $deleteAsSuggestion(
   for (const step of steps) {
     const {leaf} = step;
     const {node} = leaf;
-    if (step.action === 'skip') {
+    if (step.action === 'skip' || step.splice) {
       continue;
     }
     if ($isTextNode(node) && (step.from > 0 || step.to < leaf.size)) {
@@ -938,14 +1072,13 @@ function $deleteAsSuggestion(
   if (edge !== undefined) {
     const {target} = edge;
     if ($isTextNode(target)) {
-      const offset =
-        edge.action === 'skip'
-          ? atStart
-            ? edge.from
-            : edge.to
-          : atStart
-            ? 0
-            : target.getTextContentSize();
+      let offset = atStart ? 0 : target.getTextContentSize();
+      if (edge.splice) {
+        // Where the units taken out were
+        offset = edge.from;
+      } else if (edge.action === 'skip') {
+        offset = atStart ? edge.from : edge.to;
+      }
       target.select(offset, offset);
     } else if (atStart) {
       target.selectPrevious();
@@ -954,7 +1087,9 @@ function $deleteAsSuggestion(
     }
   }
   for (const step of steps) {
-    if (step.action === 'remove') {
+    if (step.splice && $isTextNode(step.target)) {
+      step.target.spliceText(step.from, step.to - step.from, '');
+    } else if (step.action === 'remove') {
       step.target.remove();
     }
   }
@@ -1054,6 +1189,88 @@ function $moveCaretPastGestureDeletion(dep: SuggestionDependency): void {
   }
 }
 
+/**
+ * At the end of a composition, take the tabs out of the text it composed in
+ * the caret's block (compared with `base`, the editor state from before the
+ * composition): a tab is refused however it arrives, and a composition
+ * cannot be cancelled. Firefox delivers text that an automation inserts
+ * (Playwright's `insertText`), and that some input methods commit, as a
+ * composition. The rest of the composed text is recorded as usual, and a
+ * TabNode that the composition created is removed. Returns whether any tab
+ * was taken out.
+ */
+function $removeComposedTabs(base: EditorState): boolean {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection)) {
+    return false;
+  }
+  const block = $getBlock(selection.anchor.getNode());
+  if (block === null) {
+    return false;
+  }
+  // @internal access: the nodes of an editor state that is not active
+  const prevNodes = base._nodeMap;
+  let removedAny = false;
+  for (const node of block.getAllTextNodes()) {
+    const text = node.getTextContent();
+    const prevNode = prevNodes.get(node.getKey());
+    // @internal access: the text of the node in `base`
+    const prevText = $isTextNode(prevNode) ? prevNode.__text : null;
+    if (!text.includes('\t') || prevText === text) {
+      continue;
+    }
+    if ($isTabNode(node)) {
+      if (prevNode === undefined) {
+        node.remove();
+        removedAny = true;
+      }
+      continue;
+    }
+    const key = node.getKey();
+    const {anchor, focus} = selection;
+    const [start, end] =
+      prevText === null
+        ? [0, text.length]
+        : getInsertedRange(
+            prevText,
+            text,
+            anchor.type === 'text' && anchor.key === key ? anchor.offset : -1,
+          );
+    let next = text.slice(0, start);
+    // The new offset of each offset of `text`
+    const offsets: number[] = [];
+    for (let i = start; i < end; i++) {
+      offsets[i] = next.length;
+      if (text[i] !== '\t') {
+        next += text[i];
+      }
+    }
+    if (next.length === end) {
+      continue;
+    }
+    const shift = end - next.length;
+    next += text.slice(end);
+    const moved = (offset: number) =>
+      offset <= start
+        ? offset
+        : offset >= end
+          ? offset - shift
+          : offsets[offset];
+    removedAny = true;
+    if (next === '' && prevNode === undefined) {
+      node.remove();
+      continue;
+    }
+    node.setTextContent(next);
+    for (const point of [anchor, focus]) {
+      if (point.type === 'text' && point.key === key) {
+        point.set(key, moved(point.offset), 'text');
+      }
+    }
+  }
+  return removedAny;
+}
+
 /** The plain text of a paste or drop, or `null` when the event has none. */
 function getEventPlainText(
   event: ClipboardEvent | InputEvent | KeyboardEvent,
@@ -1107,12 +1324,14 @@ function registerSuggestingMode(
     isBackward: boolean,
     granularity: null | Granularity,
     collapseTo: 'start' | 'end',
+    replacing = false,
   ): boolean => {
     const reason = $deleteAsSuggestion(
       dep,
       isBackward,
       granularity,
       collapseTo,
+      replacing,
     );
     if (reason !== null) {
       refuse(command as LexicalCommand<unknown>, reason);
@@ -1160,7 +1379,8 @@ function registerSuggestingMode(
   /**
    * Make the selection a caret where inserted text belongs: a selection is
    * marked as a pending deletion with the caret after it. `false` when that
-   * was refused.
+   * was refused, also when the text would land in a TextNode that cannot be
+   * split into its own class (see {@link $isTypingIntoUnsplittableText}).
    */
   const $prepareInsertion = <P>(command: LexicalCommand<P>): boolean => {
     const selection = $getSelection();
@@ -1178,14 +1398,31 @@ function registerSuggestingMode(
       session.replacementID = null;
     }
     if (!selection.isCollapsed()) {
-      if (!$delete(command, false, null, 'end')) {
+      if (!$delete(command, false, null, 'end', true)) {
         return false;
       }
       // The text that follows is the insertion of what was just marked
       session.replacementID = session.deletedID;
       return true;
     }
+    if ($isTypingIntoUnsplittableText(dep, selection.anchor)) {
+      refuse(command as LexicalCommand<unknown>, 'unsplittable-text');
+      return false;
+    }
+    const initialSelection = selection.clone();
+    const initialReplacement = session.replacementID;
     $moveCaretPastGestureDeletion(dep);
+    const caret = $getSelection();
+    if (
+      $isRangeSelection(caret) &&
+      $isTypingIntoUnsplittableText(dep, caret.anchor)
+    ) {
+      // Past a deletion, next to such a node: the caret stays where it was
+      $setSelection(initialSelection);
+      session.replacementID = initialReplacement;
+      refuse(command as LexicalCommand<unknown>, 'unsplittable-text');
+      return false;
+    }
     return true;
   };
   return mergeRegister(
@@ -1196,6 +1433,7 @@ function registerSuggestingMode(
       // A composition's text gets its id when it ends
       if (!editor.isComposing()) {
         session.replacementID = null;
+        session.compositionBase = null;
       }
       const gesture = session.gestureID;
       // The gesture ends when the caret leaves its suggestion. A composition
@@ -1206,6 +1444,26 @@ function registerSuggestingMode(
         !editorState.read(() => $isCaretAtSuggestion(gesture), {editor})
       ) {
         session.gestureID = null;
+      }
+    }),
+    // The end of a composition, in the update that ends it (which also
+    // changes the node it composed in)
+    editor.registerNodeTransform(RootNode, () => {
+      const base = session.compositionBase;
+      if (
+        base === null ||
+        editor.isComposing() ||
+        $hasUpdateTag(COLLABORATION_TAG) ||
+        $hasUpdateTag(HISTORIC_TAG)
+      ) {
+        return;
+      }
+      session.compositionBase = null;
+      if ($removeComposedTabs(base)) {
+        refuse(
+          COMPOSITION_END_COMMAND as LexicalCommand<unknown>,
+          'unsupported',
+        );
       }
     }),
     registerDelete(DELETE_CHARACTER_COMMAND, 'character'),
@@ -1290,6 +1548,9 @@ function registerSuggestingMode(
     editor.registerCommand(
       COMPOSITION_START_COMMAND,
       () => {
+        if (!editor.isComposing()) {
+          session.compositionBase = editor.getEditorState();
+        }
         const selection = $getSelection();
         if (
           !$prepareInsertion(COMPOSITION_START_COMMAND) &&
@@ -1353,6 +1614,7 @@ function registerSuggestingMode(
     refuseCommand(INDENT_CONTENT_COMMAND, 'formatting'),
     refuseCommand(OUTDENT_CONTENT_COMMAND, 'formatting'),
     () => {
+      session.compositionBase = null;
       session.gestureID = null;
       session.pendingID = null;
       session.replacementID = null;
@@ -1549,10 +1811,22 @@ function createSuggestionDependencies(): AnyLexicalExtensionArgument[] {
  * - A paste, and a paste or replacement that the browser reports as input,
  *   insert the plain text of the clipboard, when it is one line. Cut marks
  *   the selection, and puts on the clipboard what a copy does.
+ * - Text in a TextNode that cannot be split into nodes of its own class (a
+ *   code highlighting token, a hashtag or another text entity, a token or
+ *   segmented node) is never partly a suggestion, which could only cover all
+ *   of it: editing part of one is refused, and so is typing right next to
+ *   one where the editor or a transform would add the text to it (unless it
+ *   is all the typist's own pending insertion). Deleting one whole is a
+ *   pending deletion of exactly it, and a token is always deleted whole, as
+ *   the editor deletes it. Text that no command inserted into one, beside
+ *   text that was there, is taken back out (also composed text, when the
+ *   composition ends), and text that no command deleted from one is put
+ *   back without a suggestion where the node's transform merges it back.
  * - What cannot be recorded yet is refused, leaving the document as it was
  *   and dispatching {@link SUGGESTION_REFUSED_COMMAND}: splitting or joining
- *   blocks, inserting or deleting a line break, tabs (typed, pasted or
- *   input as text), formatting, alignment and indentation, a paste of
+ *   blocks, inserting or deleting a line break, tabs (typed, pasted, input
+ *   as text, or composed: a tab is taken out of composed text when the
+ *   composition ends), formatting, alignment and indentation, a paste of
  *   several lines or of nothing that is text, a drop (a drag and drop would
  *   move text for real). These refusals are registered at
  *   `COMMAND_PRIORITY_BEFORE_CRITICAL`, ahead of other extensions' critical
@@ -1624,6 +1898,7 @@ export const SuggestionExtension: LexicalExtension<
   init: (): SuggestionInit => ({
     session: {
       assigned: new Set(),
+      compositionBase: null,
       decided: new Set(),
       deletedID: null,
       gestureID: null,
@@ -1701,7 +1976,7 @@ function $startDecision(ids: Iterable<string>): string[] {
  * Suggesting mode to be on. See {@link SuggestionExtension} about two
  * people deciding the same suggestion.
  *
- * @param ids The suggestion ids
+ * @param ids - The suggestion ids
  * @returns `false` when the document has no leaf of any of them
  *
  * @experimental
@@ -1738,7 +2013,7 @@ export function $acceptSuggestions(ids: Iterable<string>): boolean {
  * again. The order does not matter for rejections. See
  * {@link $acceptSuggestions}.
  *
- * @param ids The suggestion ids
+ * @param ids - The suggestion ids
  * @returns `false` when the document has no leaf of any of them
  *
  * @experimental
@@ -1762,7 +2037,7 @@ export function $rejectSuggestions(ids: Iterable<string>): boolean {
  * an insertion it covers leaves the insertion's text in the document (see
  * there).
  *
- * @param id The suggestion id
+ * @param id - The suggestion id
  * @returns `false` when the document has no leaf of the suggestion
  *
  * @experimental
@@ -1776,7 +2051,7 @@ export function $acceptSuggestion(id: string): boolean {
  * and its pending deletions become ordinary text again. See
  * {@link $acceptSuggestions}.
  *
- * @param id The suggestion id
+ * @param id - The suggestion id
  * @returns `false` when the document has no leaf of the suggestion
  *
  * @experimental
@@ -1987,7 +2262,7 @@ function $isLeftEmpty(
  * with a blank line between blocks (one line break, in a selection), and the
  * text of slots is not included.
  *
- * @param selection Limit the text to this selection
+ * @param selection - Limit the text to this selection
  * @returns The text
  *
  * @experimental
@@ -2004,8 +2279,8 @@ export function $getAcceptedTextContent(
  * rejected: their pending deletions are left out and their pending
  * insertions are ordinary text. See {@link $getAcceptedTextContent}.
  *
- * @param ids The suggestions to take as accepted, defaults to all
- * @param selection Limit the text to this selection
+ * @param ids - The suggestions to take as accepted, defaults to all
+ * @param selection - Limit the text to this selection
  * @returns The text
  *
  * @experimental
@@ -2152,7 +2427,7 @@ function projectSerializedEditorState<T extends SerializedEditorState>(
  * inline element that is left without children (a link whose text was all
  * pending) stays in the result, empty.
  *
- * @param serialized A serialized editor state
+ * @param serialized - A serialized editor state
  * @returns A serialized editor state without suggestions
  *
  * @experimental
@@ -2168,8 +2443,8 @@ export function getAcceptedJSON<T extends SerializedEditorState>(
  * suggestion, when omitted) were accepted and the others rejected, as a new
  * serialized editor state without suggestions. See {@link getAcceptedJSON}.
  *
- * @param serialized A serialized editor state
- * @param ids The suggestions to take as accepted, defaults to all
+ * @param serialized - A serialized editor state
+ * @param ids - The suggestions to take as accepted, defaults to all
  * @returns A serialized editor state without suggestions
  *
  * @experimental
@@ -2204,7 +2479,7 @@ export function $exportAcceptedJSON(): SerializedEditorState {
  * {@link getSuggestionPreviewJSON} of the active editor state: the pending
  * one, inside an update.
  *
- * @param ids The suggestions to take as accepted, defaults to all
+ * @param ids - The suggestions to take as accepted, defaults to all
  * @returns A serialized editor state without suggestions
  *
  * @experimental
