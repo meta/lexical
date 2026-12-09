@@ -266,7 +266,15 @@ async function setUpC4Caret(
     {discrete: true},
   );
   editor.focus();
-  expect(anchorText(editor)).toBe(C4_TEXT);
+  // The placement must stick: assert on the anchor node itself so the
+  // helper works for any cell text, not only c4's.
+  editor.getEditorState().read(() => {
+    const selection = $getSelection();
+    if (!$isRangeSelection(selection)) {
+      throw new Error('no range selection after caret setup');
+    }
+    expect(selection.anchor.getNode().getKey()).toBe(c4Key);
+  });
 }
 
 /** The distinct tops of the visual lines the text renders on. */
@@ -310,42 +318,8 @@ async function setUpC4CaretAtEndOfFirstLine(
   expect(anchorText(editor)).toBe(C4_TEXT);
 }
 
-/**
- * Whether this browser environment actually delivers trusted keyboard input.
- * Some playwright + Firefox combinations (observed on macOS) swallow
- * synthesized input entirely, which would make every expectation below fail
- * for harness reasons. Probe once and skip the suite where keys do not
- * arrive, the same way the engine-specific behaviors above are gated.
- */
-let keyboardDelivery: boolean | null = null;
-async function probeKeyboardDelivery(ctx: {
-  skip: {(condition: boolean, note?: string): void};
-}): Promise<boolean> {
-  if (keyboardDelivery === null) {
-    let delivered = false;
-    const onKey = () => {
-      delivered = true;
-    };
-    window.addEventListener('keydown', onKey, true);
-    try {
-      await userEvent.keyboard('{Shift}');
-    } finally {
-      window.removeEventListener('keydown', onKey, true);
-    }
-    // A keydown dispatch runs its listeners synchronously: the flag is set
-    // by the time userEvent.keyboard resolves, with no settle wait.
-    keyboardDelivery = delivered;
-  }
-  ctx.skip(
-    !keyboardDelivery,
-    'this browser environment does not deliver trusted keyboard input',
-  );
-  return keyboardDelivery;
-}
-
 describe('arrow keys across soft-wrapped cell text', () => {
-  test('ArrowDown from the start of the last visual line moves to the cell below', async ctx => {
-    await probeKeyboardDelivery(ctx);
+  test('ArrowDown from the start of the last visual line moves to the cell below', async () => {
     const {c4Key, editor} = await setUpWithC4();
     const domText = getDomText(editor, c4Key);
     // The offsets are measured per line (start of the last line here, start
@@ -362,8 +336,7 @@ describe('arrow keys across soft-wrapped cell text', () => {
     expect(anchorText(editor)).toBe('c7');
   });
 
-  test('ArrowUp from the start of the second visual line stays in the cell', async ctx => {
-    await probeKeyboardDelivery(ctx);
+  test('ArrowUp from the start of the second visual line stays in the cell', async () => {
     const {c4Key, editor} = await setUpWithC4();
     const domText = getDomText(editor, c4Key);
     expect(visualLineTops(domText).length).toBeGreaterThanOrEqual(2);
@@ -378,8 +351,7 @@ describe('arrow keys across soft-wrapped cell text', () => {
     expect(anchorText(editor)).toBe(C4_TEXT);
   });
 
-  test('ArrowDown from the start of the last visual line descends into a nested table below the text', async ctx => {
-    await probeKeyboardDelivery(ctx);
+  test('ArrowDown from the start of the last visual line descends into a nested table below the text', async () => {
     let c4Key = '';
     const editor = setUpEditor(() => {
       const {c4TextKey, table} = $createNumberedTable();
@@ -416,8 +388,62 @@ describe('arrow keys across soft-wrapped cell text', () => {
     expect(anchorText(editor)).toBe('nested');
   });
 
+  test('ArrowDown in an outer cell still exits after a vertical arrow in a nested table', async () => {
+    let c4Key = '';
+    let nestedTextKey = '';
+    const editor = setUpEditor(() => {
+      const {c4TextKey, table} = $createNumberedTable();
+      $getRoot().clear().append(table);
+      // The nested table lives in c1, away from the cell the second press
+      // exits from.
+      const nestedTable = $createTableNodeWithDimensions(1, 1, false);
+      const nestedRow = nestedTable.getFirstChild();
+      if (!$isTableRowNode(nestedRow)) {
+        throw new Error('malformed nested table');
+      }
+      const nestedCell = nestedRow.getFirstChild();
+      if (!$isTableCellNode(nestedCell)) {
+        throw new Error('malformed nested table');
+      }
+      const nestedText = $createTextNode('nested aaabbb cccddd');
+      nestedCell.clear().append($createParagraphNode().append(nestedText));
+      const headerRow = table.getFirstChild();
+      if (!$isTableRowNode(headerRow)) {
+        throw new Error('malformed table');
+      }
+      const headerCell = headerRow.getFirstChild();
+      if (!$isTableCellNode(headerCell)) {
+        throw new Error('malformed table');
+      }
+      headerCell.clear().append(nestedTable);
+      c4Key = c4TextKey;
+      nestedTextKey = nestedText.getKey();
+    });
+    editor.focus();
+    // First, a vertical arrow inside the nested table: the nested frame's
+    // recursion runs and, before the grid scoping, leaves the outer
+    // observer's grid replaced by the nested one. Untrusted: the recursion
+    // is all this dispatch needs to do, with no native movement.
+    await setUpC4Caret(editor, nestedTextKey, 0);
+    editor.getRootElement()!.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        altKey: true,
+        bubbles: true,
+        key: 'ArrowDown',
+      }),
+    );
+    // Then an ArrowDown from the start of c4's last visual line, an outer
+    // cell, must still arm with the outer grid and exit below to c7.
+    // Before the scoping the arm throws through the stale nested grid,
+    // which wedges the editor's update pipeline: the keystroke produces no
+    // committed state at all and the test fails at its timeout.
+    const offset = findLastLineStartOffset(getDomText(editor, c4Key));
+    await setUpC4Caret(editor, c4Key, offset);
+    await press(editor, '{ArrowDown}');
+    expect(anchorText(editor)).toBe('c7');
+  });
+
   test('ArrowDown from the end of the first visual line stays in the cell', async ctx => {
-    await probeKeyboardDelivery(ctx);
     const {c4Key, editor} = await setUpWithC4();
     await setUpC4CaretAtEndOfFirstLine(ctx, editor, c4Key);
 
@@ -431,7 +457,6 @@ describe('arrow keys across soft-wrapped cell text', () => {
   });
 
   test('ArrowUp from the end of the first visual line exits to the cell above', async ctx => {
-    await probeKeyboardDelivery(ctx);
     const {c4Key, editor} = await setUpWithC4();
     await setUpC4CaretAtEndOfFirstLine(ctx, editor, c4Key);
 
@@ -443,8 +468,7 @@ describe('arrow keys across soft-wrapped cell text', () => {
     expect(anchorText(editor)).toBe('c1');
   });
 
-  test('ArrowDown from the middle of the first visual line stays in the cell', async ctx => {
-    await probeKeyboardDelivery(ctx);
+  test('ArrowDown from the middle of the first visual line stays in the cell', async () => {
     const {c4Key, editor} = await setUpWithC4();
     const domText = getDomText(editor, c4Key);
     const offset = findLastLineStartOffset(domText);
@@ -460,8 +484,7 @@ describe('arrow keys across soft-wrapped cell text', () => {
     expect(anchorText(editor)).toBe(C4_TEXT);
   });
 
-  test('ArrowDown from the end of the last visual line still exits to the cell below', async ctx => {
-    await probeKeyboardDelivery(ctx);
+  test('ArrowDown from the end of the last visual line still exits to the cell below', async () => {
     const {c4Key, editor} = await setUpWithC4();
     // Control: the pre-existing exit behavior from the very end of the cell
     // must keep working.
@@ -471,8 +494,7 @@ describe('arrow keys across soft-wrapped cell text', () => {
     expect(anchorText(editor)).toBe('c7');
   });
 
-  test('ArrowUp from the start of the first visual line still exits to the cell above', async ctx => {
-    await probeKeyboardDelivery(ctx);
+  test('ArrowUp from the start of the first visual line still exits to the cell above', async () => {
     const {c4Key, editor} = await setUpWithC4();
     // Control: the pre-existing exit behavior from the very start of the
     // cell must keep working.
