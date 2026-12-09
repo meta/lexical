@@ -222,6 +222,7 @@ test('public entries', () => {
     'SEED_LAYOUT',
     'UNKNOWN_GENERATION',
     'checkYSession',
+    'compactYEmptyRuns',
     'createYDoc',
     'createYQuarantineRecord',
     'createYServerLayoutUpgrade',
