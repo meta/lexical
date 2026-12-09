@@ -10,6 +10,7 @@ import {$getClipboardDataFromSelection} from '@lexical/clipboard';
 import {
   buildEditorFromExtensions,
   getExtensionDependencyFromEditor,
+  TabIndentationExtension,
 } from '@lexical/extension';
 import {HistoryExtension} from '@lexical/history';
 import {$generateHtmlFromNodes} from '@lexical/html';
@@ -63,6 +64,7 @@ import {
   $parseSerializedNode,
   $setCompositionKey,
   $setSelection,
+  BEFORE_INPUT_COMMAND,
   COLLABORATION_TAG,
   COMMAND_PRIORITY_LOW,
   COMPOSITION_START_COMMAND,
@@ -78,12 +80,15 @@ import {
   type ElementNode,
   FORMAT_TEXT_COMMAND,
   HISTORIC_TAG,
+  INDENT_CONTENT_COMMAND,
   INSERT_LINE_BREAK_COMMAND,
   INSERT_PARAGRAPH_COMMAND,
   INSERT_TAB_COMMAND,
+  KEY_TAB_COMMAND,
   type LexicalCommand,
   type LexicalEditor,
   type LexicalNode,
+  OUTDENT_CONTENT_COMMAND,
   PASTE_COMMAND,
   REMOVE_TEXT_COMMAND,
   type SerializedEditorState,
@@ -1116,6 +1121,34 @@ describe('SuggestionExtension', () => {
       expect(refusals).toEqual(['unsupported']);
     });
 
+    test('a tab that arrives as text input is refused before the browser inserts it', () => {
+      const {editor, refusals} = createTestEditor({
+        text: 'abcd',
+        withRoot: true,
+      });
+      select(editor, 1);
+      const event = new InputEvent('beforeinput', {
+        cancelable: true,
+        data: 'a\tb',
+        inputType: 'insertText',
+      });
+      dispatch(editor, BEFORE_INPUT_COMMAND, event);
+      expect(event.defaultPrevented).toBe(true);
+      // Inserted by the editor rather than the browser
+      dispatch(editor, CONTROLLED_TEXT_INSERTION_COMMAND, '\t');
+      expect(tree(editor)).toBe('paragraph("abcd")');
+      expect(refusals).toEqual(['unsupported', 'unsupported']);
+      // Other text input is left to the editor
+      const typed = new InputEvent('beforeinput', {
+        cancelable: true,
+        data: 'x',
+        inputType: 'insertText',
+      });
+      dispatch(editor, BEFORE_INPUT_COMMAND, typed);
+      expect(typed.defaultPrevented).toBe(false);
+      expect(refusals).toEqual(['unsupported', 'unsupported']);
+    });
+
     test('a drop is refused: it would move text for real', () => {
       const {editor, refusals} = createTestEditor({text: 'abc'});
       update(editor, () => {
@@ -1531,6 +1564,79 @@ describe('SuggestionExtension', () => {
         dispatch(editor, command, payload);
         expect(tree(editor)).not.toBe('paragraph("abcd")');
         expect(refusals).toEqual([reason]);
+      },
+    );
+  });
+
+  describe('TabIndentationExtension, which indents at critical priority', () => {
+    function createTabEditor(order: 'before' | 'after') {
+      const suggestion = configExtension(SuggestionExtension, {
+        author: 'ana',
+        suggesting: true,
+      });
+      const editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies:
+            order === 'before'
+              ? [RichTextExtension, TabIndentationExtension, suggestion]
+              : [RichTextExtension, suggestion, TabIndentationExtension],
+          name: '[root]',
+        }),
+      );
+      onTestFinished(() => editor.dispose());
+      const refusals: [LexicalCommand<unknown>, string][] = [];
+      editor.registerCommand(
+        SUGGESTION_REFUSED_COMMAND,
+        ({command, reason}: SuggestionRefusal) => {
+          refusals.push([command, reason]);
+          return false;
+        },
+        COMMAND_PRIORITY_LOW,
+      );
+      update(editor, () => {
+        $getRoot()
+          .clear()
+          .append($createParagraphNode().append($createTextNode('indent me')));
+      });
+      return {editor, refusals};
+    }
+    const tab = (shiftKey = false) =>
+      new KeyboardEvent('keydown', {cancelable: true, key: 'Tab', shiftKey});
+    const indent = (editor: LexicalEditor) =>
+      editor.read(() => $paragraph().getIndent());
+
+    test.each(['before', 'after'] as const)(
+      'Tab, Shift+Tab and a tab in the text are refused, registered %s SuggestionExtension',
+      order => {
+        const {editor, refusals} = createTabEditor(order);
+        select(editor, 0);
+        const event = tab();
+        dispatch(editor, KEY_TAB_COMMAND, event);
+        expect(indent(editor)).toBe(0);
+        // The key does not move the focus out of the editor either
+        expect(event.defaultPrevented).toBe(true);
+        update(editor, () => $paragraph().setIndent(1));
+        select(editor, 0);
+        dispatch(editor, KEY_TAB_COMMAND, tab(true));
+        expect(indent(editor)).toBe(1);
+        select(editor, 3);
+        dispatch(editor, KEY_TAB_COMMAND, tab());
+        expect(tree(editor)).toBe('paragraph("indent me")');
+        expect(refusals).toEqual([
+          [INDENT_CONTENT_COMMAND, 'formatting'],
+          [OUTDENT_CONTENT_COMMAND, 'formatting'],
+          [INSERT_TAB_COMMAND, 'unsupported'],
+        ]);
+        // Turned off and on again: still first
+        setSuggesting(editor, false);
+        select(editor, 0);
+        dispatch(editor, KEY_TAB_COMMAND, tab());
+        expect(indent(editor)).toBe(2);
+        setSuggesting(editor, true);
+        select(editor, 0);
+        dispatch(editor, INDENT_CONTENT_COMMAND, undefined);
+        expect(indent(editor)).toBe(2);
+        expect(refusals).toHaveLength(4);
       },
     );
   });

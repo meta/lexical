@@ -100,7 +100,7 @@ suggestions it minted since it was created.
 | Selecting text and typing, or deleting and then typing | One replacement: the old text pending deletion, then the new text pending insertion, under one id, also right next to an earlier insertion of your own. |
 | Paste | Inserted as plain text, as your pending insertion. Suggestion ids carried by the pasted content are dropped. A paste of several lines, of text with a tab, or of nothing that is text (an image, a file) is refused. |
 | Cut and copy | The clipboard gets the preview of the selection: pending deletions left out, pending insertions kept, in `text/plain`, `text/html` and the Lexical format, without suggestion ids. |
-| Paragraph breaks, inserting or deleting a line break, tabs, formatting, indent, drag and drop | Refused in this version. |
+| Paragraph breaks, inserting or deleting a line break, tabs (typed, or input as text by an input method or dictation), formatting, indent, drag and drop | Refused in this version. |
 
 The clipboard gets the preview in Editing mode as well. Moving text that
 holds suggestions there, by cut and paste or by dragging it within the
@@ -110,9 +110,11 @@ deciding them. Accept or reject the suggestions in a passage before moving
 it.
 
 A refused edit changes nothing and dispatches `SUGGESTION_REFUSED_COMMAND`
-with `{command, reason}`, so the app can explain why. Commands from other
-packages (lists, tables, block type) are not intercepted: disable them while
-suggesting. Neither are Markdown shortcuts (`registerMarkdownShortcuts`),
+with `{command, reason}`, so the app can explain why. The refusals run
+ahead of the critical-priority handlers of other extensions, whatever order
+the extensions are listed in, so `TabIndentationExtension` cannot indent
+while suggesting. Commands from other packages (lists, tables, block type)
+are not intercepted: disable them while suggesting. Neither are Markdown shortcuts (`registerMarkdownShortcuts`),
 which run from an update listener rather than a command: typing `# ` or `- `
 at the start of a paragraph turns it into a heading or a list for real.
 Unregister them while suggesting.

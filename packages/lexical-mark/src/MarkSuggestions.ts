@@ -36,6 +36,8 @@ import {
   $setState,
   type AnyLexicalExtensionArgument,
   type BaseSelection,
+  BEFORE_INPUT_COMMAND,
+  COMMAND_PRIORITY_BEFORE_CRITICAL,
   COMMAND_PRIORITY_CRITICAL,
   COMPOSITION_START_COMMAND,
   configExtension,
@@ -120,8 +122,9 @@ const SUGGESTION_NAME = '@lexical/mark/Suggestion';
  * - `multiline`: it pastes or drops text of more than one line.
  * - `unsupported`: anything else that cannot be recorded as a suggestion
  *   yet (a selection that is not a text range, inserting or deleting a line
- *   break, a tab typed or pasted, content that cannot carry suggestion ids,
- *   a paste or drop of nothing that is text, a drag and drop).
+ *   break, a tab typed, pasted or input as text, content that cannot carry
+ *   suggestion ids, a paste or drop of nothing that is text, a drag and
+ *   drop).
  *
  * @experimental
  */
@@ -1085,6 +1088,11 @@ function registerSuggestingMode(
     editor.dispatchCommand(SUGGESTION_REFUSED_COMMAND, {command, reason});
     return true;
   };
+  // A refusal goes first among the critical handlers, ahead of those of
+  // other extensions at the same priority whatever the order they were
+  // registered in (TabIndentationExtension indents at critical priority):
+  // Lexical calls the handlers of one priority in the order they were added,
+  // and this mode is registered again whenever `suggesting` turns on.
   const refuseCommand = <P>(
     command: LexicalCommand<P>,
     reason: SuggestionRefusalReason,
@@ -1092,7 +1100,7 @@ function registerSuggestingMode(
     editor.registerCommand(
       command,
       () => refuse(command as LexicalCommand<unknown>, reason),
-      COMMAND_PRIORITY_CRITICAL,
+      COMMAND_PRIORITY_BEFORE_CRITICAL,
     );
   const $delete = <P>(
     command: LexicalCommand<P>,
@@ -1246,6 +1254,13 @@ function registerSuggestingMode(
       CONTROLLED_TEXT_INSERTION_COMMAND,
       payload => {
         if (typeof payload === 'string') {
+          if (payload.includes('\t')) {
+            // A tab is refused however it arrives
+            return refuse(
+              CONTROLLED_TEXT_INSERTION_COMMAND as LexicalCommand<unknown>,
+              'unsupported',
+            );
+          }
           // The editor's own handler inserts the text at the caret, unless
           // the selection could not be marked
           return !$prepareInsertion(CONTROLLED_TEXT_INSERTION_COMMAND);
@@ -1304,7 +1319,31 @@ function registerSuggestingMode(
         event.preventDefault();
         return refuse(DROP_COMMAND as LexicalCommand<unknown>, 'unsupported');
       },
-      COMMAND_PRIORITY_CRITICAL,
+      COMMAND_PRIORITY_BEFORE_CRITICAL,
+    ),
+    // A tab that arrives as text input with no key event (an input method,
+    // dictation, an automation's insertText): the editor would let the
+    // browser insert it, and Chromium puts it in an element of its own
+    // inside the text's, which the editor does not read back correctly. It
+    // is refused before the browser inserts it, as a typed tab is.
+    editor.registerCommand(
+      BEFORE_INPUT_COMMAND,
+      event => {
+        if (
+          (event.inputType === 'insertText' ||
+            event.inputType === 'insertTranspose') &&
+          typeof event.data === 'string' &&
+          event.data.includes('\t')
+        ) {
+          event.preventDefault();
+          return refuse(
+            BEFORE_INPUT_COMMAND as LexicalCommand<unknown>,
+            'unsupported',
+          );
+        }
+        return false;
+      },
+      COMMAND_PRIORITY_BEFORE_CRITICAL,
     ),
     refuseCommand(INSERT_PARAGRAPH_COMMAND, 'block-boundary'),
     refuseCommand(INSERT_LINE_BREAK_COMMAND, 'unsupported'),
@@ -1512,10 +1551,14 @@ function createSuggestionDependencies(): AnyLexicalExtensionArgument[] {
  *   the selection, and puts on the clipboard what a copy does.
  * - What cannot be recorded yet is refused, leaving the document as it was
  *   and dispatching {@link SUGGESTION_REFUSED_COMMAND}: splitting or joining
- *   blocks, inserting or deleting a line break, tabs (typed or pasted),
- *   formatting, alignment and indentation, a paste of several lines or of
- *   nothing that is text, a drop (a drag and drop would move text for
- *   real). Only the core's commands are intercepted (at critical priority):
+ *   blocks, inserting or deleting a line break, tabs (typed, pasted or
+ *   input as text), formatting, alignment and indentation, a paste of
+ *   several lines or of nothing that is text, a drop (a drag and drop would
+ *   move text for real). These refusals are registered at
+ *   `COMMAND_PRIORITY_BEFORE_CRITICAL`, ahead of other extensions' critical
+ *   handlers (`TabIndentationExtension`'s indent): only a handler that is
+ *   registered at that priority after `suggesting` turned on runs before
+ *   them. Only the core's commands are intercepted:
  *   disable the application's own structural commands (lists, tables, block
  *   type) while `suggesting` is on. Markdown shortcuts
  *   (`registerMarkdownShortcuts` of `@lexical/markdown`) run from an update

@@ -7,14 +7,16 @@
  */
 
 // Suggesting mode with real keyboard input: word deletion goes through the
-// browser's own Selection.modify (stubbed in the unit tests), and the caret
-// at the edge of a <del> or an <ins> is the browser's.
+// browser's own Selection.modify (stubbed in the unit tests), the caret at
+// the edge of a <del> or an <ins> is the browser's, and so is the DOM of
+// text that the editor lets the browser insert.
 
 import {buildEditorFromExtensions} from '@lexical/extension';
 import {
   $getNodeMarkIDs,
   SuggestedDeletionExtension,
   SuggestedInsertionExtension,
+  SUGGESTION_REFUSED_COMMAND,
   SuggestionExtension,
   SuggestionMarkupExtension,
 } from '@lexical/mark';
@@ -24,6 +26,8 @@ import {
   $createTextNode,
   $getRoot,
   $isElementNode,
+  BEFORE_INPUT_COMMAND,
+  COMMAND_PRIORITY_LOW,
   configExtension,
   defineExtension,
   IS_APPLE,
@@ -31,7 +35,7 @@ import {
   type LexicalNode,
 } from 'lexical';
 import {describe, expect, onTestFinished, test} from 'vitest';
-import {userEvent} from 'vitest/browser';
+import {commands, userEvent} from 'vitest/browser';
 
 /** `+id` for a pending insertion, `-id` for a pending deletion */
 function $describeNode(node: LexicalNode): string {
@@ -152,5 +156,28 @@ describe('Suggesting mode with the keyboard', () => {
       'paragraph("Revenue " "grew"[-s1] "rosen"[+s1] " 4%")',
     );
     expect(root.querySelector('ins')!.textContent).toBe('rosen');
+  });
+
+  test('a tab input as text, with no key event, is refused and leaves the text as it was', async () => {
+    const {editor, root} = await setup('indent me', 1);
+    const refused: unknown[] = [];
+    editor.registerCommand(
+      SUGGESTION_REFUSED_COMMAND,
+      ({command, reason}) => {
+        refused.push(command, reason);
+        return false;
+      },
+      COMMAND_PRIORITY_LOW,
+    );
+    // Chromium would put the tab in an element of its own inside the text's,
+    // which the editor reads back as the text being replaced
+    await commands.insertText('\t');
+    expect(refused).toEqual([BEFORE_INPUT_COMMAND, 'unsupported']);
+    expect(tree(editor)).toBe('paragraph("indent me")');
+    expect(root.textContent).toBe('indent me');
+    expect(caret(root)).toBe(1);
+    // Text input that is not a tab is recorded as usual
+    await commands.insertText('x');
+    expect(tree(editor)).toBe('paragraph("i" "x"[+s1] "ndent me")');
   });
 });
