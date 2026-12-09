@@ -349,6 +349,38 @@ describe('the cmark-gfm pass, block by block', () => {
     expect(out.startsWith('x [©_a_]')).toBe(true);
   });
 
+  it('reads the definitions that a written link reference makes', () => {
+    // A shortcut reference that starts a paragraph, with `: /u` after it,
+    // writes a definition: to-markdown does not escape the colon.
+    const config: Partial<MdastConfig> = {
+      exportRules: [
+        {
+          $export: (node: ParagraphNode) =>
+            node.getTextContent() === 'REF'
+              ? {
+                  children: [
+                    {
+                      children: [{type: 'html', value: '&#xA9;_a_'}],
+                      identifier: '&#xa9;_a_',
+                      label: '&#xA9;_a_',
+                      referenceType: 'shortcut',
+                      type: 'linkReference',
+                    },
+                    {type: 'text', value: ': /u'},
+                  ],
+                  type: 'paragraph',
+                }
+              : null,
+          type: ParagraphNode,
+        },
+      ],
+    };
+    const blocks = ['x [©_a_]', ...FILLER, 'REF'];
+    const out = exportBlocks(createEditor(config), blocks);
+    expect(out).toBe(exportBlocks(createEditor({...config, ...WHOLE}), blocks));
+    expect(out.startsWith('x [©_a_]')).toBe(true);
+  });
+
   it.each([
     ['a line ending of its own', ['a\r\nb ©_a_', ...FILLER, 'c\r\n©_b_']],
     ['a byte order mark at the start of a block', ['a', '﻿©_a_', ...FILLER]],

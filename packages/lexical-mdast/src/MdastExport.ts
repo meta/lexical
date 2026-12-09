@@ -4351,7 +4351,12 @@ export function createMdastExport(compiled: CompiledMdast): {
         }
         // A footnote definition has no handler of to-markdown or of
         // lexical's, so one of your own writes it, and the whole is searched.
-        if (current && child.type === 'definition') {
+        // A link reference that starts a paragraph writes a definition when
+        // `: url` follows it, as to-markdown does not escape the colon.
+        if (
+          current &&
+          (child.type === 'definition' || child.type === 'linkReference')
+        ) {
           current.hasDefinition = true;
         }
         try {
