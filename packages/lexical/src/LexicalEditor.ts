@@ -44,7 +44,11 @@ import {
   restoreInputModeIOS,
 } from './LexicalEvents';
 import {GenMap} from './LexicalGenMap';
-import {flushRootMutations, initMutationObserver} from './LexicalMutations';
+import {
+  flushRootMutations,
+  initMutationObserver,
+  setTextEntryRootElement,
+} from './LexicalMutations';
 import {
   type DOMConversion,
   type DOMConversionMap,
@@ -791,13 +795,15 @@ export interface Listeners {
 }
 
 export type MapListeners = {
-  [K in keyof Listeners as Listeners[K] extends Map<
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (...args: any[]) => void | undefined | (() => void),
-    undefined | (() => void)
-  >
-    ? K
-    : never]: Listeners[K] extends Map<
+  [
+    K in keyof Listeners as Listeners[K] extends Map<
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (...args: any[]) => void | undefined | (() => void),
+      undefined | (() => void)
+    >
+      ? K
+      : never
+  ]: Listeners[K] extends Map<
     (...args: infer Args) => void | undefined | (() => void),
     undefined | (() => void)
   >
@@ -1739,6 +1745,7 @@ export class LexicalEditor {
       resetEditor(this, prevRootElement, nextRootElement, pendingEditorState, {
         preserveUpdateQueue: true,
       });
+      setTextEntryRootElement(this, prevRootElement, nextRootElement);
 
       if (prevRootElement !== null) {
         // TODO: remove this flag once we no longer use UEv2 internally

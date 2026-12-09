@@ -45,8 +45,7 @@ const idle = async () => {
 };
 
 type Piece =
-  | string
-  | {name: string; attrs: Record<string, unknown>; content?: Piece[]};
+  string | {name: string; attrs: Record<string, unknown>; content?: Piece[]};
 
 function insertPieces(target: Y.Node, pieces: Piece[], from?: number): void {
   let at = from ?? target.length;

@@ -66,11 +66,7 @@ class PlainSubclassText extends TextNode {
 }
 
 type Kind =
-  | 'token'
-  | 'segmented'
-  | 'unmergeable'
-  | 'subclass'
-  | 'code highlight';
+  'token' | 'segmented' | 'unmergeable' | 'subclass' | 'code highlight';
 
 function $node(kind: Kind): ElementNode {
   if (kind === 'code highlight') {

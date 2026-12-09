@@ -36,9 +36,7 @@ export function PlainTextPlugin({
 }: {
   contentEditable: JSX.Element;
   placeholder?:
-    | ((isEditable: boolean) => null | JSX.Element)
-    | null
-    | JSX.Element;
+    ((isEditable: boolean) => null | JSX.Element) | null | JSX.Element;
   ErrorBoundary: ErrorBoundaryType;
 }): JSX.Element {
   const [editor] = useLexicalComposerContext();

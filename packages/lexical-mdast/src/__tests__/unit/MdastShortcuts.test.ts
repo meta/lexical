@@ -386,6 +386,10 @@ describe('@lexical/mdast streaming shortcuts', () => {
       ['**init**', 'init'],
       ['__two words__', 'two words'],
       ['_init_', 'init'],
+      // `___word___` and `____word____` are delimiter runs (bold italic, and
+      // bold around a name), not a standalone name, so they still convert.
+      ['___both___', 'both'],
+      ['____init____', 'init'],
     ])('%s still converts', (text, result) => {
       using editor = createEditor();
       type(editor, [text.slice(0, -1), text.slice(-1)]);
@@ -393,6 +397,42 @@ describe('@lexical/mdast streaming shortcuts', () => {
         expect($getRoot().getTextContent()).toBe(result);
       });
       expect(inlineFormats(editor).some(f => f !== 0)).toBe(true);
+    });
+
+    // Inside another construct, a name keeps its underscores when the outer
+    // construct's closing delimiter is typed.
+    it.each([
+      ['*the __init__*', 'the __init__', 2, '*the \\_\\_init\\_\\_*'],
+      ['~~old __init__~~', 'old __init__', 4, '~~old \\_\\_init\\_\\_~~'],
+      ['**__init__**', '__init__', 1, '**\\_\\_init\\_\\_**'],
+    ])(
+      'a name inside %s keeps its underscores',
+      (text, result, format, markdown) => {
+        using editor = createEditor();
+        type(editor, [text.slice(0, -1), text.slice(-1)]);
+        editor.read(() => {
+          expect($getRoot().getTextContent()).toBe(result);
+          expect($convertToMarkdownString().trim()).toBe(markdown);
+        });
+        expect(inlineFormats(editor)).toEqual([format]);
+      },
+    );
+
+    it('a name inside a link keeps its underscores', () => {
+      using editor = createEditor();
+      type(editor, ['[see __init__](https://example.com', ')']);
+      editor.read(() => {
+        const paragraph = $assertNodeType(
+          $getRoot().getFirstChild(),
+          $isParagraphNode,
+        );
+        const link = $assertNodeType(paragraph.getFirstChild(), $isLinkNode);
+        expect(link.getURL()).toBe('https://example.com');
+        expect(link.getTextContent()).toBe('see __init__');
+        expect($convertToMarkdownString().trim()).toBe(
+          '[see \\_\\_init\\_\\_](https://example.com)',
+        );
+      });
     });
 
     it('*italic* applies italic', () => {
@@ -464,25 +504,71 @@ describe('@lexical/mdast streaming shortcuts', () => {
 
     // CommonMark opens a `*` or `~` run inside a word too, so `2*3*4` reads
     // as emphasis on import. Typed, it is math or an identifier, so the
-    // shortcut leaves it alone; `_` runs never open inside a word anyway.
-    it.each(['2*3*', 'x*y*', 'mid*word*', 'foo**bar**', 'x~~y~~'])(
+    // shortcut leaves it alone; `_` runs never open inside a word anyway. A
+    // letter or decimal digit of any script, with any marks after it, counts
+    // as inside a word.
+    function expectTypedAsText(text: string) {
+      using editor = createEditor();
+      type(editor, [text.slice(0, -1), text.slice(-1)]);
+      editor.read(() => {
+        expect($getRoot().getTextContent()).toBe(text);
+      });
+      expect(inlineFormats(editor).every(f => f === 0)).toBe(true);
+    }
+    it.each([
+      '2*3*',
+      'x*y*',
+      'mid*word*',
+      'foo**bar**',
+      'x~~y~~',
+      'café*x*',
+      'слово*курсив*',
+      'λέξη*πλάγια*',
+      'café**x**',
+      'café~~x~~',
+      // U+02BC, the apostrophe Ukrainian writes inside a word, is a letter.
+      'об\u02BC*єкт*',
+    ])(
       'a closing delimiter after a mid-word opener leaves %s as text',
-      text => {
-        using editor = createEditor();
-        type(editor, [text.slice(0, -1), text.slice(-1)]);
-        editor.read(() => {
-          expect($getRoot().getTextContent()).toBe(text);
-        });
-        expect(inlineFormats(editor).every(f => f === 0)).toBe(true);
-      },
+      expectTypedAsText,
     );
+    // The same word, with its é written as an e and a combining acute.
+    it('a closing delimiter after a combining mark (U+0301) leaves cafe\\u0301*x* as text', () => {
+      expectTypedAsText('cafe\u0301*x*');
+    });
 
+    // Text written without spaces between words has no word boundary to
+    // wait for: Chinese, Japanese and Korean (as the CJK-friendly amendment
+    // reads them), and the scripts Unicode breaks into words by dictionary
+    // (Thai, Lao, Khmer, Myanmar and the other Tai scripts). A symbol is not
+    // in a word either, with a variation selector or a keycap after it, and
+    // neither is an ideograph with an ideographic variation selector, or a
+    // number that is not a decimal digit, such as ① or ½.
     it.each([
       ['a *b*', 'a b'],
       ['(*b*', '(b'],
+      ['café *x*', 'café x'],
       ['中文*强调*', '中文强调'],
+      ['日本*語*', '日本語'],
+      ['カタカナー*強調*', 'カタカナー強調'],
+      ['단어*기울임*', '단어기울임'],
+      ['ภาษาไทย*เอียง*', 'ภาษาไทยเอียง'],
+      ['ที่*เน้น*', 'ที่เน้น'],
+      ['ພາສາລາວ*ຕົວ*', 'ພາສາລາວຕົວ'],
+      ['ភាសាខ្មែរ*ទ្រេត*', 'ភាសាខ្មែរទ្រេត'],
+      ['မြန်မာ*စာ*', 'မြန်မာစာ'],
+      ['ᨠ*ᨡ*', 'ᨠᨡ'],
+      ['ᦂ*ᦃ*', 'ᦂᦃ'],
+      ['ᥐ*ᥑ*', 'ᥐᥑ'],
+      ['ꪀ*ꪁ*', 'ꪀꪁ'],
+      ['\u{11700}*\u{11701}*', '\u{11700}\u{11701}'],
+      ['\u2764\uFE0F*x*', '\u2764\uFE0Fx'],
+      ['1\uFE0F\u20E3*x*', '1\uFE0F\u20E3x'],
+      ['\u845B\u{E0100}*強調*', '\u845B\u{E0100}強調'],
+      ['手順①*注意*', '手順①注意'],
+      ['½*x*', '½x'],
     ])(
-      'still applies emphasis after a space, punctuation or CJK: %s',
+      'still applies emphasis after a space, punctuation, a symbol or text written without spaces: %s',
       (text, result) => {
         using editor = createEditor();
         type(editor, [text.slice(0, -1), text.slice(-1)]);
