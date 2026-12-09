@@ -14,7 +14,11 @@ import {createCommand, type LexicalCommand} from 'lexical';
 import {
   ContentString,
   ContentType,
+  createID,
   type Doc,
+  getItem,
+  isDeleted,
+  Item,
   Map as YMap,
   type RelativePosition,
   type Snapshot,
@@ -102,14 +106,54 @@ export function createUndoManager(
   binding: BaseBinding,
   root: XmlText | XmlElement,
 ): UndoManager {
-  return new YjsUndoManager(root, {
+  const initialParagraphProperties = new WeakSet<Item>();
+  let paragraphProperties: {item: Item; paragraph: Item}[] = [];
+  const undoManager = new YjsUndoManager(root, {
     // Bootstrapping the initial editor state is not a user edit, so it must not
     // become an undo entry (matching a non-collab editor, where the initial
     // state is applied with HISTORY_MERGE_TAG). See #7110.
-    captureTransaction: () => !binding.isBootstrapping,
+    captureTransaction: transaction => {
+      // Collect only this transaction's new paragraph attributes. Whether
+      // they belong to the paragraph's creation capture is known after the
+      // UndoManager has added or merged the transaction into its stack.
+      paragraphProperties = [];
+      transaction.afterState.forEach((end, client) => {
+        let clock = transaction.beforeState.get(client) || 0;
+        while (clock < end) {
+          const struct = getItem(
+            transaction.doc.store,
+            createID(client, clock),
+          );
+          clock = struct.id.clock + struct.length;
+          if (!(struct instanceof Item) || struct.parentSub === null) continue;
+          let parent = struct.parent;
+          // V1 NodeState entries are stored in a nested __state map.
+          if (
+            parent instanceof YMap &&
+            parent._item !== null &&
+            parent._item.parentSub === '__state'
+          ) {
+            parent = parent._item.parent;
+          }
+          if (
+            ((parent instanceof XmlElement &&
+              parent.nodeName === 'paragraph') ||
+              (parent instanceof XmlText &&
+                parent._collabNode instanceof CollabElementNode &&
+                parent._collabNode._type === 'paragraph')) &&
+            parent._item !== null
+          ) {
+            paragraphProperties.push({item: struct, paragraph: parent._item});
+          }
+        }
+      });
+      return !binding.isBootstrapping;
+    },
 
     deleteFilter: item => {
-      // Limit preservation to paragraph content and its first text node.
+      if (initialParagraphProperties.has(item)) return false;
+      // Limit preservation to the paragraph type and its first text node.
+      // Headings, quotes, and custom paragraph replacements are out of scope.
       // A later text node can be the suffix of an inline/formatting split;
       // keeping that split alive changes normalization and invalidates Redo.
       const retainedType =
@@ -142,15 +186,12 @@ export function createUndoManager(
         }
       }
 
-      // Initial V1 node properties must survive as long as the node does.
+      // Initial V1 text-node properties survive as long as the node does.
       if (
         item.left === null &&
         item.parentSub !== null &&
-        ((item.parent instanceof YMap &&
-          item.parent._collabNode instanceof CollabTextNode) ||
-          (item.parent instanceof XmlText &&
-            item.parent._collabNode instanceof CollabElementNode &&
-            item.parentSub === '__type'))
+        item.parent instanceof YMap &&
+        item.parent._collabNode instanceof CollabTextNode
       ) {
         return false;
       }
@@ -177,6 +218,22 @@ export function createUndoManager(
     },
     trackedOrigins: new Set([binding, null]),
   });
+  const rememberInitialProperties = ({
+    stackItem,
+  }: {
+    stackItem: UndoManager['undoStack'][number];
+  }) => {
+    for (const {item, paragraph} of paragraphProperties) {
+      // A property assigned in a later, separate capture must remain undoable.
+      if (isDeleted(stackItem.insertions, paragraph.id)) {
+        initialParagraphProperties.add(item);
+      }
+    }
+    paragraphProperties = [];
+  };
+  undoManager.on('stack-item-added', rememberInitialProperties);
+  undoManager.on('stack-item-updated', rememberInitialProperties);
+  return undoManager;
 }
 
 export function initLocalState(

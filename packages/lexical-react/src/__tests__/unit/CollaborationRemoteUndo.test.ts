@@ -12,6 +12,8 @@ import {
   $getRoot,
   $isElementNode,
   $isTextNode,
+  $setState,
+  createState,
   REDO_COMMAND,
   UNDO_COMMAND,
 } from 'lexical';
@@ -109,6 +111,168 @@ it.each([
           client.getEditorState().read(() => $getRoot().getTextContent()),
         ).toBe('Release notes\n\nThis is a test. Word Later');
       }
+    } finally {
+      reloaded?.stop();
+      a.stop();
+      b.stop();
+      container.remove();
+    }
+  },
+);
+
+const paragraphState = createState('review', {
+  parse: value => (typeof value === 'string' ? value : ''),
+});
+
+it.each(
+  [
+    [false, false, false],
+    [false, false, true],
+    [false, true, false],
+    [false, true, true],
+    [true, false, false],
+    [true, false, true],
+    [true, true, false],
+    [true, true, true],
+  ].flatMap(([useV2, styled, reverse]) => [
+    {later: false, remote: false, reverse, styled, useV2},
+    {later: false, remote: true, reverse, styled, useV2},
+    ...(styled ? [{later: true, remote: true, reverse, styled, useV2}] : []),
+  ]),
+)(
+  'paragraph properties (v2: $useV2, styled: $styled, reversed IDs: $reverse, remote: $remote, later properties: $later)',
+  async ({useV2, styled, reverse, remote, later}) => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const connection = createTestConnection(useV2);
+    const a = connection.createClient('1');
+    const b = connection.createClient('2');
+    a.getDoc().clientID = reverse ? 200 : 100;
+    b.getDoc().clientID = reverse ? 100 : 200;
+    let reloaded: Client | undefined;
+    a.start(container);
+    b.start(container);
+    try {
+      await waitForReact(() => {});
+      await waitForReact(() =>
+        a.update(() => {
+          $getRoot()
+            .clear()
+            .append($createParagraphNode().append($createTextNode('Title')));
+        }),
+      );
+      const manager = (a.getEditor() as unknown as Record<symbol, UndoManager>)[
+        Symbol.for('@lexical/yjs/UndoManager')
+      ];
+      // Keep consecutive editor updates in one capture even on slow CI.
+      manager.captureTimeout = Infinity;
+      manager.stopCapturing();
+      await waitForReact(() =>
+        a.update(() => {
+          const paragraph = $createParagraphNode();
+          if (styled && !later) {
+            paragraph
+              .setFormat('right')
+              .setIndent(2)
+              .setDirection('rtl')
+              .setStyle('color: red;');
+            $setState(paragraph, paragraphState, 'original');
+          }
+          $getRoot().append(paragraph.append($createTextNode('Local ')));
+        }),
+      );
+      if (later)
+        await waitForReact(() =>
+          a.update(() => {
+            const paragraph = $getRoot().getLastChildOrThrow();
+            if (!$isElementNode(paragraph))
+              throw new Error('Expected paragraph');
+            paragraph
+              .setFormat('right')
+              .setIndent(2)
+              .setDirection('rtl')
+              .setStyle('color: red;');
+            $setState(paragraph, paragraphState, 'original');
+          }),
+        );
+      const properties = (client: Client) =>
+        client.getEditorState().read(() => {
+          const paragraph = $getRoot().getLastChildOrThrow();
+          if (!$isElementNode(paragraph)) throw new Error('Expected paragraph');
+          const {children: _children, ...rest} = paragraph.exportJSON();
+          return {...rest, style: paragraph.getStyle()};
+        });
+      const expected = properties(a);
+      if (remote)
+        await waitForReact(() =>
+          b.update(() => {
+            $getRoot().getLastChildOrThrow().selectEnd().insertText('Remote');
+          }),
+        );
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
+      );
+      if (!remote) {
+        for (const client of [a, b]) {
+          expect(
+            client.getEditorState().read(() => $getRoot().getTextContent()),
+          ).toBe('Title');
+        }
+        await waitForReact(() =>
+          a.getEditor().dispatchCommand(REDO_COMMAND, undefined),
+        );
+        for (const client of [a, b])
+          expect(properties(client)).toEqual(expected);
+        return;
+      }
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(REDO_COMMAND, undefined),
+      );
+      for (const client of [a, b]) {
+        expect(properties(client)).toEqual(expected);
+        expect(
+          client.getEditorState().read(() => $getRoot().getTextContent()),
+        ).toBe('Title\n\nLocal Remote');
+      }
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
+      );
+      reloaded = connection.createClient('3');
+      reloaded._updates.push(encodeStateAsUpdate(a.getDoc()));
+      reloaded.start(container);
+      await waitForReact(() => {});
+      for (const client of [a, b, reloaded]) {
+        expect(
+          client.getEditorState().read(() => $getRoot().getTextContent()),
+        ).toBe('Title\n\nRemote');
+        expect(properties(client)).toEqual(expected);
+      }
+      manager.stopCapturing();
+      await waitForReact(() =>
+        a.update(() => {
+          const paragraph = $getRoot().getLastChildOrThrow();
+          if (!$isElementNode(paragraph)) throw new Error('Expected paragraph');
+          paragraph.setIndent(paragraph.getIndent() + 1);
+          if (styled) $setState(paragraph, paragraphState, 'edited');
+        }),
+      );
+      const edited = {
+        ...expected,
+        ...(styled ? {$: {review: 'edited'}} : {}),
+        indent: styled ? 3 : 1,
+      };
+      for (const client of [a, b, reloaded])
+        expect(properties(client)).toEqual(edited);
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
+      );
+      for (const client of [a, b, reloaded])
+        expect(properties(client)).toEqual(expected);
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(REDO_COMMAND, undefined),
+      );
+      for (const client of [a, b, reloaded])
+        expect(properties(client)).toEqual(edited);
     } finally {
       reloaded?.stop();
       a.stop();
