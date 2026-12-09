@@ -880,7 +880,7 @@ cannot show one of them, rotate the incarnation instead.
 3. Receive and integrate every update sent before the barrier, then take
    the state, compact it and store the result.
 4. Send `update` to every client. Each applies it and then clears every
-   undo and redo stack (`binding.undoManager.clear()` and the app's own
+   undo and redo stack (`binding.undoManager?.clear()` and the app's own
    `UndoManager`s); only then is the barrier lifted. Applying `update` under
    an origin no `UndoManager` tracks is not a substitute: it keeps the
    compaction itself out of the history, but an earlier step that emptied a
