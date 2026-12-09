@@ -198,7 +198,7 @@ export function readPieces(
   }
   const pieces: {offset: number; text: string}[] = [];
   let identifier = '';
-  for (let i = 0; i < text.length; ) {
+  for (let i = 0; i < text.length;) {
     if (isLabelWhitespace(text.charCodeAt(i))) {
       while (i < text.length && isLabelWhitespace(text.charCodeAt(i))) {
         i++;
