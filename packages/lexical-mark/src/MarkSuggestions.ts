@@ -1501,7 +1501,9 @@ function createSuggestionDependencies(): AnyLexicalExtensionArgument[] {
  *   an editor without focus), a mutation that joins two blocks or removes a
  *   block, a leaf whose parent is gone with it (a whole link), and a line
  *   break. To delete for real from code, turn `suggesting` off around the
- *   update.
+ *   update, in a `{discrete: true}` update made outside another update: the
+ *   transform runs again at the end of every later update before it
+ *   commits, and reads `suggesting` then.
  * - Typing over a selection marks it as a pending deletion and makes the
  *   text the pending insertion of the same suggestion. So does typing right
  *   after deleting: the text lands after the deletion.
@@ -1515,7 +1517,10 @@ function createSuggestionDependencies(): AnyLexicalExtensionArgument[] {
  *   nothing that is text, a drop (a drag and drop would move text for
  *   real). Only the core's commands are intercepted (at critical priority):
  *   disable the application's own structural commands (lists, tables, block
- *   type) while `suggesting` is on. A composition cannot be refused: over a
+ *   type) while `suggesting` is on. Markdown shortcuts
+ *   (`registerMarkdownShortcuts` of `@lexical/markdown`) run from an update
+ *   listener, not a command, and are not intercepted either: unregister them
+ *   while `suggesting` is on. A composition cannot be refused: over a
  *   selection that cannot be marked, the refusal is dispatched and the text
  *   is composed after the selection instead.
  *
@@ -1528,7 +1533,13 @@ function createSuggestionDependencies(): AnyLexicalExtensionArgument[] {
  * Lexical format): the text as if they were accepted, without pending
  * deletions and without suggestion ids. This goes through
  * `GetClipboardDataExtension` of `@lexical/clipboard`, which the editor's
- * own copy reads.
+ * own copy reads. So in Editing mode, moving text that holds suggestions
+ * (cut and paste, or a drag within the editor) settles them as if they were
+ * accepted.
+ *
+ * With `@lexical/history`, each suggested deletion is an undo step of its
+ * own: it splits a TextNode and sets NodeState, which history does not merge
+ * the way it merges a run of character deletions in Editing mode.
  *
  * Two people deciding the same suggestion at the same time (one accepts,
  * one rejects), or deciding it while someone edits its text, is not
@@ -1924,8 +1935,9 @@ function $isLeftEmpty(
  * The text of the document, or of `selection`, in the accepted view: as if
  * every pending suggestion were rejected. Pending insertions are left out
  * and pending deletions are ordinary text. This is what a reader that
- * cannot show suggestions should see (search indexing, an export, an agent,
- * the clipboard), since nothing pending has been agreed to.
+ * cannot show suggestions should see (search indexing, an export, an
+ * agent), since nothing pending has been agreed to. The clipboard gets the
+ * preview instead, see {@link SuggestionExtension}.
  *
  * Without pending suggestions in it this is `getTextContent()` of the root
  * or of the selection. With them, the text of the remaining leaves is joined

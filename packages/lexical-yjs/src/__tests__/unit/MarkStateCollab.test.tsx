@@ -10,10 +10,14 @@ import type {Provider, UserState} from '@lexical/yjs';
 
 import {getExtensionDependencyFromEditor} from '@lexical/extension';
 import {
+  $acceptSuggestion,
   $addMarkID,
   $getNodeMarkIDs,
   $removeMarkID,
   MarkStateExtension,
+  SuggestedDeletionExtension,
+  SuggestedInsertionExtension,
+  SuggestionExtension,
 } from '@lexical/mark';
 import {LexicalCollaboration} from '@lexical/react/LexicalCollaborationContext';
 import {
@@ -32,10 +36,14 @@ import {
   $isElementNode,
   $isTextNode,
   $setSelection,
+  type AnyLexicalExtensionArgument,
+  configExtension,
+  CONTROLLED_TEXT_INSERTION_COMMAND,
   defineExtension,
   type ElementNode,
   type LexicalEditor,
   type LexicalNode,
+  REMOVE_TEXT_COMMAND,
   type TextNode,
   UNDO_COMMAND,
 } from 'lexical';
@@ -106,6 +114,7 @@ class Client implements Provider {
     clientID: number,
     readonly version: Version = 'v2',
     readonly withMarkState = true,
+    readonly extensions: readonly AnyLexicalExtensionArgument[] = [],
   ) {
     this.doc = new Y.Doc({gc: false});
     this.doc.clientID = clientID;
@@ -154,9 +163,11 @@ class Client implements Provider {
   start(parent: HTMLElement) {
     const extension = defineExtension({
       $initialEditorState: null,
-      dependencies: this.withMarkState
-        ? [RichTextExtension, MarkStateExtension]
-        : [RichTextExtension],
+      dependencies: [
+        RichTextExtension,
+        ...(this.withMarkState ? [MarkStateExtension] : []),
+        ...this.extensions,
+      ],
       name: '[root]',
       onError: (error: Error) => {
         throw error;
@@ -345,12 +356,22 @@ async function setupPeers(
   $init: () => void = () => {},
   version: Version = 'v2',
   withMarkState: readonly boolean[] = [],
+  extensions: (
+    index: number,
+  ) => readonly AnyLexicalExtensionArgument[] = () => [],
 ) {
   const network = new Network();
   const parent = document.createElement('div');
   document.body.appendChild(parent);
   const clients = ids.map(
-    (id, i) => new Client(network, id, version, withMarkState[i] !== false),
+    (id, i) =>
+      new Client(
+        network,
+        id,
+        version,
+        withMarkState[i] !== false,
+        extensions(i),
+      ),
   );
   network.clients.push(...clients);
   for (const client of clients) {
@@ -697,6 +718,83 @@ describe('MarkStateExtension with collaboration: concurrent changes to the same 
  * marked, or be dropped. The two-peer versions of the races above are
  * correct.
  */
+describe('SuggestionExtension with collaboration v2', () => {
+  /** `+id` for a pending insertion, `-id` for a pending deletion */
+  function $describeSuggestions(node: LexicalNode): string {
+    if ($isElementNode(node)) {
+      return `${node.getType()}(${node
+        .getChildren()
+        .map($describeSuggestions)
+        .join(' ')})`;
+    }
+    const tags = [
+      ...$getNodeMarkIDs(SuggestedInsertionExtension, node).map(id => '+' + id),
+      ...$getNodeMarkIDs(SuggestedDeletionExtension, node).map(id => '-' + id),
+    ];
+    return (
+      JSON.stringify(node.getTextContent()) +
+      (tags.length > 0 ? `[${tags.join(',')}]` : '')
+    );
+  }
+
+  function suggestions(client: Client): string {
+    return client
+      .getEditor()
+      .read(() =>
+        $getRoot().getChildren().map($describeSuggestions).join(' / '),
+      );
+  }
+
+  for (const order of CLIENT_ID_ORDERS) {
+    test(`typing inside a peer's pending deletion, then accepting the deletion (client ids ${order.join(',')})`, async () => {
+      const ctx = await setupPeers(
+        order,
+        () => {},
+        'v2',
+        [],
+        index => {
+          const author = index === 0 ? 'a' : 'b';
+          let count = 0;
+          return [
+            configExtension(SuggestionExtension, {
+              author,
+              createSuggestionID: () => `${author}${++count}`,
+              isOwnSuggestion: (id, by) => id.startsWith(by),
+              suggesting: true,
+            }),
+          ];
+        },
+      );
+      const [a, b] = ctx.clients;
+      // A suggests deleting "grew"
+      await a.update(() => {
+        $select(8, 12);
+        a.getEditor().dispatchCommand(REMOVE_TEXT_COMMAND, null);
+      });
+      await ctx.sync();
+      // B, who sees it, types inside it
+      await b.update(() => {
+        $select(10);
+        b.getEditor().dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, 'o');
+      });
+      await ctx.sync();
+      const pending =
+        'paragraph("Revenue " "gr"[-a1] "o"[+b1] "ew"[-a1] " 4% in Q3.")';
+      expect(suggestions(a)).toBe(pending);
+      expect(suggestions(b)).toBe(pending);
+      // Accepting A's deletion leaves B's insertion pending
+      await a.update(() => {
+        expect($acceptSuggestion('a1')).toBe(true);
+      });
+      await ctx.sync();
+      const accepted = 'paragraph("Revenue " "o"[+b1] " 4% in Q3.")';
+      expect(suggestions(a)).toBe(accepted);
+      expect(suggestions(b)).toBe(accepted);
+      expect(a.doc.toJSON()).toEqual(b.doc.toJSON());
+    });
+  }
+});
+
 describe('MarkStateExtension with collaboration: known limitations', () => {
   // v1: removing the last id of a TextNode lets normalization merge it with
   // its neighbors, which v1 syncs as a delete and a re-insert of the text, so

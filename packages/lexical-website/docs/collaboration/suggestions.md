@@ -41,7 +41,12 @@ the way you keep a comment thread.
 
 With the [Yjs 14 binding](./y.md), each key is stored as a paired run around
 the characters, so two people suggesting on the same text both keep their
-marks.
+marks. `@lexical/yjs` (collaboration v1 and v2) syncs the same NodeState, and
+a suggestion made, extended by a collaborator and decided on one client
+reaches the others, but it stores each TextNode's ids as one value: when two
+people suggest on the same text at the same time, one person's ids win there
+and the other's suggestion is dropped from that text (the text stays). Use
+the Yjs 14 binding when several people suggest at once.
 
 ## Usage
 
@@ -97,10 +102,20 @@ suggestions it minted since it was created.
 | Cut and copy | The clipboard gets the preview of the selection: pending deletions left out, pending insertions kept, in `text/plain`, `text/html` and the Lexical format, without suggestion ids. |
 | Paragraph breaks, inserting or deleting a line break, tabs, formatting, indent, drag and drop | Refused in this version. |
 
+The clipboard gets the preview in Editing mode as well. Moving text that
+holds suggestions there, by cut and paste or by dragging it within the
+editor, settles them as if they were accepted: the moved text has no
+suggestion ids and leaves out the text pending deletion, without anyone
+deciding them. Accept or reject the suggestions in a passage before moving
+it.
+
 A refused edit changes nothing and dispatches `SUGGESTION_REFUSED_COMMAND`
 with `{command, reason}`, so the app can explain why. Commands from other
 packages (lists, tables, block type) are not intercepted: disable them while
-suggesting.
+suggesting. Neither are Markdown shortcuts (`registerMarkdownShortcuts`),
+which run from an update listener rather than a command: typing `# ` or `- `
+at the start of a paragraph turns it into a heading or a list for real.
+Unregister them while suggesting.
 
 One refusal is not complete. A composition (IME) cannot be cancelled, so
 when it starts over a selection that cannot be marked (one that holds a line
@@ -123,7 +138,11 @@ they are:
 A forward delete made this way is recorded, with the caret left before the
 struck text rather than after it, so repeating it does not move on (the
 Delete key itself does). Code that should delete for real can turn
-`suggesting` off around its update.
+`suggesting` off around its update, when that update is `{discrete: true}`
+and not made inside another update (a command handler, a listener). The
+check runs again at the end of every later update before it commits, and
+reads `suggesting` then: after a non-discrete or nested update, the text
+comes back as a pending deletion.
 
 ## Deciding
 
@@ -302,6 +321,12 @@ assistive technology.
   the editor cannot tell that case from one where the collaborator left them
   alone. Reject the suggestion's deletion, or accept it, to settle it; no
   text is lost either way.
+- With `@lexical/history`, each suggested Backspace or Delete is an undo
+  step of its own, where Editing mode undoes a run of them at once. History
+  merges deletions of one character in one TextNode; a suggested deletion
+  splits the TextNode and marks the text, and the only other way to merge
+  an update, `HISTORY_MERGE_TAG`, would also hide it from listeners that
+  skip that tag (`OnChangePlugin` does by default).
 - Pending suggestions are in the document, so everyone who can read it
   receives them, even when the UI hides them.
 - Rejected text stays in undo history and in saved versions, like any text

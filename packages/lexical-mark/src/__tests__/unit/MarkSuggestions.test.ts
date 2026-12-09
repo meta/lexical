@@ -11,6 +11,7 @@ import {
   buildEditorFromExtensions,
   getExtensionDependencyFromEditor,
 } from '@lexical/extension';
+import {HistoryExtension} from '@lexical/history';
 import {$generateHtmlFromNodes} from '@lexical/html';
 import {$createLinkNode, $isLinkNode, LinkExtension} from '@lexical/link';
 import {
@@ -88,8 +89,9 @@ import {
   type SerializedEditorState,
   type SerializedTextNode,
   type TextNode,
+  UNDO_COMMAND,
 } from 'lexical';
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {describe, expect, onTestFinished, test} from 'vitest';
 
@@ -502,6 +504,78 @@ describe('SuggestionExtension', () => {
       deleteForward(editor, 2);
       expect(tree(editor)).toBe('paragraph("a" "bc"[-s1] "d")');
       expect(caret(editor)).toBe(3);
+    });
+
+    test('each suggested deletion is its own undo step, unlike in Editing mode', () => {
+      // A documented limit: @lexical/history merges consecutive deletions of
+      // one character in one TextNode into one undo step. A suggested
+      // deletion splits the TextNode and sets NodeState, so it is a step of
+      // its own. Tagging it HISTORY_MERGE_TAG would merge it, but would also
+      // hide it from listeners that skip that tag, as OnChangePlugin does.
+      let now = 0;
+      let count = 0;
+      const editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            RichTextExtension,
+            configExtension(HistoryExtension, {
+              disabled: false,
+              now: () => now,
+            }),
+            configExtension(SuggestionExtension, {
+              author: 'ana',
+              createSuggestionID: () => `s${++count}`,
+              suggesting: true,
+            }),
+          ],
+          name: '[root]',
+        }),
+      );
+      onTestFinished(() => editor.dispose());
+      const reset = () => {
+        update(editor, () => {
+          $getRoot()
+            .clear()
+            .append($createParagraphNode().append($createTextNode('abcd')));
+        });
+        now += 1000;
+        select(editor, 4);
+      };
+      const backspaces = (suggesting: boolean) => {
+        for (let i = 0; i < 3; i++) {
+          now += 10;
+          if (suggesting) {
+            backspace(editor);
+          } else {
+            // What the core's Backspace does without a DOM to extend the
+            // selection with
+            const at = caret(editor) as number;
+            update(editor, () => {
+              $select(at - 1, at).removeText();
+            });
+          }
+        }
+      };
+      const undo = () => dispatch(editor, UNDO_COMMAND, undefined);
+      // Editing mode: one Ctrl+Z restores the three characters
+      setSuggesting(editor, false);
+      reset();
+      backspaces(false);
+      expect(tree(editor)).toBe('paragraph("a")');
+      undo();
+      expect(tree(editor)).toBe('paragraph("abcd")');
+      // Suggesting mode: one Ctrl+Z per Backspace
+      setSuggesting(editor, true);
+      now += 1000;
+      reset();
+      backspaces(true);
+      expect(tree(editor)).toBe('paragraph("a" "bcd"[-s1])');
+      undo();
+      expect(tree(editor)).toBe('paragraph("ab" "cd"[-s1])');
+      undo();
+      expect(tree(editor)).toBe('paragraph("abc" "d"[-s1])');
+      undo();
+      expect(tree(editor)).toBe('paragraph("abcd")');
     });
 
     test('a character is a whole grapheme cluster', () => {
@@ -1743,11 +1817,43 @@ describe('SuggestionExtension', () => {
       expect(tree(editor)).toBe('paragraph("aef")');
     });
 
-    test.each([
+    // The tags of `BINDING_UPDATE_TAGS` in MarkStateExtension
+    const bindingUpdateTags = [
       'lexical-y-normalize',
       'lexical-y-refresh',
       'lexical-y-registration',
-    ])(
+    ];
+
+    test('the update tags of the @lexical/y binding are all known here', () => {
+      // A tag the binding adds for an update of its own must be added to
+      // BINDING_UPDATE_TAGS too, or its updates would count as the user's
+      const sourceDir = resolve(__dirname, '../../../../lexical-y/src');
+      const found = new Set<string>();
+      const patterns = [
+        // A constant that names a tag
+        /\bconst\s+\w*_TAG\s*=\s*['"`](lexical-y-[^'"`]+)['"`]/g,
+        // A tag written where an update or its tags are given
+        /(?:\btag:\s*\[?[^\]\n]*?|\$addUpdateTag\(\s*|\$hasUpdateTag\(\s*|\btags\.has\(\s*)['"`](lexical-y-[^'"`]+)['"`]/g,
+      ];
+      const files = readdirSync(sourceDir, {recursive: true}).map(String);
+      for (const file of files) {
+        if (
+          !/\.tsx?$/.test(file) ||
+          file.split(/[\\/]/).includes('__tests__')
+        ) {
+          continue;
+        }
+        const source = readFileSync(resolve(sourceDir, file), 'utf8');
+        for (const pattern of patterns) {
+          for (const match of source.matchAll(pattern)) {
+            found.add(match[1]);
+          }
+        }
+      }
+      expect([...found].sort()).toEqual(bindingUpdateTags);
+    });
+
+    test.each(bindingUpdateTags)(
       "an update of the @lexical/y binding's own (%s) is not the user's edit",
       tag => {
         const {editor} = createTestEditor({text: 'abcdef'});

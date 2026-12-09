@@ -333,6 +333,9 @@ describe('suggestions between two peers of @lexical/y', () => {
   // B's pending deletion. Telling the two apart needs the collaboration
   // layer. Until then the text comes back visibly, rather than text that is
   // still in the document being lost when the collaborator left it alone.
+  // Fixed by: a follow-up pull request to `@lexical/y` in which the binding
+  // reports that a collaborator deleted items the composition replaced, so
+  // that `@lexical/mark` does not put that text back.
   test.fails(
     'should leave deleted the text that a composition replaced when a collaborator deleted the same text meanwhile',
     async () => {
