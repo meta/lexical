@@ -209,9 +209,9 @@ function nextCharLineTop(domText: Text, offset: number): number {
  * The offset at which the text soft-wraps onto its last visual line: the
  * first offset whose following character renders on the bottom line. A
  * caret placed there belongs to the last line for arrow key purposes,
- * although every engine reports its collapsed range rect at the end of the
- * previous line. Measured from the rendered line boxes so the test does not
- * depend on font metrics.
+ * although engines disagree on which side of the boundary the collapsed
+ * range's own rect reports. Measured from the rendered line boxes so the
+ * test does not depend on font metrics.
  */
 function findLastLineStartOffset(domText: Text): number {
   const {length} = domText.data;

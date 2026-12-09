@@ -2491,43 +2491,47 @@ function $isSelectionBeforeTable(
 }
 
 /**
- * Returns the rect of the visual line the caret's adjacent character renders
- * on, or null when it cannot be measured. A collapsed range at a soft wrap
- * reports its rect at the end of the previous line while the adjacent
- * character renders on the next one, so comparing the two detects the
- * ambiguous wrap boundary, where only the caret's affinity (not exposed in
- * the DOM) tells the two positions apart. The character to the left is
- * measured when the caret ends its text node; engines without layout (such
- * as jsdom) get null and the caller keeps the collapsed range's own rect.
- * The measurement stays within the start container, so a wrap whose next
- * line starts a new text node is not detected as ambiguous.
+ * Returns whether the characters on either side of the caret render on
+ * different visual lines, which is the case exactly when the caret sits at
+ * a soft wrap boundary: "end of line N" and "start of line N+1" are the
+ * same DOM position, and only the caret's affinity (not exposed in the
+ * DOM) tells them apart. Both characters are measured as non-collapsed
+ * ranges, whose rect every engine reports on the line the character
+ * renders on. The collapsed range's own rect would not do: engines
+ * disagree on which side of the boundary it reports (Chromium and Firefox
+ * at the end of the previous line, WebKit at the start of the next one).
+ * Both characters must be in the start container, so a wrap whose next
+ * line starts a new text node is not detected as a boundary; engines
+ * without layout (such as jsdom) get false.
  */
-function getVisualLineRectAtCaret(range: Range): DOMRect | null {
+function isAtVisualWrapBoundary(range: Range): boolean {
   if (typeof range.getClientRects !== 'function') {
-    return null;
+    return false;
   }
   const {startContainer, startOffset} = range;
   if (!isDOMTextNode(startContainer)) {
-    return null;
+    return false;
   }
   const {length} = startContainer.data;
+  // A boundary needs a character on each side, within the container.
+  if (startOffset < 1 || startOffset >= length) {
+    return false;
+  }
   // The range may alias the live selection, so mutate a clone only
   const characterRange = range.cloneRange();
-  for (const [start, end] of [
-    [startOffset, startOffset + 1],
-    [startOffset - 1, startOffset],
-  ]) {
-    if (start < 0 || end > length || start >= end) {
-      continue;
-    }
+  const lineTop = (start: number, end: number): number | null => {
     characterRange.setStart(startContainer, start);
     characterRange.setEnd(startContainer, end);
     const rects = characterRange.getClientRects();
-    if (rects.length > 0) {
-      return rects[rects.length - 1];
-    }
-  }
-  return null;
+    return rects.length > 0 ? rects[rects.length - 1].top : null;
+  };
+  const beforeTop = lineTop(startOffset - 1, startOffset);
+  const afterTop = lineTop(startOffset, startOffset + 1);
+  return (
+    beforeTop !== null &&
+    afterTop !== null &&
+    Math.abs(beforeTop - afterTop) > 4
+  );
 }
 
 function $handleArrowKey(
@@ -2823,22 +2827,14 @@ function $handleArrowKey(
         // A collapsed range at a soft wrap sits between two visual lines:
         // "end of line N" and "start of line N+1" are the same DOM position,
         // and only the caret's affinity, which the DOM does not expose,
-        // tells them apart. The collapsed range always reports its rect at
-        // the end of the previous line, so when the adjacent character
-        // renders on a different line the position is ambiguous: rather
-        // than guess the affinity, let the native movement run and correct
-        // the landing if it leaves the cell's column (see
-        // $handleTableSelectionChangeCommand). This deferral is
+        // tells them apart. Rather than guess the affinity, let the native
+        // movement run and correct the landing if it leaves the cell's
+        // column (see $handleTableSelectionChangeCommand). This deferral is
         // collapsed-caret only: with shift, the keypress extends the
         // selection and the correction cannot repair a non-collapsed
         // landing, so the pre-existing caret-rect behavior is kept there.
         const caretRect = range.getBoundingClientRect();
-        const adjacentCharacterRect = getVisualLineRectAtCaret(range);
-        if (
-          !event.shiftKey &&
-          adjacentCharacterRect !== null &&
-          Math.abs(adjacentCharacterRect.top - caretRect.top) > 4
-        ) {
+        if (!event.shiftKey && isAtVisualWrapBoundary(range)) {
           const cords = tableNode.getCordsFromCellNode(
             anchorCellNode,
             tableObserver.table,
