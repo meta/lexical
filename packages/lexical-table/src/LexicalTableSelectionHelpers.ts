@@ -2771,18 +2771,28 @@ function $handleArrowKey(
           editor.getElementByKey(anchorCellTable.getKey()),
         );
         if (anchorCellTableElement != null) {
+          // The recursive frame needs the nested table's grid, but the
+          // observer belongs to the outer table: assigning it permanently
+          // would leave every later grid lookup on the outer table reading
+          // the nested grid and throwing for its own cells. Restore it on
+          // the way out, throws included.
+          const outerTable = tableObserver.table;
           tableObserver.table = getTable(
             anchorCellTable,
             anchorCellTableElement,
           );
-          return $handleArrowKey(
-            editor,
-            event,
-            direction,
-            anchorCellTable,
-            tableObserver,
-            tableObservers,
-          );
+          try {
+            return $handleArrowKey(
+              editor,
+              event,
+              direction,
+              anchorCellTable,
+              tableObserver,
+              tableObservers,
+            );
+          } finally {
+            tableObserver.table = outerTable;
+          }
         }
       }
 
