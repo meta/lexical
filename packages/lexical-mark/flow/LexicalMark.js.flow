@@ -19,9 +19,11 @@ import type {
   StaticNodeTypeAccessor,
   TextNode,
   SerializedElementNode,
+  LexicalCommand,
   LexicalEditor,
   LexicalExtension,
   ExtensionConfigBase,
+  SerializedEditorState,
 } from 'lexical';
 import type {ReadonlySignal, Signal} from '@lexical/extension';
 import {ElementNode, LexicalNode} from 'lexical';
@@ -215,6 +217,23 @@ export type MarkFlavorDefinition<Name extends string, Key extends string> = {
   className?: string,
   overlapClassName?: string,
   config?: Partial<MarkStateConfig>,
+  $getInsertedTextIDs?: (
+    context: MarkInsertedTextContext,
+  ) => ReadonlyArray<string>,
+};
+
+/**
+ * @experimental
+ */
+export type MarkInsertedTextContext = {
+  readonly node: LexicalNode,
+  readonly beforeIDs: ReadonlyArray<string>,
+  readonly afterIDs: ReadonlyArray<string>,
+  readonly beforeNode: null | LexicalNode,
+  readonly afterNode: null | LexicalNode,
+  readonly replacedIDs: null | ReadonlyArray<string>,
+  readonly ownIDs: ReadonlyArray<string>,
+  readonly defaultIDs: ReadonlyArray<string>,
 };
 
 /**
@@ -331,3 +350,244 @@ declare export var MarkStateExtension: MarkFlavorExtension<
   '@lexical/mark/MarkState',
   'markIds',
 >;
+
+/**
+ * @experimental
+ */
+declare export var SUGGESTED_INSERTION_STATE_KEY: 'suggestedInsertionIds';
+
+/**
+ * @experimental
+ */
+declare export var SUGGESTED_DELETION_STATE_KEY: 'suggestedDeletionIds';
+
+/**
+ * @experimental
+ */
+declare export var SuggestedInsertionExtension: MarkFlavorExtension<
+  '@lexical/mark/SuggestedInsertion',
+  'suggestedInsertionIds',
+>;
+
+/**
+ * @experimental
+ */
+declare export var SuggestedDeletionExtension: MarkFlavorExtension<
+  '@lexical/mark/SuggestedDeletion',
+  'suggestedDeletionIds',
+>;
+
+/**
+ * @experimental
+ */
+export type SuggestionRefusalReason =
+  | 'block-boundary'
+  | 'formatting'
+  | 'multiline'
+  | 'unsplittable-text'
+  | 'unsupported';
+
+/**
+ * @experimental
+ */
+export type SuggestionRefusal = {
+  command: LexicalCommand<unknown>,
+  reason: SuggestionRefusalReason,
+};
+
+/**
+ * @experimental
+ */
+declare export var SUGGESTION_REFUSED_COMMAND: LexicalCommand<SuggestionRefusal>;
+
+/**
+ * @experimental
+ */
+export type SuggestionConfig = {
+  suggesting: boolean,
+  author: string,
+  createSuggestionID: (author: string) => string,
+  isOwnSuggestion: null | ((id: string, author: string) => boolean),
+};
+
+/**
+ * @experimental
+ */
+export type SuggestionOutput = {
+  suggesting: Signal<boolean>,
+  author: Signal<string>,
+  createSuggestionID: Signal<(author: string) => string>,
+  isOwnSuggestion: Signal<null | ((id: string, author: string) => boolean)>,
+};
+
+/**
+ * @experimental
+ */
+export type SuggestionInit = {...};
+
+/**
+ * @experimental
+ */
+declare export var SuggestionExtension: LexicalExtension<
+  SuggestionConfig,
+  '@lexical/mark/Suggestion',
+  SuggestionOutput,
+  SuggestionInit,
+>;
+
+/**
+ * @experimental
+ */
+declare export function $acceptSuggestion(id: string): boolean;
+
+/**
+ * @experimental
+ */
+declare export function $rejectSuggestion(id: string): boolean;
+
+/**
+ * @experimental
+ */
+declare export function $acceptSuggestions(ids: Iterable<string>): boolean;
+
+/**
+ * @experimental
+ */
+declare export function $rejectSuggestions(ids: Iterable<string>): boolean;
+
+/**
+ * @experimental
+ */
+declare export function $getAcceptedTextContent(
+  selection?: null | BaseSelection,
+): string;
+
+/**
+ * @experimental
+ */
+declare export function $getSuggestionPreviewTextContent(
+  ids?: Iterable<string>,
+  selection?: null | BaseSelection,
+): string;
+
+/**
+ * @experimental
+ */
+declare export function getAcceptedJSON<T extends SerializedEditorState>(
+  serialized: T,
+): T;
+
+/**
+ * @experimental
+ */
+declare export function getSuggestionPreviewJSON<
+  T extends SerializedEditorState,
+>(
+  serialized: T,
+  ids?: Iterable<string>,
+): T;
+
+/**
+ * @experimental
+ */
+declare export function $exportAcceptedJSON(): SerializedEditorState;
+
+/**
+ * @experimental
+ */
+declare export function $exportSuggestionPreviewJSON(
+  ids?: Iterable<string>,
+): SerializedEditorState;
+
+/**
+ * @experimental
+ */
+export type SuggestionKind = 'insertion' | 'deletion';
+
+/**
+ * @experimental
+ */
+export type SuggestionMarkupConfig = {
+  describe:
+    | null
+    | ((kind: SuggestionKind, ids: ReadonlyArray<string>) => null | string),
+  details: null | ((ids: ReadonlyArray<string>) => null | string),
+};
+
+/**
+ * @experimental
+ */
+export type SuggestionMarkupOutput = {
+  describe: Signal<
+    | null
+    | ((kind: SuggestionKind, ids: ReadonlyArray<string>) => null | string),
+  >,
+  details: Signal<null | ((ids: ReadonlyArray<string>) => null | string)>,
+};
+
+/**
+ * @experimental
+ */
+declare export var SuggestionMarkupExtension: LexicalExtension<
+  SuggestionMarkupConfig,
+  '@lexical/mark/SuggestionMarkup',
+  SuggestionMarkupOutput,
+  void,
+>;
+
+/**
+ * @experimental
+ */
+export type SuggestionInfo = {
+  id: string,
+  kinds: ReadonlyArray<SuggestionKind>,
+  text: string,
+  deletedText: string,
+  insertedText: string,
+};
+
+/**
+ * @experimental
+ */
+export type SuggestionAtSelection = {
+  ids: ReadonlyArray<string>,
+  kinds: ReadonlyArray<SuggestionKind>,
+  text: string,
+  suggestions: ReadonlyArray<SuggestionInfo>,
+};
+
+/**
+ * @experimental
+ */
+export type SuggestionAtSelectionListener = (
+  suggestion: null | SuggestionAtSelection,
+  previous: null | SuggestionAtSelection,
+) => void;
+
+/**
+ * @experimental
+ */
+declare export var SELECT_NEXT_SUGGESTION_COMMAND: LexicalCommand<void>;
+
+/**
+ * @experimental
+ */
+declare export var SELECT_PREVIOUS_SUGGESTION_COMMAND: LexicalCommand<void>;
+
+/**
+ * @experimental
+ */
+declare export function $getSuggestionAtSelection(): null | SuggestionAtSelection;
+
+/**
+ * @experimental
+ */
+declare export function $selectAdjacentSuggestion(isBackward: boolean): boolean;
+
+/**
+ * @experimental
+ */
+declare export function registerSuggestionAtSelectionListener(
+  editor: LexicalEditor,
+  listener: SuggestionAtSelectionListener,
+): () => void;

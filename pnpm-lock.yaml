@@ -995,6 +995,9 @@ importers:
 
   packages/lexical-mark:
     dependencies:
+      '@lexical/clipboard':
+        specifier: workspace:*
+        version: link:../lexical-clipboard
       '@lexical/extension':
         specifier: workspace:*
         version: link:../lexical-extension
