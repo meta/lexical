@@ -349,6 +349,52 @@ function checkLiterals(
   };
 }
 
+declare module 'mdast-util-to-markdown' {
+  interface ConstructNameMap {
+    /**
+     * The content of a table cell as MdastTableExtension writes it, escaping
+     * its pipes once the handlers have written it. Unlike `tableCell`, it
+     * makes no character unsafe.
+     */
+    lexicalTableCell: 'lexicalTableCell';
+  }
+}
+
+/**
+ * Whether `node` is a link that the default handler may write as an autolink
+ * (`<…>`), its text being its URL or the address of its `mailto:` URL, and
+ * that micromark would not read back as one. Beside that text, the handler
+ * checks only that the URL starts with a scheme of letters, `+`, `.` or
+ * `-` and holds no space, `<`, `>` or control character, and whatever this
+ * returns, it writes a link with a title or another scheme in resource
+ * form. The patterns are micromark's autolink grammar: an email's local part
+ * takes its `asciiAtext` (no `!`, unlike the CommonMark spec), each domain
+ * label 63 alphanumerics or `-` at most, starting and ending with an
+ * alphanumeric, and a scheme 2 to 32 characters.
+ * In a table cell (`isInTableCell`), a pipe escaped in an email cannot read
+ * back, nor one after an odd run of backslashes in a URL, which GFM reads
+ * as a pipe.
+ */
+function isUnreadableAutolink(node: Link, isInTableCell: boolean): boolean {
+  const child = node.children.length === 1 ? node.children[0] : null;
+  if (child === null || child.type !== 'text') {
+    return false;
+  }
+  if (child.value === node.url) {
+    return (
+      !/^[a-z][\d+.a-z-]{1,31}:[^\0- <>\u007F]*$/i.test(node.url) ||
+      (isInTableCell && /(?:^|[^\\])(?:\\\\)*\\\|/.test(node.url))
+    );
+  }
+  return (
+    'mailto:' + child.value === node.url &&
+    (!/^[#-'*+\--9=?A-Z^-~]+@[\da-z](?:[\da-z-]{0,61}[\da-z])?(?:\.[\da-z](?:[\da-z-]{0,61}[\da-z])?)*$/i.test(
+      child.value,
+    ) ||
+      (isInTableCell && child.value.includes('|')))
+  );
+}
+
 /**
  * A to-markdown extension whose handlers reproduce the literal Markdown syntax
  * captured on import (and stored on the Lexical nodes), by temporarily
@@ -412,7 +458,10 @@ const syntaxToMarkdown = (
       if (text !== null) {
         return text;
       }
-      if (style === 'inline') {
+      if (
+        style === 'inline' ||
+        isUnreadableAutolink(node, state.stack.includes('lexicalTableCell'))
+      ) {
         // Force `[text](url)` even when the text equals the URL (the
         // default handler would normalize that to an autolink).
         return withOptions(state, {resourceLink: true}, () =>
