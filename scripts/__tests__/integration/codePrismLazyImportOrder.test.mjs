@@ -57,10 +57,10 @@ describe('@lexical/code-prism built dist loads under Babel lazy (#9877)', () => 
   for (const file of files) {
     test(`${path.relative(process.cwd(), file)}`, () => {
       const esm = fs.readFileSync(file, 'utf8');
-      const {code: cjs} = transformSync(esm, {
+      const cjs = transformSync(esm, {
         configFile: false,
         plugins: [[lazyPlugin, {lazy: true}]],
-      });
+      })?.code;
       if (typeof cjs !== 'string') {
         throw new Error('Babel transform produced no output');
       }
