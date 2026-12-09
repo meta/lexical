@@ -837,7 +837,8 @@ compacted document. With `inherited: false` its verdict is `legacy`.
 
 Check the generation on every session and every write, as the fence
 already requires. A client that comes back holds the old generation, so
-its verdict is `stale` (or `legacy`): it loads the new document, which
+its verdict is `stale` when it brings material, `bootstrap` when it brings
+none, or `legacy` without a handshake: it loads the new document, which
 leaves it no undo history from before, and the edits it made meanwhile are
 handed off (see
 [Quarantine, capture and the handoff](#quarantine-capture-and-the-handoff)
