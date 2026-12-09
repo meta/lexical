@@ -7,9 +7,16 @@
  * @flow strict
  */
 
-type Props = Readonly<{
-  hasCellMerge?: boolean,
-  hasCellBackgroundColor?: boolean,
-  hasTabHandler?: boolean,
-}>;
-declare export function TablePlugin(props: Props): null;
+import * as React from 'react';
+
+export interface TablePluginProps {
+  hasCellMerge?: boolean;
+  hasCellBackgroundColor?: boolean;
+  hasTabHandler?: boolean;
+  hasHorizontalScroll?: boolean;
+  hasNestedTables?: boolean;
+}
+
+declare export function TablePlugin(
+  props: TablePluginProps,
+): React.JSX.Element | null;

@@ -5,7 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  *
  */
-import {$toggleLink} from '@lexical/link';
+import {$toggleLink, LinkNode} from '@lexical/link';
 import {
   $createParagraphNode,
   $createTextNode,
@@ -38,13 +38,13 @@ it.each(
     a.getDoc().clientID = reverse ? 200 : 100;
     b.getDoc().clientID = reverse ? 100 : 200;
     let c: Client | undefined;
-    a.start(container);
-    b.start(container);
+    a.start(container, undefined, {nodes: [LinkNode]});
+    b.start(container, undefined, {nodes: [LinkNode]});
     const history = (a.getEditor() as unknown as Record<symbol, UndoManager>)[
       Symbol.for('@lexical/yjs/UndoManager')
     ];
     const text = (client: Client) =>
-      client.getEditorState().read(() => $getRoot().getTextContent());
+      client.getEditor().read('latest', () => $getRoot().getTextContent());
     try {
       await waitForReact(() => {});
       await waitForReact(() =>
@@ -88,7 +88,7 @@ it.each(
       if (reload) {
         c = connection.createClient('3');
         c._updates.push(encodeStateAsUpdate(a.getDoc()));
-        c.start(container);
+        c.start(container, undefined, {nodes: [LinkNode]});
         await waitForReact(() => {});
         expect.soft(text(c)).toBe(text(a));
       }

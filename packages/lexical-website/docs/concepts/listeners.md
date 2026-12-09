@@ -14,10 +14,14 @@ const removeUpdateListener = editor.registerUpdateListener(({editorState}) => {
   // The latest EditorState can be found as `editorState`.
   // To read the contents of the EditorState, use the following API:
 
-  editorState.read(() => {
-    // Just like editor.update(), .read() expects a closure where you can use
-    // the $ prefixed helper functions.
-  });
+  editorState.read(
+    () => {
+      // Just like editor.update(), .read() expects a closure where you can use
+      // the $ prefixed helper functions.
+    },
+    // Passing the editor keeps $getEditor() and extension lookups working.
+    {editor},
+  );
 });
 
 // Do not forget to unregister the listener when no longer needed!
@@ -45,9 +49,12 @@ listener, as shown below:
 ```js
 editor.registerUpdateListener(({editorState}) => {
   // Read the editorState and maybe get some value.
-  editorState.read(() => {
-    // ...
-  });
+  editorState.read(
+    () => {
+      // ...
+    },
+    {editor},
+  );
 
   // Then schedule another update.
   editor.update(() => {
@@ -100,8 +107,8 @@ handle external UI state and UI features relating to specific types of node.
 
 If any existing nodes are in the DOM, and skipInitialization is not true, the listener
 will be called immediately with an updateTag of 'registerMutationListener' where all
-nodes have the 'created' NodeMutation. This can be controlled with the skipInitialization option
-(whose default was previously true for backwards compatibility with &lt;=0.16.1 but has been changed to false as of 0.21.0).
+nodes have the 'created' NodeMutation. This can be controlled with the skipInitialization option,
+which defaults to false.
 
 ```js
 const removeMutationListener = editor.registerMutationListener(

@@ -140,6 +140,8 @@ declare export function $getTableAndElementByKey(
 declare export class TableRowNode extends ElementNode {
   constructor(height?: ?number, key?: NodeKey): void;
   createDOM(config: EditorConfig): HTMLElement;
+  // $FlowFixMe[incompatible-variance]
+  updateDOM(prevNode: this): boolean;
   setHeight(height: number): ?number;
   getHeight(): ?number;
   insertNewAfter(
@@ -174,7 +176,7 @@ export type TableDOMTable = {
 };
 
 export type HTMLTableElementWithWithTableSelectionState = HTMLTableElement & Partial<{
-  [typeof LEXICAL_ELEMENT_KEY]: TableObserver | void;
+  [key: typeof LEXICAL_ELEMENT_KEY]: TableObserver | void;
 }>;
 
 declare export function applyTableHandlers(
@@ -190,8 +192,8 @@ declare export function $getElementForTableNode(
 ): TableDOMTable;
 
 declare export function getTableObserverFromTableElement(
-  tableElement: HTMLElement,
-): null | TableObserver;
+  tableElement: HTMLTableElementWithWithTableSelectionState,
+): TableObserver | null;
 
 declare export function getDOMCellFromTarget(node: Node): null | TableDOMCell;
 
@@ -486,3 +488,9 @@ declare export function $moveTableRow(
 ): void;
 
 declare export function $mergeCells(cellNodes: TableCellNode[]): TableCellNode | null;
+
+/** @experimental */
+declare export function $padTableRows(
+  tableNode: TableNode,
+  $shouldPad?: (row: TableRowNode) => boolean,
+): boolean;

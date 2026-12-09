@@ -35,7 +35,9 @@ import {
   isHTMLElement,
   type LexicalNode,
   setDOMStyleObject,
+  stringValue,
   TextNode,
+  transformValue,
   type ValueOrUpdater,
 } from 'lexical';
 
@@ -71,10 +73,6 @@ export type StyleTuple = Exclude<
 
 export const NO_STYLE: StyleObject = Object.freeze({});
 
-function parse(v: unknown): StyleObject {
-  return typeof v === 'string' ? getStyleObjectFromRawCSS(v) : NO_STYLE;
-}
-
 function unparse(style: StyleObject): string {
   const styles: string[] = [];
   for (const [k, v] of Object.entries(style)) {
@@ -97,12 +95,10 @@ function isEqual(a: StyleObject, b: StyleObject): boolean {
     return true;
   }
   for (const k in a) {
-    if (
-      !(
-        k in b &&
-        isEqualValue(a[k as keyof StyleObject], b[k as keyof StyleObject])
-      )
-    ) {
+    if (!(
+      k in b &&
+      isEqualValue(a[k as keyof StyleObject], b[k as keyof StyleObject])
+    )) {
       return false;
     }
   }
@@ -116,7 +112,10 @@ function isEqual(a: StyleObject, b: StyleObject): boolean {
 
 export const styleState = createState('style', {
   isEqual,
-  parse,
+  // Serialized as a CSS string: `stringValue()` accepts any string (and
+  // parses anything else as ''), then `transformValue` turns it into a
+  // StyleObject. `unparse` is the reverse direction.
+  parse: transformValue(stringValue(), getStyleObjectFromRawCSS),
   unparse,
 });
 
@@ -244,8 +243,7 @@ export function $selectionHasStyle(): boolean {
 
 export function $patchSelectedTextStyle(
   styleObjectOrCallback:
-    | StyleObject
-    | ((prevStyles: StyleObject) => StyleObject),
+    StyleObject | ((prevStyles: StyleObject) => StyleObject),
 ): boolean {
   let selection = $getSelection();
   if (!selection) {

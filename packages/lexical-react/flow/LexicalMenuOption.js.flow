@@ -7,14 +7,13 @@
  * @flow strict
  */
 
-import type {RefObject} from 'react';
 import * as React from 'react';
 
 declare export class MenuOption {
   key: string;
-  ref?: RefObject<HTMLElement | null>;
-  icon?: React.MixedElement;
-  title?: React.MixedElement | string;
+  ref?: React.RefObject<HTMLElement | null>;
+  icon?: React.JSX.Element;
+  title?: React.JSX.Element | string;
   constructor(key: string): void;
   setRefElement(element: HTMLElement | null): void;
 }

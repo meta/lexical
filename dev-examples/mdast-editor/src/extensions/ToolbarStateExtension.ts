@@ -15,13 +15,7 @@ import {$getSelection, $isRangeSelection, defineExtension} from 'lexical';
 import {MdastEditorExtension} from './MdastEditorExtension';
 
 export type BlockType =
-  | 'paragraph'
-  | 'h1'
-  | 'h2'
-  | 'h3'
-  | 'bullet'
-  | 'number'
-  | 'check';
+  'paragraph' | 'h1' | 'h2' | 'h3' | 'bullet' | 'number' | 'check';
 
 interface ToolbarSelectionState {
   blockType: BlockType;

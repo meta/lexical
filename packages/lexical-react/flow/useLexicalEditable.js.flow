@@ -7,6 +7,4 @@
  * @flow strict
  */
 
-import type {LexicalEditor} from 'lexical';
-
 declare export hook useLexicalEditable(): boolean;

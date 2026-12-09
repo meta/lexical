@@ -7,9 +7,8 @@
  * @flow strict
  */
 
-/**
- * LexicalSelectionAlwaysOnDisplay
- */
-declare export function SelectionAlwaysOnDisplay({
-  onReposition?: (node: HTMLElement[]) => void,
-}): null;
+type Props = Readonly<{
+  onReposition?: (node: ReadonlyArray<HTMLElement>) => void,
+}>;
+
+declare export function SelectionAlwaysOnDisplay(props: Props): null;

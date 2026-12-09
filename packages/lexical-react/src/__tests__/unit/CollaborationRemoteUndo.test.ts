@@ -73,15 +73,15 @@ it.each([
         }),
       );
       const text = () =>
-        a.getEditorState().read(() => $getRoot().getTextContent());
+        a.getEditor().read('latest', () => $getRoot().getTextContent());
       expect(text()).toBe('Release notes\n\nThis is a test. Word');
       await waitForReact(() =>
         a.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
       );
       expect(text()).toBe('Release notes\n\nWord');
-      expect(b.getEditorState().read(() => $getRoot().getTextContent())).toBe(
-        text(),
-      );
+      expect(
+        b.getEditor().read('latest', () => $getRoot().getTextContent()),
+      ).toBe(text());
       await waitForReact(() =>
         b.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
       );
@@ -95,7 +95,7 @@ it.each([
       reloaded.start(container);
       await waitForReact(() => {});
       expect(
-        reloaded.getEditorState().read(() => $getRoot().getTextContent()),
+        reloaded.getEditor().read('latest', () => $getRoot().getTextContent()),
       ).toBe(text());
       await waitForReact(() =>
         a.getEditor().dispatchCommand(REDO_COMMAND, undefined),
@@ -108,7 +108,7 @@ it.each([
       );
       for (const client of [a, b, reloaded]) {
         expect(
-          client.getEditorState().read(() => $getRoot().getTextContent()),
+          client.getEditor().read('latest', () => $getRoot().getTextContent()),
         ).toBe('Release notes\n\nThis is a test. Word Later');
       }
     } finally {
@@ -196,7 +196,7 @@ it.each(
           }),
         );
       const properties = (client: Client) =>
-        client.getEditorState().read(() => {
+        client.getEditor().read('latest', () => {
           const paragraph = $getRoot().getLastChildOrThrow();
           if (!$isElementNode(paragraph)) throw new Error('Expected paragraph');
           const {children: _children, ...rest} = paragraph.exportJSON();
@@ -215,7 +215,9 @@ it.each(
       if (!remote) {
         for (const client of [a, b]) {
           expect(
-            client.getEditorState().read(() => $getRoot().getTextContent()),
+            client
+              .getEditor()
+              .read('latest', () => $getRoot().getTextContent()),
           ).toBe('Title');
         }
         await waitForReact(() =>
@@ -231,7 +233,7 @@ it.each(
       for (const client of [a, b]) {
         expect(properties(client)).toEqual(expected);
         expect(
-          client.getEditorState().read(() => $getRoot().getTextContent()),
+          client.getEditor().read('latest', () => $getRoot().getTextContent()),
         ).toBe('Title\n\nLocal Remote');
       }
       await waitForReact(() =>
@@ -243,7 +245,7 @@ it.each(
       await waitForReact(() => {});
       for (const client of [a, b, reloaded]) {
         expect(
-          client.getEditorState().read(() => $getRoot().getTextContent()),
+          client.getEditor().read('latest', () => $getRoot().getTextContent()),
         ).toBe('Title\n\nRemote');
         expect(properties(client)).toEqual(expected);
       }

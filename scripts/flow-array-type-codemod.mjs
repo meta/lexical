@@ -7,9 +7,9 @@
  */
 // @ts-check
 
+import * as flowParser from 'flow-parser';
 import fs from 'fs-extra';
 import {globSync} from 'glob';
-import * as hermesParser from 'hermes-parser';
 import minimist from 'minimist';
 
 /**
@@ -60,10 +60,10 @@ const POSTFIX_SAFE_TYPES = new Set([
 /**
  * @param {string} source
  * @param {string} sourceFilename
- * @returns {any} the untyped hermes-estree AST
+ * @returns {any} the untyped flow-estree AST
  */
 function parse(source, sourceFilename) {
-  return hermesParser.parse(source, {
+  return flowParser.parse(source, {
     enableExperimentalComponentSyntax: true,
     flow: 'all',
     sourceFilename,
@@ -74,14 +74,14 @@ function parse(source, sourceFilename) {
 /**
  * Collect every `Array<T>` GenericTypeAnnotation node in the AST.
  *
- * @param {any} ast the untyped hermes-estree AST of a Flow file
+ * @param {any} ast the untyped flow-estree AST of a Flow file
  * @returns {any[]} the matching untyped AST nodes
  */
 function collectArrayTypeNodes(ast) {
   /** @type {any[]} */
   const targets = [];
-  hermesParser.SimpleTraverser.traverse(ast, {
-    /** @param {any} node an untyped hermes-estree AST node */
+  flowParser.SimpleTraverser.traverse(ast, {
+    /** @param {any} node an untyped flow-estree AST node */
     enter: node => {
       if (
         node.type === 'GenericTypeAnnotation' &&
