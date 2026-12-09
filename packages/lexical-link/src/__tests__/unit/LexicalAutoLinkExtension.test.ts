@@ -577,7 +577,7 @@ describe('LexicalAutoLinkExtension tests', () => {
       expect(changes).toEqual([[null, 'https://example.com']]);
     });
 
-    test('an excluded text node after a link does not join it', () => {
+    test('an excluded TLD continuation after a link removes the link', () => {
       const $appendAfterLink = (editor: LexicalEditor) => {
         editor.update(
           () => {
@@ -614,7 +614,30 @@ describe('LexicalAutoLinkExtension tests', () => {
       $appendAfterLink(excludingEditor);
       excludingEditor.read(() => {
         expect($describeChildren()).toEqual([
-          'autolink:https://example.com',
+          'text:https://example.com',
+          'text:.au',
+        ]);
+      });
+    });
+
+    test('an excluded TLD continuation created with the text is not linked', () => {
+      using editor = buildEditor(
+        () => {
+          $getRoot().append(
+            $createParagraphNode().append(
+              $createTextNode('https://example.com'),
+              $createTextNode('.au').setFormat('code'),
+            ),
+          );
+        },
+        {
+          excludeTextNodes: [$isInlineCode],
+          matchers: [URL_MATCHER],
+        },
+      );
+      editor.read(() => {
+        expect($describeChildren()).toEqual([
+          'text:https://example.com',
           'text:.au',
         ]);
       });

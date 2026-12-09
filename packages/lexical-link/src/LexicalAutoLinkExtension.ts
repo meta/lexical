@@ -557,15 +557,18 @@ function handleBadNeighbors(
       }
 
       // If text starts with separator, check if it's valid TLD continuation
-      // (an excluded text node never joins the link)
-      if (
-        startsWithTLD(text, previousSibling.isEmailURI()) &&
-        !isExcludedTextNode(textNode, excludeTextNodes)
-      ) {
+      if (startsWithTLD(text, previousSibling.isEmailURI())) {
         // Valid TLD continuation - try to append
         const combinedText = previousSibling.getTextContent() + text;
         const match = findFirstMatch(combinedText, matchers);
         if (match !== null && match.text === combinedText) {
+          if (isExcludedTextNode(textNode, excludeTextNodes)) {
+            // The combined match touches an excluded text node, so it is
+            // not linked
+            replaceWithChildren(previousSibling);
+            onChange(null, previousSibling.getURL());
+            return;
+          }
           previousSibling.append(textNode);
           handleLinkEdit(
             previousSibling,
@@ -745,8 +748,8 @@ export function registerAutoLink(
  * balancing) and {@link autoLinkEmailMatcher} (email addresses). To build
  * a custom matcher from a RegExp, see {@link createLinkMatcherWithRegExp}.
  *
- * The given `matchers` and `changeHandlers` will be merged by
- * concatenating the configured arrays.
+ * The given `matchers`, `changeHandlers`, `excludeParents` and
+ * `excludeTextNodes` will be merged by concatenating the configured arrays.
  */
 export const AutoLinkExtension = defineExtension({
   config: defaultConfig,
