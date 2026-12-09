@@ -10,9 +10,9 @@
 import type {LexicalExtension, ExtensionConfigBase} from 'lexical';
 import type {Signal} from '@lexical/extension/signals';
 
-declare export var RootElementExtension: LexicalExtension<
+declare export const RootElementExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/extension/RootElement',
   Signal<HTMLElement | null>,
-  void,
+  unknown,
 >;

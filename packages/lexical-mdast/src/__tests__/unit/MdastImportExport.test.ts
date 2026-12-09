@@ -276,7 +276,7 @@ describe('@lexical/mdast import/export', () => {
           ['ld', ITALIC],
           ['!', 0],
         ],
-        'he**llo*wor****ld*!',
+        'he**ll&#x6F;_&#x77;or_**_ld_!',
       );
     });
 
@@ -289,7 +289,24 @@ describe('@lexical/mdast import/export', () => {
           ['d', BOLD],
           ['e', 0],
         ],
-        'a*b**c*****d**e',
+        '&#x61;*&#x62;__&#x63;__*__&#x64;__&#x65;',
+      );
+    });
+
+    it('writes touching emphasis and strong with the other marker', () => {
+      expectRoundTrip(
+        [
+          ['a ', BOLD],
+          ['b', BOLD | ITALIC],
+        ],
+        '**a _b_**',
+      );
+      expectRoundTrip(
+        [
+          ['ab', BOLD],
+          ['cd', ITALIC],
+        ],
+        '**ab**_cd_',
       );
     });
 
@@ -818,6 +835,36 @@ describe('@lexical/mdast import/export', () => {
     });
   });
 
+  // A destination that starts with `<` is written in angle brackets, with
+  // its own `<` and `>` escaped, so that it does not read as the brackets.
+  it.each([
+    ['<a', '[t](<\\<a>)'],
+    ['<a>', '[t](<\\<a\\>>)'],
+    ['<a)', '[t](<\\<a)>)'],
+  ])('round-trips a link to %j', (url, markdown) => {
+    using editor = createEditor();
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createParagraphNode().append(
+              $createLinkNode(url).append($createTextNode('t')),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    expect(editor.read(() => $convertToMarkdownString())).toBe(markdown);
+    editor.update(
+      () => {
+        $convertFromMarkdownString(markdown);
+      },
+      {discrete: true},
+    );
+    expect(editor.read(() => $firstLink().getURL())).toBe(url);
+  });
+
   it('round-trips autolink literals without normalizing to <...>', () => {
     using editor = buildEditorFromExtensions(
       defineExtension({
@@ -1342,6 +1389,22 @@ describe('@lexical/mdast import/export', () => {
       null,
       null,
       'see <https://a.dev/x>\\_ now',
+    ],
+    [
+      // GFM reads `_` in the domain of an email, an autolink does not.
+      'a letter after an email literal with `_` in its domain',
+      'see a@b_c.de',
+      null,
+      ['x'],
+      'see [a@b_c.de](mailto:a@b_c.de)x',
+    ],
+    [
+      // Nor a domain label longer than 63 characters.
+      'a letter before an email literal with a long domain label',
+      `a@${'b'.repeat(64)}.de`,
+      'x',
+      null,
+      `x[a@${'b'.repeat(64)}.de](mailto:a@${'b'.repeat(64)}.de)`,
     ],
   ])(
     'writes a literal in resource form when it would not read back bare: %s',
@@ -2762,6 +2825,215 @@ describe('@lexical/mdast import/export', () => {
     expect(editor.read(() => $convertToMarkdownString())).toBe(expected);
   });
 
+  it.each<[name: string, url: string, text: string, expected: string]>([
+    [
+      'an email with `_` in its domain',
+      'mailto:a@b_c.de',
+      'a@b_c.de',
+      'see [a@b_c.de](mailto:a@b_c.de) x',
+    ],
+    [
+      'an email with `_` in a later domain label',
+      'mailto:a@b.c_d.de',
+      'a@b.c_d.de',
+      'see [a@b.c_d.de](mailto:a@b.c_d.de) x',
+    ],
+    [
+      'an email with a domain label of 64 characters',
+      `mailto:a@${'b'.repeat(64)}.de`,
+      `a@${'b'.repeat(64)}.de`,
+      `see [a@${'b'.repeat(64)}.de](mailto:a@${'b'.repeat(64)}.de) x`,
+    ],
+    [
+      'an email with a later domain label of 64 characters',
+      `mailto:a@b.${'c'.repeat(64)}`,
+      `a@b.${'c'.repeat(64)}`,
+      `see [a@b.${'c'.repeat(64)}](mailto:a@b.${'c'.repeat(64)}) x`,
+    ],
+    [
+      'an email with a domain label that starts with `-`',
+      'mailto:a@-b.de',
+      'a@-b.de',
+      'see [a@-b.de](mailto:a@-b.de) x',
+    ],
+    [
+      'an email with a domain label that ends with `-`',
+      'mailto:a@b-.de',
+      'a@b-.de',
+      'see [a@b-.de](mailto:a@b-.de) x',
+    ],
+    [
+      'an email with a later domain label that starts with `-`',
+      'mailto:a@b.-c.de',
+      'a@b.-c.de',
+      'see [a@b.-c.de](mailto:a@b.-c.de) x',
+    ],
+    [
+      'an email with a later domain label that ends with `-`',
+      'mailto:a@b.c-.de',
+      'a@b.c-.de',
+      'see [a@b.c-.de](mailto:a@b.c-.de) x',
+    ],
+    [
+      'an email with nothing before the `@`',
+      'mailto:@b.de',
+      '@b.de',
+      'see [@b.de](mailto:@b.de) x',
+    ],
+    [
+      'an email with a domain label of 63 characters',
+      `mailto:a@${'b'.repeat(63)}.de`,
+      `a@${'b'.repeat(63)}.de`,
+      `see <a@${'b'.repeat(63)}.de> x`,
+    ],
+    // micromark reads `!` in no local part, though the CommonMark spec does.
+    [
+      'an email with `!` before the `@`',
+      'mailto:a!b@c.de',
+      'a!b@c.de',
+      'see [a!b@c.de](mailto:a!b@c.de) x',
+    ],
+    [
+      'an email with `-` in its domain',
+      'mailto:a@b-c.de',
+      'a@b-c.de',
+      'see <a@b-c.de> x',
+    ],
+    ['an email in capitals', 'mailto:A@B.CO', 'A@B.CO', 'see <A@B.CO> x'],
+    ['an email with one domain label', 'mailto:a@b', 'a@b', 'see <a@b> x'],
+    [
+      'an email with `#` before the `@`',
+      'mailto:a#b@c.de',
+      'a#b@c.de',
+      'see <a#b@c.de> x',
+    ],
+    [
+      'a scheme of 33 characters',
+      `${'a'.repeat(33)}:x`,
+      `${'a'.repeat(33)}:x`,
+      `see [${'a'.repeat(33)}:x](${'a'.repeat(33)}:x) x`,
+    ],
+    [
+      'a scheme of 32 characters',
+      `${'a'.repeat(32)}:x`,
+      `${'a'.repeat(32)}:x`,
+      `see <${'a'.repeat(32)}:x> x`,
+    ],
+    [
+      'an email with `.`, `-`, `_`, `+` and digits in three labels',
+      'mailto:first.last-x_y+tag1@163.mail2.com',
+      'first.last-x_y+tag1@163.mail2.com',
+      'see <first.last-x_y+tag1@163.mail2.com> x',
+    ],
+    [
+      "an email with `'` before the `@`",
+      "mailto:o'brien@example.com",
+      "o'brien@example.com",
+      "see <o'brien@example.com> x",
+    ],
+    // Every character micromark reads before the `@` of an email autolink.
+    [
+      'an email with every character an autolink allows before the `@`',
+      "mailto:#$%&'*+-./09=?AZ^_`az{|}~@b.de",
+      "#$%&'*+-./09=?AZ^_`az{|}~@b.de",
+      "see <#$%&'*+-./09=?AZ^_`az{|}~@b.de> x",
+    ],
+    [
+      'an email with domain labels of two characters',
+      'mailto:user@qq.com',
+      'user@qq.com',
+      'see <user@qq.com> x',
+    ],
+    [
+      'an email with a later domain label of one character',
+      'mailto:user@mail.x.com',
+      'user@mail.x.com',
+      'see <user@mail.x.com> x',
+    ],
+    [
+      'an email with a later domain label of 63 characters',
+      `mailto:a@b.${'c'.repeat(63)}`,
+      `a@b.${'c'.repeat(63)}`,
+      `see <a@b.${'c'.repeat(63)}> x`,
+    ],
+    [
+      'an email with digits and `-` in a later domain label',
+      'mailto:user@vip.163.my-mail.com',
+      'user@vip.163.my-mail.com',
+      'see <user@vip.163.my-mail.com> x',
+    ],
+    // Every place of a domain label: a digit first, last and between, and a
+    // `-` between, in the first label and in a later one.
+    [
+      'an email with digits and `-` in every place of its domain labels',
+      'mailto:a@0a-1b2.0a-1b2',
+      'a@0a-1b2.0a-1b2',
+      'see <a@0a-1b2.0a-1b2> x',
+    ],
+    [
+      'a reversed domain name as its scheme',
+      'com.example.app:/oauth2redirect',
+      'com.example.app:/oauth2redirect',
+      'see <com.example.app:/oauth2redirect> x',
+    ],
+    [
+      'a scheme of two characters',
+      'ws://a.dev',
+      'ws://a.dev',
+      'see <ws://a.dev> x',
+    ],
+    [
+      'a scheme with `+`',
+      'git+ssh://a.dev',
+      'git+ssh://a.dev',
+      'see <git+ssh://a.dev> x',
+    ],
+    [
+      'a scheme with `-`',
+      'chrome-extension://a',
+      'chrome-extension://a',
+      'see <chrome-extension://a> x',
+    ],
+    [
+      'a scheme in capitals',
+      'HTTPS://A.DEV',
+      'HTTPS://A.DEV',
+      'see <HTTPS://A.DEV> x',
+    ],
+    // The text is the URL, which an autolink reads whatever the address.
+    [
+      'a mailto URL as its text',
+      'mailto:a@b_c.de',
+      'mailto:a@b_c.de',
+      'see <mailto:a@b_c.de> x',
+    ],
+  ])(
+    'writes a link as an autolink only when it reads back as one: %s',
+    (_name, url, text, expected) => {
+      for (const extensions of [
+        [MdastGfmExtension, MdastExtension],
+        [MdastCommonMarkExtension, MdastExtension],
+      ] as const) {
+        using editor = buildEditorFromExtensions(...extensions);
+        editor.update(
+          () => {
+            $getRoot()
+              .clear()
+              .append(
+                $createParagraphNode().append(
+                  $createTextNode('see '),
+                  $createLinkNode(url).append($createTextNode(text)),
+                  $createTextNode(' x'),
+                ),
+              );
+          },
+          {discrete: true},
+        );
+        expectLiteralRoundTrip(editor, expected, ...extensions);
+      }
+    },
+  );
+
   it('keeps a literal bare beside a link whose text holds NUL', () => {
     using editor = buildEditorFromExtensions(
       MdastCommonMarkExtension,
@@ -3102,6 +3374,33 @@ describe('@lexical/mdast import/export', () => {
         ),
       ).toBe('Hello **Bold**');
     });
+
+    // A selection that starts at the end of bold, italic or strikethrough
+    // text or ends at its start leaves that format out, rather than writing
+    // it empty. Empty inline code is still written, as two backticks.
+    it.each<[string, (textNodes: TextNode[]) => void, string]>([
+      ['end of bold', ([bold, plain]) => $selectSpan(bold, 2, plain, 1), 'c'],
+      [
+        'end of strikethrough',
+        ([, , , strike, plain]) => $selectSpan(strike, 2, plain, 1),
+        'i',
+      ],
+      [
+        'start of italic',
+        ([, plain, italic]) => $selectSpan(plain, 1, italic, 0),
+        'd',
+      ],
+      [
+        'end of bold and the start of italic',
+        ([bold, , italic]) => $selectSpan(bold, 2, italic, 0),
+        'cd',
+      ],
+    ])(
+      'leaves out a format a selection only touches at the %s',
+      (_name, $select, expected) => {
+        expect(selectionExport('**ab**cd*ef*~~gh~~ij', $select)).toBe(expected);
+      },
+    );
 
     it('returns an empty string for a null or collapsed selection', () => {
       using editor = createEditor();

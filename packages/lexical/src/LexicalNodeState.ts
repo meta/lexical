@@ -52,8 +52,7 @@ export const NODE_STATE_DIRECT = 'direct';
 export const NODE_STATE_LATEST = 'latest';
 
 export type NodeStateVersion =
-  | typeof NODE_STATE_DIRECT
-  | typeof NODE_STATE_LATEST;
+  typeof NODE_STATE_DIRECT | typeof NODE_STATE_LATEST;
 
 /**
  * Get the value type (V) from a StateConfig
@@ -96,8 +95,7 @@ export interface NodeStateConfig<S extends AnyStateConfig> {
 }
 
 export type RequiredNodeStateConfig =
-  | NodeStateConfig<AnyStateConfig>
-  | AnyStateConfig;
+  NodeStateConfig<AnyStateConfig> | AnyStateConfig;
 
 export type StateConfigJSON<S> =
   S extends StateConfig<infer K, infer V>

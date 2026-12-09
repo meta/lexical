@@ -651,9 +651,7 @@ const $importHtmlInline: MdastImportHandler<HtmlInline> = (node, ctx) => {
  * @experimental
  */
 export type RawHtmlBlockPart =
-  | string
-  | PhrasingContent[]
-  | {flow: BlockContent[]};
+  string | PhrasingContent[] | {flow: BlockContent[]};
 
 /**
  * Builds an mdast node that serializes as raw HTML with Markdown embedded

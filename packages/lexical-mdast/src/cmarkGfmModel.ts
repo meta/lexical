@@ -1126,7 +1126,7 @@ export function createCmarkGfmModel(
   // character between them.
   const runStarts: number[] = [];
   const runEnds: number[] = [];
-  for (let i = 0; i < length; ) {
+  for (let i = 0; i < length;) {
     if (isMarkerText[i] && MARKERS.includes(markdown[i])) {
       let j = i + 1;
       while (j < length && isMarkerText[j] && markdown[j] === markdown[i]) {

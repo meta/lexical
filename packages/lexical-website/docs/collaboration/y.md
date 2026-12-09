@@ -1342,8 +1342,10 @@ here (`String(epoch)` for a number); two are compared, never parsed.
 4. `const verdict = await session.serverEpoch(epoch)` whenever the server
    names its epoch: before the provider syncs, on every connect and
    reconnect, and when the server says the room was replaced or upgraded.
-   `'same'`: sync. `'moved'`: the document is frozen and captured, and
-   `stopSync` was called.
+   `'same'`: sync. `'moved'`: the document is frozen and captured (or
+   `verdict.capture` is `null` when it held nothing the server lacked or a
+   sibling tab already captured the same restored rows), and `stopSync` was
+   called.
 5. `verdict.markSynced()` (a `'same'` verdict's) when the server holds
    everything the document holds. Only a confirmed epoch carries it: on a
    document of a replaced room it would make the unsynced edits the base,
@@ -1964,8 +1966,12 @@ not merge as a user might expect:
   composition is not disturbed. Then all of it shows where it is, also after
   Enter or a paste made while composing. What removes something from the
   line (a deletion, a join, a `MarkNode` comment, which moves the text into
-  it) shows at once: the text node being composed keeps its key, unless its
-  class changes (a code block made a heading). A collaborator who replaces the
+  it) shows at once. On a collaborator's update that deletes shown content
+  while the composition is in a text node, the deletion and replacement text
+  apply in place while in-line text formats, re-tokenization, wrappers stored
+  as formats, node state, and block-type/marker attribute changes wait until
+  the composition ends (DECISIONS.md D139), so the composing text node keeps
+  its key, class, and live DOM text node until commit or cancel. A collaborator who replaces the
   line with a new block (holding the same text, or its own nodes with their
   text changed) and adds another block after it in one update gives
   the new block a new line marker (DECISIONS.md D118): the node being composed

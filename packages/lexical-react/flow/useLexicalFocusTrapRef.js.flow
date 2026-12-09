@@ -7,10 +7,14 @@
  * @flow strict
  */
 
-export type FocusTrapInitialFocus = 'firstFocusable' | 'container';
+import type {FocusTrapInitialFocus} from '@lexical/a11y';
+
+import * as React from 'react';
+
+export type {FocusTrapInitialFocus} from '@lexical/a11y';
 
 declare export hook useLexicalFocusTrapRef(
   isActive: boolean,
   initialFocus?: FocusTrapInitialFocus,
   allowOutside?: (target: HTMLElement) => boolean,
-): (node: HTMLElement | null) => void;
+): React.RefCallback<HTMLElement>;

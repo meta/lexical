@@ -7,14 +7,16 @@
  * @flow strict
  */
 
-import type {LinkAttributes, ChangeHandler, LinkMatcher} from '@lexical/link';
 import type {ElementNode} from 'lexical';
-import {createLinkMatcherWithRegExp} from '@lexical/link';
-export {createLinkMatcherWithRegExp};
-export type {ChangeHandler, LinkMatcher};
+import type {ChangeHandler, LinkMatcher} from '@lexical/link';
+
+import * as React from 'react';
+
+export type {ChangeHandler, LinkMatcher} from '@lexical/link';
+export {createLinkMatcherWithRegExp} from '@lexical/link';
 
 declare export function AutoLinkPlugin(props: {
-  excludeParents?: ((parent: ElementNode) => boolean)[],
   matchers: LinkMatcher[],
   onChange?: ChangeHandler,
-}): React.Node;
+  excludeParents?: ((parent: ElementNode) => boolean)[],
+}): React.JSX.Element | null;
