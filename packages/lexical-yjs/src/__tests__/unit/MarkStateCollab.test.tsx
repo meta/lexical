@@ -712,12 +712,6 @@ describe('MarkStateExtension with collaboration: concurrent changes to the same 
   }
 });
 
-/**
- * Known limitations, pinned so that a change in behavior shows up here. All
- * peers converge in these cases, but a mark can spread onto text nobody
- * marked, or be dropped. The two-peer versions of the races above are
- * correct.
- */
 describe('SuggestionExtension with collaboration', () => {
   /** `+id` for a pending insertion, `-id` for a pending deletion */
   function $describeSuggestions(node: LexicalNode): string {
@@ -797,6 +791,12 @@ describe('SuggestionExtension with collaboration', () => {
   }
 });
 
+/**
+ * Known limitations, pinned so that a change in behavior shows up here. All
+ * peers converge in these cases, but a mark can spread onto text nobody
+ * marked, or be dropped. The two-peer versions of the races above are
+ * correct.
+ */
 describe('MarkStateExtension with collaboration: known limitations', () => {
   // v1: removing the last id of a TextNode lets normalization merge it with
   // its neighbors, which v1 syncs as a delete and a re-insert of the text, so

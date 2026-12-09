@@ -355,6 +355,9 @@ assistive technology.
   node. Editing part of one, or typing next to one where the text would join
   it, is refused, so highlighted code is effectively read-only while
   suggesting (see [Text that cannot be split](#text-that-cannot-be-split)).
+  In Editing mode, typing into such a node that carries a suggestion keeps
+  only the ids every character of it shares, so the suggestion on it is
+  settled: no text is lost, but the node is no longer pending.
 - With the [Yjs 14 binding](./y.md), a pending deletion is a pair of marks
   around its characters, so text that a collaborator inserts inside the
   range at the same time, before they have seen the deletion, ends up under
