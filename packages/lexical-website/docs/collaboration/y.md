@@ -2057,6 +2057,12 @@ not merge as a user might expect:
   formatted text is typed and deleted over and over, where edits also get
   slower (a comment added and its word deleted 3,000 times at one place:
   41 ms per edit, against 27 ms when a delete still removed those items).
+  No client removes those items, at the delete or later: it cannot know
+  that no collaborator still relies on them. The server that stores the
+  document can remove the eligible ones, either while the room is closed
+  and reopened under a new incarnation or behind a barrier that stops every
+  write to it and leaves no unsent offline copy (see
+  [Compacting empty format runs](./y-server.md#compacting-empty-format-runs)).
 - **Deleted format items a client can undo.** While a client can undo a
   format change, it keeps that change's format items, even after a
   collaborator deletes them, so its undo still reads them; it lets them go
