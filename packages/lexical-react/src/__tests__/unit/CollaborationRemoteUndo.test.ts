@@ -135,13 +135,25 @@ it.each(
     [true, true, false],
     [true, true, true],
   ].flatMap(([useV2, styled, reverse]) => [
-    {later: false, remote: false, reverse, styled, useV2},
-    {later: false, remote: true, reverse, styled, useV2},
-    ...(styled ? [{later: true, remote: true, reverse, styled, useV2}] : []),
+    {later: false, propertyUndo: false, remote: false, reverse, styled, useV2},
+    {later: false, propertyUndo: false, remote: true, reverse, styled, useV2},
+    {later: false, propertyUndo: true, remote: true, reverse, styled, useV2},
+    ...(styled
+      ? [
+          {
+            later: true,
+            propertyUndo: false,
+            remote: true,
+            reverse,
+            styled,
+            useV2,
+          },
+        ]
+      : []),
   ]),
 )(
-  'paragraph properties (v2: $useV2, styled: $styled, reversed IDs: $reverse, remote: $remote, later properties: $later)',
-  async ({useV2, styled, reverse, remote, later}) => {
+  'paragraph properties (v2: $useV2, styled: $styled, reversed IDs: $reverse, remote: $remote, later properties: $later, undo later properties: $propertyUndo)',
+  async ({useV2, styled, reverse, remote, later, propertyUndo}) => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const connection = createTestConnection(useV2);
@@ -209,6 +221,40 @@ it.each(
             $getRoot().getLastChildOrThrow().selectEnd().insertText('Remote');
           }),
         );
+      if (propertyUndo) {
+        manager.stopCapturing();
+        await waitForReact(() =>
+          a.update(() => {
+            const paragraph = $getRoot().getLastChildOrThrow();
+            if (!$isElementNode(paragraph))
+              throw new Error('Expected paragraph');
+            paragraph.setIndent(1).setFormat('center').setStyle('color: blue;');
+            if (styled) $setState(paragraph, paragraphState, 'later');
+          }),
+        );
+        // Restoring an attribute creates a new Yjs item. Repeat the cycle to
+        // check that protection follows restoration, not later assignments.
+        for (let cycle = 0; cycle < 2; cycle++) {
+          await waitForReact(() =>
+            a.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
+          );
+          for (const client of [a, b])
+            expect(properties(client)).toEqual(expected);
+          if (cycle === 0) {
+            await waitForReact(() =>
+              a.getEditor().dispatchCommand(REDO_COMMAND, undefined),
+            );
+            for (const client of [a, b])
+              expect(properties(client)).toEqual({
+                ...expected,
+                ...(styled ? {$: {review: 'later'}} : {}),
+                format: 'center',
+                indent: 1,
+                style: 'color: blue;',
+              });
+          }
+        }
+      }
       await waitForReact(() =>
         a.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
       );
@@ -277,6 +323,67 @@ it.each(
         expect(properties(client)).toEqual(edited);
     } finally {
       reloaded?.stop();
+      a.stop();
+      b.stop();
+      container.remove();
+    }
+  },
+);
+
+it.each([false, true])(
+  'undo skips a fully retained paragraph creation (v2: %s)',
+  async useV2 => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const connection = createTestConnection(useV2);
+    const a = connection.createClient('1');
+    const b = connection.createClient('2');
+    a.start(container);
+    b.start(container);
+    try {
+      await waitForReact(() => {});
+      await waitForReact(() =>
+        a.update(() => {
+          $getRoot()
+            .clear()
+            .append($createParagraphNode().append($createTextNode('Title')));
+        }),
+      );
+      const manager = (a.getEditor() as unknown as Record<symbol, UndoManager>)[
+        Symbol.for('@lexical/yjs/UndoManager')
+      ];
+      manager.stopCapturing();
+      await waitForReact(() =>
+        a.update(() => {
+          $getRoot().getLastChildOrThrow().selectEnd().insertText(' more');
+        }),
+      );
+      manager.stopCapturing();
+      await waitForReact(() =>
+        a.update(() => {
+          $getRoot().append($createParagraphNode());
+        }),
+      );
+      await waitForReact(() =>
+        b.update(() => {
+          $getRoot().getLastChildOrThrow().selectEnd().insertText('Word');
+        }),
+      );
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
+      );
+      for (const client of [a, b])
+        expect(
+          client.getEditor().read('latest', () => $getRoot().getTextContent()),
+        ).toBe('Title\n\nWord');
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(REDO_COMMAND, undefined),
+      );
+      for (const client of [a, b])
+        expect(
+          client.getEditor().read('latest', () => $getRoot().getTextContent()),
+        ).toBe('Title more\n\nWord');
+    } finally {
       a.stop();
       b.stop();
       container.remove();

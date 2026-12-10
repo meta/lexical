@@ -117,6 +117,7 @@ export function createUndoManager(
       // they belong to the paragraph's creation capture is known after the
       // UndoManager has added or merged the transaction into its stack.
       paragraphProperties = [];
+      if (!transaction.local || binding.isBootstrapping) return false;
       transaction.afterState.forEach((end, client) => {
         let clock = transaction.beforeState.get(client) || 0;
         while (clock < end) {
@@ -220,13 +221,32 @@ export function createUndoManager(
   });
   const rememberInitialProperties = ({
     stackItem,
+    origin,
   }: {
     stackItem: UndoManager['undoStack'][number];
+    origin: unknown;
   }) => {
     for (const {item, paragraph} of paragraphProperties) {
       // A property assigned in a later, separate capture must remain undoable.
       if (isDeleted(stackItem.insertions, paragraph.id)) {
         initialParagraphProperties.add(item);
+      } else if (origin === undoManager) {
+        // Undo/Redo restores an attribute as a new item. Follow only an exact
+        // restoration link, so a later assignment on the same key stays undoable.
+        let previous = item.left;
+        while (previous !== null) {
+          const redone = previous.redone;
+          if (
+            initialParagraphProperties.has(previous) &&
+            redone !== null &&
+            redone.client === item.id.client &&
+            redone.clock === item.id.clock
+          ) {
+            initialParagraphProperties.add(item);
+            break;
+          }
+          previous = previous.left;
+        }
       }
     }
     paragraphProperties = [];
