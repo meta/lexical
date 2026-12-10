@@ -250,6 +250,9 @@ describe('LexicalHeadlessEditor', () => {
         expect(vm.isContext(win)).toBe(false);
         // A happy-dom Window contextified with node:vm has its own built-ins
         expect(win.Array).toBe(Array);
+        for (const name of ['eval', 'escape', 'unescape'] as const) {
+          expect(typeof win[name]).toBe('function');
+        }
         const doc = new win.DOMParser().parseFromString(
           '<iframe srcdoc="<p>x</p>"></iframe>',
           'text/html',

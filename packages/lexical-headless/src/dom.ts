@@ -13,7 +13,7 @@ import {
   PropertySymbol,
 } from 'happy-dom';
 
-// The built-ins that happy-dom's BrowserWindow copies from its node:vm context
+// The globals that happy-dom's BrowserWindow copies from its node:vm context
 const INTRINSICS = [
   'Array',
   'ArrayBuffer',
@@ -57,11 +57,14 @@ const INTRINSICS = [
   'decodeURIComponent',
   'encodeURI',
   'encodeURIComponent',
+  'escape',
+  'eval',
   'isFinite',
   'isNaN',
   'parseFloat',
   'parseInt',
   'undefined',
+  'unescape',
 ] as const;
 
 let VMFreeWindow: undefined | typeof BrowserWindow;
