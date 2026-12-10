@@ -1,20 +1,11 @@
 /**
- * @jest-environment node
- */
-
-// Jest environment should be at the very top of the file. overriding environment for this test
-// to ensure that headless editor works within node environment
-// https://jestjs.io/docs/configuration#testenvironment-string
-
-/* eslint-disable header/header */
-
-/**
  * Copyright (c) Meta Platforms, Inc. and affiliates.
  *
  * This source code is licensed under the MIT license found in the
  * LICENSE file in the root directory of this source tree.
  *
  */
+// @vitest-environment node
 
 import {createHeadlessEditor} from '@lexical/headless';
 import {withDOM} from '@lexical/headless/dom';
@@ -32,7 +23,8 @@ import {
   ParagraphNode,
   type RangeSelection,
 } from 'lexical';
-import {beforeEach, describe, expect, it, vi} from 'vitest';
+import * as vm from 'node:vm';
+import {beforeEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 
 import {isEmptyNavigator} from '../utils';
 
@@ -226,9 +218,45 @@ describe('LexicalHeadlessEditor', () => {
   describe('withDOM', () => {
     it('uses happy-dom from node', () => {
       expect(typeof window).toBe('undefined');
+      const names = [
+        'window',
+        'document',
+        'MutationObserver',
+        'DOMParser',
+        'getComputedStyle',
+      ];
+      const descriptors = () =>
+        names.map(name => Object.getOwnPropertyDescriptor(globalThis, name));
+      const before = descriptors();
       withDOM(() => {
         expect(typeof window).toBe('object');
         expect('happyDOM' in window && typeof window.happyDOM).toBe('object');
+      });
+      expect(descriptors()).toEqual(before);
+    });
+    it('restores globals that existed before', () => {
+      const sentinel = {};
+      Object.assign(globalThis, {DOMParser: sentinel});
+      onTestFinished(() => {
+        delete (globalThis as Record<string, unknown>).DOMParser;
+      });
+      withDOM(win => {
+        expect(globalThis.DOMParser).toBe(win.DOMParser);
+      });
+      expect(globalThis.DOMParser).toBe(sentinel);
+    });
+    it('uses a window without a node:vm context (for workerd)', () => {
+      withDOM(win => {
+        expect(vm.isContext(win)).toBe(false);
+        // A happy-dom Window contextified with node:vm has its own built-ins
+        expect(win.Array).toBe(Array);
+        const doc = new win.DOMParser().parseFromString(
+          '<iframe srcdoc="<p>x</p>"></iframe>',
+          'text/html',
+        );
+        const frameWindow = doc.querySelector('iframe')!.contentWindow!;
+        expect(vm.isContext(frameWindow)).toBe(false);
+        expect(frameWindow.document.body.innerHTML).toBe('<p>x</p>');
       });
     });
     it('can generate html withDOM', () => {
