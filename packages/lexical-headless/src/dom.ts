@@ -14,6 +14,9 @@ import {
 } from 'happy-dom';
 
 // The globals that happy-dom's BrowserWindow copies from its node:vm context
+// (VMGlobalPropertyScript), except GLOBAL, global, root, AbortController and
+// AbortSignal: in a context those are the window's own (undefined, or the
+// classes happy-dom installs right afterwards), so they are left alone here.
 const INTRINSICS = [
   'Array',
   'ArrayBuffer',
