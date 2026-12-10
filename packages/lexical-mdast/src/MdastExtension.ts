@@ -679,6 +679,21 @@ export interface MdastShortcutsConfig {
  * feature extensions in the editor and no others. Combine with
  * {@link MdastCommonMarkExtension} (and `MdastGfmExtension`) — this extension
  * only wires up the behavior, it does not pull in any grammar of its own.
+ *
+ * Typed, two constructs that CommonMark reads stay as typed, since typed they
+ * are more often something else:
+ * - emphasis, strong and strikethrough whose opening delimiter follows a
+ *   letter or decimal digit of any script, as in `2*3*4`, `x*y*z` or
+ *   `café*x*` (math or a name). After a space, punctuation, a symbol, a
+ *   number that is not a decimal digit (`½`) or a letter of a script written
+ *   without spaces between words (CJK, Thai, Lao, Khmer, Myanmar and the
+ *   other Tai scripts), they still convert.
+ * - a `__` run around one word of ASCII letters, digits and underscores, as
+ *   in Python's `__init__` (a name), also inside another construct such as
+ *   `*the __init__*` or a link. `**word**`, `__two words__`, `_word_` and
+ *   `___word___` (bold italic) still convert.
+ *
+ * Imported Markdown is read as CommonMark reads it.
  * @experimental
  */
 export const MdastShortcutsExtension = defineExtension({
