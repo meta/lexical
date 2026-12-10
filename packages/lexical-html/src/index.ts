@@ -29,6 +29,7 @@ import {
   type DOMChildConversion,
   type DOMConversion,
   type DOMConversionFn,
+  type DOMExportOutput,
   type EditorDOMRenderConfig,
   type ElementFormatType,
   type ElementNode,
@@ -312,12 +313,59 @@ function $appendTerminatingLineBreak(
   }
 }
 
+/**
+ * @internal For Lexical's own nodes; not public API.
+ *
+ * Places the DOM each child of a node exports, instead of the export
+ * appending it to the node's children in order. A node's `exportDOM` returns
+ * it as `INTERNAL_childPlacement` (see {@link INTERNAL_DOMExportOutputWithChildPlacement});
+ * @lexical/list uses it to put a nested-list wrapper's output in the `<li>`
+ * of the item before it. The export still walks, includes and exports every
+ * child exactly as without it (each child's `$shouldInclude`,
+ * `$shouldExclude`, `$exportDOM` and `after` run once, in order); only where
+ * the result goes changes. An override that drops it gets the default order.
+ */
+export interface INTERNAL_DOMExportChildPlacement {
+  /**
+   * Called in place of appending `child`'s DOM to the node's children, at the
+   * point the export would append it: `dom` is the child's element when the
+   * export includes it (`exported`; before its `after` runs when it is an
+   * HTMLElement, after when it is a DocumentFragment), else the fragment of
+   * what its children exported. `append` appends where the export would
+   * have. Not called for a child that exports no element.
+   */
+  $append(
+    child: LexicalNode,
+    dom: HTMLElement | DocumentFragment | Text,
+    exported: boolean,
+    append: (node: Node) => void,
+  ): void;
+  /**
+   * Called once at the end of each child's export, whether it appended DOM
+   * or not: `result` is what the export put in place of the child's element
+   * (its element, or what its `after` replaced it with) when it includes the
+   * child, else null.
+   */
+  $done(
+    child: LexicalNode,
+    result: HTMLElement | DocumentFragment | Text | null,
+  ): void;
+}
+
+/**
+ * @internal A {@link DOMExportOutput} that places its children's DOM itself.
+ */
+export type INTERNAL_DOMExportOutputWithChildPlacement = DOMExportOutput & {
+  INTERNAL_childPlacement?: INTERNAL_DOMExportChildPlacement;
+};
+
 function $appendNodesToHTML(
   editor: LexicalEditor,
   currentNode: LexicalNode,
   parentElementAppend: (element: Node) => void,
   selection: BaseSelection | null = null,
   domConfig: EditorDOMRenderConfig = $getEditorDOMRenderConfig(editor),
+  placement?: INTERNAL_DOMExportChildPlacement,
 ): boolean {
   let shouldInclude = domConfig.$shouldInclude(currentNode, selection, editor);
   const shouldExclude = domConfig.$shouldExclude(
@@ -330,10 +378,14 @@ function $appendNodesToHTML(
   if (selection !== null && $isTextNode(currentNode)) {
     target = $sliceSelectedTextNodeContent(selection, currentNode, 'clone');
   }
-  const exportProps = domConfig.$exportDOM(target, editor);
+  const exportProps: INTERNAL_DOMExportOutputWithChildPlacement =
+    domConfig.$exportDOM(target, editor);
   const {element, after, append, $getChildNodes} = exportProps;
 
   if (!element) {
+    if (placement !== undefined) {
+      placement.$done(currentNode, null);
+    }
     return false;
   }
 
@@ -358,6 +410,7 @@ function $appendNodesToHTML(
       : selection;
   const fragmentAppend = fragment.append.bind(fragment);
   let lastIncludedChild: null | LexicalNode = null;
+  const childPlacement = exportProps.INTERNAL_childPlacement;
   for (const childNode of children) {
     const shouldIncludeChild = $appendNodesToHTML(
       editor,
@@ -365,6 +418,7 @@ function $appendNodesToHTML(
       fragmentAppend,
       childSelection,
       domConfig,
+      childPlacement,
     );
 
     if (shouldIncludeChild) {
@@ -386,7 +440,9 @@ function $appendNodesToHTML(
     }
   }
 
+  let result: null | HTMLElement | DocumentFragment | Text = null;
   if (shouldInclude && !shouldExclude) {
+    result = element;
     if (isHTMLElement(element) || isDocumentFragment(element)) {
       if (append) {
         append(fragment);
@@ -406,20 +462,34 @@ function $appendNodesToHTML(
           element.replaceChildren(newElement);
         }
       }
-      parentElementAppend(element);
+      if (placement !== undefined) {
+        placement.$append(currentNode, element, true, parentElementAppend);
+      } else {
+        parentElementAppend(element);
+      }
     } else {
       // An HTMLElement has to be in the tree first so replaceWith() can swap
       // it in place.
-      parentElementAppend(element);
+      if (placement !== undefined) {
+        placement.$append(currentNode, element, true, parentElementAppend);
+      } else {
+        parentElementAppend(element);
+      }
       if (after) {
         const newElement = after.call(target, element);
         if (newElement) {
           element.replaceWith(newElement);
+          result = newElement;
         }
       }
     }
+  } else if (placement !== undefined) {
+    placement.$append(currentNode, fragment, false, parentElementAppend);
   } else {
     parentElementAppend(fragment);
+  }
+  if (placement !== undefined) {
+    placement.$done(currentNode, result);
   }
 
   return shouldInclude;

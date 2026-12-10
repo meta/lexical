@@ -6,6 +6,8 @@
  *
  */
 
+import type {INTERNAL_DOMExportOutputWithChildPlacement} from '@lexical/html';
+
 import {
   $applyNodeReplacement,
   $getDocument,
@@ -47,7 +49,11 @@ import {
   updateChildrenListItemValue,
 } from './formatList';
 import {GENERATED_LIST} from './LexicalListGeneratedJSON';
-import {$adoptTaskListItem, ListItemNode} from './LexicalListItemNode';
+import {
+  $adoptTaskListItem,
+  createListChildPlacement,
+  ListItemNode,
+} from './LexicalListItemNode';
 import {$getListDepth} from './utils';
 
 function $structureMerges(list: ListNode): boolean {
@@ -250,9 +256,11 @@ export class ListNode extends ElementNode {
         element.dir = direction;
       }
     }
-    return {
+    const output: INTERNAL_DOMExportOutputWithChildPlacement = {
+      INTERNAL_childPlacement: createListChildPlacement(),
       element,
     };
+    return output;
   }
 
   canBeEmpty(): false {

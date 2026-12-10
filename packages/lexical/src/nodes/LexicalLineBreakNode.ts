@@ -19,6 +19,7 @@ import {
   $getDocument,
   isBlockDomNode,
   isDOMTextNode,
+  isHTMLElement,
 } from '../LexicalUtils';
 
 export type SerializedLineBreakNode = SerializedLexicalNode;
@@ -108,9 +109,11 @@ export function isOnlyChildInBlockNode(node: Node): boolean {
 
 /**
  * True when `node` is the trailing non-whitespace child of a block DOM
- * element (excluding the only-child case). Used by the LineBreak
- * importer to drop trailing `<br>` elements like the Apple-interchange
- * clipboard artifact (matches `LineBreakNode.importDOM`).
+ * element (excluding the only-child case), or is a `<br>` in an `<li>` that
+ * follows another `<br>` and that only nested lists follow, which start below
+ * the line it ends. Used by the LineBreak importer to drop trailing `<br>`
+ * elements like the Apple-interchange clipboard artifact (matches
+ * `LineBreakNode.importDOM`).
  */
 export function isLastChildInBlockNode(node: Node): boolean {
   const parentElement = node.parentElement;
@@ -122,6 +125,28 @@ export function isLastChildInBlockNode(node: Node): boolean {
       (firstChild.nextSibling === node && isWhitespaceDomTextNode(firstChild))
     ) {
       return false;
+    }
+
+    // In an `<li>`, a second `<br>` that only nested lists follow ends an
+    // empty line, like the terminator `$generateHtmlFromNodes` writes after a
+    // trailing line break. A single `<br>` there stays, as it always did.
+    if (
+      parentElement.nodeName === 'LI' &&
+      isHTMLElement(node) &&
+      node.nodeName === 'BR' &&
+      isHTMLElement(node.previousSibling) &&
+      node.previousSibling.nodeName === 'BR'
+    ) {
+      let sibling = node.nextSibling;
+      while (
+        isHTMLElement(sibling) &&
+        (sibling.nodeName === 'UL' || sibling.nodeName === 'OL')
+      ) {
+        sibling = sibling.nextSibling;
+      }
+      if (sibling === null) {
+        return true;
+      }
     }
 
     // check if its last child
