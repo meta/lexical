@@ -7,21 +7,15 @@
  * @flow strict
  */
 
-/**
- * LexicalExtensionEditorComposer
- */
+import type {LexicalEditorWithDispose} from 'lexical';
 
+import * as React from 'react';
 
-import type {
-  LexicalEditorWithDispose,
-  EditorThemeClasses,
-  LexicalNode,
-  LexicalNodeReplacement,
-} from 'lexical';
-
-export type LexicalNestedComposerProps = {
-  children?: React.Node;
+export interface LexicalExtensionEditorComposerProps {
   initialEditor: LexicalEditorWithDispose;
-};
+  children?: React.Node;
+}
 
-declare export function LexicalExtensionEditorComposer(props: LexicalNestedComposerProps): React.Node;
+declare export function LexicalExtensionEditorComposer(
+  props: LexicalExtensionEditorComposerProps,
+): React.JSX.Element;

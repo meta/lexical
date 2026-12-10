@@ -40,6 +40,44 @@ declare export function createYDoc(
   options?: YDocOptions,
 ): YDoc;
 
+// Remove the eligible empty format runs from a stored state. The caller
+// names the guarantee it gives about the document's clients (`settled`):
+// see y-server.md "Compacting empty format runs".
+export type YCompactEmptyRunsRegime = 'incarnation-rotated' | 'edits-quiesced';
+
+export type YCompactEmptyRunsSkipReason =
+  | 'missing'
+  | 'layout'
+  | 'epoch'
+  | 'requires';
+
+export type YCompactEmptyRunsOptions = {
+  readonly settled: YCompactEmptyRunsRegime,
+  readonly roots?: ReadonlyArray<string>,
+  // Default: collect only the items the call deletes.
+  readonly gc?: boolean,
+  ...
+};
+
+export type YCompactEmptyRunsResult = {
+  readonly state: Uint8Array,
+  // Null when nothing was removed, and with 'incarnation-rotated'.
+  readonly update: Uint8Array | null,
+  readonly runs: number,
+  readonly refused: 'incomplete' | null,
+  readonly skipped: ReadonlyArray<{
+    readonly root: string,
+    readonly reason: YCompactEmptyRunsSkipReason,
+    ...
+  }>,
+  ...
+};
+
+declare export function compactYEmptyRuns(
+  state: Uint8Array,
+  options: YCompactEmptyRunsOptions,
+): YCompactEmptyRunsResult;
+
 declare export function getYGeneration(
   doc: Doc,
   incarnation: string,

@@ -491,8 +491,7 @@ const sameJSON = (
 export function describeUnsyncedEdits(input: {
   /** What the stale client held: `freeze()`'s YLocalEdits, or a captured state. */
   readonly edits:
-    | {readonly json: SerializedEditorState}
-    | {readonly state: Uint8Array};
+    {readonly json: SerializedEditorState} | {readonly state: Uint8Array};
   /** The document the edits were made against, or null when it is gone. */
   readonly base: Uint8Array | null;
   /** The document as it is now. */

@@ -37,13 +37,7 @@ import {$selectIn, freshReader, setup} from '../../utils/harness';
 // listener; 'refused': the listener edits on the commit of a follow-up the
 // binding refuses and reads again, after an earlier commit in the task.
 type Variant =
-  | 'plain'
-  | 'discrete'
-  | 'burst'
-  | 'queued'
-  | 'local'
-  | 'inside'
-  | 'refused';
+  'plain' | 'discrete' | 'burst' | 'queued' | 'local' | 'inside' | 'refused';
 
 async function run(gc: boolean, variant: Variant) {
   const discrete = variant === 'discrete';

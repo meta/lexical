@@ -667,7 +667,7 @@ function attachedIn(
   map: ReadonlyMap<NodeKey, LexicalNode>,
   key: NodeKey,
 ): boolean {
-  for (let k: NodeKey | null = key; k !== null; ) {
+  for (let k: NodeKey | null = key; k !== null;) {
     if (k === 'root') {
       return true;
     }

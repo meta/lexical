@@ -202,7 +202,7 @@ function inventory(): Map<string, Set<string>> {
     fs.realpathSync(decl.getSourceFile().fileName).startsWith(yDir);
   const nameOf = (decl: ts.Node): string => {
     const parts: string[] = [];
-    for (let p: ts.Node | undefined = decl; p && !ts.isSourceFile(p); ) {
+    for (let p: ts.Node | undefined = decl; p && !ts.isSourceFile(p);) {
       const name = (p as {name?: ts.Node}).name;
       if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name))) {
         parts.unshift(name.text);
@@ -480,9 +480,11 @@ describe('the contract', () => {
         : key.startsWith('new ')
           ? `export ${exportName(key.slice(4))}`
           : key;
-    // The runner, the server entry and the steps check their own part of
-    // the contract (YjsMigrationContract); the core checks the rest.
+    // The runner, the server entry (its compaction included) and the steps
+    // check their own part of the contract (YjsMigrationContract); the core
+    // checks the rest.
     const isMigration = (file: string) =>
+      file === 'internal/EmptyRuns.ts' ||
       file === 'internal/Runner.ts' ||
       file === 'internal/Server.ts' ||
       file.startsWith('migrate/') ||

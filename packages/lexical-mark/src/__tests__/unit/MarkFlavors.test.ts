@@ -650,8 +650,8 @@ describe('mark flavors', () => {
         $addMarkID(SuggestionMarks, 'c1', $select(22, 28));
       });
       const friday = () =>
-        editor.read(
-          () => editor.getElementByKey($textNode('Friday').getKey())!,
+        editor.read(() =>
+          editor.getElementByKey($textNode('Friday').getKey())!,
         );
       expect(classes(friday())).toBe('suggestion');
       expect(friday().hasAttribute('data-lexical-comment-ids')).toBe(false);

@@ -27,7 +27,7 @@ beforeEach(() => {
   fs.cpSync('flow-typed', path.join(dir, 'flow-typed'), {recursive: true});
   fs.writeFileSync(
     path.join(dir, '.flowconfig'),
-    `[declarations]\n.*/flow-typed/.*\n[libs]\n./flow-typed\n[options]\nmodule.name_mapper='^lexical$' -> '<PROJECT_ROOT>/Lexical.js.flow'\n`,
+    `[declarations]\n.*/flow-typed/.*\n[libs]\n./flow-typed\n[options]\nexperimental.tslib_syntax=true\nmodule.name_mapper='^lexical$' -> '<PROJECT_ROOT>/Lexical.js.flow'\n`,
   );
 });
 

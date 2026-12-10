@@ -11,13 +11,21 @@
 // the load-time migration (prepareYRoom), the generation of a stored state
 // (getYGeneration), the handshake verdict (describeYRoom, checkYSession),
 // the legacy capture (createYSessionCapture), quarantine records
-// (createYQuarantineRecord, sourceView) and createYDoc for a relay's
+// (createYQuarantineRecord, sourceView), createYDoc for a relay's
 // documents (Yjs only: format cleanup off, nothing the binding adds to a
-// client's). No Lexical import.
+// client's) and the compaction of empty format runs (compactYEmptyRuns,
+// D140). No Lexical import.
 
 // The layout constants a server needs, from the constants module alone:
 // a server never needs the core entry (which loads the binding).
 import {LAYOUT_VERSION, MIN_LAYOUT, SEED_LAYOUT} from './internal/constants';
+import {
+  compactYEmptyRuns,
+  type YCompactEmptyRunsOptions,
+  type YCompactEmptyRunsRegime,
+  type YCompactEmptyRunsResult,
+  type YCompactEmptyRunsSkipReason,
+} from './internal/EmptyRuns';
 import {
   createRawYDoc as createYDoc,
   type YDoc,
@@ -50,6 +58,10 @@ import {
 } from './internal/Server';
 
 export type {
+  YCompactEmptyRunsOptions,
+  YCompactEmptyRunsRegime,
+  YCompactEmptyRunsResult,
+  YCompactEmptyRunsSkipReason,
   YDoc,
   YDocOptions,
   YDraft,
@@ -70,6 +82,7 @@ export type {
 };
 export {
   checkYSession,
+  compactYEmptyRuns,
   createYDoc,
   createYQuarantineRecord,
   createYSessionCapture,

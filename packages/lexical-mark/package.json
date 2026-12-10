@@ -12,6 +12,7 @@
   "main": "./dist/LexicalMark.js",
   "types": "./dist/typescript-too-old.d.ts",
   "dependencies": {
+    "@lexical/clipboard": "workspace:*",
     "@lexical/extension": "workspace:*",
     "@lexical/html": "workspace:*",
     "@lexical/internal": "workspace:*",

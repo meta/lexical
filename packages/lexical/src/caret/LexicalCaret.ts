@@ -157,8 +157,7 @@ export interface StepwiseIteratorConfig<State, Stop, Value> {
  * node has been removed or replaced may result in runtime errors.
  */
 export type NodeCaret<D extends CaretDirection = CaretDirection> =
-  | SiblingCaret<LexicalNode, D>
-  | ChildCaret<ElementNode, D>;
+  SiblingCaret<LexicalNode, D> | ChildCaret<ElementNode, D>;
 
 /**
  * A PointCaret is a NodeCaret that also includes a
@@ -1127,10 +1126,7 @@ function $getSliceFromTextPointCaret<
  */
 export function $isTextPointCaretSlice<D extends CaretDirection>(
   caretOrSlice:
-    | null
-    | undefined
-    | PointCaret<D>
-    | TextPointCaretSlice<TextNode, D>,
+    null | undefined | PointCaret<D> | TextPointCaretSlice<TextNode, D>,
 ): caretOrSlice is TextPointCaretSlice<TextNode, D> {
   return caretOrSlice instanceof TextPointCaretSliceImpl;
 }
@@ -1625,10 +1621,7 @@ export interface CommonAncestorResultBranch<
 /**
  * The result of comparing two nodes that share some common ancestor
  */
-export type CommonAncestorResult<
-  A extends LexicalNode,
-  B extends LexicalNode,
-> =
+export type CommonAncestorResult<A extends LexicalNode, B extends LexicalNode> =
   | CommonAncestorResultSame<A>
   | CommonAncestorResultAncestor<A & ElementNode>
   | CommonAncestorResultDescendant<B & ElementNode>

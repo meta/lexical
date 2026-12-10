@@ -1342,8 +1342,10 @@ here (`String(epoch)` for a number); two are compared, never parsed.
 4. `const verdict = await session.serverEpoch(epoch)` whenever the server
    names its epoch: before the provider syncs, on every connect and
    reconnect, and when the server says the room was replaced or upgraded.
-   `'same'`: sync. `'moved'`: the document is frozen and captured, and
-   `stopSync` was called.
+   `'same'`: sync. `'moved'`: the document is frozen and captured (or
+   `verdict.capture` is `null` when it held nothing the server lacked or a
+   sibling tab already captured the same restored rows), and `stopSync` was
+   called.
 5. `verdict.markSynced()` (a `'same'` verdict's) when the server holds
    everything the document holds. Only a confirmed epoch carries it: on a
    document of a replaced room it would make the unsynced edits the base,
@@ -1868,6 +1870,15 @@ not merge as a user might expect:
 - **NodeState on the root** is not stored and does not reach other clients:
   it stays on the editor that set it. An app that keeps document metadata
   there shares it itself.
+- **Text inserted inside a marked range.** A NodeState value on text (a
+  comment id, a suggestion id) is a pair around its characters, so text a
+  collaborator inserts inside the range at the same time shows the value
+  too. That is what a comment wants. For a pending deletion of
+  [Suggesting mode](./suggestions.md#limits) it means that text typed
+  concurrently inside the range is under the deletion: `@lexical/mark` keeps
+  such text when it is itself a pending insertion, and ordinary text typed
+  in Editing mode is deleted when the deletion is accepted. There is no way
+  yet to declare a key that does not extend over concurrent insertions.
 - **A shadow-root quote's paragraphs.** `$createQuoteNode({shadowRoot:
   true})` declares inline content, so it is stored as one line, its
   paragraphs as nodes inside that line. Enter in one of them writes the
@@ -1964,8 +1975,12 @@ not merge as a user might expect:
   composition is not disturbed. Then all of it shows where it is, also after
   Enter or a paste made while composing. What removes something from the
   line (a deletion, a join, a `MarkNode` comment, which moves the text into
-  it) shows at once: the text node being composed keeps its key, unless its
-  class changes (a code block made a heading). A collaborator who replaces the
+  it) shows at once. On a collaborator's update that deletes shown content
+  while the composition is in a text node, the deletion and replacement text
+  apply in place while in-line text formats, re-tokenization, wrappers stored
+  as formats, node state, and block-type/marker attribute changes wait until
+  the composition ends (DECISIONS.md D139), so the composing text node keeps
+  its key, class, and live DOM text node until commit or cancel. A collaborator who replaces the
   line with a new block (holding the same text, or its own nodes with their
   text changed) and adds another block after it in one update gives
   the new block a new line marker (DECISIONS.md D118): the node being composed
@@ -2051,6 +2066,12 @@ not merge as a user might expect:
   formatted text is typed and deleted over and over, where edits also get
   slower (a comment added and its word deleted 3,000 times at one place:
   41 ms per edit, against 27 ms when a delete still removed those items).
+  No client removes those items, at the delete or later: it cannot know
+  that no collaborator still relies on them. The server that stores the
+  document can remove the eligible ones, either while the room is closed
+  and reopened under a new incarnation or behind a barrier that stops every
+  write to it and leaves no unsent offline copy (see
+  [Compacting empty format runs](./y-server.md#compacting-empty-format-runs)).
 - **Deleted format items a client can undo.** While a client can undo a
   format change, it keeps that change's format items, even after a
   collaborator deletes them, so its undo still reads them; it lets them go

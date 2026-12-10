@@ -655,8 +655,8 @@ describe(`LexicalCollaborationPlugin`, () => {
       const notes = doc.getMap<Y.XmlElement>('notes');
       notes.set('a', new Y.XmlElement());
       const provider = createSyncedProvider();
-      const getXmlElement = vi.fn(
-        (ydoc: Y.Doc) => ydoc.getMap<Y.XmlElement>('notes').get('a')!,
+      const getXmlElement = vi.fn((ydoc: Y.Doc) =>
+        ydoc.getMap<Y.XmlElement>('notes').get('a')!,
       );
 
       function App() {

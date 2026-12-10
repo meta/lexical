@@ -1765,14 +1765,12 @@ export class RangeSelection implements BaseSelection {
         const nextSibling = $isElementNode(anchorNode)
           ? anchorNode.getNextSibling()
           : null;
-        if (
-          !(
-            $isElementNode(anchorNode) &&
-            anchorNode.isEmpty() &&
-            $isElementNode(nextSibling) &&
-            nextSibling.isShadowRoot()
-          )
-        ) {
+        if (!(
+          $isElementNode(anchorNode) &&
+          anchorNode.isEmpty() &&
+          $isElementNode(nextSibling) &&
+          nextSibling.isShadowRoot()
+        )) {
           return;
         }
       }
@@ -1952,7 +1950,7 @@ export class RangeSelection implements BaseSelection {
         // slot link is a virtual shadow root, so this applies whether or not
         // the value is itself a shadow root; an ordinary (non-slotted)
         // shadow root keeps the native behavior.
-        for (let node: LexicalNode | null = anchor.getNode(); node !== null; ) {
+        for (let node: LexicalNode | null = anchor.getNode(); node !== null;) {
           if ($getSlotHostKey(node) !== null) {
             return;
           }
@@ -3355,7 +3353,7 @@ function $getSlotHostInFrame(
   frame: LexicalNode,
   target: LexicalNode | null,
 ): LexicalNode | null {
-  for (let host = $getSlotHost(frame); host !== null; ) {
+  for (let host = $getSlotHost(frame); host !== null;) {
     const hostFrame = $getSlotFrame(host);
     if ($isSameFrame(hostFrame, target)) {
       // A host outside every slot is in the main tree only when attached.
@@ -3647,7 +3645,7 @@ export function $internalCreateRangeSelection(
     isDOMNode(target) &&
     getNearestEditorFromDOMNode(target) === editor;
   const useDOMSelection =
-    !getIsProcessingMutations() &&
+    !getIsProcessingMutations(editor) &&
     (isSelectionChange ||
       isSelectionKeyDown ||
       eventType === 'beforeinput' ||
