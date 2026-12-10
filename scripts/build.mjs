@@ -205,6 +205,7 @@ const thirdPartyExternals = [
         'micromark-extension-gfm-strikethrough',
         'micromark-extension-gfm-table',
         'micromark-extension-gfm-task-list-item',
+        'micromark-util-normalize-identifier',
       ]),
 ];
 const thirdPartyExternalsRegExp = new RegExp(

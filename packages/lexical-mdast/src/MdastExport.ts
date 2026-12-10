@@ -30,6 +30,7 @@ import type {
 import type {
   Event,
   Extension as MicromarkExtension,
+  ParseContext,
 } from 'micromark-util-types';
 
 import {
@@ -60,6 +61,7 @@ import {fromMarkdown} from 'mdast-util-from-markdown';
 import {gfmStrikethroughToMarkdown} from 'mdast-util-gfm-strikethrough';
 import {defaultHandlers, toMarkdown} from 'mdast-util-to-markdown';
 import {toString as mdastToString} from 'mdast-util-to-string';
+import {normalizeIdentifier} from 'micromark-util-normalize-identifier';
 
 import {
   classifyCode,
@@ -76,6 +78,8 @@ import {
   type CmarkGfmModel,
   createCmarkGfmModel,
   type Edits,
+  hasStrikethroughSyntax,
+  isKnownSyntax,
   isModelConfiguration,
   keyConfiguration,
   PAIR_TYPES,
@@ -92,6 +96,16 @@ import {
   TEXT_FORMAT_MASK,
   type TextRun,
 } from './handlers';
+import {
+  type CheckedEnd,
+  checkLabelEnd,
+  createLabelLookups,
+  createLiteralReads,
+  isLabelLink,
+  readAfterLabel,
+  recordLabelLookups,
+  recordLiteralReads,
+} from './labelLookups';
 import {
   emphasisMarkerState,
   paragraphBreakState,
@@ -1177,6 +1191,31 @@ export function registerTableCellCodeHandler(handler: Handle): void {
   tableCellCodeHandlers.add(handler);
 }
 
+// The handlers that lexical's extensions record when they are made: their
+// own for tables and HTML blocks, and the task list item's of mdast-util-gfm,
+// which write each node as one block that a blank line ends, as
+// to-markdown's own handlers do (see `isDefaultWriter`).
+let lexicalWriters: WeakSet<Handle> | undefined;
+
+/**
+ * Records `handlers`, which an extension of this package builds or adds, as
+ * lexical's own, so that the cmark-gfm pass of a strict export searches
+ * only the blocks that need it where they write, as it does where
+ * to-markdown's own handlers write.
+ *
+ * @internal
+ */
+export function registerLexicalWriters(
+  handlers: NonNullable<ToMarkdownExtension['handlers']>,
+): void {
+  if (lexicalWriters === undefined) {
+    lexicalWriters = new WeakSet();
+  }
+  for (const handler of Object.values(handlers) as Handle[]) {
+    lexicalWriters.add(handler);
+  }
+}
+
 /**
  * How the export joins touching deletes that `extensions` write, or `null`
  * when a handler other than the stock one of mdast-util-gfm-strikethrough
@@ -1818,7 +1857,7 @@ const BLOCK_SYNTAX = -2;
 const NO_EDITS: Edits = {has: () => false};
 
 /**
- * A text that cmark-gfm parses on its own, as {@link toCmarkGfmCompatible}
+ * A text that cmark-gfm parses on its own, as {@link searchCmarkGfm}
  * reads it: a paragraph, the text of a heading, or a table cell.
  */
 interface CmarkSubject {
@@ -2189,9 +2228,12 @@ function analyzeForCmarkGfm(
   // syntax: a sequence, code, or an escaped character; or BLOCK_SYNTAX.
   const accountedIn = new Int32Array(length).fill(-1);
   const subjects: CmarkSubject[] = [];
-  // The containers that hold the token at hand, and the innermost one that
-  // holds each subject.
+  // The containers that hold the token at hand, a list as its item at hand,
+  // and the innermost one that holds each subject. Readers split the items
+  // of a list alike, so the region of a subject in a list is its item.
   const containers: [start: number, end: number][] = [];
+  // Whether each of `containers` is a list.
+  const areLists: boolean[] = [];
   const containerOf: [start: number, end: number][] = [];
   const pairs: {id: number; seen: number}[] = [];
   const parentPairs: number[] = [];
@@ -2214,6 +2256,7 @@ function analyzeForCmarkGfm(
         pairs.pop();
       } else if (CONTAINER_TYPES.test(type)) {
         containers.pop();
+        areLists.pop();
       } else if (type === 'link' || type === 'image') {
         const link = links.pop()!;
         if (link.label && (link.isImage || !(link.isInline || link.isFull))) {
@@ -2265,8 +2308,18 @@ function analyzeForCmarkGfm(
       accountedIn[end - 1] = current;
     } else if (PREFIX_TYPES.test(type)) {
       accountedIn.fill(BLOCK_SYNTAX, start, end);
+      const top = containers.length - 1;
+      if (type === 'listItemPrefix' && top >= 0 && areLists[top]) {
+        // The item at hand ends where the next starts, which ends with the
+        // list.
+        const item = containers[top];
+        const listEnd = item[1];
+        item[1] = Math.max(item[0], start);
+        containers[top] = [start, listEnd];
+      }
     } else if (CONTAINER_TYPES.test(type)) {
       containers.push([start, end]);
+      areLists.push(type !== 'blockQuote');
     } else if (type === 'link' || type === 'image') {
       links.push({
         isFull: false,
@@ -2506,7 +2559,8 @@ function indexRegions(markdown: string, accountedIn: Int32Array): RegionIndex {
 
 /**
  * The region check: other readers may read the lines of `subject`, and the
- * lines touching them in `container`, otherwise than micromark, as text
+ * lines touching them in its container (its list item, or the block quote
+ * or document that holds it), otherwise than micromark, as text
  * where micromark reads a definition, raw HTML or a link destination, so a
  * marker or a backtick there that micromark does not read as syntax inside
  * `subject` is one they might pair across. A table cell, which readers parse
@@ -2569,14 +2623,48 @@ function writeReferences(markdown: string, edits: Iterable<number>): string {
   let last = 0;
   for (const offset of [...edits].sort((a, b) => a - b)) {
     const code = markdown.codePointAt(offset)!;
-    out += `${markdown.slice(last, offset)}&#x${code.toString(16).toUpperCase()};`;
+    out += markdown.slice(last, offset) + writeReference(code);
     last = offset + (code > 0xffff ? 2 : 1);
   }
   return out + markdown.slice(last);
 }
 
+/** Empty records of the labels and literal autolinks of `markdown`. */
+function createReads(markdown: string) {
+  const labels = createLabelLookups();
+  const literalReads = createLiteralReads(markdown.length);
+  const prepare = (parser: ParseContext) => {
+    recordLabelLookups(labels)(parser);
+    recordLiteralReads(literalReads)(parser);
+  };
+  return {labels, literalReads, prepare};
+}
+
 /**
- * How {@link toCmarkGfmCompatible} judges whether a proposal leaves micromark's
+ * The index of the first of `sorted`, in ascending order, that is at least
+ * `value`.
+ */
+function findFirstAtLeast(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle] < value) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return low;
+}
+
+/** The reference that the pass writes for the character of `code`. */
+function writeReference(code: number): string {
+  return `&#x${code.toString(16).toUpperCase()};`;
+}
+
+/**
+ * How {@link searchCmarkGfm} judges whether a proposal leaves micromark's
  * reading of a subject as it is: with the pairing model of cmarkGfmModel.ts
  * where it reads the edits, otherwise by parsing; always by parsing; or by
  * parsing while it compares the pairing model with each parse, as the drift
@@ -2637,7 +2725,8 @@ function hasCmarkGfmModel(extensions: MicromarkExtension[]): boolean {
  * `extensions`: each document is searched on its own with parse verdicts, and
  * the pairing model's pairs of every subject, and its verdict, incremental and
  * whole, on every proposal it would judge, are compared with micromark's. Empty
- * where they all agree.
+ * where they all agree. `extensions` hold syntax that lexical knows alone, as
+ * the cmark-gfm pass runs with no other.
  *
  * @internal
  */
@@ -2647,15 +2736,14 @@ export function probeCmarkGfmModel(
 ): string[] {
   const differences: string[] = [];
   for (const document of documents) {
-    toCmarkGfmCompatible(document, extensions, false, {
-      differences,
-      kind: 'probe',
+    searchCmarkGfm(document, extensions, {
+      oracle: {differences, kind: 'probe'},
     });
   }
   return differences;
 }
 
-/** Where {@link toCmarkGfmCompatible} is in its search for a subject. */
+/** Where {@link searchCmarkGfm} is in its search for a subject. */
 interface SubjectSearch {
   readonly subject: CmarkSubject;
   /** The edits accepted. */
@@ -2671,6 +2759,31 @@ interface SubjectSearch {
   /** Whether a group of those was accepted. */
   hasAccepted: boolean;
   isDone: boolean;
+}
+
+/** What a search of {@link searchCmarkGfm} found. */
+interface CmarkSearch {
+  /** The document, with the references written. */
+  readonly markdown: string;
+  /** The offsets that it wrote references for. */
+  readonly edits: readonly number[];
+}
+
+/** How {@link searchCmarkGfm} searches. */
+interface CmarkSearchOptions {
+  /** Whether each subject reads as a table cell. */
+  readonly areCells?: boolean;
+  readonly oracle?: CmarkOracle;
+  /**
+   * micromark's reading of the document, where it was read already; with
+   * it, the search records nothing (a search again with parse verdicts).
+   */
+  readonly events?: Event[];
+}
+
+/** A search that changed nothing of `markdown`. */
+function unsearched(markdown: string): CmarkSearch {
+  return {edits: [], markdown};
 }
 
 /**
@@ -2694,27 +2807,38 @@ interface SubjectSearch {
  * guard; the opener and closer of a pair are repaired together or not at
  * all. Subjects are searched together: each proposes its edits, and a
  * subject whose proposal changes its reading tries each half of it later.
- * `oracle` judges the proposals: the pairing model of micromark judges
+ * The oracle judges the proposals: the pairing model of micromark judges
  * those it reads, and one parse checks the rest of a round, so the parses
  * stay few. A document that micromark reads otherwise after all is searched
- * again with parse verdicts if the pairing model judged, and otherwise
- * returned as it is. `areCells` reads each subject as a table cell, which a
- * table measures its cells as; `baseEvents` are micromark's reading of
- * `markdown`, where a search already has them.
+ * again with parse verdicts if the pairing model judged; otherwise it is
+ * returned as it is. See {@link CmarkSearchOptions} for the rest.
  */
-function toCmarkGfmCompatible(
+function searchCmarkGfm(
   markdown: string,
   extensions: MicromarkExtension[],
-  areCells = false,
-  oracle: CmarkOracle = MODEL_ORACLE,
-  baseEvents?: Event[],
-): string {
+  options: CmarkSearchOptions = {},
+): CmarkSearch {
+  const {areCells = false, oracle = MODEL_ORACLE} = options;
+  const baseEvents = options.events;
   // The drift probe reads every subject, whatever the pass would search.
   const isProbe = oracle.kind === 'probe';
   if (!isProbe && !CMARK_GFM_GATE.test(markdown)) {
-    return markdown;
+    return unsearched(markdown);
   }
-  const events = baseEvents || parseEvents(markdown, extensions);
+  // The reading records what it looked up of the definitions, so that the
+  // model judges an edit in brackets that matches no label otherwise than
+  // before, and what its literal autolinks read: `extensions` hold syntax
+  // that lexical knows alone (see `getKnownStrictSyntax`), so only
+  // micromark's constructs and lexical's read, and none tells the records
+  // apart.
+  const plainReads = baseEvents ? null : createReads(markdown);
+  const events =
+    baseEvents ||
+    parseEvents(
+      markdown,
+      extensions,
+      plainReads ? plainReads.prepare : undefined,
+    );
   const {excluded, parentPairs, roles, runsBeside, runsNear, subjects} =
     analyzeForCmarkGfm(markdown, events, areCells);
   const searches: SubjectSearch[] = subjects
@@ -2730,9 +2854,14 @@ function toCmarkGfmCompatible(
       subject,
     }));
   if (searches.length === 0 && !isProbe) {
-    return markdown;
+    return unsearched(markdown);
   }
   const base = readForCmarkGfm(markdown, events);
+  // Whether the pairing model judges proposals; otherwise parses judge each.
+  const isModeled =
+    isProbe || (oracle.kind === 'model' && hasCmarkGfmModel(extensions));
+  const labels = plainReads && plainReads.labels;
+  const literalReads = plainReads && plainReads.literalReads;
   // The last text parsed and how micromark reads it as a document, which
   // the final check takes as it is when the edits it checks are those.
   let lastParsed = markdown;
@@ -2743,10 +2872,14 @@ function toCmarkGfmCompatible(
   let pairingModel: CmarkGfmModel | null | undefined;
   const getPairingModel = () => {
     if (pairingModel === undefined) {
-      pairingModel =
-        isProbe || (oracle.kind === 'model' && hasCmarkGfmModel(extensions))
-          ? createCmarkGfmModel(markdown, events)
-          : null;
+      pairingModel = isModeled
+        ? createCmarkGfmModel(markdown, events, {
+            hasStrikethrough: hasStrikethroughSyntax(extensions),
+            judgesLabels: labels !== null,
+            literalReads:
+              literalReads && literalReads.isKnown ? literalReads.reads : null,
+          })
+        : null;
     }
     return pairingModel;
   };
@@ -2759,6 +2892,172 @@ function toCmarkGfmCompatible(
       }
     }
   }
+  // The `]`s whose labels an edit may make match a definition otherwise,
+  // by each offset of those labels: one longer than every identifier
+  // defined when normalized matches none, as an edit only lengthens it.
+  // Each with the pieces of its labels' identifiers and what follows it, or
+  // null where those do not tell what micromark makes of it. Read once, on
+  // first use.
+  let endsAt: Map<number, CheckedEnd[]> | null = null;
+  // A character's reference, as an identifier writes it.
+  const writtenOf = new Map<number, string>();
+  const getWritten = (offset: number) => {
+    let written = writtenOf.get(offset);
+    if (written === undefined) {
+      written = normalizeIdentifier(
+        writeReference(markdown.codePointAt(offset)!),
+      );
+      writtenOf.set(offset, written);
+    }
+    return written;
+  };
+  let defined: ReadonlySet<string> = new Set();
+  const getEndsAt = () => {
+    if (!endsAt) {
+      endsAt = new Map();
+      const ids = labels && labels.parser ? labels.parser.defined : [];
+      defined = new Set(ids);
+      let longest = 0;
+      for (const id of ids) {
+        longest = Math.max(longest, id.length);
+      }
+      // The lengths of the identifiers defined, in order, and whether one
+      // is at least `from` and at most `to`.
+      const definedLengths = [...new Set(ids.map(id => id.length))].sort(
+        (a, b) => a - b,
+      );
+      const isLengthDefined = (from: number, to: number) => {
+        const at = findFirstAtLeast(definedLengths, from);
+        return at < definedLengths.length && definedLengths[at] <= to;
+      };
+      // The offsets that a proposal may edit, in order: the characters
+      // beside the runs of the subjects searched.
+      const candidates = [
+        ...new Set(
+          searches.flatMap(({subject}) =>
+            subject.runs.flatMap(run => run.cmark.map(({offset}) => offset)),
+          ),
+        ),
+      ].sort((a, b) => a - b);
+      const candidatesIn = (from: number, to: number) => {
+        const inside: number[] = [];
+        for (
+          let i = findFirstAtLeast(candidates, from);
+          i < candidates.length && candidates[i] < to;
+          i++
+        ) {
+          inside.push(candidates[i]);
+        }
+        return inside;
+      };
+      const resourceStarts = new Set<number>();
+      for (const [kind, token] of events) {
+        if (kind === 'enter' && token.type === 'resource') {
+          resourceStarts.add(token.start.offset);
+        }
+      }
+      for (const end of labels && ids.length > 0 ? labels.ends : []) {
+        const texts = end.reference ? [end.label, end.reference] : [end.label];
+        const lengths = texts.map(({text}) => normalizeIdentifier(text).length);
+        if (
+          texts.every(
+            ({isDefined}, label) => !isDefined && lengths[label] > longest,
+          )
+        ) {
+          continue;
+        }
+        const inside = texts.map(({end: to, start}) => candidatesIn(start, to));
+        if (inside.every(edits => edits.length === 0)) {
+          continue;
+        }
+        // Where the labels that decide whether the brackets make a link have
+        // no length that an identifier defined has, from theirs to theirs
+        // with every edit the search may make in them written, the brackets
+        // make a link, or none, either way: an edit only lengthens an
+        // identifier, by at most its reference and a space. Neither is a
+        // label defined, as its length is one defined.
+        const after = readAfterLabel(markdown, end, resourceStarts);
+        const deciding = after === 'label' ? [0] : after === 'full' ? [1] : [];
+        if (
+          isLabelLink(
+            after,
+            end.label.isDefined,
+            Boolean(end.reference && end.reference.isDefined),
+          ) === end.isOk &&
+          deciding.every(
+            label =>
+              !isLengthDefined(
+                lengths[label],
+                inside[label].reduce(
+                  (length, edit) => length + getWritten(edit).length + 1,
+                  lengths[label],
+                ),
+              ),
+          )
+        ) {
+          continue;
+        }
+        const checked = checkLabelEnd(markdown, end, resourceStarts);
+        for (const edits of inside) {
+          for (const i of edits) {
+            const held = endsAt.get(i);
+            if (held) {
+              held.push(checked);
+            } else {
+              endsAt.set(i, [checked]);
+            }
+          }
+        }
+      }
+    }
+    return endsAt;
+  };
+  // What the edits make of the `]`s whose labels `proposed` edits: each as
+  // before, one otherwise (the subject reads otherwise), or one micromark
+  // may make otherwise for all the matches tell (a parse judges).
+  const readLabels = (
+    accepted: ReadonlySet<number>,
+    proposed: readonly number[],
+  ): 'same' | 'changed' | 'parse' => {
+    const at = getEndsAt();
+    if (at.size === 0) {
+      return 'same';
+    }
+    const isProposed = new Set(proposed);
+    const isEdit = (offset: number) =>
+      accepted.has(offset) || isProposed.has(offset);
+    const seen = new Set<CheckedEnd>();
+    let result: 'same' | 'changed' = 'same';
+    for (const offset of proposed) {
+      for (const checked of at.get(offset) || []) {
+        if (seen.has(checked)) {
+          continue;
+        }
+        seen.add(checked);
+        if (!checked.pieces) {
+          return 'parse';
+        }
+        const isDefined = checked.pieces.map(pieces =>
+          defined.has(
+            pieces
+              .map(piece =>
+                piece.offset >= 0 && isEdit(piece.offset)
+                  ? getWritten(piece.offset)
+                  : piece.text,
+              )
+              .join(''),
+          ),
+        );
+        if (
+          isLabelLink(checked.after, isDefined[0], Boolean(isDefined[1])) !==
+          checked.end.isOk
+        ) {
+          result = 'changed';
+        }
+      }
+    }
+    return result;
+  };
   const searchOf = new Map<CmarkSubject, SubjectSearch>();
   for (const search of searches) {
     searchOf.set(search.subject, search);
@@ -2788,21 +3087,31 @@ function toCmarkGfmCompatible(
         read[subject.index] === base.subjects[subject.index]
       );
     };
-    const judge = getPairingModel();
-    if (!judge) {
+    if (!getPairingModel()) {
       return readsByParse;
     }
-    return (subject: CmarkSubject) => {
+    const decide = (subject: CmarkSubject) => {
+      const judge = getPairingModel()!;
       const search = searchOf.get(subject)!;
       const accepted = search.edits;
       const proposed = getProposed(search);
       const verdict = judge.judge(subject, accepted, proposed);
       if (oracle.kind !== 'probe') {
-        return verdict === null ? readsByParse(subject) : verdict;
+        if (verdict === null) {
+          return readsByParse(subject);
+        }
+        const labelsRead = readLabels(accepted, proposed);
+        return labelsRead === 'parse'
+          ? readsByParse(subject)
+          : verdict && labelsRead === 'same';
       }
       const isKept = readsByParse(subject);
       const whole = judge.judgeWhole(subject, accepted, proposed);
-      if (verdict !== null && (verdict !== isKept || whole !== isKept)) {
+      if (
+        verdict !== null &&
+        readLabels(accepted, proposed) === 'same' &&
+        (verdict !== isKept || whole !== isKept)
+      ) {
         oracle.differences.push(
           `verdict on ${JSON.stringify(
             markdown.slice(subject.start, subject.end),
@@ -2813,6 +3122,7 @@ function toCmarkGfmCompatible(
       }
       return isKept;
     };
+    return decide;
   };
 
   // The word guard: linkify-it may start a link from the word that holds a
@@ -3229,43 +3539,440 @@ function toCmarkGfmCompatible(
       }
     }
   }
-  const out = writeReferences(
-    markdown,
-    searches.flatMap(search => [...search.edits]),
-  );
+  const edits = searches.flatMap(search => [...search.edits]);
+  const out = writeReferences(markdown, edits);
+  const found: CmarkSearch = {edits, markdown: out};
   if (out === markdown) {
-    return markdown;
+    return {...found, edits: []};
   }
   if (out !== lastParsed) {
     lastDocument = readForCmarkGfm(out, parseEvents(out, extensions)).document;
   }
   if (lastDocument === base.document) {
-    return out;
+    return found;
+  }
+  if (isProbe) {
+    return unsearched(markdown);
   }
   // The pairing model kept a proposal that micromark reads otherwise.
   return pairingModel && oracle.kind === 'model'
-    ? toCmarkGfmCompatible(markdown, extensions, areCells, PARSE_ORACLE, events)
-    : markdown;
+    ? searchCmarkGfm(markdown, extensions, {
+        areCells,
+        events,
+        oracle: PARSE_ORACLE,
+      })
+    : unsearched(markdown);
 }
 
 /**
- * The cells of a table as {@link toCmarkGfmCompatible} writes them in the
- * table, for measuring: each as a paragraph of its own behind a letter and a
- * space, all in one parse, read as table cells.
+ * The cells of a table as {@link searchCmarkGfm} writes them in the table,
+ * for measuring: each as a paragraph of its own behind a letter and a space,
+ * all in one parse, read as table cells.
  */
 function toCmarkGfmCompatibleCells(
   values: string[],
   extensions: MicromarkExtension[],
 ): string[] {
   return values.some(value => CMARK_GFM_GATE.test(value))
-    ? toCmarkGfmCompatible(
+    ? searchCmarkGfm(
         values.map(value => `a ${value}`).join('\n\n'),
         extensions,
-        true,
+        {
+          areCells: true,
+        },
       )
-        .split('\n\n')
+        .markdown.split('\n\n')
         .map(value => value.slice(2))
     : values;
+}
+
+/**
+ * The strict import's syntax of `compiled`, where it holds only syntax that
+ * lexical knows (see `isKnownSyntax`); null otherwise, and for a registry
+ * compiled elsewhere.
+ */
+function getKnownStrictSyntax(
+  compiled: CompiledMdast,
+): MicromarkExtension[] | null {
+  const syntax = getStrictMicromarkExtensions(compiled);
+  return syntax && isKnownSyntax(syntax) ? syntax : null;
+}
+
+/**
+ * How the root of an export wrote its children (see `writeRoot`), for
+ * searching only the blocks that need it.
+ */
+interface WrittenRoot {
+  /** What each child wrote, and whether it holds a definition. */
+  readonly blocks: readonly WrittenBlock[];
+  /**
+   * Whether to-markdown's own handlers, or lexical's, wrote every node with
+   * the serializer's own configuration.
+   */
+  readonly isDefault: boolean;
+  /** Whether raw HTML may open what a blank line does not close. */
+  readonly isOpen: boolean;
+  /** What the root wrote. */
+  readonly value: string;
+}
+
+/** What the root wrote for one of its children (see `writeRoot`). */
+interface WrittenBlock {
+  hasDefinition: boolean;
+  /** Whether it is a block quote, which prefixes what its children wrote. */
+  isQuote: boolean;
+  /**
+   * What a list or block quote wrote for each of its children, in order;
+   * null for other blocks.
+   */
+  parts: string[] | null;
+  value: string;
+}
+
+// A line of raw HTML that may open what a blank line does not close (a
+// fence, an HTML block of kinds 1 to 5), or join a list with a block after
+// it; and one that may be a definition.
+const RAW_OPEN =
+  /^[ \t>]*(?:`{3}|~{3}|<!|<\?|<(?:script|pre|style|textarea)(?![\w-])|[-+*](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)| {4}|\t)/im;
+const RAW_DEFINITION = /^[ \t>]*\[/m;
+// An HTML block of lexical's whose first or last part is the Markdown it
+// holds, and not raw HTML: a list there may join one in the block next to it.
+const HOLDS_EDGE =
+  /^\s*<template data-mdast-child="\d+"><\/template>|<template data-mdast-child="\d+"><\/template>\s*$/;
+// What the root writes between two children: to-markdown writes a comment
+// between them only for a join of your own or with `fences: false`, either
+// of which searches the whole (see `isDefaultConfiguration`).
+const BLOCK_SEPARATOR = /\n{2,}/y;
+
+/**
+ * The blocks of `markdown`, the export that `written` wrote, that the search
+ * reads, a list or block quote more than half of it as its parts where
+ * {@link cutBlock} gives them: those the gate passes and those that hold a
+ * definition, in order,
+ * those that touched with the separator between them and others apart by a
+ * comment, which ends a list as a paragraph between them did; and how an
+ * offset in them maps back. `null` where the whole is searched: a handler or
+ * configuration of your own wrote it, raw HTML may open a block, the output
+ * is not the blocks joined, a block after the first starts with a byte
+ * order mark (micromark drops one at the start), or the blocks read are
+ * more than half of it, as a block that is all of it is where it is not cut.
+ * Where the whole passes the gate, a block does: what the gate finds is on
+ * one line, and the lines between the blocks are only blank, a comment, or
+ * `>` in a block quote.
+ */
+function splitBlocks(
+  markdown: string,
+  written: WrittenRoot,
+): {
+  map: (edits: readonly number[]) => number[] | null;
+  small: string;
+} | null {
+  const {blocks, value} = written;
+  if (!written.isDefault || written.isOpen) {
+    return null;
+  }
+  const starts: number[] = [];
+  let at = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    if (i > 0) {
+      BLOCK_SEPARATOR.lastIndex = at;
+      const separator = BLOCK_SEPARATOR.exec(value);
+      if (separator === null) {
+        return null;
+      }
+      at += separator[0].length;
+    }
+    if (!value.startsWith(blocks[i].value, at)) {
+      return null;
+    }
+    starts.push(at);
+    at += blocks[i].value.length;
+  }
+  // The output drops the last line feed.
+  if (at !== value.length && value.slice(at) !== '\n') {
+    return null;
+  }
+  // Putting the stand-ins back keeps every line feed, so a block starts at
+  // the same line of the output as of what the root wrote.
+  const countLines = (text: string, from: number, to: number) => {
+    let count = 0;
+    for (
+      let i = text.indexOf('\n', from);
+      i !== -1 && i < to;
+      i = text.indexOf('\n', i + 1)
+    ) {
+      count++;
+    }
+    return count;
+  };
+  if (countLines(value, 0, at) !== countLines(markdown, 0, markdown.length)) {
+    return null;
+  }
+  const lineStarts = [0];
+  for (
+    let i = markdown.indexOf('\n');
+    i !== -1;
+    i = markdown.indexOf('\n', i + 1)
+  ) {
+    lineStarts.push(i + 1);
+  }
+  // The span of `count` lines of `markdown` from `line`, without the last
+  // line feed.
+  const getSpan = (line: number, count: number): [number, number] => {
+    const last = line + count;
+    return [
+      lineStarts[line],
+      last + 1 < lineStarts.length ? lineStarts[last + 1] - 1 : markdown.length,
+    ];
+  };
+  // Each block, or the parts of a list or block quote larger than half of
+  // the export, as spans, with whether a definition is among them.
+  const spans: [number, number][] = [];
+  const definitions: boolean[] = [];
+  let line = 0;
+  let from = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    line += countLines(value, from, starts[i]);
+    from = starts[i];
+    const block = blocks[i];
+    const span = getSpan(line, countLines(block.value, 0, block.value.length));
+    if (i > 0 && markdown.charCodeAt(span[0]) === 0xfeff) {
+      return null;
+    }
+    const parts =
+      !block.hasDefinition && (span[1] - span[0]) * 2 > markdown.length
+        ? cutBlock(block, line, getSpan)
+        : null;
+    for (const part of parts || [span]) {
+      spans.push(part);
+      definitions.push(block.hasDefinition);
+    }
+  }
+  const read: number[] = [];
+  for (let i = 0; i < spans.length; i++) {
+    if (
+      definitions[i] ||
+      CMARK_GFM_GATE.test(markdown.slice(spans[i][0], spans[i][1]))
+    ) {
+      read.push(i);
+    }
+  }
+  let small = '';
+  const pieces: {length: number; small: number; start: number}[] = [];
+  for (let j = 0; j < read.length; j++) {
+    const i = read[j];
+    if (j > 0) {
+      const previous = read[j - 1];
+      small +=
+        previous === i - 1
+          ? markdown.slice(spans[previous][1], spans[i][0])
+          : '\n\n<!---->\n\n';
+    }
+    const [start, end] = spans[i];
+    pieces.push({length: end - start, small: small.length, start});
+    small += markdown.slice(start, end);
+  }
+  if (small.length * 2 > markdown.length) {
+    return null;
+  }
+  const map = (edits: readonly number[]) => {
+    const mapped: number[] = [];
+    let piece = 0;
+    for (const offset of [...edits].sort((a, b) => a - b)) {
+      while (
+        piece < pieces.length &&
+        offset >= pieces[piece].small + pieces[piece].length
+      ) {
+        piece++;
+      }
+      if (piece === pieces.length || offset < pieces[piece].small) {
+        return null;
+      }
+      mapped.push(pieces[piece].start + offset - pieces[piece].small);
+    }
+    return mapped;
+  };
+  return {map, small};
+}
+
+/**
+ * The spans of the parts of `block`, a list or block quote that starts at
+ * `line` of the export, as `getSpan` gives the lines of each: whole lines,
+ * with the marker or prefix that the list or block quote wrote. Null where
+ * it has fewer than two, or did not write them joined as to-markdown joins
+ * the children of a container (see its `containerFlow`): with a line feed
+ * and blank lines, which a block quote writes as `>`, and each line of a
+ * part behind `> `, or `>` where it is blank, in a block quote.
+ */
+function cutBlock(
+  block: WrittenBlock,
+  line: number,
+  getSpan: (from: number, count: number) => [number, number],
+): [number, number][] | null {
+  const {isQuote, parts, value} = block;
+  if (!parts || parts.length < 2) {
+    return null;
+  }
+  const blank = isQuote ? '>\n' : '\n';
+  const spans: [number, number][] = [];
+  let at = 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (i > 0) {
+      if (value.charCodeAt(at) !== 10) {
+        return null;
+      }
+      at++;
+      line++;
+      while (value.startsWith(blank, at)) {
+        at += blank.length;
+        line++;
+      }
+    }
+    const lines = parts[i].split('\n');
+    const written = isQuote
+      ? lines.map(text => (text === '' ? '>' : '> ' + text)).join('\n')
+      : parts[i];
+    if (!value.startsWith(written, at)) {
+      return null;
+    }
+    spans.push(getSpan(line, lines.length - 1));
+    at += written.length;
+    line += lines.length - 1;
+  }
+  return at === value.length ? spans : null;
+}
+
+/**
+ * {@link searchCmarkGfm} of `markdown`, an export that `written` describes,
+ * where it is known. Only the blocks that need it are searched where
+ * {@link splitBlocks} allows. `extensions` hold only syntax that lexical
+ * knows (see `isKnownSyntax`), beside which nothing reads across blocks but
+ * definitions, which are searched too, so the search's final check of those
+ * blocks is the whole truth.
+ */
+function searchForCmarkGfm(
+  markdown: string,
+  extensions: MicromarkExtension[],
+  written: WrittenRoot | null,
+): string {
+  if (!CMARK_GFM_GATE.test(markdown)) {
+    return markdown;
+  }
+  const split = written && splitBlocks(markdown, written);
+  if (!split) {
+    return searchCmarkGfm(markdown, extensions).markdown;
+  }
+  const found = searchCmarkGfm(split.small, extensions);
+  const edits = found.edits.length > 0 ? split.map(found.edits) : [];
+  // An edit between the pieces, which the search does not make: it edits
+  // only the text of a paragraph, heading or cell, which no blank line, `>`
+  // or comment between the pieces holds. Searched with the whole then.
+  if (edits === null) {
+    return searchCmarkGfm(markdown, extensions).markdown;
+  }
+  return writeReferences(markdown, edits);
+}
+
+// To-markdown's own handlers. A delete, which the mdast types allow only in
+// phrasing, to-markdown writes as attention without the handle that the pass
+// reads, so none is needed for it. Made on first use.
+let defaultWriters: WeakSet<Handle> | null = null;
+// The escapes of mdast-util-gfm-strikethrough, whose serializer every export
+// loads, as JSON (see `isDefaultConfiguration`). Made on first use.
+let defaultUnsafe: Set<string> | null = null;
+// The escapes that lexical's other extensions record when they are made, as
+// JSON (see `registerLexicalEscapes`), so that the export loads no
+// serializer that only those extensions need.
+let lexicalUnsafe: Set<string> | undefined;
+
+/**
+ * Whether `handler` writes as to-markdown's own handlers do, or lexical's
+ * handlers among `own` do.
+ */
+function isDefaultWriter(
+  handler: Handle | undefined,
+  own: ReadonlySet<Handle>,
+): boolean {
+  if (!defaultWriters) {
+    defaultWriters = new WeakSet(Object.values(defaultHandlers) as Handle[]);
+  }
+  return (
+    handler !== undefined &&
+    (defaultWriters.has(handler) ||
+      own.has(handler) ||
+      Boolean(lexicalWriters && lexicalWriters.has(handler)))
+  );
+}
+
+// The fields of an escape that to-markdown reads (see its `unsafe`), by
+// which escapes are told apart: to-markdown keeps a compiled expression on an
+// escape once it has used it, so an escape it has used is still the same.
+const UNSAFE_FIELDS = [
+  'character',
+  'inConstruct',
+  'notInConstruct',
+  'before',
+  'after',
+  'atBreak',
+  'beforeNode',
+  'afterNode',
+  'unicode',
+] as const;
+
+/** An escape of the serializer as JSON, of the fields to-markdown reads. */
+const toUnsafeKey = (entry: object): string =>
+  JSON.stringify(
+    UNSAFE_FIELDS.map(field => (entry as Record<string, unknown>)[field]),
+  );
+
+/**
+ * Records `unsafe`, the escapes of a serializer that an extension of this
+ * package adds, as lexical's own, so that a strict export beside them
+ * searches only the blocks that need it (see `isDefaultConfiguration`).
+ *
+ * @internal
+ */
+export function registerLexicalEscapes(
+  unsafe: ToMarkdownExtension['unsafe'],
+): void {
+  if (lexicalUnsafe === undefined) {
+    lexicalUnsafe = new Set();
+  }
+  for (const entry of unsafe || []) {
+    lexicalUnsafe.add(toUnsafeKey(entry));
+  }
+}
+
+/**
+ * Whether `extensions` configure the serializer only with handlers, which
+ * are judged as they write, and with the escapes of lexical's GFM extensions.
+ */
+function isDefaultConfiguration(
+  extensions: readonly ToMarkdownExtension[],
+): boolean {
+  if (!defaultUnsafe) {
+    defaultUnsafe = new Set(
+      (gfmStrikethroughToMarkdown().unsafe || []).map(toUnsafeKey),
+    );
+  }
+  const known = defaultUnsafe;
+  return extensions.every(
+    extension =>
+      Object.keys(extension).every(
+        key =>
+          key === 'handlers' ||
+          key === 'unsafe' ||
+          key === 'extensions' ||
+          (key === 'join' && (extension.join || []).length === 0),
+      ) &&
+      (extension.unsafe || []).every(entry => {
+        const key = toUnsafeKey(entry);
+        return (
+          known.has(key) || Boolean(lexicalUnsafe && lexicalUnsafe.has(key))
+        );
+      }) &&
+      isDefaultConfiguration(extension.extensions || []),
+  );
 }
 
 /**
@@ -3538,9 +4245,10 @@ export function createMdastExport(compiled: CompiledMdast): {
     const isCjkFriendly = compiled.exportPunctuation === 'cjk-friendly';
     // A strict export is written for cmark-gfm too, with the strict
     // import's syntax; a registry compiled elsewhere has none, and is not.
-    const strictSyntax = isCjkFriendly
-      ? null
-      : getStrictMicromarkExtensions(compiled);
+    // Beside syntax of your own (any that `isKnownSyntax` does not know),
+    // which may read across blocks, so that matching cmark-gfm would take
+    // parses of the whole document, the export runs no cmark-gfm pass.
+    const strictSyntax = isCjkFriendly ? null : getKnownStrictSyntax(compiled);
     const getLinkKeys = (markdown: string): readonly string[] =>
       read(isCjkFriendly ? toCjkFriendly(markdown, compiled) : markdown, true)
         .keys;
@@ -3566,7 +4274,11 @@ export function createMdastExport(compiled: CompiledMdast): {
     // that is not marked for a block this export writes leaves the block as
     // it is, so a root handler that writes copies of the root's children, or
     // replaces state.handle, reads everything for the root. The wrapper keeps
-    // the handlers that peeking looks up on it, and passes `this` on.
+    // the handlers that peeking looks up on it, and passes `this` on. It
+    // also records what the root writes for each child, what a list or block
+    // quote among them writes for each of its own, and whether a handler of
+    // your own wrote a node, for the cmark-gfm pass (see `splitBlocks`).
+    let written: WrittenRoot | null = null;
     const writeRoot: Handle = function (
       this: unknown,
       node,
@@ -3575,10 +4287,19 @@ export function createMdastExport(compiled: CompiledMdast): {
       info,
     ) {
       const handle = state.handle;
-      state.handle = Object.assign(function (
-        this: unknown,
-        ...args: Parameters<Handle>
-      ) {
+      const handlers = getHandlers(extensions);
+      const own = new Set(
+        Object.values(syntaxExtension.handlers || {}) as Handle[],
+      );
+      const blocks: WrittenBlock[] = [];
+      let isDefault =
+        rootHandler === defaultHandlers.root &&
+        isDefaultConfiguration(compiled.toMarkdownExtensions);
+      let isOpen = false;
+      // The child of the root being written, and its node.
+      let current: WrittenBlock | null = null;
+      let currentNode: Nodes | null = null;
+      const write = function (this: unknown, ...args: Parameters<Handle>) {
         const key = blockOf.get(args[0]);
         if (key === undefined || !partWritten.has(key)) {
           return handle.apply(this, args);
@@ -3590,18 +4311,80 @@ export function createMdastExport(compiled: CompiledMdast): {
         } finally {
           block = previous;
         }
+      };
+      state.handle = Object.assign(function (
+        this: unknown,
+        ...args: Parameters<Handle>
+      ) {
+        const child: Nodes = args[0];
+        const childParent: unknown = args[1];
+        const outer = current;
+        const outerNode = currentNode;
+        const isBlock = childParent === node;
+        const isPart =
+          !isBlock && current !== null && childParent === currentNode;
+        if (isBlock) {
+          current = {
+            hasDefinition: false,
+            isQuote: child.type === 'blockquote',
+            parts:
+              child.type === 'list' || child.type === 'blockquote' ? [] : null,
+            value: '',
+          };
+          currentNode = child;
+        }
+        if (!isDefaultWriter(handlers[child.type], own)) {
+          isDefault = false;
+        } else if (
+          child.type === 'html' ||
+          (child as {type: string}).type === 'htmlBlock'
+        ) {
+          // An HTML block of lexical's writes its raw HTML as it is, and the
+          // Markdown it holds as at the root (see `HOLDS_EDGE`).
+          const raw = (child as {value: string}).value;
+          isOpen ||=
+            RAW_OPEN.test(raw) ||
+            (child.type !== 'html' && HOLDS_EDGE.test(raw));
+          if (current && RAW_DEFINITION.test(raw)) {
+            current.hasDefinition = true;
+          }
+        }
+        // A footnote definition has no handler of to-markdown or of
+        // lexical's, so one of your own writes it, and the whole is searched.
+        // A link reference that starts a paragraph writes a definition when
+        // `: url` follows it, as to-markdown does not escape the colon.
+        if (
+          current &&
+          (child.type === 'definition' || child.type === 'linkReference')
+        ) {
+          current.hasDefinition = true;
+        }
+        try {
+          const value = write.apply(this, args);
+          if (isBlock && current) {
+            current.value = value;
+            blocks.push(current);
+          } else if (isPart && outer && outer.parts) {
+            outer.parts.push(value);
+          }
+          return value;
+        } finally {
+          current = outer;
+          currentNode = outerNode;
+        }
       }, handle);
-      return rootHandler.call(this, node, parent, state, info);
+      const value = rootHandler.call(this, node, parent, state, info);
+      written = node === joined ? {blocks, isDefault, isOpen, value} : null;
+      return value;
     };
     // Breaks are collected from the tree as it is written: joining deletes
     // can drop an empty text that stood between two breaks.
     const joined = joinForMarkdown(tree, deleteJoin);
-    extensions.push(
-      syntaxToMarkdown(
-        collectHardBreaks(joined),
-        checkLiterals(getLiteralUrl, getLinkKeys, writeRoot),
-      ),
+    const syntaxExtension = syntaxToMarkdown(
+      collectHardBreaks(joined),
+      checkLiterals(getLiteralUrl, getLinkKeys, writeRoot),
     );
+    extensions.push(syntaxExtension);
     // toMarkdown always appends a trailing newline; drop it so callers get the
     // same shape as `@lexical/markdown`'s `$convertToMarkdownString`.
     // A CJK-friendly export writes some references as their characters after
@@ -3635,7 +4418,7 @@ export function createMdastExport(compiled: CompiledMdast): {
     return isCjkFriendly
       ? toCjkFriendly(markdown, compiled)
       : strictSyntax
-        ? toCmarkGfmCompatible(markdown, strictSyntax)
+        ? searchForCmarkGfm(markdown, strictSyntax, written)
         : markdown;
   };
 

@@ -60,7 +60,12 @@ import {gfmTable} from 'micromark-extension-gfm-table';
 
 import {referenceNeutral} from './compile';
 import {$append, $isBlockLevelNode, inlineMarker} from './handlers';
-import {getExportedLengths, registerTableCellCodeHandler} from './MdastExport';
+import {
+  getExportedLengths,
+  registerLexicalEscapes,
+  registerLexicalWriters,
+  registerTableCellCodeHandler,
+} from './MdastExport';
 import {MdastExtension} from './MdastExtension';
 
 /**
@@ -615,8 +620,11 @@ const cellLine = (value: string) =>
  * as the `link` handler finds `lexicalTableCell` on the stack.
  *
  * Its inline code handler is recorded with `registerTableCellCodeHandler`,
- * so that the export joins code in a joined delete in a cell. A call whose
- * extension is not used can still be dropped, as nothing then reads it.
+ * so that the export joins code in a joined delete in a cell, and its
+ * handlers with `registerLexicalWriters` and escapes with
+ * `registerLexicalEscapes`, so that a strict export beside them searches
+ * the blocks of a document one by one. A call whose extension is not used
+ * can still be dropped, as nothing then reads it.
  *
  * @__NO_SIDE_EFFECTS__
  */
@@ -684,14 +692,14 @@ function gfmTableCellsToMarkdown(): ToMarkdownExtension {
     }).handlers!.table as Handle;
     return handleTable({...node, children}, parent, state, info);
   };
-  return {
-    ...extension,
-    handlers: {
-      ...handlers,
-      [CELL_LINE]: (node: {value: string}) => node.value,
-      table,
-    } as typeof handlers,
-  };
+  const cellHandlers = {
+    ...handlers,
+    [CELL_LINE]: (node: {value: string}) => node.value,
+    table,
+  } as typeof handlers;
+  registerLexicalWriters(cellHandlers);
+  registerLexicalEscapes(extension.unsafe);
+  return {...extension, handlers: cellHandlers};
 }
 
 /**
