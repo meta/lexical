@@ -239,6 +239,15 @@ export function setListBlockItemTypes(
 }
 
 /**
+ * Whether the active editor's list items may hold any block item (its
+ * `ListConfig.blockItemTypes` names a type). Without one, nothing about
+ * lists changes.
+ */
+export function $hasBlockListItemTypes(): boolean {
+  return blockItemTypesByEditor.has($getEditor());
+}
+
+/**
  * Whether the active editor's list items may hold `node` as a block item:
  * a block (not inline, not a paragraph, not a list) whose type the editor's
  * `ListConfig.blockItemTypes` names.

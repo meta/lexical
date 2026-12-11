@@ -690,6 +690,10 @@ function $moveWithBlockItems(
  * @param listItemNode - The ListItemNode to remove the indent (outdent).
  */
 export function $handleOutdent(listItemNode: ListItemNode): void {
+  // As for an indent: a block item moves with the item it belongs to.
+  if ($isBlockListItem(listItemNode)) {
+    return;
+  }
   $moveWithBlockItems(listItemNode, () => $outdentItem(listItemNode));
 }
 
