@@ -6,6 +6,8 @@
  *
  */
 
+import type {Hidden} from './Hidden';
+
 import {blockIdState} from '@lexical/extension';
 import {ContentType, createID, Item, type Node as YNode} from '@y/y';
 import {
@@ -17,6 +19,7 @@ import {
   $isTextNode,
   $setState,
   type ElementNode,
+  type LexicalEditor,
   type LexicalNode,
   NODE_STATE_DIRECT,
   type NodeKey,
@@ -88,6 +91,8 @@ import {type View} from './Unread';
 // ---------------------------------------------------------------------------
 // The derived-id grammar: y<client>_<clock>[_l|_g<level>|_w<level>](_d)*
 
+const DERIVED_PREFIX = 'y';
+
 /**
  * The block id derived from a marker or a stored node, the same on every
  * client and every read (see implicitBlockId): `y`, the item's client, `_`
@@ -99,7 +104,7 @@ export function derivedBlockId(item: Item): string {
 
 /** `y`, a client, `_` and a clock, in base 36 (see derivedBlockId). */
 function itemBlockId(client: number, clock: number): string {
-  return 'y' + client.toString(36) + '_' + clock.toString(36);
+  return DERIVED_PREFIX + client.toString(36) + '_' + clock.toString(36);
 }
 
 /**
@@ -251,7 +256,14 @@ export class BlockIdIndex {
   readonly holdersOf = new Map<string, Set<NodeKey>>();
   readonly touchedIds = new Set<string>();
   readonly repeatedIds = new Set<string>();
-  constructor(private readonly config: {readonly blockIds: unknown}) {}
+  skipExternalHolders = false;
+  constructor(
+    private readonly config: {
+      readonly blockIds: unknown;
+      readonly blockIdHolder?: ((id: string) => LexicalNode | null) | null;
+      readonly editor?: LexicalEditor;
+    },
+  ) {}
 
   /** What the index holds now, and a function that puts it back. */
   snapshot(): () => void {
@@ -283,7 +295,8 @@ export class BlockIdIndex {
     if (prev === next) {
       return;
     }
-    if (prev !== undefined) {
+    const hadPrev = prev !== undefined;
+    if (hadPrev) {
       const set = this.holdersOf.get(prev);
       if (set !== undefined) {
         set.delete(key);
@@ -306,8 +319,24 @@ export class BlockIdIndex {
     set.add(key);
     if (set.size > 1) {
       this.repeatedIds.add(next);
+      this.touchedIds.add(next);
+      return;
     }
-    this.touchedIds.add(next);
+    // A newly stored unique valid non-derived id already has its blockIdState
+    // parsed onto the node, so settling it on first load changes nothing
+    // unless another live block in the editor already holds that id.
+    if (
+      hadPrev ||
+      blockIdState.parse(next) !== next ||
+      (next[0] === DERIVED_PREFIX && parseDerivedId(next) !== null) ||
+      (!this.skipExternalHolders &&
+        this.config.blockIdHolder != null &&
+        (this.config.editor === undefined ||
+          this.config.editor.getEditorState()._nodeMap.size > 1) &&
+        this.config.blockIdHolder(next) !== null)
+    ) {
+      this.touchedIds.add(next);
+    }
   }
 }
 
@@ -528,9 +557,7 @@ export class BlockIdSettler {
       u.kind === 'implicit' ||
       (u.kind === 'line' &&
         u.end !== null &&
-        shownAttrs(u.end, this.state.hidden)[
-          STATE_PREFIX + blockIdState.key
-        ] === undefined)
+        shownBlockId(u.end, this.state.hidden) === undefined)
     ) {
       const line = $getNodeByKey(key);
       if (
@@ -555,23 +582,19 @@ export class BlockIdSettler {
     if (u.kind !== 'node' || u.end === null) {
       return;
     }
-    const node = $getNodeByKey(key);
-    const y = typeOf(u.end);
-    this.state.ids.noteStoredId(
-      key,
-      y.getAttr(STATE_PREFIX + blockIdState.key),
-    );
-    if (
-      node !== null &&
-      y.getAttr(STATE_PREFIX + blockIdState.key) === undefined
-    ) {
-      const want = isIdentified(node)
-        ? storedDerivedId(node, u.end)
-        : undefined;
-      if ($getState(node, blockIdState) !== want) {
-        $setBlockId(node, want);
+    const stored = typeOf(u.end).getAttr(STATE_PREFIX + blockIdState.key);
+    this.state.ids.noteStoredId(key, stored);
+    if (stored === undefined) {
+      const node = $getNodeByKey(key);
+      if (node !== null) {
+        const want = isIdentified(node)
+          ? storedDerivedId(node, u.end)
+          : undefined;
+        if ($getState(node, blockIdState) !== want) {
+          $setBlockId(node, want);
+        }
+        this.noteDerived(want ?? null);
       }
-      this.noteDerived(want ?? null);
     }
   }
 
@@ -658,14 +681,37 @@ export class BlockIdSettler {
    * none, and kept an id that a fresh reader does not show.
    */
   $lineIdInPlace(line: ElementNode, attrs: Attrs, end: Item): Attrs {
-    this.state.ids.noteStoredId(
-      line.getKey(),
-      attrs[STATE_PREFIX + blockIdState.key],
-    );
-    return this.withDerivedLineId(
-      attrs,
-      this.state.blockIds === null ? null : derivedBlockId(end),
-    );
+    const stored = attrs[STATE_PREFIX + blockIdState.key];
+    this.state.ids.noteStoredId(line.getKey(), stored);
+    return stored !== undefined || this.state.blockIds === null
+      ? attrs
+      : this.withDerivedLineId(attrs, derivedBlockId(end));
+  }
+
+  /**
+   * Record a read node's stored block id in the index, and mark that id for
+   * settlement when the constructed or reused node does not carry it (for
+   * example, a placeholder paragraph for an unregistered line type or a
+   * fallback node after stored content threw).
+   */
+  noteStored(node: LexicalNode, stored: unknown): void {
+    this.state.ids.noteStoredId(node.getKey(), stored);
+    this.ensureStoredShown(node, stored);
+  }
+
+  /**
+   * Mark `stored` for settlement if applying attributes left `node` without
+   * that stored id (for example, when a throwing `updateFromJSON` restored
+   * prior state).
+   */
+  ensureStoredShown(node: LexicalNode, stored: unknown): void {
+    if (
+      this.state.blockIds !== null &&
+      typeof stored === 'string' &&
+      $getState(node, blockIdState) !== stored
+    ) {
+      this.state.ids.touchedIds.add(stored);
+    }
   }
 
   /**
@@ -860,8 +906,9 @@ export class BlockIdSettler {
         state.inlineRunStart.delete(key);
       }
     }
+    const before = state.editor._editorState._nodeMap;
     $touchChanged(state);
-    const pass = newSettlePass();
+    let pass: SettlePass | null = null;
     // Only the ids whose claimants this update changed: settling costs what
     // the change touched, however many ids the document repeats.
     const ids = new Set(state.ids.touchedIds);
@@ -869,54 +916,67 @@ export class BlockIdSettler {
     // A group's or wrapper item's derived id comes from its first line: a
     // group whose children changed in this read, and the blocks it is the
     // first block of, derive theirs again (or, storing one, are settled).
-    const seen = new Set<NodeKey>();
-    for (const key of state.refresh) {
-      let n: LexicalNode | null = $getNodeByKey(key);
-      while (
-        $isElementNode(n) &&
-        !$isRootNode(n) &&
-        n.isAttached() &&
-        !seen.has(n.getKey())
-      ) {
-        seen.add(n.getKey());
-        const now = $storedIdNow(state, n);
-        const stored =
-          state.ids.storedIdOf.get(n.getKey()) ??
-          (typeof now === 'string' ? now : undefined);
-        if (stored !== undefined) {
-          ids.add(stored);
-        } else if (
-          !state.unitByKey.has(n.getKey()) &&
-          isIdentified(n) &&
-          !$inNamedSlot(n)
+    if (state.refresh.size > 0) {
+      const seen = new Set<NodeKey>();
+      for (const key of state.refresh) {
+        let n: LexicalNode | null = $getNodeByKey(key);
+        while (
+          $isElementNode(n) &&
+          !$isRootNode(n) &&
+          n.isAttached() &&
+          !seen.has(n.getKey())
         ) {
-          const want = this.$shownId(n, pass);
-          const had = $getState(n, blockIdState);
-          if (want !== null && had !== want) {
-            $setBlockId(n, want);
-            if (typeof had === 'string') {
-              // Blocks that claim the id it showed may show it now.
-              ids.add(had);
+          const nKey = n.getKey();
+          seen.add(nKey);
+          let stored = state.ids.storedIdOf.get(nKey);
+          let storedNow = false;
+          if (stored === undefined) {
+            const now = $storedIdNow(state, n);
+            if (typeof now === 'string') {
+              stored = now;
+              storedNow = true;
             }
           }
-          const derived = this.$derivedIdOf(n);
-          if (derived !== null) {
-            ids.add(derived);
+          if (stored !== undefined) {
+            if (storedNow || before.has(nKey)) {
+              ids.add(stored);
+            }
+          } else if (
+            !state.unitByKey.has(nKey) &&
+            isIdentified(n) &&
+            !$inNamedSlot(n)
+          ) {
+            const want = this.$shownId(n, (pass ??= newSettlePass()));
+            const had = $getState(n, blockIdState);
+            if (want !== null && had !== want) {
+              $setBlockId(n, want);
+              if (typeof had === 'string') {
+                // Blocks that claim the id it showed may show it now.
+                ids.add(had);
+              }
+            }
+            const derived = this.$derivedIdOf(n);
+            if (derived !== null) {
+              ids.add(derived);
+            }
           }
+          const parent: ElementNode | null = n.getParent();
+          if (
+            parent === null ||
+            state.csByKey.has(parent.getKey()) ||
+            parent.getFirstChild() === null ||
+            !parent.getFirstChild()!.is(n)
+          ) {
+            break;
+          }
+          n = parent;
         }
-        const parent: ElementNode | null = n.getParent();
-        if (
-          parent === null ||
-          state.csByKey.has(parent.getKey()) ||
-          parent.getFirstChild() === null ||
-          !parent.getFirstChild()!.is(n)
-        ) {
-          break;
-        }
-        n = parent;
       }
     }
-    this.$forEachSettled(ids, pass, (node, want) => {
+    if (ids.size === 0 && state.ids.touchedIds.size === 0) {
+      return;
+    }
+    this.$forEachSettled(ids, (pass ??= newSettlePass()), (node, want) => {
       if ($getState(node, blockIdState) !== want) {
         $setBlockId(node, want);
       }
@@ -1395,7 +1455,30 @@ function $touchChanged(
     ._nodeMap,
   touch: (id: string) => void = id => state.ids.touchedIds.add(id),
 ): void {
+  const repeated = state.ids.repeatedIds;
+  const hasRepeated = repeated.size > 0;
   const seen = new Set<NodeKey>();
+  let heldSeen: Set<NodeKey> | null = null;
+  const holds = (n: LexicalNode) => {
+    const k = n.getKey();
+    if (heldSeen!.has(k)) {
+      return;
+    }
+    heldSeen!.add(k);
+    const shown = $getState(n, blockIdState);
+    if (typeof shown === 'string' && repeated.has(shown)) {
+      touch(shown);
+    }
+    const stored = state.ids.storedIdOf.get(k);
+    if (stored !== undefined && stored !== shown && repeated.has(stored)) {
+      touch(stored);
+    }
+    if ($isElementNode(n)) {
+      for (let c = n.getFirstChild(); c !== null; c = c.getNextSibling()) {
+        holds(c);
+      }
+    }
+  };
   const removed = (key: NodeKey, prev: LexicalNode | undefined) => {
     const stored = state.ids.storedIdOf.get(key);
     state.ids.noteStoredId(key, undefined);
@@ -1403,10 +1486,11 @@ function $touchChanged(
       prev === undefined
         ? undefined
         : $getState(prev, blockIdState, NODE_STATE_DIRECT);
-    for (const id of [stored, was]) {
-      if (typeof id === 'string') {
-        touch(id);
-      }
+    if (typeof stored === 'string') {
+      touch(stored);
+    }
+    if (typeof was === 'string') {
+      touch(was);
     }
     // What it held went with it (Lexical marks only the node removed).
     if ($isElementNode(prev)) {
@@ -1441,50 +1525,53 @@ function $touchChanged(
       removed(key, prev);
       return;
     }
-    const was =
-      prev === undefined
-        ? undefined
-        : $getState(prev, blockIdState, NODE_STATE_DIRECT);
-    const now = $getState(node, blockIdState);
-    if (prev !== undefined && was !== now) {
-      for (const id of [was, now]) {
-        if (typeof id === 'string') {
-          touch(id);
+    if (prev !== undefined) {
+      const was = $getState(prev, blockIdState, NODE_STATE_DIRECT);
+      const now = $getState(node, blockIdState);
+      if (was !== now) {
+        if (typeof was === 'string') {
+          touch(was);
+        }
+        if (typeof now === 'string') {
+          touch(now);
         }
       }
     }
     // Moved (or new), with what it holds: it may have moved past another
     // holder of an id it claims. Typing in a block does not move it.
     if (
-      prev === undefined ||
-      prev.__parent !== node.__parent ||
-      prev.__prev !== node.__prev ||
-      prev.__next !== node.__next
+      hasRepeated &&
+      (prev === undefined ||
+        prev.__parent !== node.__parent ||
+        prev.__prev !== node.__prev ||
+        prev.__next !== node.__next)
     ) {
-      const holds = (n: LexicalNode) => {
-        for (const id of [
-          $getState(n, blockIdState),
-          state.ids.storedIdOf.get(n.getKey()),
-        ]) {
-          if (typeof id === 'string' && state.ids.repeatedIds.has(id)) {
-            touch(id);
-          }
-        }
-        if ($isElementNode(n)) {
-          for (const c of n.getChildren()) {
-            holds(c);
-          }
-        }
-      };
+      heldSeen ??= new Set();
       holds(node);
     }
   };
+  const stored = state.ids.storedIdOf;
+  const visitIfRelevant = (key: NodeKey) => {
+    if (hasRepeated || before.has(key) || stored.has(key)) {
+      visit(key);
+    }
+  };
   for (const key of dirtyElements.keys()) {
-    visit(key);
+    visitIfRelevant(key);
   }
   for (const key of dirtyLeaves) {
-    visit(key);
+    visitIfRelevant(key);
   }
+}
+
+/** Marker `end`'s stored `s:blockId` attribute as shown under `hidden`. */
+function shownBlockId(end: Item, hidden: Hidden | null): unknown {
+  const k = STATE_PREFIX + blockIdState.key;
+  const held = hidden === null ? null : hidden.marker;
+  if (held !== null && held.ends.has(end) && held.was.has(k)) {
+    return held.was.get(k);
+  }
+  return typeOf(end).getAttr(k);
 }
 
 /**

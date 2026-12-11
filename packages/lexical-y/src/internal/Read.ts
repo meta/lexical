@@ -1760,6 +1760,7 @@ export class Reader {
     if (attrs[TYPE_KEY] !== line.getType()) {
       return false;
     }
+    const storedId = attrs[STATE_PREFIX + blockIdState.key];
     attrs = this.settler.$lineIdInPlace(line, attrs, u.end);
     const group = this.$groupOf(u.cs, attrs);
     if (lineGroupSig(attrs, group) !== u.sig) {
@@ -1771,6 +1772,7 @@ export class Reader {
       this.$derivedFor(u.cs, group),
       this.attrChanged.has(u),
     );
+    this.settler.ensureStoredShown(line.getLatest(), storedId);
     const left = prevShownEnd(this.view, u.end, hidden);
     const first = left === null ? u.cs.y._start : left.right;
     // The line being composed reads as it shows (see Reader#held); every
@@ -2105,8 +2107,11 @@ export class Reader {
       // BlockIdExtension, or by a client whose naming was not written) has
       // one derived from Yjs identity, as a line without a marker does.
       const storedId = attrs[STATE_PREFIX + blockIdState.key];
-      const derivedId = this.settler.derivedLineId(p);
-      attrs = this.settler.withDerivedLineId(attrs, derivedId);
+      let derivedId: string | null = null;
+      if (storedId === undefined && this.state.blockIds !== null) {
+        derivedId = this.settler.derivedLineId(p);
+        attrs = this.settler.withDerivedLineId(attrs, derivedId);
+      }
       const prevUnit = p.end !== null ? byEnd.get(p.end) : implicit.shift();
       const merged =
         composedLine !== null && prevUnit === composedLine.into
@@ -2146,7 +2151,7 @@ export class Reader {
             $isElementNode(existing) ? existing : null,
             derived,
           );
-      state.ids.noteStoredId(line.getKey(), storedId);
+      this.settler.noteStored(line, storedId);
       // A half of the line being composed that a local split made (see
       // Hidden#starts) shows the start it showed, and keeps the stored one
       // beside it for the release.
@@ -2204,7 +2209,10 @@ export class Reader {
           : {
               // Groups are identified blocks only at the root's top level
               // (BlockIdExtension's default): a group elsewhere gets none.
-              derivedId: cs.y === state.root ? derivedId : null,
+              derivedId:
+                cs.y === state.root
+                  ? (derivedId ?? this.settler.derivedLineId(p))
+                  : null,
 
               gkey: ginfo.gkey,
               gsig: ginfo.gtype + '\u0000' + stableStringify(ginfo.gkey),
@@ -2460,7 +2468,7 @@ export class Reader {
         $setTextFields(wrapper, clean);
         $detachFromKids(wrapper, [g]);
         this.$setChildren(wrapper, [g]);
-        this.state.ids.noteStoredId(wrapper.getKey(), wrapperStoredId);
+        this.settler.noteStored(wrapper, wrapperStoredId);
         out.push(wrapper);
       }
       i = j;
@@ -2523,7 +2531,7 @@ export class Reader {
         });
         $setTextFields(reused, fields);
       }
-      this.state.ids.noteStoredId(reused.getKey(), storedId);
+      this.settler.noteStored(reused.getLatest(), storedId);
       return reused.getLatest();
     }
     const created = this.$readStored(
@@ -2538,7 +2546,7 @@ export class Reader {
       () => $storedDefault(item.gtype) as ElementNode,
     );
     $setTextFields(created, fields);
-    this.state.ids.noteStoredId(created.getKey(), storedId);
+    this.settler.noteStored(created, storedId);
     return created;
   }
 
@@ -2685,10 +2693,8 @@ export class Reader {
     // The id it stores, in the index of who stores what (a change of the
     // attribute alone is settled like any other: see
     // BlockIdSettler#$settleIds).
-    this.state.ids.noteStoredId(
-      node.getKey(),
-      y.getAttr(STATE_PREFIX + blockIdState.key),
-    );
+    const storedId = y.getAttr(STATE_PREFIX + blockIdState.key);
+    this.state.ids.noteStoredId(node.getKey(), storedId);
     const attrs = this.settler.$withDerivedNodeId(
       node,
       y,
@@ -2729,6 +2735,7 @@ export class Reader {
         this.state.refresh.add(node.getKey());
       }
     }
+    this.settler.ensureStoredShown(node.getLatest(), storedId);
   }
 
   /** Replace a stored node whose type changed; its content moves along. */
@@ -2763,10 +2770,7 @@ export class Reader {
     this.state.csByKey.delete(oldKey);
     $replaceStored(node, next);
     this.state.mapNode(next.getKey(), y);
-    this.state.ids.noteStoredId(
-      next.getKey(),
-      attrs[STATE_PREFIX + blockIdState.key],
-    );
+    this.settler.noteStored(next, attrs[STATE_PREFIX + blockIdState.key]);
     // Lexical keeps a node's slots with it: the new node takes the stored ones.
     $readSlots(this, next, y, attrs);
   }
@@ -2819,10 +2823,7 @@ export class Reader {
     );
     this.state.mapNode(node.getKey(), y);
     // It shows the id it stores: in the index of who stores what.
-    this.state.ids.noteStoredId(
-      node.getKey(),
-      attrs[STATE_PREFIX + blockIdState.key],
-    );
+    this.settler.noteStored(node, attrs[STATE_PREFIX + blockIdState.key]);
     if ($isElementNode(node)) {
       const kind: Kind = attrs[KIND_KEY] === 'i' ? 'i' : 'b';
       // One container state per Y.Node: a stored node made again (its
