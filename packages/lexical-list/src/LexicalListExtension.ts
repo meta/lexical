@@ -35,10 +35,14 @@ export interface ListConfig {
    * before it with no marker or number of its own, like a nested list (for
    * example `['table', 'code']` for a table or code block written inside a
    * Markdown list item). Any other block in a list item is lifted out of the
-   * list, as before. Default: none. Requires `NodeStructureExtension` for
-   * the normalization to keep them.
+   * list, as before. Content after the block in the same item (a paragraph
+   * indented under it in Markdown) starts a new item, numbered after it.
+   * Every client of a collaborative document needs the same value: a client
+   * without it lifts the block out when it next writes that item. Default:
+   * none. Requires `NodeStructureExtension` for the normalization to keep
+   * them.
    */
-  blockItemTypes: readonly string[];
+  blockItemTypes?: readonly string[];
 }
 
 /**
@@ -85,7 +89,7 @@ export const ListExtension = defineExtension({
           editor,
           stores.blockItemTypes === undefined
             ? []
-            : stores.blockItemTypes.value,
+            : (stores.blockItemTypes.value ?? []),
         ),
       ),
     );

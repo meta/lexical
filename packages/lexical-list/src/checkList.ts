@@ -604,7 +604,8 @@ function getActiveCheckListItem(editor: LexicalEditor): HTMLElement | null {
     : null;
 }
 
-function findCheckListItemSibling(
+/** @internal Exported for tests. */
+export function findCheckListItemSibling(
   node: ListItemNode,
   backward: boolean,
 ): ListItemNode | null {
@@ -630,14 +631,11 @@ function findCheckListItemSibling(
       : sibling.getFirstChild();
 
     if (!$isListNode(firstChild)) {
-      if (!$isBlockListItem(sibling)) {
-        return sibling;
-      }
-      // A block item has no checkbox: on to the item past it.
-      sibling = backward
-        ? sibling.getPreviousSibling()
-        : sibling.getNextSibling();
-      continue;
+      // A block item has no checkbox: on to the item past it, climbing out
+      // of its list where it is the list's last (or first) item.
+      return $isBlockListItem(sibling)
+        ? findCheckListItemSibling(sibling, backward)
+        : sibling;
     }
 
     sibling = backward ? firstChild.getLastChild() : firstChild.getFirstChild();
