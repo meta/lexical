@@ -544,12 +544,17 @@ describe('unnormalized content converges with no duplicate and no loss (3 peers)
   for (const c of CASES) {
     describe(c.name, () => {
       for (const s of SCHEDULES) {
+        // Concurrent cases always start offline, so their "all online" run
+        // was identical to "offline, then one sync" for every ID order.
+        if (c.concurrent && s.live) {
+          continue;
+        }
         test.each(ID_ORDERS)(`${s.name}, ids %i,%i,%i`, async (...ids) => {
           const t = await setup(
             c.init ?? (() => $getRoot().append($p('start'))),
             {delivery: s.delivery, ids, nodes: [...NODES, HorizontalRuleNode]},
           );
-          if (!s.live || c.concurrent) {
+          if (!s.live) {
             t.offline();
           }
           c.run(t);
