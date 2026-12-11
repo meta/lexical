@@ -58,12 +58,14 @@ export const CatalogCommentMarks = defineMarkExtension({
  */
 export function catalogAppExtension(
   config: Pick<CatalogConfig, 'blockIds'> &
-    Partial<Pick<CatalogConfig, 'marks'>> = DEFAULT_CONFIG,
+    Partial<Pick<CatalogConfig, 'marks' | 'listBlockItems'>> = DEFAULT_CONFIG,
 ): AnyLexicalExtensionArgument {
   const dependencies: AnyLexicalExtensionArgument[] = [
-    // A table or code block may be a list's block item (see
-    // `list/number-block-items`).
-    configExtension(ListExtension, {blockItemTypes: ['table', 'code']}),
+    // Unless `listBlockItems` is off, a table or code block may be a list's
+    // block item (see `list/number-block-items`).
+    configExtension(ListExtension, {
+      blockItemTypes: config.listBlockItems === 'off' ? [] : ['table', 'code'],
+    }),
     // Table transforms (row padding, merge normalization), as apps with
     // tables register them; without a horizontal scroll wrapper, which
     // needs a theme class the catalog does not define.
@@ -92,7 +94,7 @@ export function catalogAppExtension(
 /** The headless config of the same app. */
 export function catalogHeadlessConfig(
   config: Pick<CatalogConfig, 'blockIds'> &
-    Partial<Pick<CatalogConfig, 'marks'>> = DEFAULT_CONFIG,
+    Partial<Pick<CatalogConfig, 'marks' | 'listBlockItems'>> = DEFAULT_CONFIG,
   extra: Partial<HeadlessYConfig> = {},
 ): HeadlessYConfig {
   return {
@@ -107,7 +109,7 @@ export function catalogHeadlessConfig(
 export function seedShapes(
   shapes: readonly NodeShape[],
   config: Pick<CatalogConfig, 'blockIds'> &
-    Partial<Pick<CatalogConfig, 'marks'>> = DEFAULT_CONFIG,
+    Partial<Pick<CatalogConfig, 'marks' | 'listBlockItems'>> = DEFAULT_CONFIG,
 ): Uint8Array {
   return seedYState(catalogHeadlessConfig(config), () => $appendShapes(shapes));
 }
@@ -137,7 +139,7 @@ export interface BoundEditor {
 export function bindFresh(
   state: Uint8Array,
   config: Pick<CatalogConfig, 'blockIds' | 'dom' | 'doc' | 'onError'> &
-    Partial<Pick<CatalogConfig, 'marks'>>,
+    Partial<Pick<CatalogConfig, 'marks' | 'listBlockItems'>>,
   mode: BindMode,
   /**
    * Runs on the editor before the binding's first read (an app's own
@@ -353,7 +355,7 @@ export function snapshot(editor: LexicalEditor): Snapshot {
 export function freshSnapshot(
   state: Uint8Array,
   config: Pick<CatalogConfig, 'blockIds'> &
-    Partial<Pick<CatalogConfig, 'marks'>> = DEFAULT_CONFIG,
+    Partial<Pick<CatalogConfig, 'marks' | 'listBlockItems'>> = DEFAULT_CONFIG,
   schemaVersion = 1,
 ): Snapshot {
   return readYState(
@@ -433,7 +435,7 @@ export function showsValues(
 export function unboundSnapshot(
   shapes: readonly NodeShape[],
   config: Pick<CatalogConfig, 'blockIds'> &
-    Partial<Pick<CatalogConfig, 'marks'>> = DEFAULT_CONFIG,
+    Partial<Pick<CatalogConfig, 'marks' | 'listBlockItems'>> = DEFAULT_CONFIG,
 ): Snapshot {
   const editor = buildEditorFromExtensions(
     defineExtension({

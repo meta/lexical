@@ -38,9 +38,11 @@ import {
   $isTextNode,
   $setSelection,
   defineExtension,
+  DELETE_CHARACTER_COMMAND,
   INDENT_CONTENT_COMMAND,
   type LexicalEditor,
   type LexicalNode,
+  OUTDENT_CONTENT_COMMAND,
 } from 'lexical';
 import {describe, expect, test} from 'vitest';
 
@@ -230,18 +232,17 @@ describe('editing around a block item', () => {
     editor.update(
       () => {
         const list = $getRoot().getFirstChildOrThrow() as ListNode;
-        const two = list.getLastChildOrThrow() as ListItemNode;
-        two.selectStart();
-        const selection = $getSelection();
-        if (!$isRangeSelection(selection)) {
-          throw new Error('expected a range selection');
-        }
-        selection.deleteCharacter(true);
+        (list.getLastChildOrThrow() as ListItemNode).selectStart();
       },
       {discrete: true},
     );
-    // The block item is not merged into: the list keeps its shape.
-    expect(shape(editor)).toEqual([{number: [['one'], ['table'], ['two']]}]);
+    editor.dispatchCommand(DELETE_CHARACTER_COMMAND, true);
+    // As after any item: the last item becomes a paragraph after the list,
+    // and the block item stays with the item it belongs to.
+    expect(shape(editor)).toEqual([
+      {number: [['one'], ['table']]},
+      'paragraph',
+    ]);
   });
 
   test('Enter at the end of the item before a block item', () => {
@@ -426,6 +427,85 @@ describe('block items, review cases', () => {
     expect(shape(editor)).toEqual([
       {bullet: [['zero'], ['one'], ['table'], ['two']]},
     ]);
+  });
+});
+
+describe('block items, third review', () => {
+  test('outdenting a range through a block item at depth 2 keeps it with its item', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $item('a'),
+              $createListItemNode().append(
+                $createListNode('bullet').append(
+                  $item('b'),
+                  $createListItemNode().append(
+                    $createListNode('bullet').append(
+                      $itemWithTable('one'),
+                      $item('two'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        const texts = $getRoot()
+          .getAllTextNodes()
+          .filter(t => ['one', 'two'].includes(t.getTextContent()));
+        const selection = $createRangeSelection();
+        selection.anchor.set(texts[0].getKey(), 0, 'text');
+        selection.focus.set(texts[1].getKey(), 1, 'text');
+        $setSelection(selection);
+      },
+      {discrete: true},
+    );
+    editor.dispatchCommand(OUTDENT_CONTENT_COMMAND, undefined);
+    expect(shape(editor)).toEqual([
+      {
+        bullet: [['a'], [{bullet: [['b'], ['one'], ['table'], ['two']]}]],
+      },
+    ]);
+  });
+
+  test('without blockItemTypes, a number code set is kept', () => {
+    const editor = buildEditor([]);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('number').append(
+              $item('a'),
+              $item('b'),
+              $item('c'),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        const list = $getRoot().getFirstChildOrThrow() as ListNode;
+        (list.getFirstChildOrThrow() as ListItemNode).setValue(2);
+      },
+      {discrete: true},
+    );
+    expect(
+      editor.read(() =>
+        ($getRoot().getFirstChildOrThrow() as ListNode)
+          .getChildren()
+          .map(item => (item as ListItemNode).getValue()),
+      ),
+    ).toEqual([2, 2, 3]);
   });
 });
 

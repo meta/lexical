@@ -357,6 +357,16 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
       $append(item, ctx.importNode(child));
     }
   }
+  // An item whose only content is a block it may hold as a block item (a
+  // table, a code block: ListConfig.blockItemTypes) keeps its own number:
+  // an empty item, then the block item, as `2. - a` keeps an empty item
+  // before its nested list.
+  if (item.getChildrenSize() === 1 && $isBlockListItem(item)) {
+    const empty = $createListItemNode(
+      typeof node.checked === 'boolean' ? node.checked : undefined,
+    );
+    return [empty, item, ...extraItems];
+  }
   return [item, ...extraItems];
 };
 

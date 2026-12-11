@@ -154,3 +154,24 @@ describe('a list split after a block item', () => {
     expect(out).not.toContain('4. three');
   });
 });
+
+describe('an item that holds only a block', () => {
+  it('keeps its number', () => {
+    using editor = createEditor(['table', 'code']);
+    const markdown = [
+      '1. one',
+      '2. ```js',
+      '   x = 1',
+      '   ```',
+      '3. three',
+    ].join('\n');
+    editor.update(() => $convertFromMarkdownString(markdown), {
+      discrete: true,
+    });
+    expect(editor.read(() => $getRoot().getChildren().map($shape))).toEqual([
+      {number: [['one'], [], {block: ['code']}, ['three']]},
+    ]);
+    const out = editor.read(() => $convertToMarkdownString());
+    expect(out).toContain('3. three');
+  });
+});

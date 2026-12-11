@@ -69,6 +69,7 @@ import {ListNode} from './LexicalListNode';
 import {
   $canBeBlockListItemChild,
   $getNewListStart,
+  $hasBlockListItemTypes,
   $isBlockListItem,
   $isNestedListNode,
 } from './utils';
@@ -232,7 +233,7 @@ export class ListItemNode extends ElementNode {
           // it, though the list itself did not change: the next item still
           // has the number the item's old kind gave it. Any other number
           // (one code set) is left alone.
-          const next = node.getNextSibling();
+          const next = $hasBlockListItemTypes() ? node.getNextSibling() : null;
           if ($isListItemNode(next)) {
             const counts = !(
               $isListNode(node.getFirstChild()) || $isBlockListItem(node)
