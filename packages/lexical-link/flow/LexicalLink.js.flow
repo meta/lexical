@@ -15,6 +15,7 @@ import type {
   LexicalCommand,
   SerializedElementNode,
   LexicalEditor,
+  TextNode,
 } from 'lexical';
 import {addClassNamesToElement} from '@lexical/utils';
 import {$isElementNode, ElementNode} from 'lexical';
@@ -122,6 +123,7 @@ declare export function registerClickableLink(
 export type AutoLinkConfig = {
   changeHandlers: ChangeHandler[];
   excludeParents: ((parent: ElementNode) => boolean)[];
+  excludeTextNodes?: ((node: TextNode) => boolean)[];
   matchers: LinkMatcher[];
   separatorRegex: RegExp;
 }
@@ -157,6 +159,7 @@ declare export function registerAutoLink(
   config?: {
     changeHandlers: ChangeHandler[];
     excludeParents: ((parent: ElementNode) => boolean)[];
+    excludeTextNodes?: ((node: TextNode) => boolean)[];
     matchers: LinkMatcher[];
     separatorRegex?: RegExp;
   },
