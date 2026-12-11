@@ -19,6 +19,11 @@ import {
   test,
 } from '../utils/index.mjs';
 
+test.skip(
+  ({isCollab}) => !isCollab,
+  'Standalone editing is covered by browser tests',
+);
+
 test.describe('Mutations', () => {
   test.beforeEach(({isCollab, page}) => initialize({isCollab, page}));
   test(`Text mutation observers also manage the selection`, async ({page}) => {

@@ -81,8 +81,7 @@ function count(text: string, tok: string): number {
  * change.
  */
 async function expectClean(t: Setup, tokens: string[]) {
-  await expectConverged(t.peers);
-  const fresh = await freshReader(t.a);
+  const fresh = await expectConverged(t.peers);
   const text = t.a.read(() => $getRoot().getTextContent());
   for (const tok of tokens) {
     expect([tok, count(text, tok)]).toEqual([tok, 1]);
@@ -545,12 +544,17 @@ describe('unnormalized content converges with no duplicate and no loss (3 peers)
   for (const c of CASES) {
     describe(c.name, () => {
       for (const s of SCHEDULES) {
+        // Concurrent cases always start offline, so their "all online" run
+        // was identical to "offline, then one sync" for every ID order.
+        if (c.concurrent && s.live) {
+          continue;
+        }
         test.each(ID_ORDERS)(`${s.name}, ids %i,%i,%i`, async (...ids) => {
           const t = await setup(
             c.init ?? (() => $getRoot().append($p('start'))),
             {delivery: s.delivery, ids, nodes: [...NODES, HorizontalRuleNode]},
           );
-          if (!s.live || c.concurrent) {
+          if (!s.live) {
             t.offline();
           }
           c.run(t);
@@ -581,8 +585,6 @@ describe('unnormalized content converges with no duplicate and no loss (3 peers)
           await t.sync();
           if (c.concurrentNormalization && s.delivery === 'sender') {
             await expectConverged(t.peers);
-            const fresh = await freshReader(t.a);
-            expect(fresh.describe()).toBe(t.a.describe());
             const text = t.a.read(() => $getRoot().getTextContent());
             // The list that moves shows once per peer, the other once.
             const [first, ...rest] = c.tokens.map(tok => count(text, tok));
