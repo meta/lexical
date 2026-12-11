@@ -32,6 +32,7 @@ import {
   $createTextNode,
   $getRoot,
   $getSelection,
+  $getState,
   $isElementNode,
   $isNodeSelection,
   $isRangeSelection,
@@ -41,6 +42,7 @@ import {
   COMMAND_PRIORITY_CRITICAL,
   configExtension,
   createEditor,
+  createState,
   defineExtension,
   type ElementNode,
   type LexicalNode,
@@ -248,6 +250,99 @@ describe('@lexical/y initialization', () => {
       expect(text(a.editor)).toBe(text(b.editor));
       expect(text(a.editor)).toBe('Untitled\n\nUntitled');
     });
+  }
+
+  // Root NodeState in the initial content (D141) is written right after the
+  // seed in its transaction, as items of its own under an id hashed from
+  // them: on every root, equal root NodeState is the same items,
+  // different values of a key resolve per key, and the content stays one
+  // copy whatever the root NodeState.
+  const rootTitle = createState('init_root_title', {
+    parse: v => (typeof v === 'string' ? v : ''),
+  });
+  const rootLang = createState('init_root_lang', {
+    parse: v => (typeof v === 'string' ? v : ''),
+  });
+  type RootValues = {title?: string; lang?: string};
+  const ROOT_VALUES: [string, RootValues, RootValues][] = [
+    ['equal', {lang: 'en', title: 'T'}, {lang: 'en', title: 'T'}],
+    ['different', {lang: 'en', title: 'T'}, {title: 'U'}],
+    ['one-sided', {title: 'T'}, {}],
+  ];
+  for (const where of ['a pristine top-level root', ...ROOMS] as const) {
+    for (const [name, first, second] of ROOT_VALUES) {
+      test(`two clients initializing ${where} with ${name} root NodeState: the content once, one value per key`, () => {
+        const {base, rootOf} =
+          where === 'a pristine top-level root'
+            ? {
+                base: createYDoc(null, {gc: false}),
+                rootOf: (_d: Y.Doc): Y.Node | undefined => undefined,
+              }
+            : room(where);
+        const docs = [
+          createYDoc(null, {gc: false}),
+          createYDoc(null, {gc: false}),
+        ];
+        for (const d of docs) {
+          Y.applyUpdate(d, Y.encodeStateAsUpdate(base));
+        }
+        const clients = docs.map((d, i) => {
+          const c = client(d, 'Untitled', rootOf(d));
+          const values = i === 0 ? first : second;
+          c.editor.update(
+            () => {
+              if (values.title !== undefined) {
+                $setState($getRoot(), rootTitle, values.title);
+              }
+              if (values.lang !== undefined) {
+                $setState($getRoot(), rootLang, values.lang);
+              }
+            },
+            {discrete: true},
+          );
+          return c;
+        });
+        for (const c of clients) {
+          c.binding.initialize();
+        }
+        const written = docs.map(d => Y.encodeStateAsUpdate(d));
+        Y.applyUpdate(docs[0], written[1]);
+        Y.applyUpdate(docs[1], written[0]);
+        const shown = (editor: ReturnType<typeof createEditor>) =>
+          editor
+            .getEditorState()
+            .read(() => [
+              $getRoot().getTextContent(),
+              $getState($getRoot(), rootTitle),
+              $getState($getRoot(), rootLang),
+            ]);
+        const [a, b] = clients;
+        expect(shown(a.editor)).toEqual(shown(b.editor));
+        expect(shown(a.editor)[0]).toBe('Untitled');
+        expect(Y.encodeStateAsUpdate(docs[0])).toEqual(
+          Y.encodeStateAsUpdate(docs[1]),
+        );
+        if (name === 'equal') {
+          // Nothing written twice: the same bytes from both clients.
+          expect(written[0]).toEqual(written[1]);
+          expect(shown(a.editor)).toEqual(['Untitled', 'T', 'en']);
+        } else if (name === 'different') {
+          expect(['T', 'U']).toContain(shown(a.editor)[1]);
+          expect(shown(a.editor)[2]).toBe('en');
+        } else {
+          expect(shown(a.editor)).toEqual(['Untitled', 'T', '']);
+        }
+        expect(a.warnings).toEqual([]);
+        expect(b.warnings).toEqual([]);
+        // A fresh reader shows the same.
+        const d = createYDoc();
+        Y.applyUpdate(d, written[0]);
+        Y.applyUpdate(d, written[1]);
+        const reader = client(d, null, rootOf(d));
+        reader.binding.initialize();
+        expect(shown(reader.editor)).toEqual(shown(a.editor));
+      });
+    }
   }
 
   for (const gc of [false, true]) {

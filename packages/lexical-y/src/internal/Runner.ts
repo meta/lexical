@@ -39,6 +39,7 @@ import {
   existingRoot,
   layoutRecordOf,
   readRequirements,
+  rootHoldsContent,
   type YMigrationEpoch,
 } from './Layouts';
 import {applyStoredState} from './LoadFully';
@@ -610,7 +611,9 @@ function planOf(
       );
     }
     if (record.kind === 'none') {
-      if (root.length > 0 || Object.keys(root.getAttrs()).length > 0) {
+      // Root NodeState alone (D141) is no content: the root is left as it
+      // is, as an empty one.
+      if (rootHoldsContent(root)) {
         throw new YMigrationError(
           'missing',
           `@lexical/y: root ${name} has content and no layout record`,

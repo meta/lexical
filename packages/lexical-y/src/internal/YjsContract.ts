@@ -256,6 +256,9 @@ export function yjsMembers() {
       getItem: (s: StructStore) => isFunction(s.getItem),
       pendingDs: (s: StructStore) => isSet(s.pendingDs),
       pendingStructs: (s: StructStore) => isSet(s.pendingStructs),
+      // A seed's id leaves the root's NodeState out of the state vector
+      // (D141), which it builds as Yjs does, skipped ranges included.
+      skips: (s: StructStore) => isObject(s.skips),
     },
     // The gap repair (LoadFully) reads a pending update in format V2.
     'StructStore.pendingStructs': {
@@ -317,6 +320,8 @@ export function yjsMembers() {
       structs: (u: DecodedUpdate) => Array.isArray(u.structs),
     },
     decodeUpdateV2: {
+      // A seed's id leaves pending deletes of root NodeState out (D141).
+      ds: (u: DecodedUpdateV2) => isObject(u.ds),
       structs: (u: DecodedUpdateV2) => Array.isArray(u.structs),
     },
   };

@@ -22,6 +22,7 @@ import {
   type Klass,
   type LexicalEditor,
   type LexicalNode,
+  NODE_STATE_KEY,
   ParagraphNode,
   TEXT_TYPE_TO_FORMAT,
   type TextNode,
@@ -1024,6 +1025,7 @@ function $splitSetMembers(
   node: LexicalNode,
   entries: Attrs,
   strict = true,
+  disjoint = false,
 ): Attrs {
   const state = node.getLatest().__state;
   if (!state) {
@@ -1048,7 +1050,7 @@ function $splitSetMembers(
   // Whether the node holds a value for that set (a value equal to the
   // default, such as an empty set, is left out of `entries`).
   const holdsSet = (key: string): boolean => {
-    if (key in entries) {
+    if (Object.prototype.hasOwnProperty.call(entries, key)) {
       return true;
     }
     for (const config of known.keys()) {
@@ -1075,6 +1077,11 @@ function $splitSetMembers(
   };
   const refused = new Set<string>();
   const refuse = (key: string, set: string): void => {
+    if (disjoint) {
+      // Names of member entries and of other keys never meet (the root's
+      // encoding, see rootStateName): nothing to refuse.
+      return;
+    }
     refused.add(set);
     if (!strict) {
       return;
@@ -1197,7 +1204,11 @@ export function joinSetMembers(
     if (config !== undefined) {
       return isSetStateConfig(config) ? base : null;
     }
-    const whole = entries[base];
+    // An own entry only (a key named like an Object.prototype property is
+    // a key like any other).
+    const whole = Object.prototype.hasOwnProperty.call(entries, base)
+      ? entries[base]
+      : undefined;
     return whole === undefined || isStringArray(whole) ? base : null;
   };
   let out: Attrs | null = null;
@@ -1227,7 +1238,9 @@ export function joinSetMembers(
     return entries;
   }
   for (const [base, members] of sets) {
-    const whole = entries[base];
+    const whole = Object.prototype.hasOwnProperty.call(entries, base)
+      ? entries[base]
+      : undefined;
     const list: string[] = isStringArray(whole) ? whole.slice() : [];
     for (const member of members) {
       if (!list.includes(member)) {
@@ -1430,13 +1443,7 @@ export function $nodeAttrs(
   }
   const state = json.$ as Attrs | undefined;
   if (state) {
-    const stored = $splitSetMembers(latest, state, strict);
-    for (const k in stored) {
-      putValue(attrs, STATE_PREFIX + k, stored[k], `NodeState ${k}`);
-      if (holes !== null && hasArrayHole(stored[k])) {
-        holes.push(STATE_PREFIX + k);
-      }
-    }
+    $putStateEntries(attrs, latest, state, holes, strict);
   }
   // An element's textFormat/textStyle are always stored (see $lineAttrs).
   if ($isElementNode(latest)) {
@@ -1454,6 +1461,474 @@ export function $nodeAttrs(
     }
   }
   return attrs;
+}
+
+/**
+ * NodeState entries `state` (a node's JSON `$`) of `node` (its latest
+ * version) as `s:<key>` attributes in `attrs`, the way a node stored as its
+ * own Y.Node stores them: each set-valued state one entry per member (see
+ * $splitSetMembers), each value plain JSON (a value that is not is left out,
+ * with UNSYNCED_VALUE_WARNING). `holes` gets the keys of values that hold an
+ * array hole (see hasArrayHole).
+ */
+function $putStateEntries(
+  attrs: Attrs,
+  node: LexicalNode,
+  state: Attrs,
+  holes: string[] | null,
+  strict: boolean,
+): void {
+  const stored = $splitSetMembers(node, state, strict);
+  for (const k in stored) {
+    putValue(attrs, STATE_PREFIX + k, stored[k], `NodeState ${k}`);
+    if (holes !== null && hasArrayHole(stored[k])) {
+      holes.push(STATE_PREFIX + k);
+    }
+  }
+}
+
+/** Stands for a value no stored value equals (see $rootStateAttrs). */
+const UNSTORED: unique symbol = Symbol('unstored');
+
+/**
+ * Before the escaped name of a root NodeState key (see rootStateName).
+ */
+const ROOT_ESCAPE = '\u001e';
+
+/** Whether a root NodeState key is stored under an escaped name. */
+function needsRootEscape(key: string): boolean {
+  return (
+    key.indexOf(SET_MEMBER_SEPARATOR) >= 0 ||
+    key.charAt(0) === ROOT_ESCAPE ||
+    hasLoneSurrogate(key)
+  );
+}
+
+/**
+ * The root type's attribute name for the whole value of NodeState key `key`
+ * (D141): `s:<key>`, or, for a key that holds U+001F, starts with U+001E or
+ * holds a lone surrogate (an escaped key), `s:` U+001E and the key's JSON (a
+ * JSON string, ASCII for those characters). A member of a set under an
+ * escaped key is `s:` U+001E and the JSON of `[key, member]` (see
+ * rootStateMemberName). Member entries of a set under any other key
+ * (`s:<key>\u001f<member>`, see setMemberEntry) are the only other names
+ * with U+001F in them, and escaped names hold no U+001F, so a key never
+ * shares a name with a set's member entry, whichever StateConfigs a client
+ * knows; and Yjs, which stores names as UTF-8, keeps every key as it is.
+ */
+export function rootStateName(key: string): string {
+  return needsRootEscape(key)
+    ? STATE_PREFIX + ROOT_ESCAPE + JSON.stringify(key)
+    : STATE_PREFIX + key;
+}
+
+/**
+ * The root type's attribute name for member `member` of the set under key
+ * `key` (D141): a member entry (see setMemberEntry), or, under an escaped
+ * key (see rootStateName), `s:` U+001E and the JSON of `[key, member]` (a
+ * JSON array: an escaped whole value's name is a JSON string, so the two
+ * never meet).
+ */
+function rootStateMemberName(key: string, member: string): string {
+  return needsRootEscape(key)
+    ? STATE_PREFIX + ROOT_ESCAPE + JSON.stringify([key, member])
+    : STATE_PREFIX + setMemberEntry(key, member);
+}
+
+/**
+ * What root attribute `name` (an `s:` name) stores: the NodeState key of a
+ * whole value (`set` null), or a member of the set under key `set`: an
+ * escaped member's (see rootStateMemberName), whose `key` is its name, or
+ * a member entry's, whose `key` is the entry's name.
+ */
+export function rootStateKeyOf(name: string): {
+  key: string;
+  set: string | null;
+  member?: string;
+} {
+  const stored = name.slice(STATE_PREFIX.length);
+  if (stored.charAt(0) === ROOT_ESCAPE) {
+    try {
+      const parsed: unknown = JSON.parse(stored.slice(1));
+      if (typeof parsed === 'string') {
+        return {key: parsed, set: null};
+      }
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 2 &&
+        typeof parsed[0] === 'string' &&
+        typeof parsed[1] === 'string'
+      ) {
+        return {key: name, member: parsed[1], set: parsed[0]};
+      }
+    } catch (_e) {
+      // Not an escaped name: the stored name itself.
+    }
+  }
+  const separator = stored.indexOf(SET_MEMBER_SEPARATOR);
+  if (separator >= 0) {
+    return {key: stored, set: stored.slice(0, separator)};
+  }
+  return {key: stored, set: null};
+}
+
+/** `s` with each lone surrogate replaced by U+FFFD, as Yjs stores it. */
+function withoutLoneSurrogate(s: string): string {
+  if (!hasLoneSurrogate(s)) {
+    return s;
+  }
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += s.charAt(i) + s.charAt(i + 1);
+        i++;
+        continue;
+      }
+      out += '\ufffd';
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      out += '\ufffd';
+    } else {
+      out += s.charAt(i);
+    }
+  }
+  return out;
+}
+
+/**
+ * Plain JSON value `v` as it is stored: every lone surrogate in its
+ * strings, object keys included, as U+FFFD (as Yjs stores it), and `-0` as
+ * `0`. `v` itself where it holds neither.
+ */
+function storedForm(v: unknown): unknown {
+  if (typeof v === 'string') {
+    return withoutLoneSurrogate(v);
+  }
+  if (typeof v === 'number' && Object.is(v, -0)) {
+    // Written as 0 (see canonicalJSON): -0 and 0 compare as equal values,
+    // so a change from one to the other would not be written.
+    return 0;
+  }
+  if (Array.isArray(v)) {
+    let out: unknown[] | null = null;
+    for (let i = 0; i < v.length; i++) {
+      const x = storedForm(v[i]);
+      if (!Object.is(x, v[i])) {
+        out = out ?? v.slice();
+        out[i] = x;
+      }
+    }
+    return out ?? v;
+  }
+  if (v !== null && typeof v === 'object') {
+    let changed = false;
+    const out: Attrs = {};
+    for (const k of Object.keys(v as Attrs)) {
+      const x = storedForm((v as Attrs)[k]);
+      const key = withoutLoneSurrogate(k);
+      changed = changed || !Object.is(x, (v as Attrs)[k]) || key !== k;
+      out[key] = x;
+    }
+    return changed ? out : v;
+  }
+  return v;
+}
+
+/**
+ * Plain JSON value `v` in one canonical form: object keys sorted, `-0` as
+ * `0` (Yjs encodes the two apart). Equal JSON values have equal canonical
+ * forms, which Yjs encodes to equal bytes (see YBinding#rootStateUpdate).
+ */
+export function canonicalJSON(v: unknown): unknown {
+  if (typeof v === 'number') {
+    return Object.is(v, -0) ? 0 : v;
+  }
+  if (Array.isArray(v)) {
+    return v.map(canonicalJSON);
+  }
+  if (v !== null && typeof v === 'object') {
+    const out: Attrs = {};
+    for (const k of Object.keys(v as Attrs).sort()) {
+      out[k] = canonicalJSON((v as Attrs)[k]);
+    }
+    return out;
+  }
+  return v;
+}
+
+/** The StateConfig the root reads key `key` with, if any. */
+function $rootConfigOf(
+  root: LexicalNode,
+  key: string,
+): AnyStateConfig | undefined {
+  const state = root.getLatest().__state;
+  if (state === undefined) {
+    return undefined;
+  }
+  let config = state.sharedNodeState.sharedConfigMap.get(key);
+  if (config === undefined) {
+    for (const known of state.getInternalState()[1].keys()) {
+      if (known.key === key) {
+        config = known;
+      }
+    }
+  }
+  return config;
+}
+
+/**
+ * Whether `value`, the root's value under escaped key `key` (see
+ * rootStateName), is a set stored one entry per member, as
+ * $splitSetMembers decides for any other key: the key's StateConfig holds a
+ * set, or no StateConfig knows the key and `value` is a set a reader joined
+ * (see joinSetMembers).
+ */
+function $isRootSet(root: LexicalNode, key: string, value: unknown): boolean {
+  if (!isStringArray(value)) {
+    return false;
+  }
+  const state = root.getLatest().__state;
+  if (state === undefined) {
+    return false;
+  }
+  const config = $rootConfigOf(root, key);
+  if (config !== undefined) {
+    return isSetStateConfig(config);
+  }
+  const learned = LEARNED_SETS.get(state.sharedNodeState);
+  return UNKNOWN_SETS.has(value) || (learned !== undefined && learned.has(key));
+}
+
+/**
+ * The root's NodeState as the root type stores it (D141): one attribute
+ * per key (see rootStateName), set-valued state one `s:<key>\u001f<member>`
+ * entry per member, as a node stored as its own Y.Node stores its NodeState
+ * (see $splitSetMembers), each value plain JSON, as Yjs stores it (a lone
+ * surrogate as U+FFFD, an array hole as null). A value that is not plain
+ * JSON is left out, with UNSYNCED_VALUE_WARNING. `holes` gets the names of
+ * values stored in another form than the editor holds (an array hole, a
+ * lone surrogate). Not `strict`: a comparison with what is stored, which
+ * reports nothing, and gives a value that is not plain JSON or is stored in
+ * another form as a value equal to nothing stored, so that the root reads
+ * what is stored instead. With `keys`, only those keys are encoded (a set's
+ * member entries with its key).
+ */
+export function $rootStateAttrs(
+  root: LexicalNode,
+  strict = true,
+  holes: string[] | null = null,
+  keys: ReadonlySet<string> | 'all' = 'all',
+): Attrs {
+  const latest = root.getLatest();
+  const attrs: Attrs = {};
+  if (latest.__state === undefined) {
+    return attrs;
+  }
+  const values = nodeStateValues(latest);
+  const split: Attrs = {};
+  const entries: [name: string, value: unknown, key: string][] = [];
+  for (const key of Object.keys(values)) {
+    if (keys !== 'all' && !keys.has(key)) {
+      continue;
+    }
+    if (needsRootEscape(key)) {
+      const value = values[key];
+      if ($isRootSet(latest, key, value)) {
+        // One escaped member entry per member (see rootStateMemberName).
+        for (const member of value as string[]) {
+          entries.push([rootStateMemberName(key, member), true, key]);
+        }
+      } else {
+        entries.push([rootStateName(key), value, key]);
+      }
+    } else {
+      split[key] = values[key];
+    }
+  }
+  const stored = $splitSetMembers(latest, split, strict, true);
+  for (const k of Object.keys(stored)) {
+    entries.push([STATE_PREFIX + k, stored[k], k]);
+  }
+  for (const [name, value, key] of entries) {
+    const plain = toPlainJSON(value);
+    const form = plain === undefined ? undefined : storedForm(plain);
+    const other =
+      plain !== undefined && (!Object.is(form, plain) || hasArrayHole(value));
+    if (!strict) {
+      attrs[name] = plain === undefined || other ? UNSTORED : plain;
+      continue;
+    }
+    if (plain === undefined) {
+      noteOnce(UNSYNCED_VALUE_WARNING, `NodeState ${key} is not plain JSON`, {
+        property: `NodeState ${key}`,
+        reason: 'not-json',
+      });
+      continue;
+    }
+    attrs[name] = form;
+    if (other && holes !== null) {
+      holes.push(name);
+    }
+  }
+  return attrs;
+}
+
+/**
+ * Where the root's NodeState for `keys` differs from what the root type
+ * stores (`stored`, its `s:` attributes), or null (the self-check of a
+ * write, D141): a value the editor holds that is stored as it is, and
+ * stored differently or not at all, or a value stored for one of those keys
+ * that the editor does not hold. A value that is not stored as it is (not
+ * plain JSON) is not compared.
+ */
+export function $rootStateDifference(
+  root: LexicalNode,
+  stored: Attrs,
+  keys: ReadonlySet<string> | 'all',
+): string | null {
+  const shown = $rootStateAttrs(root, false, null, keys);
+  for (const name of Object.keys(shown)) {
+    if (shown[name] !== UNSTORED && !equalValue(stored[name], shown[name])) {
+      return `root NodeState ${JSON.stringify(name)}`;
+    }
+  }
+  for (const name of Object.keys(stored)) {
+    if (Object.prototype.hasOwnProperty.call(shown, name)) {
+      continue;
+    }
+    const {key, set, member} = rootStateKeyOf(name);
+    // A member entry's owner is its set; a name with U+001F in it that is
+    // not set to `true` (a raw writer's) is a key of its own.
+    const owner =
+      set !== null && (member !== undefined || stored[name] === true)
+        ? set
+        : key;
+    if (keys === 'all' || keys.has(owner)) {
+      return `root NodeState ${JSON.stringify(name)} (stored, not shown)`;
+    }
+  }
+  return null;
+}
+
+/**
+ * The NodeState of `node` itself (this version, not its latest: a version
+ * of an earlier editor state too) as key -> value, as NodeState#toJSON
+ * writes it: nested keys under `$` and a class's flat keys beside it (the
+ * root's class declares none) alike.
+ */
+function nodeStateValues(node: LexicalNode): Attrs {
+  const out: Attrs = {};
+  const state = node.__state;
+  if (state === undefined) {
+    return out;
+  }
+  const json = state.toJSON() as Attrs;
+  for (const k of Object.keys(json)) {
+    if (k !== NODE_STATE_KEY) {
+      out[k] = json[k];
+    }
+  }
+  return Object.assign(out, json[NODE_STATE_KEY] as Attrs | undefined);
+}
+
+/**
+ * The root's NodeState attributes among the root type's attributes `attrs`:
+ * its `s:` entries. Every other root attribute (`lexical-y*` records, `k:`
+ * pins, the epoch) belongs to the binding.
+ */
+export function rootStateEntries(attrs: Attrs): Attrs {
+  const out: Attrs = {};
+  for (const k of Object.keys(attrs)) {
+    if (k.startsWith(STATE_PREFIX)) {
+      out[k] = attrs[k];
+    }
+  }
+  return out;
+}
+
+/**
+ * The NodeState the root shows for its stored entries `attrs` (see
+ * rootStateEntries and rootStateName): escaped names as their keys, member
+ * entries joined into their sets (whichever StateConfigs the editor knows:
+ * a name with U+001F in it is a member entry, see joinSetMembers), keys
+ * sorted. Where an escaped name and another name give one key (a raw
+ * writer's), the escaped name's value is shown.
+ */
+export function rootStateFromAttrs(attrs: Attrs, editor: LexicalEditor): Attrs {
+  const escaped = new Map<string, unknown>();
+  const escapedSets = new Map<string, string[]>();
+  const rest: Attrs = {};
+  for (const name of Object.keys(attrs)) {
+    const {key, set, member} = rootStateKeyOf(name);
+    if (member !== undefined && set !== null) {
+      if (attrs[name] === true && !isUnsafeKey(set)) {
+        const members = escapedSets.get(set) ?? [];
+        members.push(member);
+        escapedSets.set(set, members);
+      }
+      continue;
+    }
+    if (set === null && key !== name.slice(STATE_PREFIX.length)) {
+      if (!isUnsafeKey(key)) {
+        escaped.set(key, attrs[name]);
+      }
+      continue;
+    }
+    rest[name] = attrs[name];
+  }
+  const info = editor._nodes.get('root');
+  const configs = new Map<string, AnyStateConfig>();
+  if (info !== undefined) {
+    for (const [k, config] of info.sharedNodeState.sharedConfigMap) {
+      if (k.indexOf(SET_MEMBER_SEPARATOR) < 0) {
+        configs.set(k, config);
+      }
+    }
+  }
+  const learned = info && learnedSetKeys(info.sharedNodeState);
+  const joined = joinSetMembers(
+    (nodeJSONFromAttrs('root', rest).$ as Attrs | undefined) ?? {},
+    configs,
+    learned,
+  );
+  // An escaped key's members, joined as joinSetMembers joins a member
+  // entry's, with a whole value under the key (a raw writer's) that is a
+  // string array; a whole value of another kind is the key's value.
+  for (const [key, members] of escapedSets) {
+    const whole = escaped.get(key);
+    if (whole !== undefined && !isStringArray(whole)) {
+      continue;
+    }
+    const list: string[] = isStringArray(whole) ? whole.slice() : [];
+    for (const member of members) {
+      if (!list.includes(member)) {
+        list.push(member);
+      }
+    }
+    const config =
+      info === undefined
+        ? undefined
+        : info.sharedNodeState.sharedConfigMap.get(key);
+    if (config !== undefined) {
+      escaped.set(key, list);
+    } else {
+      const frozen = Object.freeze(list.sort());
+      UNKNOWN_SETS.add(frozen);
+      if (learned !== undefined) {
+        learned.add(key);
+      }
+      escaped.set(key, frozen);
+    }
+  }
+  const out: Attrs = {};
+  for (const key of [
+    ...new Set([...Object.keys(joined), ...escaped.keys()]),
+  ].sort()) {
+    out[key] = escaped.has(key) ? escaped.get(key) : joined[key];
+  }
+  return out;
 }
 
 /** The serialized form of a node stored with {@link $nodeAttrs}. */

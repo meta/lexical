@@ -22,6 +22,7 @@ import {
   ContentType,
   createID,
   createRelativePositionFromJSON,
+  decodeUpdateV2,
   type Doc,
   encodeStateAsUpdate,
   encodeStateVector,
@@ -29,9 +30,11 @@ import {
   Item,
   iterateStructsByIdSet,
   mergeIdSets,
+  mergeUpdates,
   Node as YNode,
   RelativePosition,
   relativePositionToJSON,
+  Skip,
   type Transaction,
   tryGc,
   UndoManager,
@@ -50,6 +53,7 @@ import {
   $getSelection,
   $getSlot,
   $getSlotNames,
+  $getWritableNodeState,
   $hasUpdateTag,
   $isDecoratorNode,
   $isElementNode,
@@ -148,8 +152,11 @@ import {
   $isGroupNode,
   $isWrapper,
   $nodeAttrs,
+  $rootStateAttrs,
+  $rootStateDifference,
   $setTextFields,
   type Attrs,
+  canonicalJSON,
   canStoreAs,
   deriveStorageKind,
   getGroupSpec,
@@ -160,7 +167,10 @@ import {
   MARKER,
   type Pin,
   PIN_PREFIX,
+  rootStateEntries,
+  rootStateFromAttrs,
   RUN_END,
+  STATE_PREFIX,
   type StorageKind,
   storageKindOf,
   withPins,
@@ -170,6 +180,7 @@ import {
 import {relabelSeed} from './SeedRelabel';
 import {
   attrsBeforeIn,
+  attrsOfIn,
   Folder,
   frontierOf,
   HeldDeletionError,
@@ -227,7 +238,14 @@ import {
   type YUnsupportedConfigData,
   type YUnsupportedSchemaData,
 } from './Warnings';
-import {$holdsLines, $holdsText, type WritePlan, Writer} from './Write';
+import {
+  $holdsLines,
+  $holdsText,
+  ROOT_HOLE,
+  rootStateChanges,
+  type WritePlan,
+  Writer,
+} from './Write';
 import {createYDoc, type YDoc} from './YDoc';
 import {assertOwnYjsDoc, assertSupportedYjs} from './YjsContract';
 
@@ -1712,10 +1730,21 @@ export class YBinding {
   private releaseStep: UndoManager['undoStack'][number] | null = null;
   /**
    * Stored nodes a user's edit wrote with a value holding an array hole (see
-   * Writer#holed), for the author's normalization too: they take what every
-   * reader parses from the stored null (colWidths: 0), which is written.
+   * Writer#holed), and, for the root's NodeState (D141), each attribute
+   * name stored in another form, prefixed with ROOT_HOLE (an app's edit in
+   * a read's update's too), for the author's normalization: they take what
+   * every reader parses from the stored value (colWidths: 0), which is
+   * written.
    */
   private readonly storedHoles = new Set<NodeKey>();
+  /** Those of storedHoles only an app's edit in a read's update wrote. */
+  private readonly untrackedHoles = new Set<NodeKey>();
+  /**
+   * Whether the normalization being written is only root NodeState read
+   * back after an app's edit in a read's update: written out of the undo
+   * history (see $writeCommit).
+   */
+  private normalizeUntracked = false;
   /** The binding's own updates waiting for the editor (see runPending). */
   private readonly pending = new Set<PendingWork>();
   /** Whether the author's normalization is queued (see queueNormalize). */
@@ -2979,6 +3008,7 @@ export class YBinding {
     this.rerunScope = null;
     this.releaseStep = null;
     this.storedHoles.clear();
+    this.untrackedHoles.clear();
     this.registrationPasses.length = 0;
     this._undoManager = null;
     this.flushWarnings();
@@ -3064,8 +3094,10 @@ export class YBinding {
       let seeded = false;
       const seedSchema = this.schemaRecords();
       if (seed !== null) {
-        // The seed's exact bytes, under the id derived from them, the
-        // binding's only items under another client id than the document's;
+        // The seed's exact bytes, under the id derived from them (with the
+        // root's NodeState after it, under an id hashed from its own bytes,
+        // the binding's only items under another client id than the
+        // document's);
         // read back like any document's content, so the editor shows what
         // is stored (and the state maps it), with its selection kept.
         // Inside an app's outer transaction (which an app UndoManager may
@@ -3073,6 +3105,11 @@ export class YBinding {
         // the seed's bytes unchanged (see Ident.protectRecordAfter). Outside
         // one, the initialization's own origin is never tracked.
         const outer = this._doc._transaction;
+        // The root's NodeState (D141), built on the same document as the
+        // seed, is applied right after it in its transaction: one update,
+        // admitted with it, and not part of its bytes (two clients that
+        // seed the same content merge it whatever their root NodeState).
+        const rootState = seed.rootState;
         this.transact(tr => {
           if (
             this.rootPristine() &&
@@ -3084,7 +3121,20 @@ export class YBinding {
               markBindingWrite(tr);
             }
             seeded = true;
+            // Which names the root holds is decided here, as the write is
+            // admitted: root NodeState that arrived since it was built (an
+            // update applied as this transaction began) is kept, and the
+            // write is built again on the document as it is now.
+            const atAdmission =
+              this.rootStateSnapshot() === seed.rootStateAt &&
+              (seed.rootStateId === null ||
+                !this._doc.store.clients.has(seed.rootStateId))
+                ? rootState
+                : bytesOf(seed.rebuildRootState());
             applyUpdate(this._doc, seed.bytes, this.initOrigin);
+            if (atAdmission !== null) {
+              applyUpdate(this._doc, atAdmission, this.initOrigin);
+            }
           }
         }, this.initOrigin);
         if (!seeded) {
@@ -3113,7 +3163,7 @@ export class YBinding {
           seeded = true;
           // The canonical seed (see Ident.withSeeding).
           withSeeding(this._doc, () =>
-            this.$writeInitial(this.state, this._root, tr, editorState),
+            this.$writeInitial(this.state, this._root, tr, editorState, true),
           );
           // (As for the seed above.)
           if (tr.origin !== this.initOrigin) {
@@ -3155,6 +3205,7 @@ export class YBinding {
     root: YNode,
     tr: Transaction,
     editorState: EditorState,
+    withRootState = false,
   ): void {
     // A new document records its layout from the start, and only that one
     // (IDENTITY_LAYOUT_VERSION); its content's formats are written as
@@ -3184,10 +3235,96 @@ export class YBinding {
         this.seer,
       );
       writer.$writeContainer(cs, $getRoot());
+      if (withRootState) {
+        // Where no seed is written (see seedUpdate): the root's NodeState
+        // with the content, after it (D141).
+        writer.$writeRootState('all');
+      }
     });
     // The seed's runs still open at their container's end (see
     // Ident.finishSeedRuns).
     finishSeedRuns(tr);
+  }
+
+  /**
+   * The root's NodeState in the initial content, as an update of its own on
+   * `base` (the document the seed is written on, see seedUpdate: none for a
+   * pristine root), or null where there is nothing to write (D141): each
+   * root attribute (see $rootStateAttrs) whose value `base` does not
+   * already store, in name order, each value in canonical form (see
+   * canonicalJSON). It is written into a copy of `base` under a fixed client
+   * id, and its bytes (names, values, the items they are written after, the
+   * root they are on) hashed into a client id, under which it is written
+   * again the same way: built from fixed inputs only, so two clients that
+   * seed the same root NodeState on the same base write the same items,
+   * which merge into one copy, and an id holds only byte-identical items
+   * (an id the document or the seed already holds, a collision, is not
+   * used: the next one hashed from it is). Applied in the seed's own
+   * transaction, right after the seed (see initializeInner): one update,
+   * admitted once; the seed's bytes do not depend on it.
+   */
+  private rootStateUpdate(
+    editorState: EditorState,
+    base: Uint8Array | null,
+    rootName: string | null,
+    rootItem: Item | null,
+    seedClients: ReadonlySet<number>,
+  ): {bytes: Uint8Array; clientID: number} | null {
+    const desired = this._editor.read(editorState, () =>
+      $rootStateAttrs($getRoot()),
+    );
+    // A name the root already holds a value under (another client's root
+    // NodeState, arrived before its seed, or on a root that held content)
+    // is kept: the initial content does not change what the document
+    // already says (as a seed writes no content into a root that holds
+    // some).
+    const current = rootStateEntries(this._root.getAttrs() as Attrs);
+    const names = Object.keys(desired)
+      .filter(k => !Object.prototype.hasOwnProperty.call(current, k))
+      .sort();
+    if (names.length === 0) {
+      return null;
+    }
+    const values = names.map(k => canonicalJSON(desired[k]));
+    // On a pristine root the seed is written on an empty document, but the
+    // root may hold items under these names already (another client's root
+    // NodeState, deleted ones included): written on the document then, so
+    // that each value comes after them (its left origin), as a write of the
+    // key does, and shows.
+    const onto =
+      base === null && names.some(k => this._root._map.has(k))
+        ? encodeStateAsUpdate(this._doc)
+        : base;
+    const write = (clientID: number): Uint8Array => {
+      const scratch = createYDoc(onto, {gc: false});
+      const before = encodeStateVector(scratch);
+      scratch.clientID = clientID;
+      const sroot: YNode =
+        rootItem === null
+          ? scratch.get(rootName!)
+          : storedTypeOf(scratch, rootItem.id.client, rootItem.id.clock);
+      scratch.transact(() => {
+        names.forEach((name, i) => sroot.setAttr(name, values[i] as never));
+      });
+      const bytes = encodeStateAsUpdate(scratch, before);
+      scratch.destroy();
+      return bytes;
+    };
+    const bytes = write(ROOT_STATE_PASS_ID);
+    // An id no struct of the document, the seed or the base has (each
+    // holds what the seed's transaction applies to, or applies): Yjs skips
+    // an item whose id it already holds, which would drop the write. The
+    // next candidate is hashed from the last, so two clients that write
+    // the same bytes on documents that both lack an id pick the same one.
+    const taken = (id: number) =>
+      id === ROOT_STATE_PASS_ID ||
+      this._doc.store.clients.has(id) ||
+      seedClients.has(id);
+    let id = initClientID([BASE_LAYOUT_VERSION + '\u0000' + 's:', bytes]);
+    while (taken(id)) {
+      id = initClientID([BASE_LAYOUT_VERSION + '\u0000' + 's+', String(id)]);
+    }
+    return {bytes: write(id), clientID: id};
   }
 
   /**
@@ -3230,6 +3367,10 @@ export class YBinding {
     bytes: Uint8Array;
     cursor: YCursor | null;
     items: SelectedAnchor[];
+    rootState: Uint8Array | null;
+    rootStateAt: string;
+    rootStateId: number | null;
+    rebuildRootState: () => {bytes: Uint8Array; clientID: number} | null;
   } | null {
     const rootItem = this._root._item;
     for (let t: YNode | null = this._root; t !== null; t = t.parent) {
@@ -3251,22 +3392,40 @@ export class YBinding {
       }
     }
     const rootName: string | null = name;
+    // Root NodeState (`s:` attributes, D141) is not content: the seed's
+    // items name none of them, so a root that holds only those (another
+    // client's root NodeState, arrived before its seed) is pristine, and
+    // two clients seeding it write the same bytes.
     const pristine =
       rootItem === null &&
       this._root._start === null &&
-      this._root._map.size === 0;
+      [...this._root._map.keys()].every(k => k.startsWith(STATE_PREFIX));
     // The document as it is, which the write of any other root goes on.
     const base = pristine ? null : encodeStateAsUpdate(this._doc);
-    const baseVector = pristine ? null : encodeStateVector(this._doc);
+    // Its state vector, for the seed's id, without the root's NodeState
+    // (D141): another client's, arrived before its seed, changes no item
+    // the seed's items name, so it must not change the seed's id.
+    const baseVector = pristine
+      ? null
+      : encodeStateVector(this.vectorWithoutRootState() ?? this._doc);
     // The scratch document a write goes into, and the write itself.
-    const scratchFor = (clientID: number) => {
+    let scrubbedDeletes: Map<number, [number, number][]> | null = null;
+    const scratchFor = (clientID: number, hashed = false) => {
       const scratch = createYDoc(base, {gc: false});
-      const before = base === null ? null : encodeStateVector(scratch);
-      scratch.clientID = clientID;
       const sroot =
         rootItem === null
           ? scratch.get(rootName!)
           : storedTypeOf(scratch, rootItem.id.client, rootItem.id.clock);
+      if (hashed && base !== null) {
+        // The pass the id is hashed from runs on the document as it would be
+        // without the root's NodeState items (D141): root NodeState that
+        // arrived before the seed (under the pass's own client id too) must
+        // change neither its clocks, its vector nor its deletes (this
+        // scratch document is only hashed).
+        scrubbedDeletes = scrubRootState(scratch, sroot);
+      }
+      const before = base === null ? null : encodeStateVector(scratch);
+      scratch.clientID = clientID;
       const sstate = this.state.configuredLike(scratch, sroot);
       scratch.transact(tr =>
         withSeeding(scratch, () =>
@@ -3294,11 +3453,66 @@ export class YBinding {
         this.$selectedAnchors(sstate, selected),
       );
       const bytes = encode();
+      // Every client id the seed's document holds (the seed's own, the
+      // base's).
+      const seedClients = new Set(scratch.store.clients.keys());
       scratch.destroy();
-      return {bytes, cursor, items};
+      // The root's NodeState, on the same document as the seed (D141), and
+      // what the root held under its names then (see rootStateSnapshot).
+      // Built again as the write is admitted, on the document as it is
+      // then (its tombstones and client ids included), where the root's
+      // NodeState or the id the write took changed since.
+      const rebuildRootState = () =>
+        this.rootStateUpdate(
+          editorState,
+          encodeStateAsUpdate(this._doc),
+          rootName,
+          rootItem,
+          seedClients,
+        );
+      const rootStateAt = this.rootStateSnapshot();
+      const rootState = this.rootStateUpdate(
+        editorState,
+        base,
+        rootName,
+        rootItem,
+        seedClients,
+      );
+      return {
+        bytes,
+        cursor,
+        items,
+        rebuildRootState,
+        rootState: rootState === null ? null : rootState.bytes,
+        rootStateAt,
+        // The client id the write is under, as it was chosen (the update
+        // alone may not tell it: applied to an empty document, an item
+        // whose parent or origin is elsewhere stays pending).
+        rootStateId: rootState === null ? null : rootState.clientID,
+      };
     };
-    const first = scratchFor(1);
-    const content = first.encode();
+    const first = scratchFor(1, true);
+    // The deletes the id is hashed from leave out the root's NodeState
+    // items' (D141): an overwritten value of another client's root
+    // NodeState, arrived before its seed, must not change the seed's id.
+    // Nor the document's pending structs and deletes where they are root
+    // NodeState's alone (an update whose dependencies have not arrived),
+    // which the update carries otherwise: pending structs that are all
+    // attribute items of this root under `s:` names (as their parent info
+    // says), and pending deletes that all target root NodeState items. Any
+    // other pending material stays in the hash, as before D141 (this
+    // scratch document is only hashed).
+    if (base !== null) {
+      this.dropPendingRootState(first.scratch, rootName, rootItem);
+    }
+    // With the deletes of the root NodeState items made skipped ranges, as
+    // a peer that holds the structs after them, and not the items, holds
+    // them (pending deletes, which the update carries).
+    const deletes = scrubbedDeletes as Map<number, [number, number][]> | null;
+    const content: Uint8Array =
+      deletes === null || deletes.size === 0
+        ? first.encode()
+        : mergeUpdates([first.encode(), deletesOnlyV1(deletes)]);
     const clientID = initClientID(
       baseVector === null
         ? [BASE_LAYOUT_VERSION + '\u0000' + 'r:' + rootName + '\u0000', content]
@@ -3316,6 +3530,180 @@ export class YBinding {
     }
     first.scratch.destroy();
     return result(scratchFor(clientID));
+  }
+
+  /**
+   * The document's state vector as it would be without the root's NodeState
+   * items (`s:` attributes of the root type, D141, a deleted one included),
+   * or null where the root holds none (the document's own then). Built as
+   * Yjs builds a state vector (a client's clock is the end of its last
+   * struct, or where its first skipped range starts), with each such item
+   * counted as a skipped range, so trailing ones are left out, and a client
+   * whose structs are all such items or skipped is left out too.
+   */
+  private vectorWithoutRootState(): Map<number, number> | null {
+    const root = this._root;
+    let holds = false;
+    for (const key of root._map.keys()) {
+      if (key.startsWith(STATE_PREFIX)) {
+        holds = true;
+        break;
+      }
+    }
+    if (!holds) {
+      return null;
+    }
+    // Each client's clock as Yjs's vector gives it (the end of its last
+    // struct, or where its first skipped range starts when structs follow
+    // it), with each root NodeState item counted as a skipped range: the
+    // vector of the same document without those items.
+    const out = new Map<number, number>();
+    this._doc.store.clients.forEach((structs, client) => {
+      let gapAt: number | null = null;
+      let lastEnd: number | null = null;
+      for (const struct of structs) {
+        const gap =
+          struct instanceof Skip ||
+          (struct instanceof Item &&
+            struct.parent === root &&
+            typeof struct.parentSub === 'string' &&
+            struct.parentSub.startsWith(STATE_PREFIX));
+        if (gap) {
+          if (gapAt === null) {
+            gapAt = struct.id.clock;
+          }
+          continue;
+        }
+        if (gapAt !== null) {
+          out.set(client, gapAt);
+          return;
+        }
+        lastEnd = struct.id.clock + struct.length;
+      }
+      if (lastEnd !== null) {
+        out.set(client, lastEnd);
+      }
+    });
+    return out;
+  }
+
+  /**
+   * Drops `scratch`'s pending structs where every one of them is an
+   * attribute item of the root (named `rootName`, or stored by `rootItem`)
+   * under an `s:` name, as its parent info says (a struct with an origin
+   * carries none, and stays), and its pending deletes where every range of
+   * them targets a root NodeState item: one the document holds, or one of
+   * those pending structs.
+   */
+  private dropPendingRootState(
+    scratch: Doc,
+    rootName: string | null,
+    rootItem: Item | null,
+  ): void {
+    const store = scratch.store;
+    const pendingIds = new Map<number, [number, number][]>();
+    if (store.pendingStructs !== null) {
+      let all = true;
+      for (const struct of decodeUpdateV2(store.pendingStructs.update)
+        .structs) {
+        if (struct instanceof Skip) {
+          continue;
+        }
+        const parent: unknown = struct instanceof Item ? struct.parent : null;
+        const ofRoot =
+          struct instanceof Item &&
+          typeof struct.parentSub === 'string' &&
+          struct.parentSub.startsWith(STATE_PREFIX) &&
+          (rootItem === null
+            ? parent === rootName
+            : parent !== null &&
+              typeof parent === 'object' &&
+              (parent as {client?: unknown}).client === rootItem.id.client &&
+              (parent as {clock?: unknown}).clock === rootItem.id.clock);
+        if (!ofRoot) {
+          all = false;
+          break;
+        }
+        const ranges = pendingIds.get(struct.id.client) ?? [];
+        ranges.push([struct.id.clock, struct.id.clock + struct.length]);
+        pendingIds.set(struct.id.client, ranges);
+      }
+      if (!all) {
+        return;
+      }
+      store.pendingStructs = null;
+    }
+    if (store.pendingDs !== null) {
+      const held = this.rootStateItemIds() ?? new Map();
+      const covered = (client: number, start: number, end: number) => {
+        let at = start;
+        const ranges = [
+          ...(held.get(client) ?? []),
+          ...(pendingIds.get(client) ?? []),
+        ].sort((a, b) => a[0] - b[0]);
+        for (const [a, b] of ranges) {
+          if (a <= at && b > at) {
+            at = b;
+          }
+        }
+        return at >= end;
+      };
+      let all = true;
+      decodeUpdateV2(store.pendingDs).ds.clients.forEach((ranges, client) => {
+        for (const range of ranges.getIds()) {
+          if (!covered(client, range.clock, range.clock + range.len)) {
+            all = false;
+          }
+        }
+      });
+      if (all) {
+        store.pendingDs = null;
+      }
+    }
+  }
+
+  /**
+   * The root's NodeState items as they are (each name with the id of the
+   * item it holds), as one string: equal exactly where the root's
+   * NodeState did not change.
+   */
+  private rootStateSnapshot(): string {
+    const out: string[] = [];
+    for (const [key, item] of this._root._map) {
+      if (key.startsWith(STATE_PREFIX)) {
+        out.push(
+          `${key}\u0000${item.id.client}:${item.id.clock}:${item.deleted}`,
+        );
+      }
+    }
+    return out.sort().join('\u0001');
+  }
+
+  /**
+   * The ids of the root's NodeState items (`s:` attributes of the root
+   * type, D141, each value an attribute ever held, deleted ones included),
+   * per client, as sorted `[clock, end]` ranges; null where the root holds
+   * none.
+   */
+  private rootStateItemIds(): Map<number, [number, number][]> | null {
+    const out = new Map<number, [number, number][]>();
+    for (const [key, last] of this._root._map) {
+      if (!key.startsWith(STATE_PREFIX)) {
+        continue;
+      }
+      for (let item: Item | null = last; item !== null; item = item.left) {
+        const ranges = out.get(item.id.client) ?? [];
+        ranges.push([item.id.clock, item.id.clock + item.length]);
+        out.set(item.id.client, ranges);
+      }
+    }
+    if (out.size === 0) {
+      return null;
+    }
+    for (const ranges of out.values()) {
+      ranges.sort((a, b) => a[0] - b[0]);
+    }
+    return out;
   }
 
   /** Older layouts' roots that hold content. */
@@ -5043,6 +5431,13 @@ export class YBinding {
         if ([...keys].some(k => k.startsWith(PIN_PREFIX))) {
           this.loadPins();
         }
+        // The root's NodeState (D141), read as the root's attributes.
+        const stateKeys = new Set(
+          [...keys].filter(k => k.startsWith(STATE_PREFIX)),
+        );
+        if (stateKeys.size > 0) {
+          attrKeys.set(type, stateKeys);
+        }
         return;
       }
       const isOurs =
@@ -5849,7 +6244,11 @@ export class YBinding {
         (after !== undefined &&
           then !== undefined &&
           readEnd.nodes.has(key) &&
-          sameAll(after, then))
+          sameAll(after, then) &&
+          // The root's NodeState as each key's StateConfig compares it
+          // (D141): JSON leaves out or folds values it cannot write as they
+          // are (Infinity, -0, an array hole, a symbol).
+          !($isRootNode(after) && rootStateChanges(then, after).size > 0))
       ) {
         continue;
       }
@@ -6109,6 +6508,7 @@ export class YBinding {
           return null;
         }
         if ($isRootNode(node)) {
+          // Its children's order; its NodeState is compared below.
           return JSON.stringify(node.getChildrenKeys());
         }
         return JSON.stringify($deepJSON(node, null, null, true));
@@ -6118,7 +6518,15 @@ export class YBinding {
         return true;
       }
     }
-    return false;
+    // The root's NodeState (D141), as each key's StateConfig compares it (a
+    // value that is not stored as it is counts like any other).
+    const readRoot = readState._nodeMap.get('root');
+    const nowRoot = editorState._nodeMap.get('root');
+    return (
+      readRoot !== undefined &&
+      nowRoot !== undefined &&
+      rootStateChanges(readRoot, nowRoot).size > 0
+    );
   }
 
   /**
@@ -7000,9 +7408,8 @@ export class YBinding {
    * others and a fresh reader do not; reported (UNSUPPORTED_EDIT_WARNING,
    * `'unstorable'`). A node the collapsed caret or the composition is in is
    * held (emptyHeld) and checked again on each later local commit, a commit
-   * that only moves the selection included. NodeState on
-   * the root is not stored either, but is left as it is: apps keep document
-   * metadata there and share it themselves.
+   * that only moves the selection included. (NodeState on the root is
+   * stored, as root attributes, D141.)
    */
   private readBackUnstored(
     editorState: EditorState,
@@ -7271,7 +7678,8 @@ export class YBinding {
       plan.structural.size === 0 &&
       plan.inline.size === 0 &&
       plan.lines.size === 0 &&
-      plan.attrs.size === 0
+      plan.attrs.size === 0 &&
+      plan.rootState === undefined
     ) {
       if (commit.followUp) {
         this.$checkFollowUp(
@@ -7289,7 +7697,10 @@ export class YBinding {
     // A follow-up and BlockIdExtension's naming are no one's edit: out of
     // the undo history.
     const origin =
-      commit.userEdit || commit.normalize ? this : this.followUpOrigin;
+      commit.userEdit || (commit.normalize && !this.normalizeUntracked)
+        ? this
+        : this.followUpOrigin;
+    this.normalizeUntracked = false;
     const seq = this.remoteSeq;
     // The selection before this change, for the undo step it may start
     // (as relative positions on the content before it is written).
@@ -7392,9 +7803,23 @@ export class YBinding {
         transformed,
         localKeys,
       );
-      if (commit.userEdit && writer.holed.size > 0) {
-        for (const key of writer.holed) {
+      // Root NodeState stored in another form (D141) is read back after an
+      // app's edit in a read's update too (D111), as after a user's edit.
+      const holed = commit.userEdit
+        ? [...writer.holed]
+        : commit.recordOwnSchema
+          ? [...writer.holed].filter(isRootHole)
+          : [];
+      if (holed.length > 0) {
+        for (const key of holed) {
           this.storedHoles.add(key);
+          // Out of the undo history after an app's edit in a read's update,
+          // as that edit is (see normalizeUntracked).
+          if (commit.userEdit) {
+            this.untrackedHoles.delete(key);
+          } else {
+            this.untrackedHoles.add(key);
+          }
         }
         this.pending.add('normalize');
       }
@@ -7668,6 +8093,11 @@ export class YBinding {
         prev === undefined ||
         now === undefined ||
         prev.__parent !== now.__parent ||
+        // The root's NodeState (D141), as each key's StateConfig compares
+        // it: JSON leaves out a value it cannot write (a symbol, a
+        // function). (A block's NodeState is compared by its JSON alone,
+        // which has that gap.)
+        ($isRootNode(now) && rootStateChanges(prev, now).size > 0) ||
         this._editor.read(prevEditorState, () => shallow(prev)) !==
           this._editor.read(editorState, () => shallow(now)) ||
         kids(prev, c => prevMap.get(c)) !==
@@ -7945,6 +8375,7 @@ export class YBinding {
                     lines: new Set(state.unitByKey.keys()),
                     merged: plan.merged,
                     removedText: plan.removedText,
+                    rootState: plan.rootState,
                     structural: new Set(),
                   };
                   for (const [key, cs] of state.csByKey) {
@@ -8114,6 +8545,7 @@ export class YBinding {
               lines: new Set(state.unitByKey.keys()),
               merged: plan.merged,
               removedText: plan.removedText,
+              rootState: plan.rootState,
               structural: new Set(),
             };
             for (const [key, cs] of state.csByKey) {
@@ -8330,6 +8762,20 @@ export class YBinding {
         sampleWholeContainer(cs)
       ) {
         pushAll(problems, checkContainer(state, cs, editorState));
+      }
+    }
+    if (plan.rootState !== undefined) {
+      // The root's NodeState the write changed (D141).
+      const keys = plan.rootState;
+      const difference = this._editor.read(editorState, () =>
+        $rootStateDifference(
+          $getRoot(),
+          rootStateEntries(this._root.getAttrs() as Attrs),
+          keys,
+        ),
+      );
+      if (difference !== null) {
+        problems.push(difference);
       }
     }
     if (problems.length > 0) {
@@ -8978,6 +9424,7 @@ export class YBinding {
       this.rerunScope = null;
       this.releaseStep = null;
       this.storedHoles.clear();
+      this.untrackedHoles.clear();
       this.registrationPasses.length = 0;
       return;
     }
@@ -9417,6 +9864,7 @@ export class YBinding {
   /** The author's normalization itself, inside an update. */
   private $normalize(): void {
     this.rerunScope = null;
+    this.normalizeUntracked = false;
     // The lines holding characters of a line whose re-typing was not
     // written, once its hold has ended: their transforms run again, in an
     // update of their own (see heldIds).
@@ -9463,14 +9911,23 @@ export class YBinding {
       this.untransformed.clear();
       this.untransformedText.clear();
       this.storedHoles.clear();
+      this.untrackedHoles.clear();
       return;
     }
     const entries = [...this.untransformed];
     const texts = [...this.untransformedText];
     const holed = [...this.storedHoles];
+    // Only root NodeState read back after an app's edit in a read's update
+    // (D111): written out of the undo history, as that edit was (blocks
+    // read back nothing there).
+    this.normalizeUntracked =
+      entries.length === 0 &&
+      texts.length === 0 &&
+      holed.every(key => this.untrackedHoles.has(key));
     this.untransformed.clear();
     this.untransformedText.clear();
     this.storedHoles.clear();
+    this.untrackedHoles.clear();
     $addUpdateTag(HISTORY_MERGE_TAG);
     $addUpdateTag(NORMALIZE_TAG);
     const fold = this.stepFold;
@@ -9479,11 +9936,43 @@ export class YBinding {
       // (see stepFold).
       fold.state = this._editor._pendingEditorState;
     }
+    const rootHoles: Attrs = {};
+    const stored = rootStateEntries(attrsOfIn(this.seer(), this._root));
     for (const key of holed) {
       // What every reader parses from what was stored (see storedHoles).
+      if (isRootHole(key)) {
+        // A root NodeState value (D141), as stored.
+        const name = key.slice(ROOT_HOLE.length);
+        if (Object.prototype.hasOwnProperty.call(stored, name)) {
+          rootHoles[name] = stored[name];
+        }
+        continue;
+      }
       const node = $getNodeByKey(key);
       if (node !== null && node.isAttached() && this.state.yByKey.has(key)) {
         $applyStoredAttrs(node, $nodeAttrs(node));
+      }
+    }
+    if (Object.keys(rootHoles).length > 0) {
+      const values = rootStateFromAttrs(rootHoles, this._editor);
+      const state = $getWritableNodeState($getRoot());
+      const known = state.getInternalState()[1];
+      for (const key of Object.keys(values)) {
+        // Through the key's StateConfig where the root uses one (its value
+        // is there, not among the unknown entries).
+        let config = state.sharedNodeState.sharedConfigMap.get(key);
+        if (config === undefined) {
+          for (const c of known.keys()) {
+            if (c.key === key) {
+              config = c;
+            }
+          }
+        }
+        if (config === undefined) {
+          state.updateFromUnknown(key, values[key]);
+        } else {
+          state.updateFromKnown(config, config.parse(values[key]));
+        }
       }
     }
     for (const key of texts) {
@@ -11137,6 +11626,143 @@ function changedKeys(
     keys.push(b._nursery.keys());
   }
   return keys;
+}
+
+const isRootHole = (key: string): boolean => key.startsWith(ROOT_HOLE);
+
+/**
+ * The client id root NodeState in the initial content is first written
+ * under, whose bytes are hashed into the id it is stored under (see
+ * YBinding#rootStateUpdate).
+ */
+const ROOT_STATE_PASS_ID = 1;
+
+/** The bytes of a root NodeState write, or null where there is none. */
+const bytesOf = (
+  write: {bytes: Uint8Array; clientID: number} | null,
+): Uint8Array | null => (write === null ? null : write.bytes);
+
+/** `n` as an unsigned LEB128 varint (lib0's writeVarUint), into `out`. */
+function pushVarUint(out: number[], n: number): void {
+  let rest = n;
+  while (rest > 127) {
+    out.push((rest % 128) | 128);
+    rest = Math.floor(rest / 128);
+  }
+  out.push(rest);
+}
+
+/**
+ * An update in format V1 with no structs and the deletes `ranges` (per
+ * client, `[clock, len]` ranges): no clients of structs, then the delete
+ * set, per client (highest id first) its id, its ranges count and each
+ * range's clock and length.
+ */
+function deletesOnlyV1(
+  ranges: ReadonlyMap<number, [number, number][]>,
+): Uint8Array<ArrayBuffer> {
+  const out: number[] = [0];
+  const clients = [...ranges].filter(([, r]) => r.length > 0);
+  clients.sort((x, y) => y[0] - x[0]);
+  pushVarUint(out, clients.length);
+  for (const [client, list] of clients) {
+    const sorted = [...list].sort((x, y) => x[0] - y[0]);
+    pushVarUint(out, client);
+    pushVarUint(out, sorted.length);
+    for (const [clock, len] of sorted) {
+      pushVarUint(out, clock);
+      pushVarUint(out, len);
+    }
+  }
+  return new Uint8Array(out);
+}
+
+/**
+ * `doc` (a scratch copy of the document, only hashed) as it would be
+ * without the root NodeState items of `root` (`s:` attributes, D141): each
+ * client's last such items (and the gaps before them) are removed, and one
+ * followed by other structs becomes a skipped range, as a struct of that
+ * client not delivered is (store.skips); each is unlinked from its key's
+ * entries. A write on it then takes the clocks, the state vector and the
+ * delete set it would take on that document.
+ */
+function scrubRootState(
+  doc: Doc,
+  root: YNode,
+): Map<number, [number, number][]> {
+  // The deleted items made skipped ranges: a struct of another type that
+  // follows them carries their deletes in a full state of the document,
+  // which a peer holds as pending deletes of those ranges (see seedUpdate).
+  const deletes = new Map<number, [number, number][]>();
+  const store = doc.store;
+  const isRootState = (struct: unknown): struct is Item =>
+    struct instanceof Item &&
+    struct.parent === root &&
+    typeof struct.parentSub === 'string' &&
+    struct.parentSub.startsWith(STATE_PREFIX);
+  const unlink = (item: Item) => {
+    const key = item.parentSub!;
+    if (item.right !== null) {
+      item.right.left = item.left;
+    } else if (item.left !== null) {
+      root._map.set(key, item.left);
+    } else {
+      root._map.delete(key);
+    }
+    if (item.left !== null) {
+      item.left.right = item.right;
+    }
+  };
+  for (const [client, structs] of [...store.clients]) {
+    if (!structs.some(isRootState)) {
+      continue;
+    }
+    while (structs.length > 0) {
+      const last = structs[structs.length - 1];
+      if (last instanceof Skip) {
+        structs.pop();
+      } else if (isRootState(last)) {
+        unlink(last);
+        structs.pop();
+      } else {
+        break;
+      }
+    }
+    const out: typeof structs = [];
+    for (const struct of structs) {
+      let next: (typeof structs)[number] = struct;
+      if (isRootState(struct)) {
+        unlink(struct);
+        if (struct.deleted) {
+          const ranges = deletes.get(client) ?? [];
+          ranges.push([struct.id.clock, struct.length]);
+          deletes.set(client, ranges);
+        }
+        next = new Skip(createID(client, struct.id.clock), struct.length);
+      }
+      const prev = out[out.length - 1];
+      if (next instanceof Skip && prev instanceof Skip) {
+        out[out.length - 1] = new Skip(
+          createID(client, prev.id.clock),
+          prev.length + next.length,
+        );
+      } else {
+        out.push(next);
+      }
+    }
+    store.skips.clients.delete(client);
+    if (out.length === 0) {
+      store.clients.delete(client);
+      continue;
+    }
+    store.clients.set(client, out);
+    for (const struct of out) {
+      if (struct instanceof Skip) {
+        store.skips.add(client, struct.id.clock, struct.length);
+      }
+    }
+  }
+  return deletes;
 }
 
 /**
