@@ -52,6 +52,7 @@ import {
   $getTopListNode,
   $isBlockListItem,
   $isNestedListNode,
+  $isWrapperListItemNode,
   $removeHighestEmptyListParent,
 } from './utils';
 
@@ -477,11 +478,20 @@ export function $removeList(): void {
       if ($getSlotHost(listNode) !== null) {
         continue;
       }
-      let insertionPoint: ListNode | ParagraphNode = listNode;
+      let insertionPoint: LexicalNode = listNode;
 
       const listItems = $getAllListItems(listNode);
 
       for (const listItemNode of listItems) {
+        // A block item's block (a table, a code block) stands on its own,
+        // not inside a paragraph.
+        if ($isBlockListItem(listItemNode)) {
+          const block = listItemNode.getFirstChildOrThrow();
+          insertionPoint.insertAfter(block);
+          insertionPoint = block;
+          listItemNode.remove();
+          continue;
+        }
         const paragraph = $createParagraphNode()
           .setTextStyle(selection.style)
           .setTextFormat(selection.format);
@@ -547,7 +557,7 @@ export function updateChildrenListItemValue(list: ListNode): void {
       if (isNotChecklist && child.getLatest().__checked != null) {
         child.setChecked(undefined);
       }
-      if (!$isListNode(child.getFirstChild()) && !$isBlockListItem(child)) {
+      if (!$isWrapperListItemNode(child)) {
         value++;
       }
     }
@@ -578,7 +588,7 @@ export function mergeNextSiblingListIfSameType(list: ListNode): void {
 export function $handleIndent(listItemNode: ListItemNode): void {
   // A block item moves with the item it belongs to (an indent of a range
   // indents that item too), never on its own.
-  if ($isBlockListItem(listItemNode)) {
+  if ($isWrapperListItemNode(listItemNode)) {
     return;
   }
   $moveWithBlockItems(listItemNode, () => $indentItem(listItemNode));

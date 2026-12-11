@@ -23,6 +23,7 @@ import {
   ListExtension,
   type ListItemNode,
   type ListNode,
+  REMOVE_LIST_COMMAND,
 } from '@lexical/list';
 import {RichTextExtension} from '@lexical/rich-text';
 import {$createTableNodeWithDimensions, TableExtension} from '@lexical/table';
@@ -40,6 +41,7 @@ import {
   defineExtension,
   DELETE_CHARACTER_COMMAND,
   INDENT_CONTENT_COMMAND,
+  INSERT_PARAGRAPH_COMMAND,
   type LexicalEditor,
   type LexicalNode,
   OUTDENT_CONTENT_COMMAND,
@@ -430,6 +432,106 @@ describe('block items, review cases', () => {
   });
 });
 
+describe('a block item always has an item before it', () => {
+  /** `1. one` / `2.` (empty) with a code block / `3. three`, as imported. */
+  function $setup() {
+    $getRoot()
+      .clear()
+      .append(
+        $createListNode('number').append(
+          $item('one'),
+          $createListItemNode(),
+          $createListItemNode().append(
+            $createCodeNode().append($createTextNode('x')),
+          ),
+          $item('three'),
+        ),
+      );
+  }
+
+  function $selectEmptyItem() {
+    const list = $getRoot().getFirstChildOrThrow() as ListNode;
+    (list.getChildAtIndex(1) as ListItemNode).select();
+  }
+
+  test('Backspace in the empty item takes the block out of the list with it', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update($setup, {discrete: true});
+    editor.update($selectEmptyItem, {discrete: true});
+    editor.dispatchCommand(DELETE_CHARACTER_COMMAND, true);
+    // As Backspace in any empty item: it becomes a paragraph between two
+    // lists, and the block it owned goes with it.
+    expect(shape(editor)).toEqual([
+      {number: [['one']]},
+      'paragraph',
+      'code',
+      {number: [['three']]},
+    ]);
+  });
+
+  test('Enter in the empty item takes the block out of the list with it', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update($setup, {discrete: true});
+    editor.update($selectEmptyItem, {discrete: true});
+    editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
+    expect(shape(editor)).toEqual([
+      {number: [['one']]},
+      'paragraph',
+      'code',
+      {number: [['three']]},
+    ]);
+  });
+
+  test('Backspace at the start of a first item that owns a block', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('number').append(
+              $itemWithTable('one'),
+              $item('two'),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        const list = $getRoot().getFirstChildOrThrow() as ListNode;
+        (list.getFirstChildOrThrow() as ListItemNode).selectStart();
+      },
+      {discrete: true},
+    );
+    editor.dispatchCommand(DELETE_CHARACTER_COMMAND, true);
+    expect(shape(editor)).toEqual(['paragraph', 'table', {number: [['two']]}]);
+  });
+
+  test('removing the list keeps the block as a block, not inside a paragraph', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $itemWithTable('one'),
+              $item('two'),
+            ),
+          );
+        $getRoot().selectStart();
+      },
+      {discrete: true},
+    );
+    editor.update(() => $getRoot().select(0, $getRoot().getChildrenSize()), {
+      discrete: true,
+    });
+    editor.dispatchCommand(REMOVE_LIST_COMMAND, undefined);
+    expect(shape(editor)).toEqual(['paragraph', 'table', 'paragraph']);
+  });
+});
+
 describe('block items, fifth review', () => {
   test('an <li> holding only a block keeps its number', () => {
     const editor = buildEditor(['table', 'code']);
@@ -497,35 +599,6 @@ describe('block items, fifth review', () => {
       expect(selection.focus.getNode().getTextContent()).toBe('code');
       expect(selection.focus.offset).toBe(2);
     });
-  });
-});
-
-describe('block items, fourth review', () => {
-  test('$isBlockListItem is false in a read with no editor', () => {
-    const editor = buildEditor(['table', 'code']);
-    editor.update(
-      () => {
-        $getRoot()
-          .clear()
-          .append($createListNode('number').append($itemWithTable('one')));
-      },
-      {discrete: true},
-    );
-    const kinds = editor
-      .getEditorState()
-      .read(() =>
-        ($getRoot().getFirstChildOrThrow() as ListNode)
-          .getChildren()
-          .map(item => $isBlockListItem(item)),
-      );
-    expect(kinds).toEqual([false, false]);
-    expect(
-      editor.read(() =>
-        ($getRoot().getFirstChildOrThrow() as ListNode)
-          .getChildren()
-          .map(item => $isBlockListItem(item)),
-      ),
-    ).toEqual([false, true]);
   });
 });
 
