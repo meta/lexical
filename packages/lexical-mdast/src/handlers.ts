@@ -362,12 +362,10 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
   // item, then the block item, as `2. - a` keeps an empty item before its
   // nested list. What follows the block in the item starts the next item.
   const first = item.getFirstChild();
-  if (
-    first !== null &&
-    ($isElementNode(first) || $isDecoratorNode(first)) &&
-    !first.isInline()
-  ) {
-    const blockItem = $createListItemNode().append(first);
+  if (first !== null && !$isParagraphNode(first) && $isBlockLevelNode(first)) {
+    // The splice helpers, not ListItemNode.append, which unwraps a
+    // paragraph into the item.
+    const blockItem = $append($createListItemNode(), [first]);
     if ($isBlockListItem(blockItem)) {
       const empty = $createListItemNode(
         typeof node.checked === 'boolean' ? node.checked : undefined,
@@ -380,12 +378,7 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
       ];
     }
     // Not a block item: back where it was.
-    const rest = item.getFirstChild();
-    if (rest === null) {
-      item.append(first);
-    } else {
-      rest.insertBefore(first);
-    }
+    $prepend(item, [first]);
   }
   return [item, ...extraItems];
 };
