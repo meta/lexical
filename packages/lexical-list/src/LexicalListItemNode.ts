@@ -1041,6 +1041,19 @@ function holdsMoreThanNestedLists(li: HTMLElement): boolean {
   return false;
 }
 
+/**
+ * Whether an `<li>` carries data of its own (a `data-` attribute that is not
+ * Lexical's), which merging it into another `<li>` would lose.
+ */
+function carriesData(li: HTMLElement): boolean {
+  for (const {name} of Array.from(li.attributes)) {
+    if (name.startsWith('data-') && !name.startsWith('data-lexical-')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Whether an item's `<li>` draws something before any nested list in it. */
 function hasDrawnContent(li: HTMLElement): boolean {
   for (let node = li.firstChild; node !== null; node = node.nextSibling) {
@@ -1187,10 +1200,11 @@ class ListChildPlacement implements INTERNAL_DOMExportChildPlacement {
         result.nodeName === 'LI' &&
         result.parentNode === host
       ) {
-        if (holdsMoreThanNestedLists(result)) {
-          // Content an override put in the wrapper <li> keeps an item of its
-          // own; the wrappers after it join that <li>, unless the host was a
-          // wrapper's emptied <li> (it takes one wrapper with content).
+        if (holdsMoreThanNestedLists(result) || carriesData(result)) {
+          // Content or data an override kept in the wrapper <li> (a block id,
+          // for one) keeps an item of its own. It becomes the host: the
+          // wrappers after it join it if it draws content, unless the host
+          // was a wrapper's emptied <li> (it takes one wrapper with content).
           host.after(result);
           this.host = result;
           this.hostDrawn = null;

@@ -6,7 +6,11 @@
  *
  */
 
-import {buildEditorFromExtensions} from '@lexical/extension';
+import {
+  $getBlockId,
+  BlockIdExtension,
+  buildEditorFromExtensions,
+} from '@lexical/extension';
 import {
   $generateHtmlFromNodes,
   $generateNodesFromDOM,
@@ -14,6 +18,7 @@ import {
   domOverride,
   DOMRenderExtension,
 } from '@lexical/html';
+import {BlockIdHTMLExtension} from '@lexical/html/BlockIdHTMLExtension';
 import {
   $createListItemNode,
   $createListNode,
@@ -994,6 +999,34 @@ describe('the exported HTML of a list with wrappers', () => {
       `<ol><li value="1">${text('a')}</li><li>${ul('b')}</li><li value="2" ${NONE}>${ul('c')}</li></ol>`,
     ],
     [
+      'a wrapper <li> with data of its own and no after',
+      SHAPES.wrapperAfterItem,
+      (node, $next) => {
+        const {element} = $next();
+        if ($isWrapper(node) && isHTMLElement(element)) {
+          // Not the last attribute, so every attribute is looked at.
+          element.setAttribute('data-note', 'x');
+          element.setAttribute('title', 'x');
+        }
+        return {element};
+      },
+      undefined,
+      `<ol><li value="1">${text('a')}</li><li value="2" ${NONE} data-note="x" title="x">${ul('b')}</li><li value="2">${text('c')}</li></ol>`,
+    ],
+    [
+      'a wrapper <li> with a data-lexical- attribute and no after',
+      SHAPES.wrapperAfterItem,
+      (node, $next) => {
+        const {element} = $next();
+        if ($isWrapper(node) && isHTMLElement(element)) {
+          element.setAttribute('data-lexical-note', 'x');
+        }
+        return {element};
+      },
+      undefined,
+      `<ol><li value="1">${text('a')}${ul('b')}</li><li value="2">${text('c')}</li></ol>`,
+    ],
+    [
       'a range to the start of a wrapper after an item exported as a <p>',
       SHAPES.wrapperAfterItem,
       (node, $next) =>
@@ -1225,5 +1258,50 @@ describe('the exported HTML of a list with wrappers', () => {
     using editor = buildEditor(override);
     setList(editor, $list);
     expect(exportHtml(editor, $select)).toBe(html);
+  });
+});
+
+describe('block ids through an HTML round trip', () => {
+  test('a wrapper an item override exports without its after keeps its id', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        $initialEditorState: null,
+        dependencies: [
+          RichTextExtension,
+          ListExtension,
+          BlockIdExtension,
+          BlockIdHTMLExtension,
+          configExtension(DOMRenderExtension, {
+            overrides: [
+              domOverride([ListItemNode], {
+                $exportDOM: (node, $next) =>
+                  $isWrapper(node) ? {element: $next().element} : $next(),
+              }),
+            ],
+          }),
+        ],
+        name: '[list-html-wrapper-placement-block-ids]',
+      }),
+    );
+    setList(editor, SHAPES.wrapperAfterItem);
+    // The items of the list and of the nested list.
+    const $ids = () => {
+      const list = $getRoot().getFirstChild();
+      assert($isListNode(list), 'expected a list');
+      return list
+        .getChildren()
+        .concat(
+          list.getAllTextNodes().map(textNode => textNode.getParentOrThrow()),
+        )
+        .map(node => $getBlockId(node));
+    };
+    const ids = editor.read($ids);
+    // Block ids come back through the extension importer.
+    importHtml(
+      editor,
+      (_editor, dom) => $generateNodesFromDOMViaExtension(dom),
+      exportHtml(editor),
+    );
+    expect(editor.read($ids)).toEqual(ids);
   });
 });
