@@ -9,7 +9,7 @@
     "aria"
   ],
   "license": "MIT",
-  "version": "0.54.0",
+  "version": "0.54.1-nightly.20261211.0",
   "main": "./dist/LexicalA11y.js",
   "types": "./dist/typescript-too-old.d.ts",
   "repository": {

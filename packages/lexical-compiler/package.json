@@ -9,7 +9,7 @@
     "rollup-plugin",
     "tree-shaking"
   ],
-  "version": "0.54.0",
+  "version": "0.54.1-nightly.20261211.0",
   "license": "MIT",
   "repository": {
     "type": "git",

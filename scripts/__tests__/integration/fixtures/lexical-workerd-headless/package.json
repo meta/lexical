@@ -2,16 +2,16 @@
   "name": "lexical-workerd-headless",
   "private": true,
   "type": "module",
-  "version": "0.54.0",
+  "version": "0.54.1-nightly.20261211.0",
   "description": "Integration fixture: bundle withDOM from @lexical/headless/dom into a Cloudflare Worker the way wrangler resolves packages (the workerd, worker and browser conditions) and run an HTML import and export in workerd through Miniflare.",
   "scripts": {
     "build": "node ./bundle.mjs",
     "test": "node ./verify-worker.mjs"
   },
   "dependencies": {
-    "@lexical/headless": "0.54.0",
-    "@lexical/html": "0.54.0",
-    "lexical": "0.54.0"
+    "@lexical/headless": "0.54.1-nightly.20261211.0",
+    "@lexical/html": "0.54.1-nightly.20261211.0",
+    "lexical": "0.54.1-nightly.20261211.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.1",

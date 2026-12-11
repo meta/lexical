@@ -2,7 +2,7 @@
   "name": "@lexical/devtools",
   "description": "Lexical DevTools browser extension",
   "private": true,
-  "version": "0.54.0",
+  "version": "0.54.1-nightly.20261211.0",
   "type": "module",
   "scripts": {
     "dev": "wxt",
