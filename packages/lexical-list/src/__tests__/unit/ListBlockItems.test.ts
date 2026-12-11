@@ -40,6 +40,8 @@ import {
 } from 'lexical';
 import {describe, expect, test} from 'vitest';
 
+import {$handleIndent, $handleOutdent} from '../../formatList';
+
 function buildEditor(blockItemTypes: readonly string[]) {
   return buildEditorFromExtensions(
     defineExtension({
@@ -332,5 +334,92 @@ describe('block items in HTML', () => {
       {discrete: true},
     );
     expect(shape(reader)).toEqual([{number: [['one'], ['table'], ['two']]}]);
+  });
+});
+
+describe('block items, review cases', () => {
+  test('HTML import keeps the order of text around a block in one <li>', () => {
+    const editor = buildEditor(['table', 'code']);
+    const dom = new DOMParser().parseFromString(
+      '<ol><li><p>intro</p><table><tbody><tr><td>x</td></tr></tbody></table><p>outro</p></li></ol>',
+      'text/html',
+    );
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            ...getExtensionDependencyFromEditor(
+              $getEditor(),
+              DOMImportExtension,
+            ).output.$generateNodesFromDOM(dom),
+          );
+      },
+      {discrete: true},
+    );
+    expect(shape(editor)).toEqual([
+      {number: [['intro'], ['table'], ['outro']]},
+    ]);
+  });
+
+  test('a block item in a check list has no checkbox', () => {
+    const editor = buildEditor(['table', 'code']);
+    const root = document.createElement('div');
+    editor.setRootElement(root);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append($createListNode('check').append($itemWithTable('one')));
+      },
+      {discrete: true},
+    );
+    expect(
+      Array.from(root.querySelectorAll('li')).map(li =>
+        li.getAttribute('role'),
+      ),
+    ).toEqual(['checkbox', null]);
+    editor.setRootElement(null);
+  });
+
+  test('indenting an item moves its block items with it', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $item('zero'),
+              $itemWithTable('one'),
+              $item('two'),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        const list = $getRoot().getFirstChildOrThrow() as ListNode;
+        $handleIndent(list.getChildAtIndex(1) as ListItemNode);
+      },
+      {discrete: true},
+    );
+    expect(shape(editor)).toEqual([
+      {bullet: [['zero'], [{bullet: [['one'], ['table']]}], ['two']]},
+    ]);
+    editor.update(
+      () => {
+        const list = $getRoot().getFirstChildOrThrow() as ListNode;
+        const inner = (
+          list.getChildAtIndex(1) as ListItemNode
+        ).getFirstChildOrThrow() as ListNode;
+        $handleOutdent(inner.getFirstChildOrThrow() as ListItemNode);
+      },
+      {discrete: true},
+    );
+    expect(shape(editor)).toEqual([
+      {bullet: [['zero'], ['one'], ['table'], ['two']]},
+    ]);
   });
 });

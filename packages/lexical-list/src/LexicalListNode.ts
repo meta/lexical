@@ -48,7 +48,7 @@ import {
 } from './formatList';
 import {GENERATED_LIST} from './LexicalListGeneratedJSON';
 import {$adoptTaskListItem, ListItemNode} from './LexicalListItemNode';
-import {$getListDepth} from './utils';
+import {$getListDepth, $isBlockListItem} from './utils';
 
 function $structureMerges(list: ListNode): boolean {
   const klass = list.constructor as Klass<ListNode>;
@@ -289,8 +289,12 @@ export class ListNode extends ElementNode {
       let start = original.getStart();
       for (const node of preceding) {
         // As updateChildrenListItemValue counts: an item that only wraps a
-        // nested list has no number of its own.
-        if ($isListItemNode(node) && !$isListNode(node.getFirstChild())) {
+        // nested list, or a block item, has no number of its own.
+        if (
+          $isListItemNode(node) &&
+          !$isListNode(node.getFirstChild()) &&
+          !$isBlockListItem(node)
+        ) {
           start++;
         }
       }
