@@ -72,6 +72,7 @@ import {
   $hasBlockListItemTypes,
   $isBlockListItem,
   $isNestedListNode,
+  $isWrapperListItemNode,
 } from './utils';
 
 /**
@@ -228,6 +229,32 @@ export class ListItemNode extends ElementNode {
           if (parent.getListType() === 'check') {
             $adoptTaskListItem(node);
           }
+          // A block item belongs to the item before it. One with none (its
+          // item deleted, or turned into a paragraph by Enter or Backspace)
+          // leaves the list: its block goes before the list, or, in a nested
+          // list, to the list around it, where the item before the nested
+          // list owns it. So the editor never draws a block in a list with
+          // no item to number it, which no export could write back.
+          if (
+            $isBlockListItem(node) &&
+            !$isListItemNode(node.getPreviousSibling())
+          ) {
+            const host = parent.getParent();
+            if ($isListItemNode(host) && $isListNode(host.getParent())) {
+              host.insertBefore(node);
+            } else {
+              parent.insertBefore(node.getFirstChildOrThrow());
+              node.remove();
+            }
+            if (parent.isEmpty()) {
+              const wrapper = parent.getParent();
+              parent.remove();
+              if ($isListItemNode(wrapper) && wrapper.isEmpty()) {
+                wrapper.remove();
+              }
+            }
+            return;
+          }
           // An item that became, or stopped being, a block item (its block
           // removed, or content added beside it) changes the numbers after
           // it, though the list itself did not change: the next item still
@@ -235,9 +262,7 @@ export class ListItemNode extends ElementNode {
           // (one code set) is left alone.
           const next = $hasBlockListItemTypes() ? node.getNextSibling() : null;
           if ($isListItemNode(next)) {
-            const counts = !(
-              $isListNode(node.getFirstChild()) || $isBlockListItem(node)
-            );
+            const counts = !$isWrapperListItemNode(node);
             if (next.getValue() === node.getValue() + (counts ? 0 : 1)) {
               updateChildrenListItemValue(parent);
             }
@@ -390,7 +415,7 @@ export class ListItemNode extends ElementNode {
 
     // A nested list's wrapper item, or a block item, is written inside the
     // previous item's element, as HTML nests them.
-    if ($isNestedListNode(this) || $isBlockListItem(this)) {
+    if ($isWrapperListItemNode(this)) {
       return {
         after(containerElement) {
           if (isHTMLElement(containerElement)) {
@@ -582,7 +607,7 @@ export class ListItemNode extends ElementNode {
   }
 
   collapseAtStart(selection: RangeSelection): boolean {
-    if ($isNestedListNode(this)) {
+    if ($isWrapperListItemNode(this)) {
       return false;
     }
 
@@ -851,10 +876,9 @@ function $updateListItemChecked(
   const isCheckbox =
     // Every item of a check list, or a task item of a bullet or number list
     checked !== undefined &&
-    // Only add attributes for leaf list items (not a nested list's wrapper
-    // item or a block item)
-    !$isListNode(listItemNode.getFirstChild()) &&
-    !$isBlockListItem(listItemNode);
+    // Only add attributes for an item that draws a row (not a nested list's
+    // wrapper item or a block item)
+    !$isWrapperListItemNode(listItemNode);
   if (!isCheckbox) {
     dom.removeAttribute('role');
     dom.removeAttribute('tabIndex');

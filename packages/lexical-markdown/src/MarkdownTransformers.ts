@@ -16,6 +16,7 @@ import {
 import {
   $createListItemNode,
   $createListNode,
+  $isBlockListItem,
   $isListItemNode,
   $isListNode,
   ListItemNode,
@@ -789,12 +790,39 @@ const $listExport = (
   exportChildren: (node: ElementNode) => string,
   depth: number,
   selection?: BaseSelection | null,
+  exportBlocks?: (node: ElementNode) => string,
 ): string => {
   const output = [];
   const children = listNode.getChildren();
   let index = 0;
+  // The column the previous item's content starts at, where a block item it
+  // owns is written.
+  let contentColumn: number | null = null;
   for (const listItemNode of children) {
     if ($isListItemNode(listItemNode)) {
+      // A block item (a table or code block the item before it holds, see
+      // ListConfig.blockItemTypes in @lexical/list) is written under that
+      // item, indented to its content, as Markdown nests a block in an item.
+      if (
+        exportBlocks !== undefined &&
+        contentColumn !== null &&
+        $isBlockListItem(listItemNode)
+      ) {
+        if (
+          selection &&
+          !listItemNode.getChildren().some(child => child.isSelected(selection))
+        ) {
+          continue;
+        }
+        const pad = ' '.repeat(contentColumn);
+        output.push(
+          exportBlocks(listItemNode)
+            .split('\n')
+            .map(line => (line === '' ? line : pad + line))
+            .join('\n'),
+        );
+        continue;
+      }
       if (listItemNode.getChildrenSize() === 1) {
         const firstChild = listItemNode.getFirstChild();
         if ($isListNode(firstChild)) {
@@ -803,6 +831,7 @@ const $listExport = (
             exportChildren,
             depth + 1,
             selection,
+            exportBlocks,
           );
           if (nestedResult) {
             output.push(nestedResult);
@@ -831,6 +860,7 @@ const $listExport = (
         childrenText = childrenText.replace(/^(\s{0,3}\d+)(\.\s)/, '$1\\$2');
       }
       output.push(indent + prefix + childrenText);
+      contentColumn = indent.length + prefix.length;
       index++;
     }
   }
@@ -1053,6 +1083,43 @@ function $getSelectedCodeTextContent(
     : node.getTextContent();
 }
 
+/**
+ * On import, a block indented under a list's last item (as `$listExport`
+ * writes a block item, see ListConfig.blockItemTypes in @lexical/list) goes
+ * back into that list as a block item of the item it is indented under:
+ * `indent` is the block's own indentation, and each `LIST_INDENT_SIZE` of it
+ * is one level of nesting. Returns false (and changes nothing) where there is
+ * no such list, or the editor's lists do not keep that kind of block.
+ */
+function $appendAsBlockItem(
+  rootNode: ElementNode,
+  block: LexicalNode,
+  indent: number,
+): boolean {
+  const top = rootNode.getLastChild();
+  if (indent === 0 || !$isListNode(top)) {
+    return false;
+  }
+  let list: ListNode = top;
+  for (let depth = Math.floor(indent / LIST_INDENT_SIZE); depth > 0; depth--) {
+    const last: LexicalNode | null = list.getLastChild();
+    const nested: LexicalNode | null = $isListItemNode(last)
+      ? last.getFirstChild()
+      : null;
+    if (!$isListNode(nested)) {
+      break;
+    }
+    list = nested;
+  }
+  const item = $createListItemNode().append(block);
+  if (!$isBlockListItem(item)) {
+    block.remove();
+    return false;
+  }
+  list.append(item);
+  return true;
+}
+
 export const CODE: MultilineElementTransformer = {
   dependencies: [CodeNode],
   export: (node: LexicalNode, _exportChildren, selection) => {
@@ -1233,7 +1300,11 @@ export const CODE: MultilineElementTransformer = {
       // list, not spread: a block can hold more nodes than a call takes
       // arguments.
       codeBlockNode.splice(0, 0, $generateNodesFromRawText(code));
-      rootNode.append(codeBlockNode);
+      if (!(
+        isImport && $appendAsBlockItem(rootNode, codeBlockNode, fenceIndent)
+      )) {
+        rootNode.append(codeBlockNode);
+      }
     } else if (children) {
       if (!isImport && $isUnreplaceableBlock(rootNode)) {
         return false;
@@ -1249,9 +1320,9 @@ export const CODE: MultilineElementTransformer = {
 
 export const UNORDERED_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: UNORDERED_LIST_REGEX,
@@ -1262,9 +1333,9 @@ export const UNORDERED_LIST: ElementTransformer = {
 
 export const CHECK_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: CHECK_LIST_REGEX,
@@ -1275,9 +1346,9 @@ export const CHECK_LIST: ElementTransformer = {
 
 export const ORDERED_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: ORDERED_LIST_REGEX,
