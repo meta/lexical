@@ -698,6 +698,23 @@ export const NODE_SHAPES: readonly NodeShape[] = [
       () => $catalogList(type, 3, true),
     ),
   ]),
+  // Block items: a table and a code block that are all their item holds,
+  // under the item before them (ListConfig.blockItemTypes).
+  block(
+    'list/number-block-items',
+    'container',
+    [ListNode, ListItemNode, TableNode, TableRowNode, TableCellNode, CodeNode],
+    '@lexical/*',
+    ['list', 'table', 'derived'],
+    () => {
+      const list = $catalogList('number');
+      list.splice(1, 0, [$createListItemNode().append($table(false))]);
+      list.splice(3, 0, [
+        $createListItemNode().append($createCodeNode().append($t('code'))),
+      ]);
+      return list;
+    },
+  ),
   // Tables.
   block(
     'table/list-in-cell',

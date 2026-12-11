@@ -20,6 +20,7 @@ import {ListItemNode} from './LexicalListItemNode';
 import {ListNode} from './LexicalListNode';
 import {ListImportRules} from './ListImportExtension';
 import {registerList, registerListStrictIndentTransform} from './registerList';
+import {setListBlockItemTypes} from './utils';
 
 export interface ListConfig {
   /**
@@ -28,6 +29,16 @@ export interface ListConfig {
    */
   hasStrictIndent: boolean;
   shouldPreserveNumbering: boolean;
+  /**
+   * The node types (`getType()`) a list item may hold as a block item: a
+   * block that is all an item holds stays in the list, drawn under the item
+   * before it with no marker or number of its own, like a nested list (for
+   * example `['table', 'code']` for a table or code block written inside a
+   * Markdown list item). Any other block in a list item is lifted out of the
+   * list, as before. Default: none. Requires `NodeStructureExtension` for
+   * the normalization to keep them.
+   */
+  blockItemTypes: readonly string[];
 }
 
 /**
@@ -39,6 +50,7 @@ export const ListExtension = defineExtension({
     return namedSignals(config);
   },
   config: safeCast<ListConfig>({
+    blockItemTypes: [],
     hasStrictIndent: false,
     shouldPreserveNumbering: false,
   }),
@@ -65,6 +77,16 @@ export const ListExtension = defineExtension({
         stores.hasStrictIndent.value
           ? registerListStrictIndentTransform(editor)
           : undefined,
+      ),
+      // A config written whole, without this key (an older override of
+      // `config`), has no signal for it.
+      effect(() =>
+        setListBlockItemTypes(
+          editor,
+          stores.blockItemTypes === undefined
+            ? []
+            : stores.blockItemTypes.value,
+        ),
       ),
     );
   },

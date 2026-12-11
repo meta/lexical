@@ -9,7 +9,12 @@
 import invariant from '@lexical/internal/invariant';
 import {
   $findMatchingParent,
+  $getEditor,
+  $isDecoratorNode,
+  $isElementNode,
+  $isParagraphNode,
   type ElementNode,
+  type LexicalEditor,
   type LexicalNode,
   type Spread,
 } from 'lexical';
@@ -206,4 +211,66 @@ export function $getNewListStart(
   // deliberately does not advance the counter for items that only wrap a nested
   // list, so index and value diverge as soon as the list has a sublist.
   return listItem.getValue();
+}
+
+/**
+ * The node types each editor's list items may hold as a block item (see
+ * {@link $isBlockListItem}), from `ListConfig.blockItemTypes`. An editor
+ * with none keeps today's behaviour: a block in a list item is lifted out.
+ */
+const blockItemTypesByEditor = new WeakMap<
+  LexicalEditor,
+  ReadonlySet<string>
+>();
+
+/** @internal Sets the block types `editor`'s list items may hold. */
+export function setListBlockItemTypes(
+  editor: LexicalEditor,
+  types: readonly string[],
+): () => void {
+  if (types.length === 0) {
+    blockItemTypesByEditor.delete(editor);
+  } else {
+    blockItemTypesByEditor.set(editor, new Set(types));
+  }
+  return () => {
+    blockItemTypesByEditor.delete(editor);
+  };
+}
+
+/**
+ * Whether the active editor's list items may hold `node` as a block item:
+ * a block (not inline, not a paragraph, not a list) whose type the editor's
+ * `ListConfig.blockItemTypes` names.
+ */
+export function $canBeBlockListItemChild(node: LexicalNode): boolean {
+  if ($isListNode(node) || $isParagraphNode(node)) {
+    return false;
+  }
+  if (!$isElementNode(node) && !$isDecoratorNode(node)) {
+    return false;
+  }
+  if (node.isInline()) {
+    return false;
+  }
+  const types = blockItemTypesByEditor.get($getEditor());
+  return types !== undefined && types.has(node.getType());
+}
+
+/**
+ * Checks whether the node is a block item: a ListItemNode whose only child
+ * is a block it may hold (a table, a code block; see
+ * `ListConfig.blockItemTypes`). Like a nested list's wrapper item, a block
+ * item belongs to the item before it: it has no marker of its own and takes
+ * no number. Reads the active editor's configuration, so it needs an active
+ * editor (`editor.read`, an update, or `editorState.read(fn, {editor})`).
+ */
+export function $isBlockListItem(
+  node: LexicalNode | null | undefined,
+): boolean {
+  if (!$isListItemNode(node) || node.getChildrenSize() !== 1) {
+    return false;
+  }
+  const child = node.getFirstChild();
+  return child !== null && $canBeBlockListItemChild(child);
 }

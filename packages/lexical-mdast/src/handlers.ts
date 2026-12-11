@@ -41,6 +41,7 @@ import {
   $createListItemNode,
   $createListNode,
   $getTaskListItemChecked,
+  $isBlockListItem,
   $isListItemNode,
   $isListNode,
   $setTaskListItemChecked,
@@ -646,6 +647,12 @@ function $exportListNode(node: ListNode, ctx: MdastExportContext): List {
           type: 'listItem',
         });
       }
+      continue;
+    }
+    // A block item (a table or code block an item held, see
+    // `$isBlockListItem`) belongs to the item before it, as it was written.
+    if (previousItem && $isBlockListItem(child)) {
+      previousItem.children.push(...ctx.exportBlocks(child));
       continue;
     }
     const item: ListItem = {
