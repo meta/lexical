@@ -161,6 +161,7 @@ import {
   isDOMNode,
   isDOMShadowRoot,
   isDOMTextNode,
+  isEditorFocusHost,
   isFirefoxClipboardEvents,
   isHTMLElement,
   isLexicalEditor,
@@ -2540,7 +2541,22 @@ export function addRootElementEvents(
     ...(IS_IOS && {keyup: onKeyUp, mousedown: onMouseDownIOS}),
   };
   for (const [eventName, onEvent] of Object.entries(events)) {
+    const isFocusEvent = eventName === 'focus' || eventName === 'blur';
     const eventHandler = (event: Event) => {
+      if (isFocusEvent) {
+        const {relatedTarget} = event as FocusEvent;
+        const target = getComposedEventTarget(event);
+        // Editable islands share the editor's focus state. Capture their
+        // non-bubbling events, excluding nested editors and internal moves.
+        if (
+          !isHTMLElement(target) ||
+          !isEditorFocusHost(editor, rootElement, target) ||
+          (isHTMLElement(relatedTarget) &&
+            isEditorFocusHost(editor, rootElement, relatedTarget))
+        ) {
+          return;
+        }
+      }
       if (hasStoppedLexicalPropagation(event)) {
         return;
       }
@@ -2564,7 +2580,7 @@ export function addRootElementEvents(
       }
     };
     removeHandles.push(
-      registerEventListener(rootElement, eventName, eventHandler),
+      registerEventListener(rootElement, eventName, eventHandler, isFocusEvent),
     );
   }
   // The latest pointerdown in the root element.
