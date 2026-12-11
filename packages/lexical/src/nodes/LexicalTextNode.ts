@@ -854,6 +854,12 @@ export class TextNode extends LexicalNode implements InlineFormattableNode {
    * Returns whether or not the node is simple text. Simple text is defined as a TextNode that has the string type "text"
    * (i.e., not a subclass) and has no mode applied to it (i.e., not segmented or token).
    *
+   * A class that replaces TextNode with a node replacement should override this to return
+   * `this.getType() === '<its type>' && this.getMode() === 'normal'`, so that normalization and features such as
+   * typeahead menus treat its text like TextNode's. The type check keeps subclasses of the replacement from being
+   * merged into the surrounding text. See
+   * [Node Replacement](https://lexical.dev/docs/concepts/node-replacement#replacing-textnode).
+   *
    * @returns true if the node is simple text, false otherwise.
    */
   isSimpleText(): boolean {
