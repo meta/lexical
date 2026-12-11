@@ -45,6 +45,7 @@ import {CollabElementNode} from './CollabElementNode';
 import {CollabTextNode} from './CollabTextNode';
 import {
   $syncLocalCursorPosition,
+  selectionAwarenessUpdate,
   syncCursorPositions,
   type SyncCursorPositionsFn,
   syncLexicalSelectionToYjs,
@@ -62,16 +63,14 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function $syncStateEvent(binding: Binding, event: YMapEvent<any>): boolean {
   const {target} = event;
-  if (
-    !(
-      target._item &&
-      target._item.parentSub === '__state' &&
-      getNodeTypeFromSharedType(target) === undefined &&
-      (target.parent instanceof XmlText ||
-        target.parent instanceof XmlElement ||
-        target.parent instanceof YMap)
-    )
-  ) {
+  if (!(
+    target._item &&
+    target._item.parentSub === '__state' &&
+    getNodeTypeFromSharedType(target) === undefined &&
+    (target.parent instanceof XmlText ||
+      target.parent instanceof XmlElement ||
+      target.parent instanceof YMap)
+  )) {
     // TODO there might be a case to handle in here when a YMap
     // is used as a value  of __state? It would probably be desirable
     // to mark the node as dirty when that happens.
@@ -367,7 +366,7 @@ export function syncLexicalUpdateToYjs(
   tags: Set<string>,
 ): void {
   syncWithTransaction(binding, () => {
-    currEditorState.read(() => {
+    const setLocalState = binding.editor.read(currEditorState, () => {
       // We check if the update has come from a origin where the origin
       // was the collaboration binding previously. This can help us
       // prevent unnecessarily re-diffing and possible re-applying
@@ -380,7 +379,7 @@ export function syncLexicalUpdateToYjs(
           $handleNormalizationMergeConflicts(binding, normalizedNodes);
         }
 
-        return;
+        return null;
       }
 
       if (dirtyElements.has('root')) {
@@ -431,10 +430,17 @@ export function syncLexicalUpdateToYjs(
         }
       }
 
-      const selection = $getSelection();
-      const prevSelection = prevEditorState._selection;
-      syncLexicalSelectionToYjs(binding, provider, prevSelection, selection);
+      return selectionAwarenessUpdate(
+        binding,
+        provider,
+        prevEditorState._selection,
+        $getSelection(),
+      );
     });
+    // After the read, so awareness listeners do not run inside it.
+    if (setLocalState !== null) {
+      setLocalState();
+    }
   });
 }
 
@@ -595,7 +601,7 @@ export function syncLexicalUpdateToYjsV2__EXPERIMENTAL(
   });
 
   syncWithTransaction(binding, () => {
-    currEditorState.read(() => {
+    const setLocalState = binding.editor.read(currEditorState, () => {
       if (dirtyElements.has('root')) {
         const nextLexicalRoot = $getRoot();
         // A DecoratorNode slot value lands in dirtyLeaves (only ElementNodes
@@ -623,9 +629,16 @@ export function syncLexicalUpdateToYjsV2__EXPERIMENTAL(
         }
       }
 
-      const selection = $getSelection();
-      const prevSelection = prevEditorState._selection;
-      syncLexicalSelectionToYjs(binding, provider, prevSelection, selection);
+      return selectionAwarenessUpdate(
+        binding,
+        provider,
+        prevEditorState._selection,
+        $getSelection(),
+      );
     });
+    // After the read, so awareness listeners do not run inside it.
+    if (setLocalState !== null) {
+      setLocalState();
+    }
   });
 }

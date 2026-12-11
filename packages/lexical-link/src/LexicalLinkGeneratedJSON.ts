@@ -67,13 +67,7 @@ export function afterCloneLinkNode(node: LinkNode, prevNode: LinkNode): void {
 export const GENERATED_LINK: GeneratedJSONFactory = fields => {
   const LINK_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const LINK_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -81,13 +75,7 @@ export const GENERATED_LINK: GeneratedJSONFactory = fields => {
   };
 
   const LINK_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from LinkNode's serialization schema. Do not edit by hand. */
   function exportLinkNode(node: LinkNode): {[key: string]: unknown} {
@@ -222,13 +210,7 @@ export function afterCloneAutoLinkNode(
 export const GENERATED_AUTOLINK: GeneratedJSONFactory = fields => {
   const AUTOLINK_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const AUTOLINK_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -236,13 +218,7 @@ export const GENERATED_AUTOLINK: GeneratedJSONFactory = fields => {
   };
 
   const AUTOLINK_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from AutoLinkNode's serialization schema. Do not edit by hand. */
   function exportAutoLinkNode(node: AutoLinkNode): {[key: string]: unknown} {

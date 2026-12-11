@@ -7,8 +7,12 @@
  * @flow strict
  */
 
+import * as React from 'react';
+
 type Props = Readonly<{
   onClear?: () => void,
 }>;
 
-declare export function ClearEditorPlugin(Props): React.Node;
+declare export function ClearEditorPlugin(
+  props: Props,
+): React.JSX.Element | null;

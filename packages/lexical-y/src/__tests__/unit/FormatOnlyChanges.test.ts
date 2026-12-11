@@ -70,7 +70,7 @@ import {
 import {$assertNodeType} from 'lexical/src/__tests__/utils';
 import {describe, expect, test} from 'vitest';
 
-import {YCollabExtension} from '../..';
+import {createYDoc, YCollabExtension} from '../..';
 import {ColContainerNode, ColContentNode, ColTitleNode} from '../utils/harness';
 
 const HEAD = 'Redanax redanex redanix redanox ';
@@ -97,7 +97,7 @@ type Concurrent = 'none' | 'the same change' | 'a deleted word' | 'typing';
 type Seg = {text: string; as: 'plain' | 'other link' | Kind};
 
 function peer(id: number) {
-  const doc = new Y.Doc({gc: false});
+  const doc = createYDoc(null, {gc: false});
   doc.clientID = id;
   const errors: unknown[] = [];
   const warnings: string[] = [];
@@ -105,7 +105,12 @@ function peer(id: number) {
     defineExtension({
       $initialEditorState: null,
       dependencies: [
-        configExtension(YCollabExtension, {doc, selfCheck: true}),
+        configExtension(YCollabExtension, {
+          doc,
+          onYStatus: null,
+          schemaVersion: 1,
+          selfCheck: true,
+        }),
         MarkStateExtension,
       ],
       name: 'format-only/' + id,
@@ -720,10 +725,7 @@ describe('a run deleted in the same update as an equal run is merged', () => {
     },
   };
   type Meanwhile =
-    | 'none'
-    | 'merged: delete'
-    | 'merged: type'
-    | 'deleted: delete';
+    'none' | 'merged: delete' | 'merged: type' | 'deleted: delete';
   const MEANWHILE_TEXT: Record<Meanwhile, string> = {
     'deleted: delete':
       '; meanwhile a peer deletes the start of the deleted run',

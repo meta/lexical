@@ -31,7 +31,7 @@ import {
 } from 'lexical';
 import {afterAll, expect, test} from 'vitest';
 
-import {YCollabExtension} from '../..';
+import {createYDoc, RAW_YJS_WRITE_WARNING, YCollabExtension} from '../..';
 import {Reader} from '../../internal/Read';
 import {$createBoxNode, NODES} from '../utils/harness';
 
@@ -55,7 +55,7 @@ afterAll(() => {
 });
 
 function peer(id: number, stored: Uint8Array | null = null) {
-  const doc = new Y.Doc({gc: false});
+  const doc = createYDoc(null, {gc: false});
   doc.clientID = id;
   if (stored !== null) {
     Y.applyUpdate(doc, stored);
@@ -68,12 +68,24 @@ function peer(id: number, stored: Uint8Array | null = null) {
         configExtension(BlockIdExtension, {
           generateId: () => `b${id}x${next++}`,
         }),
-        configExtension(YCollabExtension, {doc, selfCheck: false}),
+        configExtension(YCollabExtension, {
+          doc,
+          onYStatus: null,
+          schemaVersion: 1,
+          selfCheck: false,
+        }),
       ],
       name: `peer${id}`,
       nodes: NODES,
       onError: e => {
         throw e;
+      },
+      onWarn: w => {
+        // The repeated id is written raw on purpose (as a raw copy leaves
+        // it): reported as such in development; nothing else is expected.
+        if ((w as {code?: string}).code !== RAW_YJS_WRITE_WARNING) {
+          throw w;
+        }
       },
     }),
   );
@@ -208,6 +220,7 @@ async function repeatedReader(n: number, r: number) {
   const markers: Y.Node[] = [];
   doc.transact(() => {
     root.setAttr('lexical-y:1', true);
+    root.setAttr('lexical-y:4', true);
     root.setAttr('k:paragraph', 'line');
     let at = 0;
     for (let i = 0; i < n; i++) {

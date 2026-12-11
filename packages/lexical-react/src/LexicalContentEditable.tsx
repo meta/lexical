@@ -35,8 +35,7 @@ export type ContentEditableProps = Omit<ContentEditableElementProps, 'editor'> &
     | {
         'aria-placeholder': string;
         placeholder:
-          | ((isEditable: boolean) => null | JSX.Element)
-          | JSX.Element;
+          ((isEditable: boolean) => null | JSX.Element) | JSX.Element;
       }
   );
 

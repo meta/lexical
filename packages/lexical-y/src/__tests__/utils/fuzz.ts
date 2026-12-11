@@ -13,8 +13,6 @@
 // relative random numbers, so any subset of ops still replays (the
 // minimizer relies on it).
 
-import type {YBinding} from '../..';
-
 import {$isLinkNode, $toggleLink} from '@lexical/link';
 import {
   $createListItemNode,
@@ -78,6 +76,9 @@ import {
 } from 'lexical';
 import * as Y13 from 'yjs';
 
+import {createYDoc, type YBinding, type YDoc} from '../..';
+import {setFullStackChecks} from '../../internal/Ident';
+import {setUnitLeftChecks} from '../../internal/Seen';
 import {
   $createBoxNode,
   BoxNode,
@@ -88,6 +89,10 @@ import {
   describeNode,
   NODES,
 } from './harness';
+
+// Test harnesses check every run stack push in full (see Ident, Rule 4).
+setFullStackChecks(true);
+setUnitLeftChecks(true);
 
 // ---------------------------------------------------------------------------
 // Script
@@ -321,9 +326,9 @@ export class FPeer {
       this.warnings.push(String(e && (e as Error).message));
     };
     let bound: ReturnType<typeof createBoundEditor> | null = null;
-    let yDoc: Y.Doc | null = null;
+    let yDoc: YDoc | null = null;
     if (layout === 'y') {
-      yDoc = new Y.Doc({gc});
+      yDoc = createYDoc(null, {gc});
       yDoc.clientID = clientID;
       // Warnings go to the editor's onWarn (above); a self-check finding
       // fails the seed.
@@ -1647,6 +1652,8 @@ export type RunResult = {
   trace?: string[];
   metrics: World['metrics'];
   layout: Layout;
+  /** Each peer's final state, when asked for (see runScript). */
+  states?: Uint8Array[];
 };
 
 function $init(seed: number) {
@@ -1677,7 +1684,12 @@ function $init(seed: number) {
   );
 }
 
-export function runScript(script: Script, trace = false): RunResult {
+export function runScript(
+  script: Script,
+  trace = false,
+  /** Return each peer's final state too (`states`). */
+  withStates = false,
+): RunResult {
   const t0 = performance.now();
   const world = new World();
   if (trace) {
@@ -1767,6 +1779,9 @@ export function runScript(script: Script, trace = false): RunResult {
     nodes,
     ops,
     seed: script.seed,
+    states: withStates
+      ? world.peers.map(p => p.Y.encodeStateAsUpdate(p.doc as never))
+      : undefined,
     textLen,
     trace: world.trace ?? undefined,
   };

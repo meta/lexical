@@ -40,8 +40,13 @@ import {$p, NODES} from '../utils/harness';
 // The tests turn the binding's self-check on (it is off by default); the
 // scale test measures without it, as a server runs. Warnings are checked in
 // the results.
-const config = {nodes: NODES, onWarn: () => {}, selfCheck: true};
-const serverConfig = {nodes: NODES, onWarn: () => {}};
+const config = {
+  nodes: NODES,
+  onWarn: () => {},
+  schemaVersion: 1,
+  selfCheck: true,
+};
+const serverConfig = {nodes: NODES, onWarn: () => {}, schemaVersion: 1};
 
 function seed(...lines: string[]): Uint8Array {
   return seedYState(config, () => {
@@ -553,35 +558,6 @@ describe('editYState writers', () => {
     expect(none.update).toBeNull();
     const next = editYState(seed('b'), config, $typeAtEnd('!'), {writer});
     expect(next.clientID).toBe(none.clientID);
-  });
-
-  test('a writer used with clientIDRange uint32 writes under 32-bit client ids', () => {
-    const base = seedYState({...config, clientIDRange: 'uint32'}, () => {
-      $getRoot().append($p('one'));
-    });
-    const writer = createYWriter('agent');
-    const wide = editYState(base, config, $typeAtEnd(' a'), {writer});
-    const narrow = editYState(
-      wide.state,
-      {...config, clientIDRange: 'uint32'},
-      $typeAtEnd(' b'),
-      {writer},
-    );
-    expect(narrow.clientID).toBeLessThanOrEqual(0xffffffff);
-    expect(insertedBy(narrow.update)).toEqual([narrow.clientID]);
-    if (wide.clientID > 0xffffffff) {
-      expect(writerWarnings(narrow.warnings)).toEqual([
-        expect.objectContaining({reason: 'range'}),
-      ]);
-    }
-    const again = editYState(
-      narrow.state,
-      {...config, clientIDRange: 'uint32'},
-      $typeAtEnd(' c'),
-      {writer},
-    );
-    expect(again.clientID).toBe(narrow.clientID);
-    expect(again.warnings).toEqual([]);
   });
 
   test('writes under a writer client id that the writer did not make stop it using that id', () => {

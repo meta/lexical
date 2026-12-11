@@ -27,7 +27,8 @@ declare export var DELETE_CHARACTER_COMMAND: LexicalCommand<boolean>;
 declare export var INSERT_LINE_BREAK_COMMAND: LexicalCommand<boolean>;
 declare export var INSERT_PARAGRAPH_COMMAND: LexicalCommand<void>;
 declare export var CONTROLLED_TEXT_INSERTION_COMMAND: LexicalCommand<string>;
-declare export var PASTE_COMMAND: LexicalCommand<ClipboardEvent>;
+export type PasteCommandType = ClipboardEvent | InputEvent | KeyboardEvent;
+declare export var PASTE_COMMAND: LexicalCommand<PasteCommandType>;
 declare export var REMOVE_TEXT_COMMAND: LexicalCommand<InputEvent | null>;
 declare export var DELETE_WORD_COMMAND: LexicalCommand<boolean>;
 declare export var DELETE_LINE_COMMAND: LexicalCommand<boolean>;
@@ -102,18 +103,21 @@ type IntentionallyMarkedAsDirtyElement = boolean;
 
 type MutationListeners = Map<MutationListener, Class<LexicalNode>>;
 export type NodeMutation = 'created' | 'updated' | 'destroyed';
+type MutatedNodes = Map<Klass<LexicalNode>, Map<NodeKey, NodeMutation>>;
 export type UpdateListenerPayload = {
-  tags: Set<string>,
-  prevEditorState: EditorState,
-  editorState: EditorState,
-  dirtyLeaves: Set<NodeKey>,
   dirtyElements: Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
+  dirtyLeaves: Set<NodeKey>,
+  editorState: EditorState,
+  mutatedNodes: null | MutatedNodes,
   normalizedNodes: Set<NodeKey>,
+  prevEditorState: EditorState,
+  tags: Set<string>,
+  ...
 };
 export type UpdateListener = (payload: UpdateListenerPayload) => void;
 type DecoratorListener = (decorator: {
   // $FlowFixMe[unclear-type]: defined by user
-  [NodeKey]: any,
+  [key: NodeKey]: any,
 }) => void;
 type RootListener = (
   rootElement: null | HTMLElement,
@@ -123,7 +127,7 @@ type TextContentListener = (text: string) => void;
 type ErrorHandler = (error: Error) => void;
 export type MutationListener = (
   nodes: Map<NodeKey, NodeMutation>,
-  {
+  v1: {
     updateTags: Set<string>,
     dirtyLeaves: Set<string>,
     prevEditorState: EditorState,
@@ -148,7 +152,7 @@ declare class DequeSet<T> {
   delete(v: T): boolean;
   toArray(): T[];
   toReadonlyArray(): ReadonlyArray<T>;
-  @@iterator(): Iterator<T>;
+  [Symbol.iterator](): IterableIterator<T>;
 }
 type Tuple5<T> = Readonly<[T, T, T, T, T]>;
 // $FlowFixMe[unclear-type]
@@ -175,12 +179,12 @@ export type DOMSlotForNode<N extends LexicalNode> = N extends ElementNode
   : DOMSlot<HTMLElement>;
 
 export type EditorDOMRenderConfig = {
-  /** @internal @experimental */
+  /** @internal */
   $createDOM: <T extends LexicalNode>(
     node: T,
     editor: LexicalEditor,
   ) => HTMLElement;
-  /** @internal @experimental */
+  /** @internal */
   $getDOMSlot: <N extends LexicalNode>(
     node: N,
     dom: HTMLElement,
@@ -192,12 +196,12 @@ export type EditorDOMRenderConfig = {
     hostDom: HTMLElement,
     editor: LexicalEditor,
   ) => HTMLElement | null;
-  /** @internal @experimental */
+  /** @internal */
   $exportDOM: <T extends LexicalNode>(
     node: T,
     editor: LexicalEditor,
   ) => DOMExportOutput;
-  /** @internal @experimental */
+  /** @internal */
   $extractWithChild: <T extends LexicalNode>(
     node: T,
     childNode: LexicalNode,
@@ -205,20 +209,20 @@ export type EditorDOMRenderConfig = {
     destination: 'clone' | 'html',
     editor: LexicalEditor,
   ) => boolean;
-  /** @internal @experimental */
+  /** @internal */
   $updateDOM: <T extends LexicalNode>(
     nextNode: T,
     prevNode: T,
     dom: HTMLElement,
     editor: LexicalEditor,
   ) => boolean;
-  /** @internal @experimental */
+  /** @internal */
   $shouldInclude: <T extends LexicalNode>(
     node: T,
     selection: null | BaseSelection,
     editor: LexicalEditor,
   ) => boolean;
-  /** @internal @experimental */
+  /** @internal */
   $shouldExclude: <T extends LexicalNode>(
     node: T,
     selection: null | BaseSelection,
@@ -227,7 +231,7 @@ export type EditorDOMRenderConfig = {
 }
 
 export type CreateEditorArgs = {
-  /** @internal @experimental */
+  /** @internal */
   dom?: Partial<EditorDOMRenderConfig>;
   disableEvents?: boolean;
   editorState?: EditorState;
@@ -258,10 +262,10 @@ declare export class LexicalEditor {
   _onError: ErrorHandler;
   _onWarn: ErrorHandler;
   _decorators: {
-    [NodeKey]: unknown,
+    [key: NodeKey]: unknown,
   };
   _pendingDecorators: null | {
-    [NodeKey]: unknown,
+    [key: NodeKey]: unknown,
   };
   _createEditorArgs?: CreateEditorArgs;
   _config: EditorConfig;
@@ -273,6 +277,7 @@ declare export class LexicalEditor {
   _updateTags: Set<UpdateTag>;
   _observer: null | MutationObserver;
   _key: string;
+  _window: null | Window;
   _editable: boolean;
   _headless: boolean;
   _recordNodeMoves: boolean;
@@ -302,7 +307,7 @@ declare export class LexicalEditor {
   hasNodes(nodes: Class<LexicalNode>[]): boolean;
   getKey(): string;
   getDecorators<X>(): {
-    [NodeKey]: X,
+    [key: NodeKey]: X,
   };
   getRootElement(): null | HTMLElement;
   setRootElement(rootElement: null | HTMLElement): void;
@@ -320,8 +325,9 @@ declare export class LexicalEditor {
     updateFn?: () => void,
   ): EditorState;
   read<V>(callbackFn: () => V): V;
+  read<V>(editorState: EditorState, callbackFn: () => V): V;
   read<V>(mode: EditorReadMode, callbackFn: () => V): V;
-  update(updateFn: () => void, options?: EditorUpdateOptions): boolean;
+  update(updateFn: () => void, options?: EditorUpdateOptions): void;
   focus(callbackFn?: () => void, options?: EditorFocusOptions): void;
   blur(): void;
   isEditable(): boolean;
@@ -386,7 +392,7 @@ export type EditorThemeClasses = {
   link?: EditorThemeClassName,
   quote?: EditorThemeClassName,
   code?: EditorThemeClassName,
-  codeHighlight?: {[string]: EditorThemeClassName},
+  codeHighlight?: {[key: string]: EditorThemeClassName},
   hashtag?: EditorThemeClassName,
   heading?: {
     h1?: EditorThemeClassName,
@@ -401,7 +407,7 @@ export type EditorThemeClasses = {
     focus?: EditorThemeClassName,
   },
   // Handle other generic values
-  [string]: EditorThemeClassName | {[string]: EditorThemeClassName},
+  [key: string]: EditorThemeClassName | {[key: string]: EditorThemeClassName},
 };
 export type EditorConfig = {
   dom?: EditorDOMRenderConfig,
@@ -476,11 +482,10 @@ export interface EditorState {
   constructor(nodeMap: NodeMap, selection?: BaseSelection | null): void;
   isEmpty(): boolean;
   read<V>(callbackFn: () => V, options?: EditorStateReadOptions): V;
-  // Overloaded on `compact`, as TypeScript does, so the return type says which
-  // shape came back. `EditorState` is not extended anywhere, so the
-  // override-check limitation that keeps `exportJSON` to one signature does not
-  // reach here: a Flow caller passing `true` gets the partial form, in which
-  // every property a compact export may omit is optional.
+  toJSON(
+    options: {...EditorStateToJSONOptions, compact?: false},
+  ): SerializedEditorState;
+  toJSON(options: EditorStateToJSONOptions): CompactSerializedEditorState;
   toJSON(compact?: false): SerializedEditorState;
   toJSON(compact: boolean): CompactSerializedEditorState;
   clone(selection?: BaseSelection | null): EditorState;
@@ -488,22 +493,28 @@ export interface EditorState {
 type EditorStateReadOptions = {
   editor?: LexicalEditor | null;
 }
+export type EditorStateToJSONOptions = {
+  compact?: boolean;
+  editor?: LexicalEditor | null;
+};
 
 /**
  * LexicalNode
  */
 
-export type DOMConversion = {
-  conversion: DOMConversionFn,
-  priority: 0 | 1 | 2 | 3 | 4,
+export type DOMConversion<T extends HTMLElement = HTMLElement> = {
+  conversion: DOMConversionFn<T>,
+  priority?: 0 | 1 | 2 | 3 | 4,
 };
-export type DOMConversionFn = (element: Node) => DOMConversionOutput | null;
+export type DOMConversionFn<T extends HTMLElement = HTMLElement> = (
+  element: T,
+) => DOMConversionOutput | null;
 export type DOMChildConversion = (
   lexicalNode: LexicalNode,
   parentLexicalNode: ?LexicalNode | null,
 ) => LexicalNode | null | void;
 export type DOMConversionMap = {
-  [NodeName]: <T extends HTMLElement>(node: T) => DOMConversion | null,
+  [key: NodeName]: <T extends HTMLElement>(node: T) => DOMConversion | null,
 };
 type NodeName = string;
 export type DOMConversionOutput = {
@@ -511,10 +522,14 @@ export type DOMConversionOutput = {
   forChild?: DOMChildConversion,
   node: null | LexicalNode | LexicalNode[],
 };
-export type DOMExportOutput = {
-  after?: (generatedElement: ?HTMLElement) => ?HTMLElement,
-  element?: HTMLElement | null,
-};
+export interface DOMExportOutput {
+  after?: (
+    generatedElement: HTMLElement | DocumentFragment | Text | null | undefined,
+  ) => HTMLElement | DocumentFragment | Text | null | undefined;
+  element: HTMLElement | DocumentFragment | Text | null;
+  append?: (element: HTMLElement | DocumentFragment | Text) => void;
+  $getChildNodes?: () => Iterable<LexicalNode>;
+}
 export type NodeKey = string;
 declare export class LexicalNode {
   __type: string;
@@ -522,24 +537,16 @@ declare export class LexicalNode {
   __parent: null | NodeKey;
   __next: null | NodeKey;
   __prev: null | NodeKey;
+  // $FlowFixMe[incompatible-variance]
+  __state?: NodeState<this>;
   static getType(): string;
   static clone(data: $FlowFixMe): LexicalNode;
   static importDOM(): DOMConversionMap | null;
   static importJSON(serializedNode: $FlowFixMe): LexicalNode;
+  $config(): BaseStaticNodeConfig;
   constructor(key?: NodeKey): void;
   exportDOM(editor: LexicalEditor): DOMExportOutput;
-  // TypeScript declares two overloads here — the compact form omits
-  // properties, so it returns SerializedPartial<T> rather than T. Flow cannot:
-  // its method-override check compares a subclass's overload set against the
-  // base's as an intersection and pairs no branch, so every node from TextNode
-  // down fails to extend.
-  //
-  // So this describes the legacy form only, and `compact` is typed `false`
-  // rather than `boolean` to say so. Typing it `boolean` let a Flow caller
-  // write `exportJSON(true).text.length` and be handed a type promising a
-  // property the compact form omits; refusing the argument reports that where
-  // it is written instead. A Flow codebase that needs the compact form casts
-  // the result to `SerializedPartial<...>`, which is what it actually gets.
+  // Single legacy signature: Flow's override check rejects subclass overload sets.
   exportJSON(compact?: false): SerializedLexicalNode;
   updateFromJSON(serializedNode: $FlowFixMe): this;
   getType(): string;
@@ -622,11 +629,11 @@ declare export class LexicalNode {
   getLatest<T extends LexicalNode>(this: T): T;
   // $FlowFixMe[incompatible-type]
   getWritable<T extends LexicalNode>(this: T): T;
-  getTextContent(includeDirectionless?: boolean): string;
+  getTextContent(): string;
   getTextContentSize(includeDirectionless?: boolean): number;
   createDOM(config: EditorConfig, editor: LexicalEditor): HTMLElement;
   updateDOM(
-    // $FlowFixMe[unclear-type] -- Required to be `this`, but that is not generally sound or allowed in flow's variance model
+    // $FlowFixMe[unclear-type] -- Required to be `this`, which Flow's variance model rejects
     prevNode: any,
     dom: HTMLElement,
     config: EditorConfig,
@@ -642,13 +649,15 @@ declare export class LexicalNode {
     nodeToInsert: LexicalNode,
     restoreSelection?: boolean,
   ): LexicalNode;
+  selectStart(): RangeSelection;
+  selectEnd(): RangeSelection;
   selectPrevious(anchorOffset?: number, focusOffset?: number): RangeSelection;
   selectNext(anchorOffset?: number, focusOffset?: number): RangeSelection;
   markDirty(): void;
   reconcileObservedMutation(dom: HTMLElement, editor: LexicalEditor): void;
-  // $FlowFixMe[unclear-type] -- Required to be `this`, but that is not generally sound or allowed in flow's variance model
-  afterCloneFrom(prevNode: any): void;
-  // $FlowFixMe[unclear-type] -- Required to be `this`, but that is not generally sound or allowed in flow's variance model
+  // $FlowFixMe[incompatible-variance]
+  afterCloneFrom(prevNode: this): void;
+  // $FlowFixMe[unclear-type] -- Required to be `this`, which Flow's variance model rejects
   resetOnCopyNodeFrom(original: any): void;
 }
 export type NodeMap = Map<NodeKey, LexicalNode>;
@@ -723,7 +732,7 @@ declare export class RangeSelection implements BaseSelection {
     focusOffset: number,
   ): void;
   getTextContent(): string;
-  // $FlowFixMe[cannot-resolve-name] DOM API
+  // $FlowFixMe[cannot-resolve-name]
   applyDOMRange(range: StaticRange): void;
   clone(): RangeSelection;
   toggleFormat(format: TextFormatType): void;
@@ -756,8 +765,8 @@ type TextPointType = {
   key: NodeKey,
   offset: number,
   type: 'text',
-  is: (PointType) => boolean,
-  isBefore: (PointType) => boolean,
+  is: (v: PointType) => boolean,
+  isBefore: (v: PointType) => boolean,
   getNode: () => TextNode,
   set: (key: NodeKey, offset: number, type: 'text' | 'element') => void,
   getCharacterOffset: () => number,
@@ -767,8 +776,8 @@ type ElementPointType = {
   key: NodeKey,
   offset: number,
   type: 'element',
-  is: (PointType) => boolean,
-  isBefore: (PointType) => boolean,
+  is: (v: PointType) => boolean,
+  isBefore: (v: PointType) => boolean,
   getNode: () => ElementNode,
   set: (key: NodeKey, offset: number, type: 'text' | 'element') => void,
 };
@@ -889,9 +898,6 @@ declare export class TextNode extends LexicalNode {
   mergeWithSibling(target: TextNode): TextNode;
   isTextEntity(): boolean;
   static importJSON(serializedTextNode: SerializedTextNode): TextNode;
-  // See LexicalNode.exportJSON: one signature, the legacy form, and `false`
-  // rather than `boolean` so a compact call is refused instead of answered
-  // with a shape the value does not have.
   exportJSON(compact?: false): SerializedTextNode;
 }
 export interface InlineFormattableNode {
@@ -925,9 +931,6 @@ declare export function $isTabNode(
 declare export class TabNode extends TextNode {
   constructor(key?: NodeKey): void;
   static importJSON(serializedTabNode: SerializedTabNode): TabNode;
-  // See LexicalNode.exportJSON: one signature, the legacy form, and `false`
-  // rather than `boolean` so a compact call is refused instead of answered
-  // with a shape the value does not have.
   exportJSON(compact?: false): SerializedTabNode;
 }
 
@@ -941,20 +944,12 @@ declare export class LineBreakNode extends LexicalNode {
   createDOM(): HTMLElement;
   updateDOM(): false;
   isInline(): true;
-  // Both forms, because a Flow object property is invariant: `SerializedPartial`
-  // makes each property optional, and an optional property is not a supertype
-  // of a required one there, so naming only the relaxed form made the *full*
-  // serialized type unassignable — `LineBreakNode.importJSON(node.exportJSON())`
-  // stopped type-checking. TypeScript needs no union: a required property
-  // satisfies an optional one structurally.
+  // Union kept because Flow object properties are invariant (required != optional).
   static importJSON(
     serializedLineBreakNode:
       | SerializedLineBreakNode
       | SerializedPartial<SerializedLineBreakNode>,
   ): LineBreakNode;
-  // See LexicalNode.exportJSON: one signature, the legacy form, and `false`
-  // rather than `boolean` so a compact call is refused instead of answered
-  // with a shape the value does not have.
   exportJSON(compact?: false): SerializedLexicalNode;
 }
 declare export function $createLineBreakNode(): LineBreakNode;
@@ -1066,14 +1061,6 @@ declare export class ElementNode extends LexicalNode {
    */
   getFirstChild<T extends LexicalNode>(): null | T;
   getFirstChildOrThrow(): LexicalNode;
-  /**
-   * @deprecated The type parameter is an unchecked and unsafe cast. The
-   * TypeScript overload was removed in v0.53.0; this Flow overload is kept
-   * until the Flow call sites that pass a type argument are migrated. Call
-   * this method without a type argument and narrow the result with a type
-   * guard instead.
-   */
-  getFirstChildOrThrow<T extends LexicalNode>(): T;
   getLastChild(): null | LexicalNode;
   /**
    * @deprecated The type parameter is an unchecked and unsafe cast. The
@@ -1084,14 +1071,6 @@ declare export class ElementNode extends LexicalNode {
    */
   getLastChild<T extends LexicalNode>(): null | T;
   getLastChildOrThrow(): LexicalNode;
-  /**
-   * @deprecated The type parameter is an unchecked and unsafe cast. The
-   * TypeScript overload was removed in v0.53.0; this Flow overload is kept
-   * until the Flow call sites that pass a type argument are migrated. Call
-   * this method without a type argument and narrow the result with a type
-   * guard instead.
-   */
-  getLastChildOrThrow<T extends LexicalNode>(): T;
   getChildAtIndex(index: number): null | LexicalNode;
   /**
    * @deprecated The type parameter is an unchecked and unsafe cast. The
@@ -1137,9 +1116,6 @@ declare export class ElementNode extends LexicalNode {
     deleteCount: number,
     nodesToInsert: LexicalNode[],
   ): this;
-  // See LexicalNode.exportJSON: one signature, the legacy form, and `false`
-  // rather than `boolean` so a compact call is refused instead of answered
-  // with a shape the value does not have.
   exportJSON(compact?: false): SerializedElementNode;
   getDOMSlot(element: HTMLElement): ElementDOMSlot<HTMLElement>;
 }
@@ -1199,12 +1175,8 @@ declare export function isDOMCapturingSelection(
  * LexicalDecoratorNode
  */
 
-declare export class DecoratorNode<X> extends LexicalNode {
+declare export class DecoratorNode<out X> extends LexicalNode {
   constructor(key?: NodeKey): void;
-  // Not sure how to get flow to agree that the DecoratorNode<unknown> is compatible with this,
-  // so we have a less precise type than in TS
-  // getTopLevelElement(): this | ElementNode | null;
-  // getTopLevelElementOrThrow(): this | ElementNode;
   decorate(editor: LexicalEditor, config: EditorConfig): X;
   isIsolated(): boolean;
   isInline(): boolean;
@@ -1220,7 +1192,62 @@ declare export function $isLexicalNode(
 /**
  * LexicalParagraphNode
  */
+declare function $convertParagraphElement(
+  element: HTMLElement,
+): DOMConversionOutput;
 declare export class ParagraphNode extends ElementNode {
+  $config(): BaseStaticNodeConfig &
+    StaticNodeConfigAccessor<{
+      readonly $transform: (node: ElementNode) => void,
+      readonly extends: typeof LexicalNode,
+      readonly generated: GeneratedJSONFactory,
+      readonly json: NodeSerializationSchema<
+        ElementNode,
+        {
+          readonly direction?: 'ltr' | 'rtl' | null | undefined,
+          readonly format?:
+            | ''
+            | 'left'
+            | 'start'
+            | 'center'
+            | 'right'
+            | 'end'
+            | 'justify'
+            | undefined,
+          readonly indent?: string | number | undefined,
+          readonly textFormat?: string | number | undefined,
+          readonly textStyle?: string | undefined,
+        },
+      >,
+    }> & {
+      readonly paragraph?:
+        | {
+            readonly children: 'inline',
+            readonly extends: typeof ElementNode,
+            readonly generated: GeneratedJSONFactory,
+            readonly importDOM: {
+              readonly p: () => {
+                conversion: typeof $convertParagraphElement,
+                priority: 0,
+              },
+            },
+          }
+        | undefined,
+      ...
+    } & StaticNodeTypeAccessor<'paragraph'> &
+    StaticNodeConfigAccessor<{
+      readonly children: 'inline',
+      readonly extends: typeof ElementNode,
+      readonly generated: GeneratedJSONFactory,
+      // $FlowFixMe[incompatible-variance]
+      readonly importDOM: {
+        // $FlowFixMe[incompatible-type]
+        readonly p: () => {
+          conversion: typeof $convertParagraphElement,
+          priority: 0,
+        },
+      },
+    }>;
   constructor(key?: NodeKey): void;
   createDOM(config: EditorConfig): HTMLElement;
   insertNewAfter(
@@ -1228,20 +1255,12 @@ declare export class ParagraphNode extends ElementNode {
     restoreSelection?: boolean,
   ): ParagraphNode;
   collapseAtStart(): boolean;
-  // Both forms, because a Flow object property is invariant: `SerializedPartial`
-  // makes each property optional, and an optional property is not a supertype
-  // of a required one there, so naming only the relaxed form made the *full*
-  // serialized type unassignable — `ParagraphNode.importJSON(node.exportJSON())`
-  // stopped type-checking. TypeScript needs no union: a required property
-  // satisfies an optional one structurally.
+  // Union kept because Flow object properties are invariant (required != optional).
   static importJSON(
     serializedParagraphNode:
       | SerializedParagraphNode
       | SerializedPartial<SerializedParagraphNode>,
   ): ParagraphNode;
-  // See LexicalNode.exportJSON: one signature, the legacy form, and `false`
-  // rather than `boolean` so a compact call is refused instead of answered
-  // with a shape the value does not have.
   exportJSON(compact?: false): SerializedElementNode;
 }
 declare export function $createParagraphNode(): ParagraphNode;
@@ -1343,6 +1362,11 @@ declare export function $splitNode(
   node: ElementNode,
   offset: number,
 ): [ElementNode | null, ElementNode];
+/** @internal */
+declare export function $appendAll(
+  parent: ElementNode,
+  nodes: ReadonlyArray<LexicalNode>,
+): void;
 declare export function $setDirectionFromDOM<T extends ElementNode>(
   node: T,
   domNode: HTMLElement,
@@ -1354,8 +1378,13 @@ declare export function $setFormatFromDOM<T extends ElementNode>(
 declare export function $cloneWithProperties<T extends LexicalNode>(node: T): T;
 declare export function $cloneWithPropertiesEphemeral<T extends LexicalNode>(node: T): T;
 declare export function $copyNode<T extends LexicalNode>(node: T, skipReset?: boolean): T;
+declare export function $deepCopy<T extends LexicalNode>(node: T): T;
 declare export function $getDocument(): Document;
 declare export function $getEditor(): LexicalEditor;
+/** @internal */
+declare export function INTERNAL_getActiveEditorState(): EditorState | null;
+/** @internal */
+declare export function INTERNAL_$withExportMemo<T>(f: () => T): T;
 declare export function $getEditorDOMRenderConfig(
   editor?: LexicalEditor,
 ): EditorDOMRenderConfig;
@@ -1432,8 +1461,6 @@ declare export function $isElementDOMSlot(
 ): slot is ElementDOMSlot<HTMLElement>;
 declare export var DEFAULT_EDITOR_DOM_CONFIG: EditorDOMRenderConfig;
 
-// Flow's built-in DOM lib doesn't expose StaticRange yet; declare the
-// minimal shape we need for the shadow-aware selection helpers below.
 declare type StaticRange = {
   readonly startContainer: Node,
   readonly startOffset: number,
@@ -1505,13 +1532,7 @@ declare export function createRefCountedRegistry<Key, Options = void>(
 // exact under `exact_by_default`, and so satisfied by neither `$slots` nor the
 // node state that `$parseSerializedNodeImpl` actually reads, nor by any of the
 // inexact serialized node types declared in this file.
-// Three forms, one per producer, because Flow subsumes none of them into
-// another: an object property is invariant, so a type missing an optional
-// property another declares is not a subtype of it even in a read-only
-// position, and `$ReadOnly` does not lift that for a type carrying an indexer.
-// TypeScript needs no such list — width subtyping over optional properties
-// makes `SerializedPartialNode` alone accept all three.
-//
+// One form per producer:
 //  - `SerializedPartialNode` — a document written as a literal, and the shape
 //    `@lexical/clipboard` builds.
 //  - `SerializedLexicalNode` — a declared serialized type, the full form a
@@ -1523,7 +1544,7 @@ declare export function createRefCountedRegistry<Key, Options = void>(
 // with an optional `version` — @lexical/clipboard's BaseSerializedNode — be
 // passed without a cast.
 export type ParsableSerializedNode = {
-  $slots?: {[string]: ParsableSerializedNode},
+  $slots?: {[key: string]: ParsableSerializedNode},
   children?: Array<ParsableSerializedNode>,
   type: string,
   version?: number,
@@ -1575,11 +1596,6 @@ export type LexicalParseJSON<S extends SerializedLexicalNode> = {
 // way. The conditional keeps a node that has no children from gaining an
 // optional one it never carries.
 export type SerializedPartial<T extends SerializedLexicalNode> = {
-  // `children` is removed before the spread rather than overridden after it:
-  // spreading an *optional* property over an existing one merges the two in
-  // Flow instead of replacing it, so `Partial<T>`'s fully-serialized children
-  // survived alongside the relaxed ones. TypeScript's definition `Omit`s the
-  // same keys for the same reason.
   ...Omit<Partial<T>, 'children' | 'version' | '$slots'>,
   type: string,
   version?: number,
@@ -1588,15 +1604,11 @@ export type SerializedPartial<T extends SerializedLexicalNode> = {
   // under any element and `SerializedLexicalNode` is the only honest element
   // type. The conditional only asks *whether* `T` has children, so that a node
   // without them does not gain an optional one it never carries.
-  //
-  // Matched as `Array`, which is what every serialized element declares. Flow
-  // compares an array member invariantly here, so `ReadonlyArray<infer _C>`
-  // matches none of them — it silently answers "no children" and leaves the
-  // relaxation off entirely.
+  // Matched as Array: Flow compares array members invariantly (ReadonlyArray matches none).
   ...(T extends {children: Array<infer _C>, ...}
     ? {children?: Array<SerializedPartialNode>}
     : {}),
-  $slots?: {[string]: SerializedPartialNode | SerializedLexicalNode},
+  $slots?: {[key: string]: SerializedPartialNode | SerializedLexicalNode},
   ...
 };
 
@@ -1612,17 +1624,13 @@ export type SerializedPartial<T extends SerializedLexicalNode> = {
 // cannot be *written* — a hand-authored initial state, a fixture, a migration
 // script all name node-specific properties on a child, and TypeScript's
 // excess-property check refuses every one of them.
-//
-// The node-state key is spelled as the literal `$` rather than as
-// `[typeof NODE_STATE_KEY]`, which `NodeStateJSON` below uses: Flow has no
-// optional indexer (`[K]?:` is `unsupported-syntax`), and this key is optional.
 export type SerializedPartialNode = {
   type: string,
   version?: number,
-  $?: {[string]: unknown},
-  $slots?: {[string]: SerializedPartialNode | SerializedLexicalNode},
+  $?: {[key: string]: unknown},
+  $slots?: {[key: string]: SerializedPartialNode | SerializedLexicalNode},
   children?: Array<SerializedPartialNode>,
-  [string]: unknown,
+  [key: string]: unknown,
   ...
 };
 
@@ -1689,10 +1697,7 @@ export interface SerializedEditorState {
 export type SerializedEditor = {
   // Either form: `editor.toJSON()` writes whichever one encloses it, so a
   // nested editor inside a compact document is compact and inside a legacy one
-  // is not. Stated as a union rather than as the compact shape alone — the
-  // legacy shape satisfies it structurally in TypeScript, but a Flow object
-  // property is invariant, so naming only the compact type made
-  // `{editorState: editorState.toJSON()}` a Flow error.
+  // is not. Union kept because Flow object properties are invariant.
   editorState: SerializedEditorState | CompactSerializedEditorState,
 };
 
@@ -1785,11 +1790,11 @@ export type TextPointCaretSliceTuple<D extends CaretDirection> = Readonly<[
 ]>;
 declare export function $getAdjacentChildCaret<D extends CaretDirection>(caret: null | NodeCaret<D>): null | NodeCaret<D>;
 declare export function $getCaretRange<D extends CaretDirection>(anchor: PointCaret<D>, focus: PointCaret<D>): CaretRange<D>;
-declare export function $getChildCaret<T extends null | ElementNode, D extends CaretDirection>(origin: T, direction: D): ChildCaret<Exclude<null, T>, D> | Extract<null, T>;
-declare export function $getChildCaretOrSelf<Caret extends null | PointCaret<CaretDirection>>(caret: Caret): Caret | ChildCaret<ElementNode, Exclude<null, Caret>['direction']>;
-declare export function $getSiblingCaret<T extends null | LexicalNode, D extends CaretDirection>(origin: T, direction: D): SiblingCaret<Exclude<null, T>, D> | Extract<null, T>;
+declare export function $getChildCaret<T extends ElementNode, D extends CaretDirection>(origin: T, direction: D): ChildCaret<T, D>;
+declare export function $getChildCaretOrSelf<D extends CaretDirection = CaretDirection, Caret extends null | PointCaret<D> = null | PointCaret<D>>(caret: Caret): Caret | ChildCaret<ElementNode, D>;
+declare export function $getSiblingCaret<T extends null | LexicalNode, D extends CaretDirection>(origin: T, direction: D): SiblingCaret<Exclude<T, null>, D> | Extract<T, null>;
 declare export function $getTextNodeOffset(origin: TextNode, offset: number | CaretDirection): number;
-declare export function $getTextPointCaret<T extends null | TextNode, D extends CaretDirection>(origin: T, direction: D, offset: number | CaretDirection): TextPointCaret<Exclude<null, T>, D> | Extract<null, T>;
+declare export function $getTextPointCaret<T extends null | TextNode, D extends CaretDirection>(origin: T, direction: D, offset: number | CaretDirection): TextPointCaret<Exclude<T, null>, D> | Extract<T, null>;
 declare export function $getTextPointCaretSlice<T extends TextNode, D extends CaretDirection>(caret: TextPointCaret<T, D>, distance: number): TextPointCaretSlice<T, D>;
 declare export function $isChildCaret<D extends CaretDirection>(caret: null | void | PointCaret<D>): caret is ChildCaret<ElementNode, D>;
 declare export function $isNodeCaret<D extends CaretDirection>(caret: null | void | PointCaret<D>): caret is NodeCaret<D>;
@@ -2022,10 +2027,10 @@ export type StateValueOrUpdater<Cfg extends AnyStateConfig> = ValueOrUpdater<
 // $FlowFixMe[unclear-type]
 export type AnyStateConfig = StateConfig<any, any>;
 export type NodeStateJSON<T extends LexicalNode> = Partial<{
-    [typeof NODE_STATE_KEY]: CollectStateJSON<GetNodeStateConfig<T>, false>;
+    [key: typeof NODE_STATE_KEY]: CollectStateJSON<GetNodeStateConfig<T>, false>;
   }> & CollectStateJSON<GetNodeStateConfig<T>, true>;
 
-declare export class StateConfig<K extends string, V> {
+declare export class StateConfig<K extends string | symbol, V> {
   readonly key: K;
   readonly parse: (value?: unknown) => V;
   readonly unparse: (value: V) => unknown;
@@ -2066,10 +2071,6 @@ export type SerializationSchema<T> = Parse<T> & {
 declare export function $exportNodeJSON(
   node: LexicalNode,
 ): SerializedPartial<SerializedLexicalNode>;
-// TypeScript additionally rejects an async callback at the call site, through
-// a trailing parameter that is an empty tuple for every other return type;
-// Flow has no equivalent, so here that is caught by the runtime check, which
-// runs in every build.
 declare export function $withCompactExport<T>(
   compact: boolean,
   f: () => T,
@@ -2080,25 +2081,14 @@ declare export function $withCompactExport<T>(
 // editorState.toJSON(compact) and the clipboard selection export), not by an
 // individual node's exportJSON(compact).
 declare export function $isCompactExport(): boolean;
-// `any`, not `unknown`: Flow compares a `SerializationSchema<T>` invariantly
-// in `T` — `isEqual` takes one — so a bound of `SerializationSchema<unknown>`
-// admitted no concrete schema at all, and neither `unionValue([numberValue(),
-// stringValue()])` nor a node's field record could be written. The same
-// spelling `AnyStateConfig` uses, for the same reason.
 // $FlowFixMe[unclear-type]
 export type AnySerializationSchema = SerializationSchema<any>;
 // A schema that names no accessor — what every combinator takes, and what a
-// schema's `meta` holds in `inner`, `item` and `members`. TypeScript carries
-// that as a phantom type parameter; Flow declares the surface without it, so
-// here it is the same type, used where TypeScript uses it.
+// schema's `meta` holds in `inner`, `item` and `members`.
 export type InnerSerializationSchema = AnySerializationSchema;
 export type SerializationSchemaFields = {
   readonly [key: string]: AnySerializationSchema,
 };
-// Exported for parity with TypeScript's `objectValue` constraint; Flow's
-// `objectValue` takes `SerializationSchemaShape<T>`, and the phantom that tells
-// a named field from one that names nothing is TypeScript's, so this is the
-// same record.
 export type InnerSerializationSchemaFields = SerializationSchemaFields;
 // The record of per-property schemas for an object type: every key of `T`,
 // each with a schema for that key's type. Spelled out rather than aliased to
@@ -2142,9 +2132,6 @@ declare export function booleanValue(defaultValue?: boolean): SerializationSchem
 declare export function enumValue<T>(
   values: ReadonlyArray<T>,
 ): SerializationSchema<T>;
-// The default is typed as an element of the values *as inferred from them
-// alone* — Flow, unlike TypeScript, would otherwise infer `T` from both
-// arguments and let the default widen the domain it is meant to belong to.
 declare export function enumValue<V extends ReadonlyArray<unknown>>(
   values: V,
   defaultValue: V[number],
@@ -2157,14 +2144,7 @@ declare export function optional<T>(
   inner: SerializationSchema<T>,
   options?: {readonly omitDefault?: boolean},
 ): SerializationSchema<T | void>;
-// Inferred through the callable half alone: Flow's `infer` does not see
-// through the `Parse<T> & {...}` intersection, and against the whole type this
-// was `empty` for every schema — a value assignable to anything.
 export type SerializationSchemaValue<S> = S extends Parse<infer T> ? T : empty;
-// The value type is `unknown`, not `SerializationSchemaValue<M[number]>`:
-// Flow's conditional types do not distribute over a union, so for members of
-// different types that evaluated to `empty` — a result assignable to anything
-// — and a default could not be passed at all. TypeScript computes the union.
 declare export function unionValue(
   members: ReadonlyArray<InnerSerializationSchema>,
 ): SerializationSchema<unknown>;
@@ -2191,19 +2171,12 @@ declare export function objectValue<T>(fields: SerializationSchemaShape<T>): Ser
 // Every member of `N` a schema may name: its own `__`-prefixed fields and its
 // methods, which covers accessors and `when` predicates alike.
 export type MemberOf<N> = keyof N;
-// The members a schema's declarations name. TypeScript carries these in a
-// phantom type parameter so that `nodeSchema` can check them against the node;
-// Flow declares the surface without that check, and the DEV-time runtime
-// invariants catch the same mistakes here.
+// The members a schema's declarations name.
 export type NamesOf<S> = string;
 // The serialized values a schema accepts, which is wider than what it parses
 // to wherever it reads more than it writes (a stringified number, a legacy
-// alias, an absent property). TypeScript computes this per combinator; Flow
-// declares the surface without that computation.
+// alias, an absent property).
 export type SchemaInput<S> = unknown;
-// The phantom N records which node the names were checked against; Flow has
-// no equivalent of the TypeScript declaration's variance trick, so this stays
-// the unparameterized shape and the binding is enforced by TypeScript alone.
 // A node schema is not a parser: nothing calls one, and its properties are
 // applied to a node rather than combined into a value. What it carries is the
 // field record, which is all the composition and the walk read.
@@ -2211,12 +2184,14 @@ export type NodeSchemaMeta = {
   readonly kind: 'node',
   readonly fields: SerializationSchemaFields,
 };
-export type NodeSerializationSchema = {
-  readonly meta: NodeSchemaMeta,
-};
-// A node's serialization schema, checked against the node it is for. Under
-// TypeScript a `field`, accessor `method` or `when` predicate the node does
-// not have is a compile error; under Flow it is caught at registration.
+declare const INPUT: unique symbol;
+declare const CHECKED_AGAINST: unique symbol;
+export interface NodeSerializationSchema<in N = unknown, out In = unknown> {
+  readonly meta: NodeSchemaMeta;
+  readonly [INPUT]?: In;
+  readonly [CHECKED_AGAINST]?: (node: N) => void;
+}
+// A node's serialization schema, checked against the node it is for.
 // Called in two steps: the node is named explicitly, and the fields are
 // inferred on the second call. TypeScript cannot infer both on one call, and
 // the field types are what carry each property's accepted input.
@@ -2281,10 +2256,8 @@ declare export function withAccessors<T>(
   schema: SerializationSchema<T>,
   accessors: SchemaAccessors,
 ): SerializationSchema<T>;
-// The serialized input a node's schemas accept, keyed by property. Flow does
-// not model the composition, so each property is `unknown` — what a state parsed
-// on the way in is not recorded, the same reason StateConfig.parse takes it.
-export type LexicalSchemaInput<out T> = {[string]: unknown};
+// The serialized input a node's schemas accept, keyed by property.
+export type LexicalSchemaInput<out T> = {[key: string]: unknown};
 
 // The predicate a schema's author installed, or void where it carries only the
 // one its combinator derived. `@lexical/fast-check` and the JSON code
@@ -2372,7 +2345,7 @@ export interface StaticNodeConfigValue<
   readonly $transform?: (node: T) => void;
   readonly $importJSON?: (serializedNode: SerializedLexicalNode) => T;
   readonly importDOM?: DOMConversionMap;
-  readonly json?: AnySerializationSchema;
+  readonly json?: NodeSerializationSchema<T>;
   readonly generated?: GeneratedJSONFactory;
   readonly stateConfigs?: ReadonlyArray<RequiredNodeStateConfig>;
   readonly slots?: ReadonlyArray<string>;
@@ -2407,6 +2380,10 @@ declare export function getDeclaredNodeStructure(
   klass: Class<LexicalNode>,
 ): DeclaredNodeStructure;
 
+declare export function $isBlockContainer(
+  node: ?LexicalNode,
+): implies node is ElementNode;
+
 /**
  * This is the type of LexicalNode.$config() that can be
  * overridden by subclasses.
@@ -2428,6 +2405,17 @@ export type StaticNodeConfig<
 // $FlowFixMe[unclear-type]
 export type AnyStaticNodeConfigValue = StaticNodeConfigValue<any, any>;
 
+declare const STATIC_NODE_TYPE: unique symbol;
+export interface StaticNodeTypeAccessor<Type extends string> {
+  readonly [STATIC_NODE_TYPE]: () => Type;
+}
+declare const STATIC_NODE_CONFIG: unique symbol;
+export interface StaticNodeConfigAccessor<
+  Config extends AnyStaticNodeConfigValue,
+> {
+  readonly [STATIC_NODE_CONFIG]: () => Config;
+}
+
 export type StaticNodeConfigRecord<
   Type extends string,
   Config extends AnyStaticNodeConfigValue,
@@ -2446,7 +2434,7 @@ type GetStaticNodeConfigs<T extends LexicalNode> =
   GetStaticNodeConfig<T> extends infer OwnConfig
     ? OwnConfig extends empty
       ? []
-      : OwnConfig extends {extends: Class<infer Parent>}
+      : OwnConfig extends {extends: Class<infer Parent extends LexicalNode>}
       ? GetStaticNodeConfig<Parent> extends infer ParentNodeConfig
         ? ParentNodeConfig extends empty
           ? [OwnConfig]
@@ -2532,7 +2520,7 @@ export type LexicalNodeConfig = Class<LexicalNode> | LexicalNodeReplacement;
 declare export function createSharedNodeState(
   nodeConfig: LexicalNodeConfig,
 ): SharedNodeState;
-declare export function createState<K extends string, V>(
+declare export function createState<K extends string | symbol, V>(
   key: K,
   valueConfig: StateValueConfig<V>,
 ): StateConfig<K, V>;
@@ -2570,11 +2558,6 @@ declare export function declarePeerDependency<
 declare export function defineExtension<
   Config extends ExtensionConfigBase = ExtensionConfigBase,
   Name extends string = string,
-  // `Config`, `Output` and `Init` are only reachable through the optional
-  // `config`, `build` and `init` members, so an extension that declares none
-  // of them leaves the parameters unconstrained. TypeScript silently infers
-  // there; Flow reports `underconstrained-implicit-instantiation` unless a
-  // default is supplied.
   Output = void,
   Init = void,
 >(
@@ -2627,9 +2610,7 @@ export type InitialEditorStateType =
   | ((editor: LexicalEditor) => void);
 declare export const initTypeSymbol: symbol;
 
-interface Disposable {
-  // [Symbol.dispose]: () => void;
-}
+interface Disposable {}
 export interface LexicalEditorWithDispose extends LexicalEditor, Disposable {
   dispose: () => void;
 }
@@ -2687,23 +2668,8 @@ export type LexicalExtensionInit<Extension extends AnyLexicalExtension> =
   NonNullable<Extension['__initType']>;
 /**
  * The phantom brand properties that carry an extension's Config, Output and
- * Init types.
- *
- * The TypeScript source keys these off `unique symbol`s
- * (`configTypeSymbol`, `outputTypeSymbol`, `initTypeSymbol`), which Flow has
- * no equivalent for: a computed key whose type is `symbol` is parsed as an
- * *indexer* over all symbol keys, not as a single named property. That makes
- * every other property of an extension (`name`, `nodes`, `config`, ...) have
- * to conform to the indexer's value type, so no object literal can satisfy
- * `LexicalExtension` and `defineExtension` cannot be called at all. Declaring
- * all three at once additionally trips Flow's "Multiple indexers are not
- * supported".
- *
- * Named optional read-only properties reproduce the TypeScript semantics that
- * matter here — the three types are carried, the properties are never
- * supplied by callers, and the `LexicalExtension{Config,Output,Init}` helpers
- * still extract them. The symbols above remain exported to match the
- * generated `.d.ts` surface.
+ * Init types. Named optional read-only properties are used instead of `symbol`
+ * computed keys, which Flow parses as indexers.
  */
 export interface LexicalExtensionInternal<Config, Output, Init> extends LexicalExtensionInternalConfig<Config>, LexicalExtensionInternalOutput<Output> {
   readonly __initType?: Init;
@@ -2732,7 +2698,7 @@ export type NormalizedLexicalExtensionArgument<
 export type NormalizedPeerDependency<Extension extends AnyLexicalExtension> = [
   name: Extension['name'],
   config?: Partial<LexicalExtensionConfig<Extension>>,
-] & {readonly [typeof peerDependencySymbol]: Extension};
+] & {readonly [key: typeof peerDependencySymbol]: Extension};
 export type OutputComponentExtension<ComponentType> =
   // $FlowFixMe[unclear-type]
   LexicalExtension<any, any, {Component: ComponentType}, any>;
@@ -2755,11 +2721,6 @@ declare export function removeClassNamesFromElement(
   ...classNames: (typeof undefined | boolean | null | string)[]
 ): void;
 declare export function mergeRegister(...func: (() => void)[]): () => void;
-// `AddEventListenerOptions` from TypeScript's `lib.dom.d.ts` and
-// `EventListenerOptionsOrUseCapture` from the flow-typed DOM libdef describe
-// the same value under different names, so naming either one ties this
-// declaration to a single DOM libdef. Spelling it structurally keeps it
-// resolvable under both.
 type RegisterEventListenerOptions =
   | boolean
   | {
@@ -2783,11 +2744,11 @@ declare export function registerEventListeners<T extends EventTarget>(
 ): () => void;
 declare export function normalizeClassNames(...classNames: (typeof undefined | boolean | null | string)[]): string[];
 declare export function getStyleObjectFromCSS(css: string): {
-  [string]: string,
+  [key: string]: string,
 };
 declare export function setDOMStyleObject(
   domStyle: CSSStyleDeclaration,
-  styleObject: {[string]: string | null | void},
+  styleObject: {[key: string]: string | null | void},
 ): void;
 declare export function setDOMStyleFromCSS(
   domStyle: CSSStyleDeclaration,
@@ -2859,3 +2820,12 @@ export type {CompiledKeyboardShortcuts};
 declare export function compileKeyboardShortcuts<S extends KeyboardShortcutMatch>(
   shortcuts: Iterable<S>,
 ): CompiledKeyboardShortcuts<S>;
+// $FlowFixMe[unclear-type]
+export type KlassConstructor<Cls extends GenericConstructor<any>> =
+  GenericConstructor<InstanceType<Cls>> & {[k in keyof Cls]: Cls[k]};
+// $FlowFixMe[unclear-type]
+type GenericConstructor<T> = new (...args: any[]) => T;
+export type Klass<T extends LexicalNode> =
+  InstanceType<T['constructor']> extends T
+    ? T['constructor']
+    : GenericConstructor<T> & T['constructor'];

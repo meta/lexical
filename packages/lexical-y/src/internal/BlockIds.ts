@@ -37,15 +37,11 @@ import {
   TYPE_KEY,
   WRAPPER_FIELDS_KEY,
 } from './Schema';
+import {shownAttrs} from './Seen';
+import {isShownEndIn} from './Shown';
 import {$inNamedSlot} from './Slots';
-import {
-  type CS,
-  isEndItem,
-  type State,
-  typeOf,
-  type Unit,
-  type UnitKind,
-} from './State';
+import {type CS, type State, typeOf, type Unit, type UnitKind} from './State';
+import {type View} from './Unread';
 
 // Block ids (BlockIdExtension's), as the binding reads them: the grammar of
 // derived ids, the index of which blocks store which id, and the settlement
@@ -256,6 +252,26 @@ export class BlockIdIndex {
   readonly touchedIds = new Set<string>();
   readonly repeatedIds = new Set<string>();
   constructor(private readonly config: {readonly blockIds: unknown}) {}
+
+  /** What the index holds now, and a function that puts it back. */
+  snapshot(): () => void {
+    const storedIdOf = new Map(this.storedIdOf);
+    const holdersOf = new Map(
+      [...this.holdersOf].map(([id, set]) => [id, new Set(set)] as const),
+    );
+    const touchedIds = new Set(this.touchedIds);
+    const repeatedIds = new Set(this.repeatedIds);
+    return () => {
+      this.storedIdOf.clear();
+      storedIdOf.forEach((v, k) => this.storedIdOf.set(k, v));
+      this.holdersOf.clear();
+      holdersOf.forEach((v, k) => this.holdersOf.set(k, new Set(v)));
+      this.touchedIds.clear();
+      touchedIds.forEach(v => this.touchedIds.add(v));
+      this.repeatedIds.clear();
+      repeatedIds.forEach(v => this.repeatedIds.add(v));
+    };
+  }
 
   /** Note the block id a read found stored for a node (see storedIdOf). */
   noteStoredId(key: NodeKey, id: unknown): void {
@@ -475,26 +491,48 @@ export class BlockIdSettler {
    * once in place, if identified blocks (see $settleIds).
    */
   private readonly inlineRuns = new Set<NodeKey>();
-  constructor(readonly state: State) {}
+  constructor(
+    readonly state: State,
+    /** The binding's view, read at each step (see Reader#liveView). */
+    private readonly liveView: () => View | null,
+  ) {}
 
   /**
    * A unit a read placed (see Reader#$commitUnits): whether its block (a
    * line, a stored node, the groups an item is in) keeps the id it derives
-   * is known once it is in place.
+   * is known once it is in place. Each kind keeps its own rule: a line's
+   * derived id goes where it is not an identified block, a stored node
+   * derives one where it stores none, and a group, or a wrapper item, keeps
+   * none it does not store where it is not an identified block.
    */
   $placeUnit(u: Unit): void {
     const isIdentified = this.state.blockIds;
-    // A derived id (a line without a marker, or whose marker stores none)
-    // is for identified blocks only (known once the line is in place).
+    if (isIdentified === null || u.key === null) {
+      return;
+    }
+    this.$placeLineId(u, u.key, isIdentified);
+    this.$placeStoredId(u, u.key, isIdentified);
+    this.$placeGroupIds(u, u.key, isIdentified);
+  }
+
+  /**
+   * A derived id (a line without a marker, or whose marker stores none) is
+   * for identified blocks only (known once the line is in place).
+   */
+  private $placeLineId(
+    u: Unit,
+    key: NodeKey,
+    isIdentified: (node: LexicalNode) => boolean,
+  ): void {
     if (
-      isIdentified !== null &&
-      u.key !== null &&
-      (u.kind === 'implicit' ||
-        (u.kind === 'line' &&
-          u.end !== null &&
-          typeOf(u.end).getAttr(STATE_PREFIX + blockIdState.key) === undefined))
+      u.kind === 'implicit' ||
+      (u.kind === 'line' &&
+        u.end !== null &&
+        shownAttrs(u.end, this.state.hidden)[
+          STATE_PREFIX + blockIdState.key
+        ] === undefined)
     ) {
-      const line = $getNodeByKey(u.key);
+      const line = $getNodeByKey(key);
       if (
         line !== null &&
         $getState(line, blockIdState) !== undefined &&
@@ -503,59 +541,74 @@ export class BlockIdSettler {
         $setBlockId(line, undefined);
       }
     }
-    // A stored node that stores no id has one derived from its item, if
-    // it is an identified block (known once it is in place).
-    if (
-      isIdentified !== null &&
-      u.kind === 'node' &&
-      u.key !== null &&
-      u.end !== null
-    ) {
-      const node = $getNodeByKey(u.key);
-      const y = typeOf(u.end);
-      this.state.ids.noteStoredId(
-        u.key,
-        y.getAttr(STATE_PREFIX + blockIdState.key),
-      );
-      if (
-        node !== null &&
-        y.getAttr(STATE_PREFIX + blockIdState.key) === undefined
-      ) {
-        const want = isIdentified(node)
-          ? storedDerivedId(node, u.end)
-          : undefined;
-        if ($getState(node, blockIdState) !== want) {
-          $setBlockId(node, want);
-        }
-        this.noteDerived(want ?? null);
-      }
+  }
+
+  /**
+   * A stored node that stores no id has one derived from its item, if it is
+   * an identified block (known once it is in place).
+   */
+  private $placeStoredId(
+    u: Unit,
+    key: NodeKey,
+    isIdentified: (node: LexicalNode) => boolean,
+  ): void {
+    if (u.kind !== 'node' || u.end === null) {
+      return;
     }
-    // So is a group's (known once it is in place): a group that is not an
-    // identified block (a nested list) keeps no block id, which an item's
-    // marker can carry from another level or another group after
-    // concurrent edits (see $withoutOuterId). And a wrapper item's (the item
-    // holding a nested group): the id it derives (see withDerivedWrapperId)
-    // is for an identified block only, as a line's is; one its nested items
-    // store is its author's and stays.
-    if (isIdentified !== null && u.sig !== '' && u.key !== null) {
-      const line = $getNodeByKey(u.key);
-      let g = line === null ? null : line.getParent();
-      while ($isElementNode(g) && getGroupSpec(klassOf(g)) !== null) {
-        if ($getState(g, blockIdState) !== undefined && !isIdentified(g)) {
-          $setBlockId(g, undefined);
-        }
-        const w: ElementNode | null = g.getParent();
-        g = w === null ? null : w.getParent();
-        if (
-          w !== null &&
-          $isElementNode(g) &&
-          getGroupSpec(klassOf(g)) !== null &&
-          $getState(w, blockIdState) !== undefined &&
-          !isIdentified(w) &&
-          typeof $storedIdNow(this.state, w) !== 'string'
-        ) {
-          $setBlockId(w, undefined);
-        }
+    const node = $getNodeByKey(key);
+    const y = typeOf(u.end);
+    this.state.ids.noteStoredId(
+      key,
+      y.getAttr(STATE_PREFIX + blockIdState.key),
+    );
+    if (
+      node !== null &&
+      y.getAttr(STATE_PREFIX + blockIdState.key) === undefined
+    ) {
+      const want = isIdentified(node)
+        ? storedDerivedId(node, u.end)
+        : undefined;
+      if ($getState(node, blockIdState) !== want) {
+        $setBlockId(node, want);
+      }
+      this.noteDerived(want ?? null);
+    }
+  }
+
+  /**
+   * So is a group's (known once it is in place): a group that is not an
+   * identified block (a nested list) keeps no block id, which an item's
+   * marker can carry from another level or another group after concurrent
+   * edits (see $withoutOuterId). And a wrapper item's (the item holding a
+   * nested group): the id it derives (see withDerivedWrapperId) is for an
+   * identified block only, as a line's is; one its nested items store is
+   * its author's and stays.
+   */
+  private $placeGroupIds(
+    u: Unit,
+    key: NodeKey,
+    isIdentified: (node: LexicalNode) => boolean,
+  ): void {
+    if (u.sig === '') {
+      return;
+    }
+    const line = $getNodeByKey(key);
+    let g = line === null ? null : line.getParent();
+    while ($isElementNode(g) && getGroupSpec(klassOf(g)) !== null) {
+      if ($getState(g, blockIdState) !== undefined && !isIdentified(g)) {
+        $setBlockId(g, undefined);
+      }
+      const w: ElementNode | null = g.getParent();
+      g = w === null ? null : w.getParent();
+      if (
+        w !== null &&
+        $isElementNode(g) &&
+        getGroupSpec(klassOf(g)) !== null &&
+        $getState(w, blockIdState) !== undefined &&
+        !isIdentified(w) &&
+        typeof $storedIdNow(this.state, w) !== 'string'
+      ) {
+        $setBlockId(w, undefined);
       }
     }
   }
@@ -1207,8 +1260,9 @@ export class BlockIdSettler {
     if (cs.kind === 'i') {
       holder = $getNodeByKey(cs.key);
     } else {
+      const view = this.liveView();
       for (let it = item.right; it !== null; it = it.right) {
-        if (!it.deleted && isEndItem(it)) {
+        if (isShownEndIn(view, it, state.hidden)) {
           const u = state.unitByEnd.get(it);
           holder =
             u === undefined || u.key === null ? null : $getNodeByKey(u.key);
@@ -1232,7 +1286,7 @@ export class BlockIdSettler {
 
   /** The end item of the first line under a group (descending into it). */
   private $firstLineEnd(group: ElementNode): Item | null {
-    for (let n: LexicalNode | null = group.getFirstChild(); n !== null; ) {
+    for (let n: LexicalNode | null = group.getFirstChild(); n !== null;) {
       const u = this.state.unitByKey.get(n.getKey());
       if (u !== undefined && u.end !== null) {
         return u.end;
@@ -1356,7 +1410,7 @@ function $touchChanged(
     }
     // What it held went with it (Lexical marks only the node removed).
     if ($isElementNode(prev)) {
-      for (let c = prev.__first; c !== null; ) {
+      for (let c = prev.__first; c !== null;) {
         const child = before.get(c);
         if (child === undefined) {
           break;
@@ -1443,7 +1497,9 @@ function $storedIdNow(state: State, node: LexicalNode): unknown {
   const k = STATE_PREFIX + blockIdState.key;
   const unit = state.unitByKey.get(key);
   if (unit !== undefined && unit.key === key) {
-    return unit.end === null ? undefined : typeOf(unit.end).getAttr(k);
+    return unit.end === null
+      ? undefined
+      : shownAttrs(unit.end, state.hidden)[k];
   }
   const isGroup = $isElementNode(node) && getGroupSpec(klassOf(node)) !== null;
   const y = state.yByKey.get(key);
@@ -1466,7 +1522,7 @@ function $storedIdNow(state: State, node: LexicalNode): unknown {
   }
   let groups = 0;
   let line: Unit | undefined;
-  for (let n: LexicalNode | null = first; n !== null; ) {
+  for (let n: LexicalNode | null = first; n !== null;) {
     const u = state.unitByKey.get(n.getKey());
     if (u !== undefined && u.key === n.getKey()) {
       line = u;
@@ -1483,7 +1539,7 @@ function $storedIdNow(state: State, node: LexicalNode): unknown {
   if (line === undefined || line.end === null) {
     return state.ids.storedIdOf.get(key);
   }
-  const attrs = typeOf(line.end).getAttrs() as Attrs;
+  const attrs = shownAttrs(line.end, state.hidden);
   // Only a marker that puts its line in a group records group ids (see
   // Reader#$groupOf): an item whose group key concurrent edits removed is
   // read in a group of its own class's, which stores none.
@@ -1553,7 +1609,7 @@ function $pathOf(n: LexicalNode, pass: SettlePass): number[] {
   let path = pass.paths.get(n.getKey());
   if (path === undefined) {
     path = [];
-    for (let x: LexicalNode | null = n; x !== null && !$isRootNode(x); ) {
+    for (let x: LexicalNode | null = n; x !== null && !$isRootNode(x);) {
       const parent: ElementNode | null = x.getParent();
       let i = pass.index.get(x.getKey());
       if (i === undefined && parent !== null) {
@@ -1632,7 +1688,8 @@ export function $unsettledAfterWrite(
     return null;
   }
   const touched = new Set(state.ids.touchedIds);
-  const settler = new BlockIdSettler(state);
+  // Yjs as it is: no binding's view applies where the check runs.
+  const settler = new BlockIdSettler(state, () => null);
   const unsettled = new Set(settler.$unsettled(changed));
   // Holders the check found removed (see BlockIdSettler#$storers).
   for (const id of state.ids.touchedIds) {

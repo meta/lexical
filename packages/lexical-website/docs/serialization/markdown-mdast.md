@@ -24,6 +24,8 @@ to `@lexical/markdown` built on the
 spec-compliant parser used by `remark`, and recognizes Markdown typing
 shortcuts by feeding keystrokes back through that same grammar — there
 is no second set of regular expressions to keep in sync with import.
+Typing only holds back two constructs that grammar reads, as
+[What typing leaves as typed](#what-typing-leaves-as-typed) describes.
 
 The trade-off is bundle weight: the micromark/mdast stack costs
 roughly 26 kB (min+gzip) more than the bespoke `@lexical/markdown`
@@ -91,6 +93,29 @@ table grammar, a table is read as plain CommonMark), and typing
 shortcuts only fire for constructs the editor can represent (`> `
 stays literal without `MdastBlockquoteExtension`).
 
+## What typing leaves as typed
+
+Typed, two constructs that CommonMark reads stay as typed, since typed
+they are more often something else:
+
+- Emphasis, strong and strikethrough whose opening delimiter follows a
+  letter or decimal digit of any script, as in `2*3*4`, `x*y*z` or
+  `café*x*`: math or a name. They still convert after a space or
+  punctuation (`a *b*`, `(*b*`), after a symbol or a number that is not a
+  decimal digit (`½*x*`, `①*x*`), and after a letter of a script written
+  without spaces between words: Chinese, Japanese and Korean, Thai, Lao,
+  Khmer, Myanmar and the other Tai scripts (`中文*强调*`).
+- A `__` run around one word of ASCII letters, digits and underscores, as
+  in Python's `__init__`: a name. It keeps its underscores inside another
+  construct too, when that construct's closing delimiter is typed:
+  `*the __init__*`, `~~old __init__~~`, `**__init__**` and
+  `[see __init__](https://example.com)`. `**word**`, `__two words__`,
+  `_word_` and `___word___` (bold italic, a delimiter run rather than a
+  name) still convert.
+
+Imported Markdown is read as CommonMark reads it: `x*y*z` imports with an
+italic `y`, and `__init__` as a bold `init`.
+
 ## Import and export share one extension
 
 `MdastExtension` owns the compiled registry and exposes both import and export.
@@ -122,11 +147,32 @@ in text between the tags of an HTML block, unless `toMarkdownExtensions`
 sets them), and link style (`[text](url)` vs `<autolink>` vs bare GFM
 literal). Some forms are normalized, such as a run of text both bold
 and italic on its own, written as emphasis around strong (`**_both_**`
-comes back as `_**both**_`), and GFM tables, padded so their columns
-line up and written as below. Nodes created in the editor defer to the
-document-level serialization options, which can be configured by
-contributing `mdast-util-to-markdown` options through
-`toMarkdownExtensions`.
+comes back as `_**both**_`), a bare GFM literal whose neighbours would
+make it read back differently, or that would read back as text where it
+is, written as `[text](url)` or `<url>` instead, a link whose `<url>` form
+would not read back (such as an email whose domain holds `_`), written as
+`[text](url)`, and GFM tables, padded so their columns line up and
+written as below. micromark starts a `www.` literal only at the start
+of a line or after a space, a tab, a line ending, `*`, `_`, `~`, `(`,
+`[` or `]`, so one written bare after other punctuation such as `.` or
+`!`, after other whitespace such as U+00A0, after a code span or after
+a letter or digit would read back as text.
+Whether a literal reads back unchanged is checked on the paragraph,
+heading or table cell it is written in, so text that a contributed
+handler writes outside that (such as a letter a `paragraph` handler
+appends) is not checked, and a literal can still run into it. Nodes
+created in the editor defer to the document-level serialization options,
+which can be configured by contributing `mdast-util-to-markdown` options
+through `toMarkdownExtensions`.
+
+Import reads emphasis and strikethrough as the
+[CommonMark CJK-friendly amendment](https://github.com/tats-u/markdown-cjk-friendly)
+does, so `**你好。**世界` comes in bold as its writer meant, while export
+writes a character reference where a strict CommonMark reader needs one
+(`**你好。**&#x4E16;界`). `MdastExtension`'s `importPunctuation` and
+`exportPunctuation` options (`'cjk-friendly'` or `'strict-commonmark'`)
+change either side; the `punctuation` option of `@lexical/markdown`'s
+import and export does the same there.
 
 GFM tables (`MdastTableExtension`) import a column's alignment as the
 element format of the paragraph in each of its cells, and write it from
@@ -142,7 +188,10 @@ separated by `<br>` (whatever spelling of the tag, such as `<br/>` or
 `</br>`, was read), with a code block's lines as inline code. A merged
 cell is written where it starts with empty cells where it spans, flow
 content with no form in a cell (such as a horizontal rule) is written
-after the table, and the alignment of a body cell is dropped.
+after the table, and the alignment of a body cell is dropped. A body
+cell added in the editor (in an inserted row, or split from a merged
+cell) gets its column's alignment on its paragraphs with no format, so
+it is shown as the column is written.
 Editing tables in the editor also takes `TableExtension` from
 `@lexical/table`.
 

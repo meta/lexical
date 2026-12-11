@@ -6,8 +6,8 @@
  *
  */
 
-import type {ClientIDRange} from '../../internal/ClientID';
-import type {Doc, Node as YNode} from '@y/y';
+import type {YDoc} from '../../internal/YDoc';
+import type {Node as YNode} from '@y/y';
 import type {LexicalEditor} from 'lexical';
 
 import {YBinding} from '../../internal/Binding';
@@ -20,14 +20,15 @@ import {YBinding} from '../../internal/Binding';
  */
 export function writeEditorToYDoc(
   editor: LexicalEditor,
-  doc: Doc,
-  options: {root?: YNode; clientIDRange?: ClientIDRange} = {},
+  doc: YDoc,
+  options: {root?: YNode} = {},
 ): void {
   const binding = new YBinding(editor, doc, {
     captureTimeout: null,
-    clientIDRange: options.clientIDRange,
     convert: true,
+    onStatus: null,
     root: options.root,
+    schemaVersion: 1,
   });
   const stop = binding.start();
   try {

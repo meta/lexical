@@ -26,7 +26,7 @@ import {
 } from 'lexical';
 import {describe, expect, test} from 'vitest';
 
-import {YBinding} from '../..';
+import {createYDoc, YBinding} from '../..';
 import {
   $block,
   $p,
@@ -39,6 +39,15 @@ import {
   NODES,
   setup,
 } from '../utils/harness';
+
+/** The text of the last line when it ends with `tail line`, else null. */
+function tailLine(described: string): string | null {
+  const start = described.lastIndexOf('paragraph("');
+  const end = 'tail line")';
+  return start === -1 || !described.endsWith(end)
+    ? null
+    : described.slice(start + 'paragraph("'.length, -end.length);
+}
 
 // Local updates made without `discrete: true` commit, and are written, in a
 // microtask. A remote change a provider applies in the same task, before
@@ -225,12 +234,8 @@ describe('the invariant, over random batched edits', () => {
         await expectConverged(t.peers);
         // Each peer's, once.
         const fresh = await freshReader(t.a);
-        const tail = fresh.describe().match(/paragraph\("(.*)tail line"\)$/);
-        expect(tail && tail[1].match(/\d>/g)?.sort()).toEqual([
-          '1>',
-          '2>',
-          '3>',
-        ]);
+        const tail = tailLine(fresh.describe());
+        expect(tail?.match(/\d>/g)?.sort()).toEqual(['1>', '2>', '3>']);
       } catch (error) {
         failures.push(
           `seed ${seed}: ${log.join(' ')}\n${error}\n` +
@@ -274,7 +279,7 @@ describe('another binding writing meanwhile', () => {
   });
 
   test('on another root of the same document, sees it as it is', async () => {
-    const doc = new Y.Doc({gc: false});
+    const doc = createYDoc(null, {gc: false});
     doc.clientID = 1;
     const warnings: string[] = [];
     const bind = (name: string) => {
@@ -287,7 +292,9 @@ describe('another binding writing meanwhile', () => {
         onWarn: e => void warnings.push(String(e)),
       });
       const binding = new YBinding(editor, doc, {
+        onStatus: null,
         root: doc.get(name),
+        schemaVersion: 1,
         selfCheck: true,
       });
       binding.start();
@@ -349,7 +356,7 @@ test('another editor on the same root keeps its selection', async () => {
     [false, false],
     [true, false],
   ]) {
-    const doc = new Y.Doc({gc});
+    const doc = createYDoc(null, {gc});
     doc.clientID = 1;
     const root = doc.get('root');
     const bind = (namespace: string) => {
@@ -362,7 +369,12 @@ test('another editor on the same root keeps its selection', async () => {
         },
         onWarn: e => void warnings.push(String(e)),
       });
-      const binding = new YBinding(editor, doc, {root, selfCheck: true});
+      const binding = new YBinding(editor, doc, {
+        onStatus: null,
+        root,
+        schemaVersion: 1,
+        selfCheck: true,
+      });
       binding.start();
       return {binding, editor, warnings};
     };
@@ -401,7 +413,7 @@ test('another editor on the same root keeps its selection', async () => {
 });
 
 test('a change another binding writes while the remote change is applied is not in the view either', async () => {
-  const doc = new Y.Doc({gc: false});
+  const doc = createYDoc(null, {gc: false});
   doc.clientID = 1;
   const warnings: string[] = [];
   const bind = (namespace: string) => {
@@ -414,7 +426,9 @@ test('a change another binding writes while the remote change is applied is not 
       onWarn: e => void warnings.push(String(e)),
     });
     const binding = new YBinding(editor, doc, {
+      onStatus: null,
       root: doc.get('root'),
+      schemaVersion: 1,
       selfCheck: true,
     });
     binding.start();
@@ -455,15 +469,15 @@ test('a change another binding writes while the remote change is applied is not 
   b.binding.dispose();
 });
 
-// Known limit: a binding's read of a change shows what the changes applied
+// Open (#9579): a binding's read of a change shows what the changes applied
 // since did to the lines it reads, but the binding goes on seeing those
 // changes as unread until it reads them in turn. A selection taken of its
 // editor in between (another binding's listener asking for it) is taken
-// on a document without them.
+// on a document without them, one character off here.
 test.fails(
-  "a selection taken between reads of two changes is the editor's (known limit)",
+  "a selection taken between reads of two changes is the editor's (#9579)",
   async () => {
-    const doc = new Y.Doc({gc: false});
+    const doc = createYDoc(null, {gc: false});
     doc.clientID = 1;
     const bind = (namespace: string) => {
       const editor = createEditor({
@@ -474,7 +488,9 @@ test.fails(
         },
       });
       const binding = new YBinding(editor, doc, {
+        onStatus: null,
         root: doc.get('root'),
+        schemaVersion: 1,
         selfCheck: true,
       });
       binding.start();

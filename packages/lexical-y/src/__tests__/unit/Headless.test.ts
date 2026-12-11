@@ -42,6 +42,7 @@ import {runInNewContext} from 'node:vm';
 import {afterEach, describe, expect, test, vi} from 'vitest';
 
 import {
+  isYWarning,
   LAYOUT_VERSION,
   UNSUPPORTED_LAYOUT_WARNING,
   YBinding,
@@ -73,7 +74,7 @@ import {
 
 // The tests turn the binding's self-check on (it is off by default): a
 // mismatch is a warning, so the tests that expect none catch it.
-const config = {nodes: NODES, selfCheck: true};
+const config = {nodes: NODES, onWarn: null, schemaVersion: 1, selfCheck: true};
 
 /** Run microtasks collected by a spy; the messages of those that throw. */
 function rethrown(tasks: (() => void)[]): string[] {
@@ -115,7 +116,12 @@ const BidExtension = defineExtension({
       }
     }),
 });
-const bidConfig = {extensions: [BidExtension], selfCheck: true};
+const bidConfig = {
+  extensions: [BidExtension],
+  onWarn: null,
+  schemaVersion: 1,
+  selfCheck: true,
+};
 const $bids = () =>
   $getRoot()
     .getChildren()
@@ -148,7 +154,7 @@ function aliveFormats(state: Uint8Array): string[] {
   doc.cleanupFormatting = false;
   Y.applyUpdate(doc, state);
   const out: string[] = [];
-  for (let item = doc.get('lexical-y')._start; item !== null; ) {
+  for (let item = doc.get('lexical-y')._start; item !== null;) {
     const content = item.content as unknown as {key?: string; value?: unknown};
     if (!item.deleted && item.content instanceof Y.ContentFormat) {
       out.push(`${content.key}=${JSON.stringify(content.value)}`);
@@ -157,12 +163,6 @@ function aliveFormats(state: Uint8Array): string[] {
   }
   doc.destroy();
   return out;
-}
-
-/** Client ids of every struct an update carries. */
-function clientsOf(update: Uint8Array): number[] {
-  const {structs} = Y.decodeUpdate(update);
-  return [...new Set(structs.map(s => s.id.client))];
 }
 
 function applyTo(peers: Peer[], update: Uint8Array) {
@@ -273,11 +273,17 @@ describe('@lexical/y/headless', () => {
     const state = seedYState(config, $build);
     expect(readYState(state, config, $describe)).toBe(normalized);
     // A client seeding the same content in a new document.
-    const doc = new Y.Doc();
+    const doc = createYDoc();
     const editor = buildEditorFromExtensions(
       defineExtension({
         $initialEditorState: null,
-        dependencies: [configExtension(YCollabExtension, {doc})],
+        dependencies: [
+          configExtension(YCollabExtension, {
+            doc,
+            onYStatus: null,
+            schemaVersion: 1,
+          }),
+        ],
         name: 'client',
         nodes: NODES,
       }),
@@ -349,7 +355,7 @@ describe('@lexical/y/headless', () => {
       t.b.update(() => $selectIn([0], 0, 1).removeText());
       await t.sync();
       const state = Y.encodeStateAsUpdate(t.a.doc);
-      expect(aliveFormats(state)).toEqual(['f:bold=true', 'f:bold=null']);
+      expect(aliveFormats(state)).toEqual(['f:bold=true', 'f:bold=[1]']);
       // The server edits elsewhere and stores the returned state.
       const result = editYState(
         state,
@@ -420,7 +426,7 @@ describe('@lexical/y/headless', () => {
       }
       await t.sync();
       const clients = aliveFormats(Y.encodeStateAsUpdate(t.a.doc));
-      expect(clients).toEqual(['f:bold=true', 'f:bold=null']);
+      expect(clients).toEqual(['f:bold=true', 'f:bold=[1]']);
       expect(aliveFormats(Y.encodeStateAsUpdate(relay))).toEqual(clients);
       // A plain Y.Doc runs Yjs's format cleanup and stores less.
       expect(aliveFormats(Y.encodeStateAsUpdate(plain))).not.toEqual(clients);
@@ -506,7 +512,11 @@ describe('@lexical/y/headless', () => {
       defineExtension({
         dependencies: [
           AppNodes,
-          configExtension(YCollabExtension, {doc: new Y.Doc()}),
+          configExtension(YCollabExtension, {
+            doc: createYDoc(),
+            onYStatus: null,
+            schemaVersion: 1,
+          }),
           BlockIdExtension,
         ],
         name: 'test-client',
@@ -514,6 +524,8 @@ describe('@lexical/y/headless', () => {
     );
     const handle = createHeadlessYEditor({
       extensions: [AppNodes, BlockIdExtension],
+      onWarn: null,
+      schemaVersion: 1,
     });
     try {
       expect(repairTransforms(client)).toBe(false);
@@ -523,6 +535,7 @@ describe('@lexical/y/headless', () => {
       const idConfig = {
         extensions: [AppNodes, BlockIdExtension],
         onWarn: (warning: LexicalWarning) => warnings.push(warning),
+        schemaVersion: 1,
       };
       const state = seedYState(idConfig, () =>
         $getRoot().append($createParagraphNode().append($createTextNode('a'))),
@@ -547,29 +560,62 @@ describe('@lexical/y/headless', () => {
   test('a synchronous loop of calls holds no document it opened', () => {
     setFlagsFromString('--expose-gc');
     const gc = runInNewContext('gc') as () => void;
+    // The heap after collection: the least of a few samples, each after a
+    // full collection, so what one collection left for the next (or swept
+    // late, on a loaded machine) is not counted as held.
     const heap = () => {
-      gc();
-      gc();
-      return process.memoryUsage().heapUsed;
-    };
-    const big = seedYState({nodes: NODES}, () => {
-      for (let i = 0; i < 1000; i++) {
-        $getRoot().append($p(`paragraph ${i} with some text in it`));
+      let least = Infinity;
+      for (let i = 0; i < 3; i++) {
+        gc();
+        least = Math.min(least, process.memoryUsage().heapUsed);
       }
-    });
+      return least;
+    };
+    const big = seedYState(
+      {nodes: NODES, onWarn: null, schemaVersion: 1},
+      () => {
+        for (let i = 0; i < 1000; i++) {
+          $getRoot().append($p(`paragraph ${i} with some text in it`));
+        }
+      },
+    );
     // A writer keeps client ids and clocks, never a document.
     const writer = createYWriter('agent');
     let written = big;
+    // One round of the calls first, so that the code they compile and the
+    // type feedback they gather are in the baseline, not in the difference.
+    readYState(big, {nodes: NODES, onWarn: null, schemaVersion: 1}, () =>
+      $getRoot().getTextContentSize(),
+    );
+    editYState(
+      big,
+      {nodes: NODES, onWarn: null, schemaVersion: 1},
+      () => $getRoot().append($p('x')),
+      {writer: null},
+    );
+    editYState(
+      big,
+      {nodes: NODES, onWarn: null, schemaVersion: 1},
+      () => $getRoot().append($p('y')),
+      {writer: createYWriter('warm-up')},
+    );
     const start = heap();
     // No await: nothing Lexical scheduled in a microtask has run.
     for (let i = 0; i < 20; i++) {
-      readYState(big, {nodes: NODES}, () => $getRoot().getTextContentSize());
-      editYState(big, {nodes: NODES}, () => $getRoot().append($p('x')), {
-        writer: null,
-      });
+      readYState(big, {nodes: NODES, onWarn: null, schemaVersion: 1}, () =>
+        $getRoot().getTextContentSize(),
+      );
+      editYState(
+        big,
+        {nodes: NODES, onWarn: null, schemaVersion: 1},
+        () => $getRoot().append($p('x')),
+        {
+          writer: null,
+        },
+      );
       written = editYState(
         written,
-        {nodes: NODES},
+        {nodes: NODES, onWarn: null, schemaVersion: 1},
         () => $getRoot().append($p('y')),
         {writer},
       ).state;
@@ -578,7 +624,9 @@ describe('@lexical/y/headless', () => {
     // binding) until the loop yielded: over 100 MB here.
     expect(heap() - start).toBeLessThan(10e6);
     expect(
-      readYState(written, {nodes: NODES}, () => $getRoot().getChildrenSize()),
+      readYState(written, {nodes: NODES, onWarn: null, schemaVersion: 1}, () =>
+        $getRoot().getChildrenSize(),
+      ),
     ).toBe(1020);
     // 60 calls on a 1,000-line document: about 2 s alone, over vitest's
     // default 5 s limit when the whole suite runs.
@@ -671,7 +719,12 @@ describe('@lexical/y/headless', () => {
         };
       },
     });
-    const tracked = {extensions: [Tracked], selfCheck: true};
+    const tracked = {
+      extensions: [Tracked],
+      onWarn: null,
+      schemaVersion: 1,
+      selfCheck: true,
+    };
     const destroyed: Y.Doc[] = [];
     const destroy = Y.Doc.prototype.destroy;
     vi.spyOn(Y.Doc.prototype, 'destroy').mockImplementation(function (
@@ -799,30 +852,6 @@ describe('@lexical/y/headless', () => {
     expect(update).not.toBeNull();
   });
 
-  test("clientIDRange 'uint32' keeps every client id in 32 bits", () => {
-    const state = seedYState({...config, clientIDRange: 'uint32'}, () =>
-      $getRoot().append($p('a')),
-    );
-    expect(clientsOf(state).every(id => id <= 0xffffffff)).toBe(true);
-    for (let i = 0; i < 20; i++) {
-      const {update} = editYState(
-        state,
-        {...config, clientIDRange: 'uint32'},
-        () => $getRoot().append($p(`edit ${i}`)),
-        {writer: null},
-      );
-      expect(clientsOf(update!).every(id => id <= 0xffffffff)).toBe(true);
-    }
-    // Yjs 14's default ids are 53-bit.
-    const {update} = editYState(
-      state,
-      config,
-      () => $getRoot().append($p('wide')),
-      {writer: null},
-    );
-    expect(clientsOf(update!).some(id => id > 0xffffffff)).toBe(true);
-  });
-
   test('a document with a newer layout is read only and refused', () => {
     const doc = new Y.Doc();
     Y.applyUpdate(doc, seed('future'));
@@ -838,8 +867,13 @@ describe('@lexical/y/headless', () => {
     ]) {
       const error = caught(fn);
       expect(error.code).toBe('read-only');
-      // A short message; the reason is data: the binding's typed warnings.
-      expect(error.message).toBe('the document is read only here');
+      // The message names the reasons (the warnings' messages, which say
+      // what to do); programs read them as data: the binding's typed warnings.
+      expect(error.message).toBe(
+        `@lexical/y: the document is read only here: ${error.warnings
+          .map(warning => warning.message)
+          .join('; ')}`,
+      );
       expect(
         error.warnings.map(warning => [warning.code, warning.data]),
       ).toEqual([
@@ -852,10 +886,11 @@ describe('@lexical/y/headless', () => {
           },
         ],
       ]);
-      // Narrowing on `code`, then on `data.reason`, types the fields.
+      // Narrowing on `code` (isYWarning with it), then on `data.reason`,
+      // types the fields.
       const [warning] = error.warnings;
       expect(
-        warning.code === UNSUPPORTED_LAYOUT_WARNING &&
+        isYWarning(warning, UNSUPPORTED_LAYOUT_WARNING) &&
           warning.data.reason === 'newer'
           ? `${warning.data.found} > ${warning.data.supported}`
           : null,
@@ -929,7 +964,7 @@ describe('@lexical/y/headless', () => {
     const state = seed('a');
     editYState(
       state,
-      {...config, clientIDRange: 'uint32'},
+      config,
       () => {
         editors.push($getEditor());
         $getRoot().append($p('b'));
@@ -944,12 +979,18 @@ describe('@lexical/y/headless', () => {
     handle.dispose();
     // Idempotent.
     handle.dispose();
-    // The seed's document (with the two scratch documents of its
-    // initialization and the one that compacts its state), the edit's (and
-    // its compaction), the read's and the handle's.
-    expect(atDestroy.length).toBe(8);
+    // The seed's document (with the scratch document of its initialization
+    // and the one that compacts its state), the edit's (and its compaction),
+    // the read's and the handle's.
+    expect(atDestroy.length).toBe(7);
+    // A document createYDoc made keeps its copy repair for its lifetime
+    // (Ident.installCopyRepair): one listener of its own, not the binding's.
+    const lifetime = docListeners(createYDoc()).filter(
+      l => !expectedDoc.includes(l),
+    );
+    expect(lifetime).toEqual(['beforeObserverCalls:1']);
     for (const listeners of atDestroy) {
-      expect(listeners).toEqual(expectedDoc);
+      expect(listeners.filter(l => !lifetime.includes(l))).toEqual(expectedDoc);
     }
     for (const editor of editors) {
       expect(editorListeners(editor)).toEqual(expectedEditor);
@@ -1109,7 +1150,7 @@ describe('@lexical/y/headless', () => {
       supported: LAYOUT_VERSION,
     });
     expect(readOnly[0].message).toBe(
-      `layout ${LAYOUT_VERSION + 1} is newer than ${LAYOUT_VERSION}`,
+      `layout ${LAYOUT_VERSION + 1} is newer than ${LAYOUT_VERSION}. A newer version of the binding wrote this document, so this editor is read only: upgrade the binding on every client of the document`,
     );
     // The error carries the same warning, as data.
     expect(refused.warnings).toEqual([readOnly[0]]);
@@ -1174,7 +1215,7 @@ describe('@lexical/y/headless', () => {
           });
         }),
     });
-    const endless = {extensions: [Endless], selfCheck: true};
+    const endless = {extensions: [Endless], schemaVersion: 1, selfCheck: true};
     // Seeding: the binding does not write yet, so each update a listener
     // schedules stays pending until the helper commits it, up to the cap.
     const seeded: LexicalWarning[] = [];
@@ -1241,7 +1282,7 @@ describe('@lexical/y/headless', () => {
     legacy.get('root-v2').insert(0, [new Y.Node('paragraph')]);
     const stored = Y.encodeStateAsUpdate(legacy);
     // A client does not initialize it (it would hide the old content).
-    const blocked = new Y.Doc();
+    const blocked = createYDoc();
     Y.applyUpdate(blocked, stored);
     const codes: string[] = [];
     const editor = buildEditorFromExtensions(
@@ -1252,7 +1293,11 @@ describe('@lexical/y/headless', () => {
           codes.push(warning instanceof LexicalWarning ? warning.code : ''),
       }),
     );
-    const binding = new YBinding(editor, blocked, {selfCheck: true});
+    const binding = new YBinding(editor, blocked, {
+      onStatus: null,
+      schemaVersion: 1,
+      selfCheck: true,
+    });
     binding.start();
     binding.initialize();
     expect(binding.status).toBe('readonly');
@@ -1291,7 +1336,11 @@ describe('@lexical/y/headless', () => {
 
   test('extensions define the editor', () => {
     const state = seedYState(
-      {extensions: [{dependencies: [], name: 'app', nodes: NODES}]},
+      {
+        extensions: [{dependencies: [], name: 'app', nodes: NODES}],
+        onWarn: null,
+        schemaVersion: 1,
+      },
       () => {
         $getRoot().append(
           $createHeadingNode('h1').append($createTextNode('Title')),

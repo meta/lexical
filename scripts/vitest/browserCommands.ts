@@ -248,7 +248,9 @@ async function typeText(
 ): Promise<void> {
   // Capture the element once: type() fails immediately if it detaches,
   // instead of resolving another fixture's editor.
-  const target = await (await frame())
+  const target = await (
+    await frame()
+  )
     .locator(selector)
     .elementHandle({timeout: 5000});
   assert(target !== null, 'typeText target was removed');
@@ -261,4 +263,16 @@ async function typeText(
   }
 }
 
-export const browserCommands = {mouseDrag, typeText};
+/**
+ * Insert `text` the way an input method or a dictation commits it: an
+ * `insertText` input with no key events, so no command such as
+ * `KEY_TAB_COMMAND` sees it.
+ */
+async function insertText(
+  {page}: BrowserCommandContext,
+  text: string,
+): Promise<void> {
+  await page.keyboard.insertText(text);
+}
+
+export const browserCommands = {insertText, mouseDrag, typeText};
