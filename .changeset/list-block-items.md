@@ -2,6 +2,7 @@
 'lexical': patch
 '@lexical/list': patch
 '@lexical/mdast': patch
+'@lexical/y': patch
 ---
 
 [feature] A list item can hold a table or code block: `ListConfig.blockItemTypes` names the block types that stay in their list as a block item instead of being lifted out

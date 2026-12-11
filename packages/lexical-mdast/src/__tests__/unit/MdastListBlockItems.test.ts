@@ -129,3 +129,28 @@ describe('list block items in Markdown', () => {
     ]);
   });
 });
+
+describe('a list split after a block item', () => {
+  it('numbers the rest as the block item takes no number', () => {
+    using editor = createEditor(['table', 'code']);
+    const markdown = [
+      '1. one',
+      '',
+      '   | a | b |',
+      '   | - | - |',
+      '   | 1 | 2 |',
+      '',
+      '2. two',
+      '',
+      '   > quote',
+      '',
+      '3. three',
+    ].join('\n');
+    editor.update(() => $convertFromMarkdownString(markdown), {
+      discrete: true,
+    });
+    const out = editor.read(() => $convertToMarkdownString());
+    expect(out).toContain('3. three');
+    expect(out).not.toContain('4. three');
+  });
+});

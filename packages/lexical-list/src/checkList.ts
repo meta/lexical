@@ -46,6 +46,7 @@ import {
   type ListItemNode,
 } from './LexicalListItemNode';
 import {$isListNode} from './LexicalListNode';
+import {$isBlockListItem} from './utils';
 
 // What a focused check list item's own key handlers use: Space toggles it,
 // the vertical arrows move to the sibling item and keep the checkbox focused,
@@ -405,7 +406,9 @@ function handleCheckItemEvent(
     return;
   }
 
-  if (!isCheckListItem(target)) {
+  // An item with no checkbox (a block item, see `$isBlockListItem`) carries
+  // no aria-checked.
+  if (!isCheckListItem(target) || !target.hasAttribute('aria-checked')) {
     return;
   }
   let clientX: number | null = null;
@@ -627,7 +630,14 @@ function findCheckListItemSibling(
       : sibling.getFirstChild();
 
     if (!$isListNode(firstChild)) {
-      return sibling;
+      if (!$isBlockListItem(sibling)) {
+        return sibling;
+      }
+      // A block item has no checkbox: on to the item past it.
+      sibling = backward
+        ? sibling.getPreviousSibling()
+        : sibling.getNextSibling();
+      continue;
     }
 
     sibling = backward ? firstChild.getLastChild() : firstChild.getFirstChild();

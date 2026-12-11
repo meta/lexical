@@ -16,9 +16,11 @@ import {
   sel,
 } from '@lexical/html';
 import {
+  $copyNode,
   $createLineBreakNode,
   $getEditor,
   $isElementNode,
+  $isLineBreakNode,
   $isParagraphNode,
   $setDirectionFromDOM,
   $setFormatFromDOM,
@@ -65,14 +67,37 @@ function $normalizeListChildren(
       out.push(child);
       const innerChildren = child.getChildren();
       if (innerChildren.length > 1) {
+        // A block the item may hold as a block item (a table, a code block:
+        // ListConfig.blockItemTypes) splits it where it stands: the block in
+        // an item of its own, what follows it in a copy of the item.
+        const made: ListItemNode[] = [child];
+        let tail: ListItemNode | null = null;
+        let split = false;
         for (const inner of innerChildren) {
-          // A nested list, or a block the item may hold as a block item (a
-          // table, a code block: ListConfig.blockItemTypes), goes to an item
-          // of its own after it.
-          if ($isListNode(inner) || $canBeBlockListItemChild(inner)) {
-            out.push(listNode.createListItemNode().append(inner));
+          if ($isListNode(inner)) {
+            made.push(listNode.createListItemNode().append(inner));
+          } else if ($canBeBlockListItemChild(inner)) {
+            made.push(listNode.createListItemNode().append(inner));
+            tail = null;
+            split = true;
+          } else if (tail !== null) {
+            tail.append(inner);
+          } else if (split) {
+            tail = $copyNode(child).append(inner);
+            made.push(tail);
           }
         }
+        if (split) {
+          // The line breaks the flattening put beside each block.
+          for (const item of made) {
+            for (const edge of [item.getFirstChild(), item.getLastChild()]) {
+              if ($isLineBreakNode(edge) && item.getChildrenSize() > 1) {
+                edge.remove();
+              }
+            }
+          }
+        }
+        out.push(...made.slice(1));
       }
     } else {
       out.push(listNode.createListItemNode().append(child));

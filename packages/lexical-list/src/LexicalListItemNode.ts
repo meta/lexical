@@ -850,8 +850,10 @@ function $updateListItemChecked(
   const isCheckbox =
     // Every item of a check list, or a task item of a bullet or number list
     checked !== undefined &&
-    // Only add attributes for leaf list items
-    !$isListNode(listItemNode.getFirstChild());
+    // Only add attributes for leaf list items (not a nested list's wrapper
+    // item or a block item)
+    !$isListNode(listItemNode.getFirstChild()) &&
+    !$isBlockListItem(listItemNode);
   if (!isCheckbox) {
     dom.removeAttribute('role');
     dom.removeAttribute('tabIndex');

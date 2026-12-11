@@ -575,6 +575,10 @@ export function mergeNextSiblingListIfSameType(list: ListNode): void {
  * @param listItemNode - The ListItemNode to be indented.
  */
 export function $handleIndent(listItemNode: ListItemNode): void {
+  $moveWithBlockItems(listItemNode, () => $indentItem(listItemNode));
+}
+
+function $indentItem(listItemNode: ListItemNode): void {
   // go through each node and decide where to move it.
   const removed = new Set<NodeKey>();
 
@@ -645,12 +649,46 @@ export function $handleIndent(listItemNode: ListItemNode): void {
 }
 
 /**
+ * Runs `$move` (an indent or outdent of `listItemNode`) with the block items
+ * that follow the item (see `$isBlockListItem`), which belong to it, taken
+ * out first and put back after it where it lands.
+ */
+function $moveWithBlockItems(
+  listItemNode: ListItemNode,
+  $move: () => void,
+): void {
+  const owned: ListItemNode[] = [];
+  if (!$isBlockListItem(listItemNode)) {
+    for (
+      let next = listItemNode.getNextSibling();
+      $isListItemNode(next) && $isBlockListItem(next);
+      next = next.getNextSibling()
+    ) {
+      owned.push(next);
+    }
+  }
+  for (const item of owned) {
+    item.remove(true);
+  }
+  $move();
+  let after: ListItemNode = listItemNode;
+  for (const item of owned) {
+    after.insertAfter(item);
+    after = item;
+  }
+}
+
+/**
  * Removes an indent by removing an empty ListNode/ListItemNode chain. An indented ListItemNode
  * has a great grandparent node of type ListNode, which is where the ListItemNode will reside
  * within as a child.
  * @param listItemNode - The ListItemNode to remove the indent (outdent).
  */
 export function $handleOutdent(listItemNode: ListItemNode): void {
+  $moveWithBlockItems(listItemNode, () => $outdentItem(listItemNode));
+}
+
+function $outdentItem(listItemNode: ListItemNode): void {
   // go through each node and decide where to move it.
 
   if ($isNestedListNode(listItemNode)) {
