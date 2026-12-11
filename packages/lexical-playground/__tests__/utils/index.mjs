@@ -330,7 +330,7 @@ async function exposeLexicalEditor(page, pageError = null) {
       Boolean,
     ),
   );
-  await leftFrame.evaluate(() => {
+  const version = await leftFrame.evaluate(() => {
     // querySelector does not pierce shadow roots, so descend into any open
     // shadow trees to support the "Render in Shadow DOM" playground setting.
     const findEditorElement = root => {
@@ -349,7 +349,11 @@ async function exposeLexicalEditor(page, pageError = null) {
       return null;
     };
     window.lexicalEditor = findEditorElement(document).__lexicalEditor;
+    return window.lexicalEditor.constructor.version;
   });
+  if (process.env.E2E_EXPECT_PRODUCTION === 'true') {
+    expect(version, 'served Lexical editor build').toMatch(/\+prod\.esm$/);
+  }
 }
 
 export const test = base.extend({
