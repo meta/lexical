@@ -1616,8 +1616,8 @@ function checkLoad(
   shown: Shown,
   state: Uint8Array,
   heal: readonly Uint8Array[],
+  repaired = createRawYDoc(state, {gc}),
 ): {extras: number; lost: number; plainLost: number} {
-  const repaired = createRawYDoc(state, {gc});
   const plain = plainDoc(gc, state);
   const got = shownIds(repaired);
   const lost = [...shown].filter(id => !got.has(id)).length;
@@ -2551,7 +2551,6 @@ describe('a property: a load shows everything the encoding document showed', () 
         const t0 = performance.now();
         const probe = createRawYDoc(state, {gc});
         const ms = performance.now() - t0;
-        probe.destroy();
         if (LOAD_COUNTERS.repairs > before.repairs) {
           totals.repairLoads++;
           totals.repairApplies += LOAD_COUNTERS.applies - before.applies;
@@ -2560,7 +2559,7 @@ describe('a property: a load shows everything the encoding document showed', () 
           // Nothing pending: one apply.
           expect(LOAD_COUNTERS.applies - before.applies).toBe(1);
         }
-        const result = checkLoad(gc, shownIds(p), state, ups);
+        const result = checkLoad(gc, shownIds(p), state, ups, probe);
         expect(result.lost).toBe(0);
         totals.loads++;
         totals.extraItems += result.extras;
@@ -2827,6 +2826,7 @@ describe('a property: a load shows everything the encoding document showed', () 
       for (const p of peers) {
         const state = Y.encodeStateAsUpdate(p);
         const encoding = attributes(p);
+        const {structs} = Y.decodeUpdate(state);
         const plain = plainDoc(gc, state);
         const plainView = attributes(plain);
         const healed = plainDoc(gc, state);
@@ -2843,10 +2843,7 @@ describe('a property: a load shows everything the encoding document showed', () 
         const t0 = performance.now();
         const repair = createRawYDoc(state, {gc});
         const repairMs = performance.now() - t0;
-        if (
-          Y.decodeUpdate(state).structs.length > 0 &&
-          !plainDoc(gc, state).store.pendingStructs
-        ) {
+        if (structs.length > 0 && !plain.store.pendingStructs) {
           // Nothing pending: one apply.
           expect(LOAD_COUNTERS.applies - appliesBefore).toBe(1);
         }
@@ -2861,7 +2858,7 @@ describe('a property: a load shows everything the encoding document showed', () 
         totals.heldBackCuts +=
           LOAD_PLAN_COUNTERS.heldBack - planBefore.heldBack;
         const loaded = {
-          plain: plainDoc(gc, state),
+          plain,
           repair,
           unruled: plainDoc(gc, state),
         };
@@ -2879,10 +2876,15 @@ describe('a property: a load shows everything the encoding document showed', () 
           unruledMs.push(performance.now() - t1);
         }
         const views = [plainView, healedView, encoding];
+        const loadedViews = {
+          plain: plainView,
+          repair: attributes(repair),
+          unruled: attributes(loaded.unruled),
+        };
         // Whether every format item the healed document holds is in the
         // bytes.
         const inBytes = new Set<string>();
-        for (const s of Y.decodeUpdate(state).structs) {
+        for (const s of structs) {
           for (let i = 0; i < s.length; i++) {
             inBytes.add(`${s.id.client}:${s.id.clock + i}`);
           }
@@ -2899,7 +2901,7 @@ describe('a property: a load shows everything the encoding document showed', () 
         const shortfalls: Record<string, number> = {};
         const recovered: Record<string, number> = {};
         for (const variant of variants) {
-          const view = attributes(loaded[variant]);
+          const view = loadedViews[variant];
           const onPlain = new Set<string>();
           const rest = new Set<string>();
           for (const id of view.keys()) {
@@ -2926,8 +2928,8 @@ describe('a property: a load shows everything the encoding document showed', () 
         // character it shows, P or V shows; (c) each with P's attributes or
         // V's; (d) each map entry's value (absent included) P's or V's.
         {
-          const shown = attributes(loaded.repair);
-          const v = attributes(loaded.unruled);
+          const shown = loadedViews.repair;
+          const v = loadedViews.unruled;
           const fail = (what: string) => {
             throw new Error(`seed ${seed}: ${what}`);
           };
@@ -2985,7 +2987,7 @@ describe('a property: a load shows everything the encoding document showed', () 
           }
         }
         totals.loads++;
-        totals.formatLoads += Y.decodeUpdate(state).structs.some(
+        totals.formatLoads += structs.some(
           s => (s as {content?: unknown}).content instanceof Y.ContentFormat,
         )
           ? 1
@@ -2998,7 +3000,7 @@ describe('a property: a load shows everything the encoding document showed', () 
         expect(Buffer.from(Y.encodeStateAsUpdate(repaired))).toEqual(
           Buffer.from(Y.encodeStateAsUpdate(healed)),
         );
-        for (const d of [plain, healed, ...Object.values(loaded)]) {
+        for (const d of [healed, ...Object.values(loaded)]) {
           d.destroy();
         }
       }

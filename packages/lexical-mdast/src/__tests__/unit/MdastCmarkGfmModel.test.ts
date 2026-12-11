@@ -183,9 +183,13 @@ function countReferences(markdown: string): number {
 
 /** How often `editor` parses as it exports `markdown`. */
 function countParsesWith(editor: LexicalEditor, markdown: string): number {
+  return exportAndCountParses(editor, markdown).parses;
+}
+
+function exportAndCountParses(editor: LexicalEditor, markdown: string) {
   vi.mocked(parseEvents).mockClear();
-  exportWith(editor, markdown);
-  return vi.mocked(parseEvents).mock.calls.length;
+  const output = exportWith(editor, markdown);
+  return {output, parses: vi.mocked(parseEvents).mock.calls.length};
 }
 
 /**
@@ -1702,10 +1706,9 @@ describe('the model of the cmark-gfm pass', () => {
       const editor = createModelEditor();
       const markdown = `www.a.b ${Array(20).fill(SPLITS).join('')}`;
       expect(countParsesWith(editor, markdown)).toBe(2);
-      expect(countParsesWith(editor, LITERAL_RUNS)).toBe(2);
-      expect(exportWith(editor, LITERAL_RUNS)).toBe(
-        exportWith(createModelEditor(false), LITERAL_RUNS),
-      );
+      const {output, parses} = exportAndCountParses(editor, LITERAL_RUNS);
+      expect(parses).toBe(2);
+      expect(output).toBe(exportWith(createModelEditor(false), LITERAL_RUNS));
     });
 
     it('reads the literals only where it knows them', () => {
@@ -1775,10 +1778,9 @@ describe('the model of the cmark-gfm pass', () => {
       });
       expect(isKnownSyntax(getSyntax(editor))).toBe(true);
       // Two parses where it knows them (above).
-      expect(countParsesWith(editor, LITERAL_RUNS)).toBeGreaterThan(2);
-      expect(exportWith(editor, LITERAL_RUNS)).toBe(
-        exportWith(createModelEditor(false), LITERAL_RUNS),
-      );
+      const {output, parses} = exportAndCountParses(editor, LITERAL_RUNS);
+      expect(parses).toBeGreaterThan(2);
+      expect(output).toBe(exportWith(createModelEditor(false), LITERAL_RUNS));
     });
 
     it('reads an ASCII punctuation edit that joins the same set', () => {
