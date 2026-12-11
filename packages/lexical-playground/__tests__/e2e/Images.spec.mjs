@@ -835,9 +835,6 @@ test.describe('Images', () => {
     test('Dimensionless SVG renders with a visible bounding box instead of collapsing', async ({
       page,
     }) => {
-      await initialize({page});
-      await focusEditor(page);
-
       await focusEditor(page);
 
       // 1. Create a raw SVG without width/height attributes

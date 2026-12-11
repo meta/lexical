@@ -1732,6 +1732,9 @@ importers:
       '@y/y':
         specifier: 14.0.0-rc.29
         version: 14.0.0-rc.29
+      lib0:
+        specifier: 1.0.0-rc.36
+        version: 1.0.0-rc.36
       ywasm:
         specifier: 0.28.0
         version: 0.28.0

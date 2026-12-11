@@ -82,9 +82,7 @@ export async function press(chord: string, count = 1) {
       .reverse()
       .map(modifier => `{/${modifier}}`)
       .join('');
-  for (let i = 0; i < count; i++) {
-    await userEvent.keyboard(input);
-  }
+  await userEvent.keyboard(input.repeat(count));
 }
 
 export const undo = () => press('ControlOrMeta+z');
