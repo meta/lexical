@@ -228,6 +228,15 @@ const SHAPES = {
   lineBreakBeforeWrapper: () =>
     $createListNode('bullet').append($itemWithLineBreak('a'), $wrapper('b')),
 
+  // [a, (empty, styled list-style-type: none), wrapper(b), c]
+  styledEmptyItemBeforeWrapper: () =>
+    $createListNode('number').append(
+      $item('a'),
+      $createListItemNode().setStyle('list-style-type: none;'),
+      $wrapper('b'),
+      $item('c'),
+    ),
+
   // [a, wrapper(b), (empty), wrapper(d)]
   wrapperAfterEmptyItemAfterWrapper: () =>
     $createListNode('number').append(
@@ -838,6 +847,151 @@ describe('the exported HTML of a list with wrappers', () => {
       list =>
         $selectTo($itemAt(list, 0), 1, list.getAllTextNodes()[1], 1, 'text'),
       `<ol><li value="1" ${NONE}>${ul('c')}</li></ol>`,
+    ],
+    [
+      'a range from after the first wrapper to the text in the third',
+      () =>
+        $createListNode('number').append(
+          $wrapper('b'),
+          $wrapper('c'),
+          $wrapper('d'),
+        ),
+      undefined,
+      list =>
+        $selectTo($itemAt(list, 0), 1, list.getAllTextNodes()[2], 1, 'text'),
+      `<ol><li value="1" ${NONE}>${ul('c')}</li><li value="1" ${NONE}>${ul('d')}</li></ol>`,
+    ],
+    [
+      'two wrappers an override exports empty, then a wrapper',
+      () =>
+        $createListNode('number').append(
+          $wrapper('b'),
+          $wrapper('c'),
+          $wrapper('d'),
+        ),
+      (node, $next) =>
+        $isWrapper(node) && node.getTextContent() !== 'd'
+          ? {...$next(), $getChildNodes: () => []}
+          : $next(),
+      undefined,
+      `<ol><li value="1" ${NONE}>${ul('d')}</li></ol>`,
+    ],
+    [
+      'a wrapper with no after after a wrapper an override exports empty',
+      () => $createListNode('number').append($wrapper('b'), $wrapper('c')),
+      (node, $next) => {
+        if (!$isWrapper(node)) {
+          return $next();
+        }
+        return node.getTextContent() === 'b'
+          ? {...$next(), $getChildNodes: () => []}
+          : {element: $next().element};
+      },
+      undefined,
+      `<ol><li value="1" ${NONE}>${ul('c')}</li></ol>`,
+    ],
+    [
+      'a wrapper after a wrapper an override exports empty after an empty item',
+      () =>
+        $createListNode('number').append($item(), $wrapper('b'), $wrapper('c')),
+      (node, $next) =>
+        $isWrapper(node) && node.getTextContent() === 'b'
+          ? {...$next(), $getChildNodes: () => []}
+          : $next(),
+      undefined,
+      `<ol><li value="1"></li><li value="2" ${NONE}>${ul('c')}</li></ol>`,
+    ],
+    [
+      'wrappers after an item after a wrapper an override exports empty',
+      () =>
+        $createListNode('number').append(
+          $wrapper('b'),
+          $item('a'),
+          $wrapper('c'),
+          $wrapper('d'),
+        ),
+      (node, $next) =>
+        $isWrapper(node) && node.getTextContent() === 'b'
+          ? {...$next(), $getChildNodes: () => []}
+          : $next(),
+      undefined,
+      `<ol><li value="1" ${NONE}></li><li value="1">${text('a')}${ul('c')}${ul('d')}</li></ol>`,
+    ],
+    [
+      'an item after an emptied wrapper, then a left out wrapper and a wrapper',
+      () =>
+        $createListNode('number').append(
+          $wrapper('b'),
+          $wrapper('c'),
+          $item('a'),
+          $wrapper('x'),
+          $wrapper('d'),
+        ),
+      (node, $next) =>
+        $isWrapper(node) && node.getTextContent() === 'b'
+          ? {...$next(), $getChildNodes: () => []}
+          : $next(),
+      $nodeSelection(
+        list => $itemAt(list, 0),
+        list => $itemAt(list, 1),
+        list => $itemAt(list, 2),
+        list => $itemAt(list, 4),
+      ),
+      `<ol><li value="1" ${NONE}>${ul('c')}</li><li value="1">${text('a')}${ul('d')}</li></ol>`,
+    ],
+    [
+      'a wrapper <li> with content and no after, then a wrapper, after an emptied wrapper',
+      () =>
+        $createListNode('number').append(
+          $wrapper('b'),
+          $wrapper('c'),
+          $wrapper('d'),
+        ),
+      (node, $next) => {
+        if (!$isWrapper(node)) {
+          return $next();
+        }
+        const content = node.getTextContent();
+        if (content === 'b') {
+          return {...$next(), $getChildNodes: () => []};
+        }
+        if (content === 'c') {
+          const {element} = $next();
+          if (isHTMLElement(element)) {
+            element.prepend(span('X'));
+          }
+          return {element};
+        }
+        return $next();
+      },
+      undefined,
+      `<ol><li value="1" ${NONE}></li><li value="1" ${NONE}><span>X</span>${ul('c')}</li><li value="1" ${NONE}>${ul('d')}</li></ol>`,
+    ],
+    [
+      'a wrapper after a wrapper exported as a <div> whose after makes it an <li>',
+      () =>
+        $createListNode('number').append(
+          $item('a'),
+          $wrapper('b'),
+          $wrapper('c'),
+        ),
+      (node, $next) => {
+        if (!$isWrapper(node) || node.getTextContent() !== 'b') {
+          return $next();
+        }
+        return {
+          after: generated => {
+            const item = document.createElement('li');
+            if (isHTMLElement(generated)) {
+              item.append(...generated.childNodes);
+            }
+            return item;
+          },
+          element: document.createElement('div'),
+        };
+      },
+      undefined,
+      `<ol><li value="1">${text('a')}</li><li>${ul('b')}</li><li value="2" ${NONE}>${ul('c')}</li></ol>`,
     ],
     [
       'a range to the start of a wrapper after an item exported as a <p>',

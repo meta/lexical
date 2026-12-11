@@ -1090,16 +1090,6 @@ function $finishWrapper(
       return generated;
     } else if (generated.firstChild === null) {
       generated.remove();
-    } else if (
-      prev.firstChild === null &&
-      prev.style.listStyleType === 'none'
-    ) {
-      // An empty wrapper <li> that the selection left before this one takes
-      // its content, so the two wrappers make one line.
-      while (generated.firstChild !== null) {
-        prev.append(generated.firstChild);
-      }
-      generated.remove();
     }
   }
   return generated;
@@ -1126,8 +1116,16 @@ class ListChildPlacement implements INTERNAL_DOMExportChildPlacement {
   host: HTMLElement | null = null;
   /** Whether `host` draws content of its own; null until a wrapper asks. */
   hostDrawn: boolean | null = null;
+  /**
+   * Whether `host` is a wrapper's `<li>` that the export left empty (a
+   * selection or an override left out its nested list): the next wrapper with
+   * content goes into it, so the two make one line.
+   */
+  hostIsEmptyWrapper = false;
   /** Whether the current child went with `host` (into it, or none of it). */
   joined = false;
+  /** Whether `host` takes no more wrappers once the current child is done. */
+  closesHost = false;
 
   $append(
     child: LexicalNode,
@@ -1166,6 +1164,7 @@ class ListChildPlacement implements INTERNAL_DOMExportChildPlacement {
           }
           host.append(dom);
           this.joined = true;
+          this.closesHost = this.hostIsEmptyWrapper && dom.firstChild !== null;
           return;
         }
       }
@@ -1190,7 +1189,8 @@ class ListChildPlacement implements INTERNAL_DOMExportChildPlacement {
       ) {
         if (holdsMoreThanNestedLists(result)) {
           // Content an override put in the wrapper <li> keeps an item of its
-          // own; the wrappers after it join that <li>.
+          // own; the wrappers after it join that <li>, unless the host was a
+          // wrapper's emptied <li> (it takes one wrapper with content).
           host.after(result);
           this.host = result;
           this.hostDrawn = null;
@@ -1198,18 +1198,34 @@ class ListChildPlacement implements INTERNAL_DOMExportChildPlacement {
           unwrapInPlace(result, host);
         }
       }
+      if (this.closesHost) {
+        this.host = null;
+        this.hostIsEmptyWrapper = false;
+      }
+      this.closesHost = false;
       return;
     }
     this.hostDrawn = null;
+    this.hostIsEmptyWrapper = false;
     // Only an item exported as an <li> takes wrappers: a <p> or <div> that an
     // override exported cannot hold a nested list in HTML.
-    this.host =
-      isHTMLElement(result) &&
-      result.nodeName === 'LI' &&
-      result.parentNode !== null &&
-      !$isNestedListNode(child)
-        ? result
-        : null;
+    if (
+      !isHTMLElement(result) ||
+      result.nodeName !== 'LI' ||
+      result.parentNode === null
+    ) {
+      this.host = null;
+    } else if (!$isNestedListNode(child)) {
+      this.host = result;
+    } else if (result.firstChild === null) {
+      // Told apart from an empty item by its node, not by its style: an
+      // empty item may have `list-style-type: none` of its own.
+      this.host = result;
+      this.hostDrawn = true;
+      this.hostIsEmptyWrapper = true;
+    } else {
+      this.host = null;
+    }
   }
 }
 
