@@ -19,6 +19,7 @@ import {
   $isBlockListItem,
   $isListItemNode,
   $isListNode,
+  $isWrapperListItemNode,
   ListItemNode,
   ListNode,
   type ListType,
@@ -1061,12 +1062,40 @@ export const QUOTE_CONTAINER: ElementTransformer = {
 };
 
 /**
+ * The column where the content of `list`'s last item starts, as `$listExport`
+ * writes it at `depth`, or null when the list has no item of its own.
+ */
+function $lastItemContentColumn(list: ListNode, depth: number): number | null {
+  let count = 0;
+  let last: ListItemNode | null = null;
+  for (const child of list.getChildren()) {
+    if ($isListItemNode(child) && !$isWrapperListItemNode(child)) {
+      last = child;
+      count++;
+    }
+  }
+  if (last === null) {
+    return null;
+  }
+  const listType = list.getListType();
+  const prefix =
+    listType === 'number'
+      ? `${list.getStart() + count - 1}. `
+      : listType === 'check'
+        ? `${$getState(list, listMarkerState)} [ ] `
+        : $getState(list, listMarkerState) + ' ';
+  return depth * LIST_INDENT_SIZE + prefix.length;
+}
+
+/**
  * On import, a block indented under a list's last item (as `$listExport`
  * writes a block item, see ListConfig.blockItemTypes in @lexical/list) goes
- * back into that list as a block item of the item it is indented under:
- * `indent` is the block's own indentation, and each `LIST_INDENT_SIZE` of it
- * is one level of nesting. Returns false (and changes nothing) where there is
- * no such list, or the editor's lists do not keep that kind of block.
+ * back into that list as a block item of that item. As CommonMark reads a
+ * list item, a line belongs to the item when it is indented at least to the
+ * item's content column; the deepest nested item it reaches owns it. Only a
+ * block directly under the item is read back: one after a blank line follows
+ * the list. Returns false (and changes nothing) where there is no such item,
+ * or the editor's lists do not keep that kind of block.
  */
 function $appendAsBlockItem(
   rootNode: ElementNode,
@@ -1074,11 +1103,15 @@ function $appendAsBlockItem(
   indent: number,
 ): boolean {
   const top = rootNode.getLastChild();
-  if (indent === 0 || !$isListNode(top)) {
+  if (!$isListNode(top)) {
+    return false;
+  }
+  const column = $lastItemContentColumn(top, 0);
+  if (column === null || indent < column) {
     return false;
   }
   let list: ListNode = top;
-  for (let depth = Math.floor(indent / LIST_INDENT_SIZE); depth > 0; depth--) {
+  for (let depth = 1; ; depth++) {
     const last: LexicalNode | null = list.getLastChild();
     const nested: LexicalNode | null = $isListItemNode(last)
       ? last.getFirstChild()
@@ -1086,9 +1119,15 @@ function $appendAsBlockItem(
     if (!$isListNode(nested)) {
       break;
     }
+    const nestedColumn = $lastItemContentColumn(nested, depth);
+    if (nestedColumn === null || indent < nestedColumn) {
+      break;
+    }
     list = nested;
   }
-  const item = $createListItemNode().append(block);
+  // splice, not append: ListItemNode.append unwraps a paragraph.
+  const item = $createListItemNode();
+  item.splice(0, 0, [block]);
   if (!$isBlockListItem(item)) {
     block.remove();
     return false;

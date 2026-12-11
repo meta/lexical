@@ -432,6 +432,26 @@ describe('block items, review cases', () => {
   });
 });
 
+describe('$isBlockListItem outside an active editor', () => {
+  test('is false in a bare editorState.read, and true in editor.read', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append($createListNode('number').append($itemWithTable('one')));
+      },
+      {discrete: true},
+    );
+    const $kinds = () =>
+      ($getRoot().getFirstChildOrThrow() as ListNode)
+        .getChildren()
+        .map(item => $isBlockListItem(item));
+    expect(editor.getEditorState().read($kinds)).toEqual([false, false]);
+    expect(editor.read($kinds)).toEqual([false, true]);
+  });
+});
+
 describe('a block item always has an item before it', () => {
   /** `1. one` / `2.` (empty) with a code block / `3. three`, as imported. */
   function $setup() {
