@@ -97,6 +97,11 @@ function $normalizeListChildren(
             }
           }
         }
+        // An item that opened with the block is left empty: it goes, as
+        // the Markdown import makes none.
+        if (split && child.isEmpty()) {
+          out.pop();
+        }
         out.push(...made.slice(1));
       }
     } else {

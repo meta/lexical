@@ -28,18 +28,23 @@ import {RichTextExtension} from '@lexical/rich-text';
 import {$createTableNodeWithDimensions, TableExtension} from '@lexical/table';
 import {
   $createParagraphNode,
+  $createRangeSelection,
   $createTextNode,
   $getEditor,
   $getRoot,
   $getSelection,
   $isElementNode,
   $isRangeSelection,
+  $isTextNode,
+  $setSelection,
   defineExtension,
+  INDENT_CONTENT_COMMAND,
   type LexicalEditor,
   type LexicalNode,
 } from 'lexical';
 import {describe, expect, test} from 'vitest';
 
+import {findCheckListItemSibling} from '../../checkList';
 import {$handleIndent, $handleOutdent} from '../../formatList';
 
 function buildEditor(blockItemTypes: readonly string[]) {
@@ -421,5 +426,99 @@ describe('block items, review cases', () => {
     expect(shape(editor)).toEqual([
       {bullet: [['zero'], ['one'], ['table'], ['two']]},
     ]);
+  });
+});
+
+describe('block items, second review', () => {
+  test('indenting a range through a block item nests it once', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $item('zero'),
+              $itemWithTable('one'),
+              $item('two'),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        const list = $getRoot().getFirstChildOrThrow() as ListNode;
+        const one = (list.getChildAtIndex(1) as ListItemNode).getFirstChild();
+        const two = (list.getChildAtIndex(3) as ListItemNode).getFirstChild();
+        if (!$isTextNode(one) || !$isTextNode(two)) {
+          throw new Error('expected text');
+        }
+        const selection = $createRangeSelection();
+        selection.anchor.set(one.getKey(), 0, 'text');
+        selection.focus.set(two.getKey(), 1, 'text');
+        $setSelection(selection);
+      },
+      {discrete: true},
+    );
+    editor.dispatchCommand(INDENT_CONTENT_COMMAND, undefined);
+    expect(shape(editor)).toEqual([
+      {bullet: [['zero'], [{bullet: [['one'], ['table'], ['two']]}]]},
+    ]);
+  });
+
+  test('an <li> that opens with a block imports with no empty item', () => {
+    const editor = buildEditor(['table', 'code']);
+    const dom = new DOMParser().parseFromString(
+      '<ol><li><table><tbody><tr><td>x</td></tr></tbody></table><p>outro</p></li><li>two</li></ol>',
+      'text/html',
+    );
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            ...getExtensionDependencyFromEditor(
+              $getEditor(),
+              DOMImportExtension,
+            ).output.$generateNodesFromDOM(dom),
+          );
+      },
+      {discrete: true},
+    );
+    expect(shape(editor)).toEqual([{number: [['table'], ['outro'], ['two']]}]);
+  });
+
+  test('the checklist arrow keys step past a block item that ends a nested list', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('check').append(
+              $item('a'),
+              $createListItemNode().append(
+                $createListNode('check').append(
+                  $item('b'),
+                  $createListItemNode().append($createCodeNode()),
+                ),
+              ),
+              $item('d'),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    editor.read(() => {
+      const list = $getRoot().getFirstChildOrThrow() as ListNode;
+      const inner = (
+        list.getChildAtIndex(1) as ListItemNode
+      ).getFirstChildOrThrow() as ListNode;
+      const b = inner.getFirstChildOrThrow() as ListItemNode;
+      const d = list.getLastChildOrThrow() as ListItemNode;
+      expect(findCheckListItemSibling(b, false)?.getTextContent()).toBe('d');
+      expect(findCheckListItemSibling(d, true)?.getTextContent()).toBe('b');
+    });
   });
 });

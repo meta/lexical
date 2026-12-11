@@ -575,6 +575,11 @@ export function mergeNextSiblingListIfSameType(list: ListNode): void {
  * @param listItemNode - The ListItemNode to be indented.
  */
 export function $handleIndent(listItemNode: ListItemNode): void {
+  // A block item moves with the item it belongs to (an indent of a range
+  // indents that item too), never on its own.
+  if ($isBlockListItem(listItemNode)) {
+    return;
+  }
   $moveWithBlockItems(listItemNode, () => $indentItem(listItemNode));
 }
 
