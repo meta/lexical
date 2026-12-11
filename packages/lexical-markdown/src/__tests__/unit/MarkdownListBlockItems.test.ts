@@ -105,3 +105,52 @@ describe('list block items in @lexical/markdown', () => {
     );
   });
 });
+
+describe('reading a list outside an active editor', () => {
+  it('exports a list of plain items from a bare editorState.read', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [RichTextExtension, ListExtension, CodeExtension],
+        name: 'markdown-list-no-block-items',
+      }),
+    );
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $createListItemNode().append($createTextNode('a')),
+              $createListItemNode().append($createTextNode('b')),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    expect(
+      editor
+        .getEditorState()
+        .read(() => $convertToMarkdownString(TRANSFORMERS)),
+    ).toBe('- a\n- b');
+  });
+});
+
+describe('a fence under a list item', () => {
+  it('belongs to the item only when indented to its content column', () => {
+    using editor = createEditor();
+    editor.update(
+      () =>
+        $convertFromMarkdownString(
+          '1. one\n ```\n x\n ```\n2. two\n   ```\n   y\n   ```',
+          TRANSFORMERS,
+        ),
+      {discrete: true},
+    );
+    // One space is short of `1. `'s three: the first fence follows the list.
+    expect(editor.read(() => $getRoot().getChildren().map($shape))).toEqual([
+      {number: [['one']]},
+      'code',
+      {number: [['two'], ['code']]},
+    ]);
+  });
+});

@@ -278,7 +278,7 @@ export function $hasBlockListItemTypes(
  */
 export function $canBeBlockListItemChild(
   node: LexicalNode,
-  editor: LexicalEditor = $getEditor(),
+  editor?: LexicalEditor,
 ): boolean {
   if ($isListNode(node) || $isParagraphNode(node)) {
     return false;
@@ -289,7 +289,23 @@ export function $canBeBlockListItemChild(
   if (node.isInline()) {
     return false;
   }
-  return getBlockItemTypes(editor).has(node.getType());
+  // Resolved only for a block that could be one, so text and paragraphs (every
+  // ordinary item) never ask for an editor.
+  const target = editor || $activeEditorOrNull();
+  return target !== null && getBlockItemTypes(target).has(node.getType());
+}
+
+/**
+ * The active editor, or null in a read of a state with no editor
+ * (`editorState.read(fn)` without `{editor}`), where Lexical has no
+ * non-throwing way to ask.
+ */
+function $activeEditorOrNull(): LexicalEditor | null {
+  try {
+    return $getEditor();
+  } catch (_e) {
+    return null;
+  }
 }
 
 /**
@@ -297,8 +313,9 @@ export function $canBeBlockListItemChild(
  * is a block it may hold (a table, a code block; see
  * `ListConfig.blockItemTypes`). Like a nested list's wrapper item, a block
  * item belongs to the item before it: it has no marker of its own and takes
- * no number. Reads `editor`'s configuration (default: the active editor, so
- * `editorState.read(fn)` needs `{editor}`).
+ * no number. Reads `editor`'s configuration, by default the active editor's;
+ * in a read of a state with no editor (`editorState.read(fn)` without
+ * `{editor}`) it is false, as no list there keeps a block.
  */
 export function $isBlockListItem(
   node: LexicalNode | null | undefined,
