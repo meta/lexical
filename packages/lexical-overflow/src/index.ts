@@ -22,7 +22,13 @@ import {
  */
 export type SerializedOverflowNode = SerializedElementNode;
 
-/** @noInheritDoc */
+/**
+ * The node `CharacterLimitPlugin` wraps around the content past its
+ * `maxLength`. It renders a `<span>` with the `characterLimit` theme class,
+ * removes itself when it becomes empty, and is excluded from copy.
+ *
+ * @noInheritDoc
+ */
 export class OverflowNode extends ElementNode {
   /** @internal */
   $config() {
