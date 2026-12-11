@@ -61,7 +61,9 @@ export function catalogAppExtension(
     Partial<Pick<CatalogConfig, 'marks'>> = DEFAULT_CONFIG,
 ): AnyLexicalExtensionArgument {
   const dependencies: AnyLexicalExtensionArgument[] = [
-    ListExtension,
+    // A table or code block may be a list's block item (see
+    // `list/number-block-items`).
+    configExtension(ListExtension, {blockItemTypes: ['table', 'code']}),
     // Table transforms (row padding, merge normalization), as apps with
     // tables register them; without a horizontal scroll wrapper, which
     // needs a theme class the catalog does not define.

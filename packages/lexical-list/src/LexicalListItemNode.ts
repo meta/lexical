@@ -58,10 +58,20 @@ import {
 } from 'lexical';
 
 import {$createListNode, $isListNode, type ListType} from './';
-import {$handleIndent, $handleOutdent, mergeLists} from './formatList';
+import {
+  $handleIndent,
+  $handleOutdent,
+  mergeLists,
+  updateChildrenListItemValue,
+} from './formatList';
 import {GENERATED_LISTITEM} from './LexicalListGeneratedJSON';
 import {ListNode} from './LexicalListNode';
-import {$getNewListStart, $isNestedListNode} from './utils';
+import {
+  $canBeBlockListItemChild,
+  $getNewListStart,
+  $isBlockListItem,
+  $isNestedListNode,
+} from './utils';
 
 /**
  * Marks a task item of a bullet or number list, and whether it is checked.
@@ -217,6 +227,20 @@ export class ListItemNode extends ElementNode {
           if (parent.getListType() === 'check') {
             $adoptTaskListItem(node);
           }
+          // An item that became, or stopped being, a block item (its block
+          // removed, or content added beside it) changes the numbers after
+          // it, though the list itself did not change: the next item still
+          // has the number the item's old kind gave it. Any other number
+          // (one code set) is left alone.
+          const next = node.getNextSibling();
+          if ($isListItemNode(next)) {
+            const counts = !(
+              $isListNode(node.getFirstChild()) || $isBlockListItem(node)
+            );
+            if (next.getValue() === node.getValue() + (counts ? 0 : 1)) {
+              updateChildrenListItemValue(parent);
+            }
+          }
         } else if (parent) {
           const newParent = node.createParentElementNode();
           invariant(
@@ -363,7 +387,9 @@ export class ListItemNode extends ElementNode {
       element.dir = direction;
     }
 
-    if ($isNestedListNode(this)) {
+    // A nested list's wrapper item, or a block item, is written inside the
+    // previous item's element, as HTML nests them.
+    if ($isNestedListNode(this) || $isBlockListItem(this)) {
       return {
         after(containerElement) {
           if (isHTMLElement(containerElement)) {
@@ -714,6 +740,22 @@ export class ListItemNode extends ElementNode {
     );
   }
 
+  /**
+   * @internal
+   *
+   * The structure's hook for a block the item's declared children do not
+   * allow (see `NodeStructureExtension`): an item keeps a block that is all
+   * it holds when the editor's `ListConfig.blockItemTypes` names its type (a
+   * block item, see `$isBlockListItem`), so a table or code block inside a
+   * list item stays in its list, under the item before it: in an item with
+   * other content, it is lifted out of the item and the list wraps it in an
+   * item of its own. Reads nothing of `this` (it is also asked on the
+   * prototype, before such an item is created).
+   */
+  INTERNAL_$keepsInStructure(child: LexicalNode, alone: boolean): boolean {
+    return alone && $canBeBlockListItemChild(child);
+  }
+
   extractWithChild(child: LexicalNode, selection: BaseSelection): boolean {
     if (!$isRangeSelection(selection)) {
       return false;
@@ -757,7 +799,9 @@ function $setListItemThemeClassNames(
   // Defined for every item of a check list, and for a task item of a bullet or
   // number list.
   const checked = $getTaskListItemChecked(node);
-  const isNested = node.getChildren().some(child => $isListNode(child));
+  const isNested =
+    node.getChildren().some(child => $isListNode(child)) ||
+    $isBlockListItem(node);
 
   // Always remove the variable theme classes first so that the className
   // string stays in a canonical order regardless of how the dom got here

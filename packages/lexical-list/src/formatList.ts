@@ -49,6 +49,7 @@ import {
   $getAllListItems,
   $getNewListStart,
   $getTopListNode,
+  $isBlockListItem,
   $isNestedListNode,
   $removeHighestEmptyListParent,
 } from './utils';
@@ -545,7 +546,7 @@ export function updateChildrenListItemValue(list: ListNode): void {
       if (isNotChecklist && child.getLatest().__checked != null) {
         child.setChecked(undefined);
       }
-      if (!$isListNode(child.getFirstChild())) {
+      if (!$isListNode(child.getFirstChild()) && !$isBlockListItem(child)) {
         value++;
       }
     }

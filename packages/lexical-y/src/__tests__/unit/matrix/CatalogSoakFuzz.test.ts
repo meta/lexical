@@ -16,7 +16,12 @@
 //
 // Default seeds run in seconds; CATALOG_SOAK_SEEDS / CATALOG_SOAK_FIRST run more.
 
-import {$isListItemNode, $isListNode, type ListNode} from '@lexical/list';
+import {
+  $isBlockListItem,
+  $isListItemNode,
+  $isListNode,
+  type ListNode,
+} from '@lexical/list';
 import * as Y from '@y/y';
 import {
   $getEditor,
@@ -89,7 +94,7 @@ function $wrongNumbers(): string[] {
       if ($isListItemNode(child)) {
         got.push(child.getValue());
         want.push(value);
-        if (!$isListNode(child.getFirstChild())) {
+        if (!$isListNode(child.getFirstChild()) && !$isBlockListItem(child)) {
           value++;
         }
       }
@@ -167,7 +172,7 @@ describe('catalog soak', () => {
         bound.push(b);
         // right after the bind, nothing awaited
         expect(
-          b.editor.getEditorState().read($wrongNumbers),
+          b.editor.getEditorState().read($wrongNumbers, {editor: b.editor}),
           `peer ${i} first read (${mode})`,
         ).toEqual([]);
         peers.push(b);
@@ -246,7 +251,7 @@ describe('catalog soak', () => {
       peers.forEach((b, i) => {
         expect(b.errors.map(String), `peer ${i} errors`).toEqual([]);
         expect(
-          b.editor.getEditorState().read($wrongNumbers),
+          b.editor.getEditorState().read($wrongNumbers, {editor: b.editor}),
           `peer ${i} numbering`,
         ).toEqual([]);
         expect(views[i], `peer ${i} equals peer 0`).toBe(views[0]);

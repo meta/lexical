@@ -32,6 +32,7 @@ import {
   type ListItemNode,
 } from './LexicalListItemNode';
 import {$createListNode, $isListNode, type ListNode} from './LexicalListNode';
+import {$canBeBlockListItemChild} from './utils';
 
 /**
  * Mirrors the legacy `isDomChecklist` heuristic from
@@ -65,7 +66,10 @@ function $normalizeListChildren(
       const innerChildren = child.getChildren();
       if (innerChildren.length > 1) {
         for (const inner of innerChildren) {
-          if ($isListNode(inner)) {
+          // A nested list, or a block the item may hold as a block item (a
+          // table, a code block: ListConfig.blockItemTypes), goes to an item
+          // of its own after it.
+          if ($isListNode(inner) || $canBeBlockListItemChild(inner)) {
             out.push(listNode.createListItemNode().append(inner));
           }
         }
@@ -159,7 +163,9 @@ function $liftFormatFromSingleParagraph(
  */
 function $flattenListItemBlocks(children: LexicalNode[]): LexicalNode[] {
   const $isBoundary = (node: LexicalNode): boolean =>
-    $isBlockLevel(node) && !$isListNode(node);
+    $isBlockLevel(node) &&
+    !$isListNode(node) &&
+    !$canBeBlockListItemChild(node);
   if (!children.some($isBoundary)) {
     return children;
   }
