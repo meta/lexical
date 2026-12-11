@@ -436,6 +436,12 @@ export async function setup(
     }
     await flush();
     for (let round = 0; round < 3; round++) {
+      // flush has drained the binding's queued microtasks. Only sender-order
+      // delivery can still have follow-up updates waiting for the network;
+      // an idle round would just wait for another timer without doing work.
+      if (peers.every(peer => peer.pending.size === 0)) {
+        break;
+      }
       deliverMerged();
       await flush();
     }
@@ -485,6 +491,8 @@ export function shape(peer: Peer): unknown {
 
 export async function expectConverged(peers: Peer[], expected?: string) {
   const first = peers[0];
+  const description = first.describe();
+  const firstShape = shape(first);
   for (const peer of peers) {
     expect(peer.errors).toEqual([]);
     expect(peer.warnings.filter(w => w.includes('self-check'))).toEqual([]);
@@ -495,15 +503,18 @@ export async function expectConverged(peers: Peer[], expected?: string) {
       peer.warnings.filter(w => w.includes('could not be written')),
     ).toEqual([]);
     expect(misLinkedItems(peer.doc)).toEqual([]);
-    expect(peer.describe()).toBe(first.describe());
-    expect(shape(peer)).toEqual(shape(first));
+    if (peer !== first) {
+      expect(peer.describe()).toBe(description);
+      expect(shape(peer)).toEqual(firstShape);
+    }
   }
   const fresh = await freshReader(first);
-  expect(fresh.describe()).toBe(first.describe());
-  expect(shape(fresh)).toEqual(shape(first));
+  expect(fresh.describe()).toBe(description);
+  expect(shape(fresh)).toEqual(firstShape);
   if (expected !== undefined) {
-    expect(first.describe()).toBe(expected);
+    expect(description).toBe(expected);
   }
+  return fresh;
 }
 
 export function $block(path: number[]): ElementNode {
