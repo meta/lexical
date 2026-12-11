@@ -299,6 +299,7 @@ export interface InputState {
 
   lastKeyDownTimeStamp: number;
   lastKeyCode: string | null;
+  lastKeyCodeNumeric: number | null;
   lastBeforeInputInsertTextTimeStamp: number;
   unprocessedBeforeInputData: string | null;
   collapsedSelectionFormat: CollapsedSelectionFormat;
@@ -365,6 +366,7 @@ export function createInputState(): InputState {
     isShiftKeyDown: false,
     lastBeforeInputInsertTextTimeStamp: 0,
     lastKeyCode: null,
+    lastKeyCodeNumeric: null,
     lastKeyDownTimeStamp: 0,
     lastPointerType: '',
     mouseDrag: null,
