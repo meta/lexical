@@ -985,10 +985,38 @@ function liftsFromStructure(
 }
 
 /**
+ * The hook of a holder of inline content for a block its declared `children`
+ * do not allow that it keeps all the same: a list item keeps a block that is
+ * all it holds, when the editor's list configuration allows the block's type
+ * (see `ListItemNode`). `alone` says the block is, or would be, the
+ * holder's only child; the hook reads nothing else of the holder, so a
+ * class rule can ask its wrapper class before it creates one. Like
+ * {@link liftsFromStructure}, the answer depends on the siblings, so a
+ * holder with the hook checks all its children when visited.
+ */
+type KeepsInStructure = (child: LexicalNode, alone: boolean) => boolean;
+
+function keepsInStructure(holder: ElementNode): null | KeepsInStructure {
+  const hook = (holder as unknown as {INTERNAL_$keepsInStructure?: unknown})
+    .INTERNAL_$keepsInStructure;
+  return typeof hook === 'function' ? (hook as KeepsInStructure) : null;
+}
+
+/** Whether a new `wrapper` would keep `child` as all it holds. */
+function wrapperKeeps(
+  wrapper: Klass<ElementNode>,
+  child: LexicalNode,
+): boolean {
+  const hook = keepsInStructure(wrapper.prototype);
+  return hook !== null && hook.call(wrapper.prototype, child, true);
+}
+
+/**
  * What a holder of inline content does with each child: keeps it, joins it
  * (a plain paragraph, not in an inline element), or lifts it out (any other
- * block, or an allowed child the holder's hook lifts). Disallowed inline
- * content with nowhere to go (a misdeclared class) is kept, never dropped.
+ * block, or an allowed child the holder's hook lifts). A block the holder's
+ * keep hook accepts is kept. Disallowed inline content with nowhere to go (a
+ * misdeclared class) is kept, never dropped.
  */
 function inlineRuleKinds(
   holder: ElementNode,
@@ -998,16 +1026,19 @@ function inlineRuleKinds(
 ): ('keep' | 'join' | 'lift')[] {
   const inlineHolder = holder.isInline();
   const lifts = liftsFromStructure(holder);
+  const keeps = keepsInStructure(holder);
   return children.map(c =>
     allows(rule, c)
       ? lifts !== null && lifts.call(holder, c, explicit)
         ? 'lift'
         : 'keep'
-      : !inlineHolder && isJoinableParagraph(rule, c)
-        ? 'join'
-        : isInlineChild(c)
+      : isInlineChild(c)
+        ? 'keep'
+        : keeps !== null && keeps.call(holder, c, children.length === 1)
           ? 'keep'
-          : 'lift',
+          : !inlineHolder && isJoinableParagraph(rule, c)
+            ? 'join'
+            : 'lift',
   );
 }
 
@@ -1027,7 +1058,9 @@ function classRuleKinds(
     allows(rule, c)
       ? 'keep'
       : wrapper !== undefined &&
-          (wrapperChildren === undefined || allows(wrapperChildren, c))
+          (wrapperChildren === undefined ||
+            allows(wrapperChildren, c) ||
+            (!isInlineChild(c) && wrapperKeeps(wrapper, c)))
         ? 'wrap'
         : wrapper !== undefined &&
             wrapperChildren !== undefined &&
@@ -1293,13 +1326,17 @@ const instanceRuleInputsCache = /* @__PURE__ */ new WeakMap<
  * the normalization is `full`, or the holder was never visited in its current
  * or committed version, or what its rule depends on (whether it is a root or
  * shadow root, whether it is inline) changed since, or the holder has a hook
- * that lifts allowed children (see {@link liftsFromStructure}). Otherwise only
+ * that lifts allowed children or keeps disallowed ones (see
+ * {@link liftsFromStructure}, {@link keepsInStructure}). Otherwise only
  * the children to visit can break the rule: every other child was allowed by
  * the same rule after the previous pass, and whether a child is allowed
  * depends on the child alone, which writes it when it changes.
  */
 function $checksAllChildren(holder: ElementNode, ctx: Normalization): boolean {
-  if (liftsFromStructure(holder) !== null) {
+  if (
+    liftsFromStructure(holder) !== null ||
+    keepsInStructure(holder) !== null
+  ) {
     // Whether a child is allowed depends on its siblings too.
     return true;
   }

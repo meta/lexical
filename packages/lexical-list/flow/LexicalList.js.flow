@@ -32,6 +32,13 @@ declare export function $createListNode(
   start?: number,
 ): ListNode;
 declare export function $getListDepth(listNode: ListNode): number;
+declare export function $isBlockListItem(
+  node: ?LexicalNode,
+  editor?: LexicalEditor,
+): boolean;
+declare export function $isWrapperListItemNode(
+  node: ?LexicalNode,
+): boolean;
 declare export function $getTaskListItemChecked(
   listItem: ListItemNode,
 ): boolean | void;
@@ -138,6 +145,7 @@ declare export var UPDATE_LIST_START_COMMAND: LexicalCommand<{
 
 export type ListConfig = {
   hasStrictIndent: boolean;
+  blockItemTypes?: ReadonlyArray<string>;
 };
 declare export var ListExtension: LexicalExtension<ListConfig, "@lexical/list/List", NamedSignalsOutput<ListConfig>, void>;
 declare export var CheckListExtension: LexicalExtension<ExtensionConfigBase, "@lexical/list/CheckList", void, void>;

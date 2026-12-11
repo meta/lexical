@@ -28,6 +28,35 @@ export interface ListConfig {
    */
   hasStrictIndent: boolean;
   shouldPreserveNumbering: boolean;
+  /**
+   * The node types (`getType()`) a list item may hold as a block item: a
+   * block that is all an item holds stays in the list, drawn under the item
+   * before it with no marker or number of its own, like a nested list (for
+   * example `['table', 'code']` for a table or code block written inside a
+   * Markdown list item). Any other block in a list item is lifted out of the
+   * list, as before.
+   *
+   * - A block item always has an item before it: one left first in its list
+   *   (its item deleted, or turned into a paragraph by Enter or Backspace)
+   *   leaves the list with it.
+   * - Content after the block in the same item (a paragraph indented under
+   *   it in Markdown) starts a new item, numbered after it.
+   * - `@lexical/mdast` and `@lexical/markdown` write a block item indented
+   *   under the item before it and read it back there (`@lexical/markdown`
+   *   for code blocks, the one kept block it has a transformer for); HTML
+   *   export writes it inside the previous `<li>`.
+   * - Every editor that reads or writes such content needs the same value (a
+   *   server-side HTML export included: without it, a block item is exported
+   *   as a numbered item of its own), and every client of a collaborative
+   *   document: a client without it lifts every block item of a list out
+   *   when it writes that list.
+   * - Set it when the editor is built: changing it later does not
+   *   restructure or renumber lists already in the editor.
+   *
+   * Default: none. Requires `NodeStructureExtension` for the normalization to
+   * keep them.
+   */
+  blockItemTypes?: readonly string[];
 }
 
 /**
@@ -39,6 +68,7 @@ export const ListExtension = defineExtension({
     return namedSignals(config);
   },
   config: safeCast<ListConfig>({
+    blockItemTypes: [],
     hasStrictIndent: false,
     shouldPreserveNumbering: false,
   }),

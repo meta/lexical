@@ -1508,3 +1508,15 @@ describe('MdastHtmlExtension', () => {
     });
   });
 });
+
+describe('a list item that opens with an HTML block', () => {
+  it('keeps its text (an item opening with a paragraph is not a block item)', () => {
+    using editor = createEditor();
+    editor.update(() => $convertFromMarkdownString('- <p>hello</p>\n- two'), {
+      discrete: true,
+    });
+    const out = editor.read(() => $convertToMarkdownString());
+    expect(out).toContain('hello');
+    expect(out).toContain('two');
+  });
+});

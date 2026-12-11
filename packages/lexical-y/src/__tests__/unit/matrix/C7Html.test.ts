@@ -20,6 +20,7 @@ import {
 } from '@lexical/extension';
 import {$generateHtmlFromNodes, DOMImportExtension} from '@lexical/html';
 import {BlockIdHTMLExtension} from '@lexical/html/BlockIdHTMLExtension';
+import {$isBlockListItem} from '@lexical/list';
 import {
   $getEditor,
   $getRoot,
@@ -91,6 +92,23 @@ function $ids(): {all: string[]; exportable: string[]} {
   };
   walk($getRoot(), false);
   return {all, exportable};
+}
+
+/** For each list block item with an id, the type of the block it holds. */
+function $blockItemHeldTypes(): [string, string][] {
+  const out: [string, string][] = [];
+  const walk = (node: LexicalNode) => {
+    if ($isElementNode(node)) {
+      const id = $getBlockId(node);
+      const held = node.getFirstChild();
+      if (id !== null && held !== null && $isBlockListItem(node)) {
+        out.push([id, held.getType()]);
+      }
+      node.getChildren().forEach(walk);
+    }
+  };
+  walk($getRoot());
+  return out;
 }
 
 /** Each block that carries an id, as [id, type], holders of one id apart. */
@@ -186,11 +204,18 @@ describe('C1/C2: HTML export and import with block ids, every shape', () => {
                 // that type (it makes none for nodes without an importer,
                 // such as the playground's containers and decorators).
                 const typeOf = new Map(editor.read($blockTypes));
+                // A list's block item comes back only where import makes the
+                // block it holds (this app has no code block importer).
+                const heldOf = new Map(editor.read($blockItemHeldTypes));
                 const imported = reader.read($blockTypes);
                 const madeTypes = new Set(imported.map(([, type]) => type));
                 for (const id of written) {
                   const type = typeOf.get(id) ?? '';
-                  if (!madeTypes.has(type)) {
+                  const heldType = heldOf.get(id);
+                  if (
+                    !madeTypes.has(type) ||
+                    (heldType !== undefined && !madeTypes.has(heldType))
+                  ) {
                     continue;
                   }
                   const holders = imported.filter(([x]) => x === id);

@@ -46,6 +46,7 @@ export {
   REMOVE_LIST_COMMAND,
   UPDATE_LIST_START_COMMAND,
 } from './registerList';
+export {$isBlockListItem, $isWrapperListItemNode} from './utils';
 export {WordListImportExtension} from './WordListImportExtension';
 
 export {

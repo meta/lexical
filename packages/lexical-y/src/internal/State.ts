@@ -457,7 +457,12 @@ export class Roles {
       return 'container';
     }
     const p = this.$role(parent);
-    if (p === 'line' && !parent.isShadowRoot() && this.$isNestedLine(node)) {
+    if (
+      p === 'line' &&
+      !parent.isShadowRoot() &&
+      !$keepsAsBlock(parent as ElementNode, node) &&
+      this.$isNestedLine(node)
+    ) {
       // A line written inside a line (an update without the normalization,
       // which then lifts it out) is stored as lines of the container, the
       // way the normalization leaves it (see Writer#$pushLine). Invariant:
@@ -535,6 +540,26 @@ export class Roles {
     }
     invariant(false, '@lexical/y: node is not attached');
   }
+}
+
+/**
+ * Whether `line` keeps `child` as a block of its own, under the editor's
+ * structure (a list item's block item, see `ListConfig.blockItemTypes` in
+ * `@lexical/list`): the normalization leaves it there, so it is stored in
+ * the line as a node of its own (as a table in a list item is), not as
+ * lines of the container.
+ */
+function $keepsAsBlock(line: ElementNode, child: LexicalNode): boolean {
+  const hook = (line as unknown as {INTERNAL_$keepsInStructure?: unknown})
+    .INTERNAL_$keepsInStructure;
+  return (
+    typeof hook === 'function' &&
+    (hook as (held: LexicalNode, alone: boolean) => boolean).call(
+      line,
+      child,
+      line.getChildrenSize() === 1,
+    ) === true
+  );
 }
 
 /**

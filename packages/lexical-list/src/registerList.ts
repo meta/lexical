@@ -36,7 +36,7 @@ import {
 } from './formatList';
 import {$isListItemNode, ListItemNode} from './LexicalListItemNode';
 import {$isListNode, ListNode} from './LexicalListNode';
-import {$getListDepth} from './utils';
+import {$getListDepth, $isWrapperListItemNode} from './utils';
 
 export const UPDATE_LIST_START_COMMAND: LexicalCommand<{
   listNodeKey: NodeKey;
@@ -234,7 +234,7 @@ export function registerListStrictIndentTransform(
 ): () => void {
   const $formatListIndentStrict = (listItemNode: ListItemNode): void => {
     const listNode = listItemNode.getParent();
-    if ($isListNode(listItemNode.getFirstChild()) || !$isListNode(listNode)) {
+    if ($isWrapperListItemNode(listItemNode) || !$isListNode(listNode)) {
       return;
     }
 

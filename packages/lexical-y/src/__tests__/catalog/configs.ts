@@ -33,6 +33,14 @@ export const CONFIG_DIMENSIONS = {
   /** BlockIdHTMLExtension's export option (`'handle'` where handles exist). */
   htmlExport: ['absent', 'false', 'true', 'handle'],
 
+  /**
+   * `ListConfig.blockItemTypes`: a table and a code block kept in their list
+   * item (the default, which `list/number-block-items` needs), or off, the
+   * setting every room written before the option uses (`C1ReadEqualsFresh`
+   * runs every other shape with it off too).
+   */
+  listBlockItems: ['on', 'off'],
+
   /** Comments: none, MarkNode, MarkStateExtension, a defineMarkExtension flavor. */
   marks: ['none', 'mark-node', 'mark-state', 'mark-flavor'],
 
@@ -70,6 +78,7 @@ export const DEFAULT_CONFIG: CatalogConfig = {
   dom: 'headless',
   editor: 'extensions',
   htmlExport: 'absent',
+  listBlockItems: 'on',
   marks: 'none',
   onError: 'rethrow',
   readOnly: 'none',
