@@ -101,12 +101,7 @@ function build(blocks: number) {
  * follow-up that renames that block, as BlockIdExtension's naming update
  * does: tagged as it, in an update of its own.
  */
-function keystroke(
-  editor: LexicalEditor,
-  at: number,
-  k: number,
-  name = `renamed-${k}`,
-): void {
+function keystroke(editor: LexicalEditor, at: number, k: number): void {
   editor.update(
     () => {
       const line = $getRoot().getChildAtIndex(at) as ElementNode;
@@ -116,7 +111,11 @@ function keystroke(
   );
   editor.update(
     () => {
-      $setState($getRoot().getChildAtIndex(at)!, blockIdState, name);
+      $setState(
+        $getRoot().getChildAtIndex(at)!,
+        blockIdState,
+        `renamed-${at}-${k}`,
+      );
     },
     {discrete: true, tag: 'block-id-repair'},
   );
@@ -159,13 +158,13 @@ test('naming follow-ups cost the same at matching positions and stay bounded at 
   expect(checks).toBe((2 * samples.length + 1) * (WARM + KEYS));
   const stored = (editor: LexicalEditor, at: number) =>
     editor.read(() => $getState($getRoot().getChildAtIndex(at)!, blockIdState));
-  const last = `renamed-${WARM + KEYS - 1}`;
+  const last = (at: number) => `renamed-${at}-${WARM + KEYS - 1}`;
   for (const {at, bigMs, smallMs} of samples) {
-    expect(stored(big, at)).toBe(last);
-    expect(stored(small, at)).toBe(last);
+    expect(stored(big, at)).toBe(last(at));
+    expect(stored(small, at)).toBe(last(at));
     expect(median(bigMs)).toBeLessThan(3 * median(smallMs) + 0.1);
   }
-  expect(stored(big, BLOCKS - 1)).toBe(last);
+  expect(stored(big, BLOCKS - 1)).toBe(last(BLOCKS - 1));
   expect(median(endMs)).toBeLessThan(END_CEILING_MS);
 
   // Count exports separately so the spy does not affect the timing samples.
