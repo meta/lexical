@@ -1440,10 +1440,6 @@ function diffKey(d: string | null): string {
   return `${tail}.${field}`;
 }
 
-function normJson(p: FPeer): string {
-  return JSON.stringify(stripLimits(JSON.parse(p.json())));
-}
-
 function checkPeers(world: World, phase: string) {
   // Take one snapshot per peer at this checkpoint. Most checkpoints already
   // match byte for byte, so only normalize field order and documented limits
@@ -1576,16 +1572,22 @@ function checkFinal(world: World) {
   for (const w of fresh.warnings) {
     world.fail('fresh-warn:' + norm(w), w);
   }
-  if (normJson(fresh) !== normJson(a)) {
-    const dk = diffKey(
-      jsonDiff(JSON.parse(normJson(a)), JSON.parse(normJson(fresh))),
-    );
-    world.fail(
-      (converged ? 'fresh-mismatch:' : 'fresh-mismatch(diverged):') + dk,
-      `${jsonDiff(JSON.parse(normJson(a)), JSON.parse(normJson(fresh)))}\npeer: ${a.describe()}\nfresh: ${fresh.describe()}`,
-    );
+  const raw = a.json();
+  const state = JSON.parse(raw);
+  const freshRaw = fresh.json();
+  if (freshRaw !== raw) {
+    const expected = stripLimits(state);
+    const actual = stripLimits(JSON.parse(freshRaw));
+    if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+      const difference = jsonDiff(expected, actual);
+      world.fail(
+        (converged ? 'fresh-mismatch:' : 'fresh-mismatch(diverged):') +
+          diffKey(difference),
+        `${difference}\npeer: ${a.describe()}\nfresh: ${fresh.describe()}`,
+      );
+    }
   }
-  for (const s of canonical(JSON.parse(a.json()))) {
+  for (const s of canonical(state)) {
     world.fail('shape:' + s, a.describe());
   }
   const {counts, frags} = a.editor.getEditorState().read($tokensOf);
