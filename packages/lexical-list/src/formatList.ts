@@ -16,6 +16,7 @@ import {
   $findMatchingParent,
   $getChildCaretAtIndex,
   $getEditor,
+  $getNodeByKey,
   $getSelection,
   $getSlotHost,
   $isBlockContainer,
@@ -672,6 +673,14 @@ function $moveWithBlockItems(
       owned.push(next);
     }
   }
+  // Taking the block items out moves a selection point in one of them onto
+  // the item before it: keep the points, to put them back after.
+  const selection = $getSelection();
+  const points = $isRangeSelection(selection)
+    ? [selection.anchor, selection.focus].map(
+        point => [point.key, point.offset, point.type] as const,
+      )
+    : null;
   for (const item of owned) {
     item.remove(true);
   }
@@ -680,6 +689,14 @@ function $moveWithBlockItems(
   for (const item of owned) {
     after.insertAfter(item);
     after = item;
+  }
+  const now = $getSelection();
+  if (points !== null && owned.length > 0 && $isRangeSelection(now)) {
+    const [[aKey, aOffset, aType], [fKey, fOffset, fType]] = points;
+    if ($getNodeByKey(aKey) !== null && $getNodeByKey(fKey) !== null) {
+      now.anchor.set(aKey, aOffset, aType);
+      now.focus.set(fKey, fOffset, fType);
+    }
   }
 }
 
