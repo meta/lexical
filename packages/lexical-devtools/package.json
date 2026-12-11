@@ -34,17 +34,17 @@
     "zustand": "^5.0.12"
   },
   "devDependencies": {
-    "@babel/plugin-transform-flow-strip-types": "^8.0.1",
-    "@babel/preset-react": "^8.0.1",
+    "@babel/plugin-transform-flow-strip-types": "^8.1.5",
+    "@babel/preset-react": "^8.1.5",
     "@lexical/devtools-core": "workspace:*",
     "@rollup/plugin-babel": "^7.1.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^6.1.1",
+    "@vitejs/plugin-react": "^6.3.1",
     "lexical": "workspace:*",
     "typescript": "^6.0.3",
-    "vite": "^8.3.3",
-    "wxt": "^0.21.4"
+    "vite": "^8.4.1",
+    "wxt": "^0.21.5"
   },
   "sideEffects": false
 }

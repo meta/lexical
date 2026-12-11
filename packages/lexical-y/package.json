@@ -19,8 +19,8 @@
   },
   "devDependencies": {
     "@y/y": "14.0.0-rc.29",
-    "lib0": "1.0.0-rc.36",
-    "ywasm": "0.28.0",
+    "lib0": "1.0.0-0",
+    "ywasm": "0.28.2",
     "ywasm-0.23": "npm:ywasm@0.23.5"
   },
   "peerDependencies": {

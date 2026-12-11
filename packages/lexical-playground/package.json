@@ -57,21 +57,21 @@
     "yjs": "^13.6.31"
   },
   "devDependencies": {
-    "@babel/plugin-transform-flow-strip-types": "^8.0.1",
-    "@babel/preset-react": "^8.0.1",
+    "@babel/plugin-transform-flow-strip-types": "^8.1.5",
+    "@babel/preset-react": "^8.1.5",
     "@prettier/sync": "^0.6.1",
     "@rollup/plugin-babel": "^7.1.0",
     "@rollup/plugin-commonjs": "^29.0.3",
-    "@types/lodash": "^4.17.25",
+    "@types/lodash": "^4.17.28",
     "@types/lodash-es": "^4.14.182",
-    "@vitejs/plugin-react": "^6.1.1",
-    "@y/protocols": "1.0.6-rc.1",
-    "lib0": "1.0.0-rc.36",
+    "@vitejs/plugin-react": "^6.3.1",
+    "@y/protocols": "1.0.6-0",
+    "lib0": "1.0.0-0",
     "rollup-plugin-copy": "^3.5.0",
-    "terser": "^5.51.2",
-    "vite": "^8.3.3",
+    "terser": "^5.51.4",
+    "vite": "^8.4.1",
     "vite-plugin-static-copy": "^4.1.1",
-    "ws": "^8.20.0"
+    "ws": "^8.23.1"
   },
   "sideEffects": false
 }
