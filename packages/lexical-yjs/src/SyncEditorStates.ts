@@ -18,11 +18,13 @@ import {
   $getSelection,
   $getWritableNodeState,
   $isRangeSelection,
+  $isSlotChild,
   $isTextNode,
   COLLABORATION_TAG,
   type EditorState,
   HISTORIC_TAG,
   type NodeKey,
+  type NodeMap,
   SKIP_SCROLL_INTO_VIEW_TAG,
 } from 'lexical';
 import {
@@ -355,6 +357,55 @@ function $ensureEditorNotEmpty() {
 
 type IntentionallyMarkedAsDirtyElement = boolean;
 
+/**
+ * Whether an update's dirty marks name every node it changed, so the sync
+ * below may skip the children it did not mark, as the reconciler does. An
+ * ordinary update clones and marks each node it writes, with its ancestors,
+ * a removed node included, so a node it did not mark is the same instance
+ * over the same subtree as before. setEditorState swaps in other nodes and
+ * marks only the root, and a node it reverts may keep its parent's instance.
+ */
+function $dirtyMarksAreComplete(
+  prevNodeMap: NodeMap,
+  nextNodeMap: NodeMap,
+  dirtyElements: Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
+  dirtyLeaves: Set<NodeKey>,
+): boolean {
+  const isMarked = (key: NodeKey) =>
+    dirtyElements.has(key) || dirtyLeaves.has(key);
+  let added = 0;
+  for (const [key, node] of nextNodeMap) {
+    const prevNode = prevNodeMap.get(key);
+    if (prevNode !== node && !isMarked(key)) {
+      return false;
+    }
+    if (prevNode === undefined) {
+      added++;
+    }
+  }
+  if (prevNodeMap.size === nextNodeMap.size - added) {
+    // Nothing was removed.
+    return true;
+  }
+  // A node removed without a mark is only expected when it went with a
+  // removed container, whose children Lexical drops unmarked.
+  for (const [key, node] of prevNodeMap) {
+    if (nextNodeMap.has(key) || isMarked(key)) {
+      continue;
+    }
+    const parentKey =
+      node.__parent !== null
+        ? node.__parent
+        : $isSlotChild(node)
+          ? node.__slotHost
+          : null;
+    if (parentKey === null || nextNodeMap.has(parentKey)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function syncLexicalUpdateToYjs(
   binding: Binding,
   provider: Provider,
@@ -395,13 +446,22 @@ export function syncLexicalUpdateToYjs(
         const movedNodes = currEditorState._movedNodes;
         binding._movedNodeKeys =
           movedNodes === null ? undefined : movedNodes.get(prevNodeMap);
+        // Without complete marks, pass none: every child is synced.
+        const marksAreComplete = $dirtyMarksAreComplete(
+          prevNodeMap,
+          currEditorState._nodeMap,
+          dirtyElements,
+          dirtyLeaves,
+        );
+        const syncDirtyElements = marksAreComplete ? dirtyElements : null;
+        const syncDirtyLeaves = marksAreComplete ? dirtyLeaves : null;
         try {
           collabRoot.syncChildrenFromLexical(
             binding,
             nextLexicalRoot,
             prevNodeMap,
-            dirtyElements,
-            dirtyLeaves,
+            syncDirtyElements,
+            syncDirtyLeaves,
           );
           // Slots live outside the linked-list children channel, so the root's
           // own slot map needs its dedicated diff too (child hosts get theirs
@@ -410,8 +470,8 @@ export function syncLexicalUpdateToYjs(
             binding,
             nextLexicalRoot,
             prevNodeMap,
-            dirtyElements,
-            dirtyLeaves,
+            syncDirtyElements,
+            syncDirtyLeaves,
           );
         } finally {
           binding._movedNodeKeys = prevMovedNodeKeys;

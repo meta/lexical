@@ -529,6 +529,20 @@ export class CollabElementNode {
     // Update
     const nextChildNode = $getNodeByKeyOrThrow(key);
 
+    // With marks that name every change, a child the update did not mark is
+    // the same instance over the same subtree as before, so nothing below it
+    // changed: skip it, as the reconciler does. Without marks (null), sync it.
+    if (
+      dirtyElements !== null &&
+      dirtyLeaves !== null &&
+      !dirtyElements.has(key) &&
+      !dirtyLeaves.has(key) &&
+      prevNodeMap !== null &&
+      prevNodeMap.get(key) === nextChildNode
+    ) {
+      return;
+    }
+
     if (
       childCollabNode instanceof CollabElementNode &&
       $isElementNode(nextChildNode)
