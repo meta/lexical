@@ -1882,9 +1882,9 @@ not merge as a user might expect:
 - **List block items need the same setting on every client.** A table or
   code block kept in a list item (`ListConfig.blockItemTypes` in
   `@lexical/list`) is stored in its item. A client without that setting
-  lifts the block out of the list the next time it writes that item, so an
-  app that turns it on raises its `schemaVersion` first, which opens the
-  room read only on clients that do not have it yet.
+  lifts every block item of a list out of the list when it writes anything
+  in that list, so an app that turns it on raises its `schemaVersion` first,
+  which opens the room read only on clients that do not have it yet.
 - **A shadow-root quote's paragraphs.** `$createQuoteNode({shadowRoot:
   true})` declares inline content, so it is stored as one line, its
   paragraphs as nodes inside that line. Enter in one of them writes the

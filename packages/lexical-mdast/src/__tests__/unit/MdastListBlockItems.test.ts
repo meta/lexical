@@ -175,3 +175,24 @@ describe('an item that holds only a block', () => {
     expect(out).toContain('3. three');
   });
 });
+
+describe('an item that opens with a block', () => {
+  it('keeps its number, the text after the block starting the next item', () => {
+    using editor = createEditor(['table', 'code']);
+    const markdown = [
+      '1. one',
+      '2. ```js',
+      '   x = 1',
+      '   ```',
+      '',
+      '   after',
+      '3. three',
+    ].join('\n');
+    editor.update(() => $convertFromMarkdownString(markdown), {
+      discrete: true,
+    });
+    expect(editor.read(() => $getRoot().getChildren().map($shape))).toEqual([
+      {number: [['one'], [], {block: ['code']}, ['after'], ['three']]},
+    ]);
+  });
+});

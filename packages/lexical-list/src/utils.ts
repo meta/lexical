@@ -244,7 +244,17 @@ export function setListBlockItemTypes(
  * lists changes.
  */
 export function $hasBlockListItemTypes(): boolean {
-  return blockItemTypesByEditor.has($getEditor());
+  const editor = $activeEditorOrNull();
+  return editor !== null && blockItemTypesByEditor.has(editor);
+}
+
+/** The active editor, or null in a read of a state without one. */
+function $activeEditorOrNull(): LexicalEditor | null {
+  try {
+    return $getEditor();
+  } catch (_e) {
+    return null;
+  }
 }
 
 /**
@@ -262,7 +272,9 @@ export function $canBeBlockListItemChild(node: LexicalNode): boolean {
   if (node.isInline()) {
     return false;
   }
-  const types = blockItemTypesByEditor.get($getEditor());
+  const editor = $activeEditorOrNull();
+  const types =
+    editor === null ? undefined : blockItemTypesByEditor.get(editor);
   return types !== undefined && types.has(node.getType());
 }
 
@@ -271,8 +283,8 @@ export function $canBeBlockListItemChild(node: LexicalNode): boolean {
  * is a block it may hold (a table, a code block; see
  * `ListConfig.blockItemTypes`). Like a nested list's wrapper item, a block
  * item belongs to the item before it: it has no marker of its own and takes
- * no number. Reads the active editor's configuration, so it needs an active
- * editor (`editor.read`, an update, or `editorState.read(fn, {editor})`).
+ * no number. Reads the active editor's configuration: in a read of a state
+ * with no editor (`editorState.read(fn)` without `{editor}`), it is false.
  */
 export function $isBlockListItem(
   node: LexicalNode | null | undefined,

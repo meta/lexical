@@ -6,7 +6,7 @@
  *
  */
 
-import {CodeNode} from '@lexical/code-core';
+import {$createCodeNode, CodeNode} from '@lexical/code-core';
 import {configExtension, NodeStructureExtension} from '@lexical/extension';
 import {
   $createListItemNode,
@@ -28,7 +28,7 @@ import {
 } from 'lexical';
 import {describe, expect, test} from 'vitest';
 
-import {readYState, seedYState} from '../../../headless';
+import {editYState, readYState, seedYState} from '../../../headless';
 
 /*
  * A list item may hold a table or code block as a block item (`@lexical/list`
@@ -97,5 +97,48 @@ describe('list block items in a room', () => {
     const y = seedYState(c, $doc);
     const read = readYState(y, c, () => $getRoot().getChildren().map($shape));
     expect(read).toEqual([{number: [['one']]}, 'table', {number: [['two']]}]);
+  });
+});
+
+describe('a client without blockItemTypes (DECISIONS.md D141)', () => {
+  test('lifts every block item of a list it writes in', () => {
+    const on = config(['table', 'code']);
+    const y = seedYState(on, () => {
+      $getRoot().append(
+        $createListNode('number').append(
+          $createListItemNode().append(
+            $createParagraphNode().append($createTextNode('one')),
+            $createTableNodeWithDimensions(2, 2, false),
+          ),
+          $createListItemNode().append($createTextNode('two')),
+          $createListItemNode().append(
+            $createCodeNode().append($createTextNode('x')),
+          ),
+        ),
+      );
+    });
+    // Edit only the code block's text, with the option off.
+    const edited = editYState(
+      y,
+      config([]),
+      () => {
+        const code = $getRoot()
+          .getAllTextNodes()
+          .find(t => t.getTextContent() === 'x');
+        code?.setTextContent('x = 1');
+      },
+      {writer: null},
+    );
+    const state = edited.state;
+    const read = readYState(state, on, () =>
+      $getRoot().getChildren().map($shape),
+    );
+    // Both blocks are out of the list, the table too.
+    expect(read).toEqual([
+      {number: [['one']]},
+      'table',
+      {number: [['two']]},
+      'code',
+    ]);
   });
 });

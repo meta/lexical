@@ -430,6 +430,35 @@ describe('block items, review cases', () => {
   });
 });
 
+describe('block items, fourth review', () => {
+  test('$isBlockListItem is false in a read with no editor', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append($createListNode('number').append($itemWithTable('one')));
+      },
+      {discrete: true},
+    );
+    const kinds = editor
+      .getEditorState()
+      .read(() =>
+        ($getRoot().getFirstChildOrThrow() as ListNode)
+          .getChildren()
+          .map(item => $isBlockListItem(item)),
+      );
+    expect(kinds).toEqual([false, false]);
+    expect(
+      editor.read(() =>
+        ($getRoot().getFirstChildOrThrow() as ListNode)
+          .getChildren()
+          .map(item => $isBlockListItem(item)),
+      ),
+    ).toEqual([false, true]);
+  });
+});
+
 describe('block items, third review', () => {
   test('outdenting a range through a block item at depth 2 keeps it with its item', () => {
     const editor = buildEditor(['table', 'code']);
@@ -547,7 +576,7 @@ describe('block items, second review', () => {
     ]);
   });
 
-  test('an <li> that opens with a block imports with no empty item', () => {
+  test('an <li> that opens with a block keeps its number with an empty item', () => {
     const editor = buildEditor(['table', 'code']);
     const dom = new DOMParser().parseFromString(
       '<ol><li><table><tbody><tr><td>x</td></tr></tbody></table><p>outro</p></li><li>two</li></ol>',
@@ -566,7 +595,10 @@ describe('block items, second review', () => {
       },
       {discrete: true},
     );
-    expect(shape(editor)).toEqual([{number: [['table'], ['outro'], ['two']]}]);
+    // The empty item keeps the <li>'s number; the table belongs to it.
+    expect(shape(editor)).toEqual([
+      {number: [[], ['table'], ['outro'], ['two']]},
+    ]);
   });
 
   test('the checklist arrow keys step past a block item that ends a nested list', () => {

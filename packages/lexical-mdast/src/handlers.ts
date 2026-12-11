@@ -357,15 +357,35 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
       $append(item, ctx.importNode(child));
     }
   }
-  // An item whose only content is a block it may hold as a block item (a
-  // table, a code block: ListConfig.blockItemTypes) keeps its own number:
-  // an empty item, then the block item, as `2. - a` keeps an empty item
-  // before its nested list.
-  if (item.getChildrenSize() === 1 && $isBlockListItem(item)) {
-    const empty = $createListItemNode(
-      typeof node.checked === 'boolean' ? node.checked : undefined,
-    );
-    return [empty, item, ...extraItems];
+  // An item that opens with a block it may hold as a block item (a table, a
+  // code block: ListConfig.blockItemTypes) keeps its own number: an empty
+  // item, then the block item, as `2. - a` keeps an empty item before its
+  // nested list. What follows the block in the item starts the next item.
+  const first = item.getFirstChild();
+  if (
+    first !== null &&
+    ($isElementNode(first) || $isDecoratorNode(first)) &&
+    !first.isInline()
+  ) {
+    const blockItem = $createListItemNode().append(first);
+    if ($isBlockListItem(blockItem)) {
+      const empty = $createListItemNode(
+        typeof node.checked === 'boolean' ? node.checked : undefined,
+      );
+      return [
+        empty,
+        blockItem,
+        ...(item.isEmpty() ? [] : [item]),
+        ...extraItems,
+      ];
+    }
+    // Not a block item: back where it was.
+    const rest = item.getFirstChild();
+    if (rest === null) {
+      item.append(first);
+    } else {
+      rest.insertBefore(first);
+    }
   }
   return [item, ...extraItems];
 };
