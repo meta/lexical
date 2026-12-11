@@ -55,7 +55,10 @@ test('shipped source reads no process.env but NODE_ENV', () => {
 // sees the document. Written raw, an attribute is set where Yjs has it now,
 // and the write brings back what that change deleted. The root's records
 // (the layout and schema versions written, and the pinned storage of a
-// type) are written raw: they are not content the editor shows. The scan is
+// type) are written raw: they are not content the editor shows. So is the
+// initial content's root NodeState (rootStateUpdate), written into a
+// scratch copy of the document no binding reads, whose update the binding
+// then applies as it applies the seed's. The scan is
 // syntactic (the TypeScript AST of each internal module): it lists every
 // use of a Y.Node method that writes attributes (`setAttr`, `deleteAttr`,
 // `clearAttrs`, `applyDelta`), called or not, and every call shaped like
@@ -159,6 +162,7 @@ test('internal writes of node attributes go through Seen', () => {
   expect(found).toEqual([
     'Binding.ts recordSchema: root.setAttr(key)',
     'Binding.ts $writeInitial: root.setAttr(SCHEMA_PREFIX + this.options.schemaVersion)',
+    'Binding.ts rootStateUpdate: sroot.setAttr(name)',
     'Binding.ts recordPins: root.setAttr(PIN_PREFIX + type)',
     'Ident.ts writeIdentityRecord: root.setAttr(LAYOUT_PREFIX + IDENTITY_LAYOUT_VERSION)',
   ]);

@@ -17,8 +17,8 @@
 //   its own fields.
 // The editing client kept it while every other client and a fresh reader did
 // not, with no warning. An emptied text node is now read back after the
-// write (removed), with a warning; root NodeState is left as it is (apps
-// share document metadata there themselves), a documented limit.
+// write (removed), with a warning. Root NodeState is stored on the root
+// type since D141 (D113 left it on the editor that set it).
 
 import {$createCodeHighlightNode, $createCodeNode} from '@lexical/code';
 import {
@@ -383,10 +383,10 @@ describe('an app that empties a token in every read is read back a bounded numbe
   }
 });
 
-// NodeState on the root is not stored (the document stores the root's
-// children, not its fields), and is left as it is: apps keep document
-// metadata there and share it themselves (a limit, see D113).
-describe('NodeState on the root stays on the editor that set it', () => {
+// NodeState on the root is stored on the root type, one `s:<key>` attribute
+// per key (D141; it stayed on the editor that set it before, D113's old
+// root clause): every peer and a fresh reader show it.
+describe('NodeState on the root is stored and read by every client', () => {
   for (const gc of [false, true]) {
     test(`gc ${gc}`, async () => {
       const t = await setup(
@@ -401,9 +401,10 @@ describe('NodeState on the root stays on the editor that set it', () => {
       const fresh = await freshReader(t.a);
       const $root = () => $getState($getRoot(), data);
       expect(t.a.read($root)).toBe('meta');
-      expect(fresh.read($root)).toBe('');
-      expect(t.b.read($root)).toBe('');
+      expect(t.b.read($root)).toBe('meta');
+      expect(fresh.read($root)).toBe('meta');
       expect(unstorable(t.a)).toEqual([]);
+      await expectConverged([...t.peers, fresh]);
     });
   }
 });

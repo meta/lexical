@@ -666,6 +666,13 @@ function $setComment(node: LexicalNode, i: number, on: boolean): void {
  * other ids and write the initial content once more.
  */
 function registerCommentState(editor: LexicalEditor): void {
+  // The root's NodeState (see $rootStateOp), registered the same way.
+  const rootShared = editor._nodes.get('root')!.sharedNodeState;
+  for (const config of [rootTitleState, rootTagsState]) {
+    if (!rootShared.sharedConfigMap.has(config.key)) {
+      rootShared.sharedConfigMap.set(config.key, config);
+    }
+  }
   if (COMMENTS_AS_KEYS) {
     return;
   }
@@ -673,6 +680,45 @@ function registerCommentState(editor: LexicalEditor): void {
   if (!sharedConfigMap.has(commentSetState.key)) {
     sharedConfigMap.set(commentSetState.key, commentSetState);
   }
+}
+
+// Root NodeState (D141): a scalar and a set-valued state on the root. In
+// the update of an op (any kind but undo and redo), with probability
+// FUZZ_ROOT_STATE (default 0.15), drawn from the op's own randomness so
+// that the scripts stay the same: the change joins that op's update (and
+// its undo step).
+const rootTitleState = createState('fuzz_root_title', {
+  parse: (v: unknown) => (typeof v === 'string' ? v : ''),
+});
+const rootTagsState = createState('fuzz_root_tags', {
+  parse: arraySetValue(stringValue()),
+});
+const ROOT_STATE_RATE = Number(process.env.FUZZ_ROOT_STATE ?? 0.15);
+
+function $rootStateOp(op: Op): string | null {
+  const frac = (x: number) => x - Math.floor(x);
+  if (frac(op.r[5] * 7919) >= ROOT_STATE_RATE) {
+    return null;
+  }
+  const root = $getRoot();
+  const which = frac(op.r[4] * 104729);
+  const member = `m${Math.floor(frac(op.r[3] * 7907) * 4)}`;
+  if (which < 0.35) {
+    $setState(root, rootTitleState, `t${op.id}`);
+    return `root title t${op.id}`;
+  }
+  if (which < 0.5) {
+    $setState(root, rootTitleState, '');
+    return 'root title cleared';
+  }
+  if (which < 0.8) {
+    $setState(root, rootTagsState, prev =>
+      prev.includes(member) ? prev : [...prev, member],
+    );
+    return `root tag +${member}`;
+  }
+  $setState(root, rootTagsState, prev => prev.filter(m => m !== member));
+  return `root tag -${member}`;
 }
 const URLS = ['https://a.x', 'https://b.x', 'https://c.x'];
 const LIST_TYPES: ListType[] = ['bullet', 'number', 'check'];
@@ -1238,6 +1284,7 @@ function runOp(world: World, round: number, op: Op) {
     world,
   };
   let desc: string | null = null;
+  let rootDesc: string | null = null;
   peer.side.stopCapturing();
   try {
     if (op.k === 'undo' || op.k === 'redo') {
@@ -1254,6 +1301,7 @@ function runOp(world: World, round: number, op: Op) {
       peer.editor.update(
         () => {
           desc = $op(ctx);
+          rootDesc = $rootStateOp(op);
         },
         {discrete: true},
       );
@@ -1308,7 +1356,10 @@ function runOp(world: World, round: number, op: Op) {
   if (desc !== null && REMOVAL_KINDS.has(op.k)) {
     world.removals.push({k: op.k, peer: op.p, round});
   }
-  world.log(`[r${round}] ${name} #${op.id} ${desc ?? `(${op.k} n/a)`}`);
+  world.log(
+    `[r${round}] ${name} #${op.id} ${desc ?? `(${op.k} n/a)`}` +
+      (rootDesc === null ? '' : `; ${rootDesc}`),
+  );
 }
 
 // ---------------------------------------------------------------------------

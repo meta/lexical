@@ -29,6 +29,7 @@ import {
   existingRoot,
   layoutRecordOf,
   readRequirements,
+  rootHoldsContent,
   SUPPORTED_FEATURES,
 } from './Layouts';
 import {integrateHeldBehindGaps} from './LoadFully';
@@ -298,11 +299,9 @@ export function describeYRoom(
   for (const name of [...roots].sort()) {
     const root = existingRoot(doc, name);
     // Live content only, as the runner reads a root: a root whose items and
-    // attributes were all deleted holds nothing to serve.
-    if (
-      root === null ||
-      (root.length === 0 && Object.keys(root.getAttrs()).length === 0)
-    ) {
+    // attributes were all deleted holds nothing to serve, nor does one that
+    // holds only root NodeState (D141).
+    if (root === null || !rootHoldsContent(root)) {
       continue;
     }
     pristine = false;

@@ -21,6 +21,7 @@ import {
 } from '@y/y';
 import {
   $getNodeByKey,
+  $getRoot,
   $getSelection,
   $isElementNode,
   $isLexicalNode,
@@ -64,6 +65,7 @@ import {
   $lineAttrs,
   $nestedGroupOf,
   $nodeAttrs,
+  $rootStateAttrs,
   $stateAttrs,
   $textAttrs,
   type Attrs,
@@ -97,6 +99,8 @@ import {
   ownsMarkerAttr,
   ownsMember,
   ownsNodeAttr,
+  rootStateEntries,
+  rootStateKeyOf,
   RUN_END,
   SET_MEMBER_SEPARATOR,
   stableStringify,
@@ -369,7 +373,117 @@ export type WritePlan = {
    * holds paragraphs (stored nowhere).
    */
   unwritable?: Set<NodeKey>;
+  /**
+   * The keys of the root's NodeState this update changed (see
+   * rootStateChanges), or `'all'` (the initial content), written as the
+   * root type's `s:` attributes (see Writer#$writeRootState).
+   */
+  rootState?: ReadonlySet<string> | 'all';
 };
+
+/**
+ * Before the name of a root NodeState value among a write's holes (see
+ * Writer#holed and YBinding#storedHoles): a value stored in another form
+ * than the editor holds (D141), read back as stored after the write.
+ */
+export const ROOT_HOLE = '\u0000root:';
+
+const hasOwn = (o: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(o, key);
+
+/** Whether `v` is or holds `-0` (in an array or an object, at any depth). */
+function hasNegativeZero(v: unknown, depth = 0): boolean {
+  if (typeof v === 'number') {
+    return Object.is(v, -0);
+  }
+  if (v === null || typeof v !== 'object' || depth > 32) {
+    return false;
+  }
+  for (const x of Object.values(v as Attrs)) {
+    if (hasNegativeZero(x, depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The keys of the root's NodeState that differ between `prev` and `now`,
+ * two versions of the root node. Each key is compared as `now`'s
+ * StateConfig for it reads it (a value `prev` holds unparsed, read since,
+ * is parsed the same way first): reading a key for the first time, which
+ * parses it, is no change, even where the parse gives the default (a value
+ * of another type, which NodeState#toJSON then leaves out), so that what is
+ * stored there stays (D10).
+ */
+export function rootStateChanges(
+  prev: LexicalNode | undefined,
+  now: LexicalNode,
+): Set<string> {
+  const changed = new Set<string>();
+  if (prev !== undefined && prev.__state === now.__state) {
+    return changed;
+  }
+  type Internal = [Record<string, unknown>, Map<AnyStateConfig, unknown>];
+  const internal = (node: LexicalNode | undefined): Internal => {
+    const state = node === undefined ? undefined : node.__state;
+    if (state === undefined) {
+      return [{}, new Map()];
+    }
+    const [unknown = {}, known] = state.getInternalState();
+    return [unknown, known as Map<AnyStateConfig, unknown>];
+  };
+  const before = internal(prev);
+  const after = internal(now);
+  const configs = new Map<string, AnyStateConfig>();
+  for (const [, known] of [after, before]) {
+    for (const config of known.keys()) {
+      if (!configs.has(config.key)) {
+        configs.set(config.key, config);
+      }
+    }
+  }
+  const keys = new Set([
+    ...Object.keys(before[0]),
+    ...Object.keys(after[0]),
+    ...configs.keys(),
+  ]);
+  const valueIn = (
+    [unknown, known]: Internal,
+    key: string,
+    config: AnyStateConfig | undefined,
+  ): unknown => {
+    for (const [c, v] of known) {
+      if (c.key === key) {
+        return v;
+      }
+    }
+    if (config === undefined) {
+      return hasOwn(unknown, key) ? unknown[key] : undefined;
+    }
+    return hasOwn(unknown, key)
+      ? config.parse(unknown[key])
+      : config.defaultValue;
+  };
+  for (const key of keys) {
+    const config = configs.get(key);
+    const a = valueIn(before, key, config);
+    const b = valueIn(after, key, config);
+    if (
+      (config !== undefined ? !config.isEqual(a, b) : !equalValue(a, b)) ||
+      // A -0 the update set (equal to 0 for most comparisons) is written
+      // as 0 and read back so (see $rootStateAttrs): looked for in the
+      // value as stored (its StateConfig's unparse), and only in a value
+      // the update replaced.
+      (!Object.is(a, b) &&
+        hasNegativeZero(config !== undefined ? config.unparse(b) : b) &&
+        !hasNegativeZero(config !== undefined ? config.unparse(a) : a))
+    ) {
+      changed.add(key);
+    }
+  }
+  return changed;
+}
 
 export class Writer {
   /** What the write sees of the document now (see liveView). */
@@ -611,6 +725,11 @@ export class Writer {
       if (role === 'root') {
         if (childrenChanged(node as ElementNode)) {
           plan.structural.add(key);
+        }
+        // Its NodeState, stored on the root type (D141).
+        const changed = rootStateChanges(prevMap.get(key), node.getLatest());
+        if (changed.size > 0) {
+          plan.rootState = changed;
         }
         continue;
       }
@@ -911,8 +1030,70 @@ export class Writer {
         }
       }
     }
+    if (plan.rootState !== undefined) {
+      this.$writeRootState(plan.rootState);
+    }
     this.unmapDeleted();
     this.checkHeldKept();
+  }
+
+  /**
+   * Write the root's NodeState keys `keys` (`'all'`: every key) on the root
+   * type, one `s:<key>` attribute per key and one `s:<key>\u001f<member>`
+   * entry per member of a set-valued state (see $rootStateAttrs), in this
+   * write's transaction (one undo step with the rest of the update). Only
+   * what differs from what the write sees stored (see Unread) is set, and
+   * only entries of those keys are deleted: a key or member the update did
+   * not change keeps what is stored, a collaborator's included (D141).
+   */
+  $writeRootState(keys: ReadonlySet<string> | 'all'): void {
+    const root = this.state.root;
+    const holes: string[] = [];
+    // Only the keys this update changed are encoded: another client's value
+    // this editor cannot encode is no concern of this write.
+    const desired = $rootStateAttrs($getRoot(), true, holes, keys);
+    const current = rootStateEntries(attrsOfIn(this.view, root) as Attrs);
+    const changed = (name: string): boolean => {
+      if (keys === 'all') {
+        return true;
+      }
+      const {key, set, member} = rootStateKeyOf(name);
+      if (set === null) {
+        return keys.has(key);
+      }
+      if (
+        member === undefined &&
+        desired[name] !== true &&
+        current[name] !== true
+      ) {
+        // A name with U+001F in it holding another value than `true` (a
+        // raw writer's) is not a member entry: readers read it as a key of
+        // its own (see rootStateFromAttrs), which this update may change.
+        return keys.has(key);
+      }
+      // A member of a changed set (see rootStateName and
+      // rootStateMemberName), set to `true`: another value under such a name
+      // is a raw writer's, kept (D10).
+      return (
+        keys.has(set) && (desired[name] === true || current[name] === true)
+      );
+    };
+    for (const name of holes) {
+      if (changed(name)) {
+        // Read back as stored once written (see YBinding#storedHoles).
+        this.holed.add(ROOT_HOLE + name);
+      }
+    }
+    for (const k of Object.keys(desired)) {
+      if (changed(k) && !equalValue(current[k], desired[k])) {
+        setAttrIn(this.view, root, k, desired[k], this.tr);
+      }
+    }
+    for (const k of Object.keys(current)) {
+      if (!hasOwn(desired, k) && changed(k)) {
+        deleteAttrIn(this.view, root, k, this.tr);
+      }
+    }
   }
 
   /**

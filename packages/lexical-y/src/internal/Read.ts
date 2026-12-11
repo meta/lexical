@@ -23,6 +23,7 @@ import {
   $createTextNode,
   $getEditor,
   $getNodeByKey,
+  $getRoot,
   $getSelection,
   $getWritableNodeState,
   $isDecoratorNode,
@@ -30,6 +31,7 @@ import {
   $isLineBreakNode,
   $isParagraphNode,
   $isRangeSelection,
+  $isRootNode,
   $isTextNode,
   $parseSerializedNode,
   $setSelection,
@@ -37,6 +39,7 @@ import {
   type Klass,
   type LexicalNode,
   type NodeKey,
+  type RootNode,
   type SerializedLexicalNode,
   TextNode,
 } from 'lexical';
@@ -70,6 +73,7 @@ import {
   $lineAttrs,
   $lineBreakAttrs,
   $nodeAttrs,
+  $rootStateAttrs,
   $schemaJSON,
   $setTextFields,
   $textAttrs,
@@ -109,6 +113,8 @@ import {
   ownedFieldsOf,
   ownsMarkerAttr,
   ownsNodeAttr,
+  rootStateEntries,
+  rootStateFromAttrs,
   SEGMENT_KEY,
   SET_MEMBER_SEPARATOR,
   stableStringify,
@@ -124,7 +130,7 @@ import {
   wrappersFromAttrs,
   type WrapperValue,
 } from './Schema';
-import {copyStart, Folder, frontierOf, shownAttrs} from './Seen';
+import {attrsOfIn, copyStart, Folder, frontierOf, shownAttrs} from './Seen';
 import {
   heldRuns,
   isGoneIn,
@@ -523,6 +529,9 @@ export class Reader {
   private $readFullInner(cs: CS, el: ElementNode): void {
     this.fresh.add(cs.y);
     this.rebuilt.add(cs);
+    if (cs.y === this.state.root && $isRootNode(el)) {
+      this.$readRootState(el);
+    }
     if (cs.kind === 'i') {
       this.$setChildren(
         el,
@@ -552,6 +561,30 @@ export class Reader {
     const {units, tops} = this.$materialize(cs, el, parsed, old);
     this.$setChildren(el, tops);
     this.$commitUnits(cs, 0, old.length, units, old);
+  }
+
+  /**
+   * Give the root node `root` the NodeState the root type stores (its `s:`
+   * attributes, see rootStateFromAttrs), as a remote read gives a stored
+   * node its attributes: a key this editor does not know stays unknown
+   * NodeState, written back as it is (D10). Nothing changes where the root
+   * already shows what is stored (D141).
+   */
+  private $readRootState(root: RootNode): void {
+    const stored = rootStateEntries(attrsOfIn(this.view, this.state.root));
+    const shown = $rootStateAttrs(root, false);
+    const keys = new Set([...Object.keys(stored), ...Object.keys(shown)]);
+    let same = true;
+    for (const k of keys) {
+      if (!equalValue(stored[k], shown[k])) {
+        same = false;
+        break;
+      }
+    }
+    if (same) {
+      return;
+    }
+    this.$updateStored(root, () => $applyRootState(root, stored));
   }
 
   /**
@@ -692,6 +725,11 @@ export class Reader {
     const fullReads = new Set<CS>();
     for (const [y, keys] of attrKeys) {
       if (y === state.root) {
+        // Its records are the binding's (see YBinding#readChange); its
+        // NodeState entries are the root node's (D141).
+        if ([...keys].some(k => k.startsWith(STATE_PREFIX))) {
+          this.$readRootState($getRoot());
+        }
         continue;
       }
       if (y.name === MARKER) {
@@ -3738,6 +3776,14 @@ function $restoreNode(node: LexicalNode, was: Record<string, unknown>): void {
     }
   }
   Object.assign(writable, was);
+}
+
+/**
+ * Give the root node `root` the NodeState stored as the root type's `s:`
+ * attributes `attrs` (see rootStateFromAttrs), as a reader shows it.
+ */
+export function $applyRootState(root: RootNode, attrs: Attrs): void {
+  $setStateInOrder(root, rootStateFromAttrs(attrs, $getEditor()));
 }
 
 /**

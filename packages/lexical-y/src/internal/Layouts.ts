@@ -59,6 +59,24 @@ export type LayoutRecord =
   | {readonly kind: 'layout'; readonly layout: number};
 
 /**
+ * Whether `root` holds content: live items, or a live attribute that is not
+ * the root's NodeState (`s:` names, D141). A root that holds only root
+ * NodeState (a seed's, which a relay that splits updates by client can
+ * deliver before the seed) holds none, as the binding's seed counts it.
+ */
+export function rootHoldsContent(root: YNode): boolean {
+  if (root.length > 0) {
+    return true;
+  }
+  for (const name of Object.keys(root.getAttrs())) {
+    if (!name.startsWith('s:')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * The layout `root` records: the highest of its `lexical-y:<n>` attributes,
  * the first one that is not a version (an integer from 1 set to true), or
  * none. As the binding's layout gate reads it.
