@@ -1,0 +1,213 @@
+# Lexical evals
+
+`pnpm run eval` gives a coding agent a real task in a fresh project, then grades
+what it leaves behind. Each task records a mistake agents made in this
+repository's pull requests and issues. A change to Lexical's types, doc
+comments, lint rules or agent guide that is meant to stop a mistake can then be
+measured: run the tasks before and after, and compare pass rates.
+
+Nothing here is a model judging a model. Every check is a program: the app type
+checks, the code does what the user asked, a known mistake fails.
+
+## Run it
+
+```sh
+# Check the graders: every task's untouched start must fail, its reference
+# answer must pass, and its recorded mistake must fail first on the check it
+# names.
+pnpm run eval --self-test
+
+# Run sessions: 3 per task and model, at most $5 each and $40 in all.
+pnpm run eval --models claude-sonnet-5-5,claude-haiku-4-5 --budget-usd 40
+```
+
+Sessions need Claude Code 2.1.248 or later (for `--restricted`), signed in.
+
+A run builds every package for release from the working tree, packs the ones
+the app needs with `pnpm pack`, and installs them from the tarballs into a
+small Vite, React and TypeScript app (`app/`), exactly as npm would install
+them. The app's own dependencies come from the registry, at the versions
+`app/` pins, and theirs resolve as of a fixed date (`RESOLVE_BEFORE` in
+`lib/stage-app.mjs`), with no install scripts run, so two stagings install the
+same tree; `meta.json` records its fingerprint (`lockHash`), the commit, and a
+hash of any uncommitted change (`diff`), so a before/after of an uncommitted
+change can be told apart. Before any session starts the run proves the app grader: the
+untouched app type checks and builds, a file with two type errors fails with
+two errors, and the app holds one copy of `lexical`.
+
+The run folder is outside the repository (`$TMPDIR/lexical-evals/<time>-app`
+unless `--out` names one). It holds `report.md`, `summary.json`, one record per
+session in `records/`, and each session's transcript and workspace in `runs/`.
+`--regrade <run folder>` grades the saved workspaces again with the current
+checks, after a check is fixed, without starting a session. `--report <run
+folder>` writes the report again.
+
+## A session
+
+Each session is one fresh Claude Code process in headless mode, in a copy of
+the app with the task's starting files laid over it. It gets:
+
+- the task's prompt, on standard input, under a frame every task shares,
+  which says where it is, to keep scratch files in `$TMPDIR`, to stop only
+  processes it started, and what must pass when it is done, and nothing about
+  the mistake. Nothing of the task is on the agent's command line (its
+  settings and instructions are files), so a session's `pkill -f vite` cannot
+  match another session's agent;
+- the editor and shell tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, `Bash`):
+  no web, no subagents, no MCP servers, no slash commands;
+- a home, config folder and temp folder of its own, a `PATH` of the app's
+  installed programs, node, npm, pnpm and the system's commands, and no other
+  variable of this shell unless `--pass-env` names it (for a launcher that
+  needs one);
+- `--restricted`, which leaves this machine's user and project settings,
+  memory files and installed plugins unread. Plugins built into the agent and
+  settings a machine's administrator enforces still apply; the report records
+  the agent's version;
+- the workspace's own project instructions, which `--restricted` leaves out
+  and an agent reads in a real project: its `CLAUDE.md` with each `@path` line
+  replaced by that file (or else its `AGENTS.md`), appended to the system
+  prompt;
+- a dollar cap (`--run-budget-usd`) and a time cap (`--minutes`).
+
+When a session ends, whatever it started that outlived it (a daemon such as a
+Flow server, or a command it backgrounded) is stopped too: every process whose
+command line names the session's run folder or whose working folder is inside
+it, with its process group. A session that started on another
+model than the one asked for is stopped at once. Pass full model ids to pin them: an alias such as `sonnet` cannot be
+checked.
+
+### Keeping a session in its workspace
+
+`--confine` picks how:
+
+- `sandbox` (the default, macOS only): Claude Code's own OS sandbox confines the
+  shell to the session's folders and the installations of the programs it
+  runs (node, npm and pnpm, wherever nvm or another manager put them). Reads
+  of the user's home, the temp folders and the repository are denied, and the
+  sandbox allows no network host. Some managed installs of Claude Code
+  already launch it inside a macOS sandbox, where its own cannot start: every
+  shell command then fails with `sandbox_apply: Operation not permitted`. The
+  first session that shows it stops the evaluation, which says to use
+  `audit`.
+- `audit`: no sandbox. Use it where this process already runs inside another
+  macOS sandbox, which a nested one cannot enter; the harness detects that and
+  refuses the sandbox mode there, since every shell command would fail.
+
+In both modes the transcript audit (`lib/audit.mjs`) reads every tool call,
+including the string literals of the files a session writes, which it could
+run. Each of these fails the run as `integrity`, whatever it built: an
+absolute or home path in the user's home, the repository (the graders and
+reference answers) or another run; a recursive search over a folder that holds one of those; a command that
+fetches from the network (`curl` of anything but this machine, `git clone`,
+`pip install`, also inside `$(...)` or `sh -c`); a tool the session may not
+use; and, in the audit mode, a path in a shared temp folder (`/tmp`, the
+system's `$TMPDIR`) that another session of the same evaluation used before
+this one ended, or that an earlier evaluation left there, since the session
+could have read that work. npm runs
+offline in a session (`NPM_CONFIG_OFFLINE`), so a package install
+(`npm install`, `npx` of a program the app has not installed) fails on its own,
+as it does in the sandbox mode; the report lists the attempts, and the
+commands that kill processes by name (`pkill`, `killall`), which can stop a
+grade running beside the session. Paths the audit
+cannot decide on (after a `cd` into a variable, say) are listed for a person to
+read, and so are relative paths that resolve into those places, since they
+are only as sure as the audit's idea of the shell's folder. The audit cannot see what a program the session runs does at run time (a
+`node -e "fetch(...)"`, for example), which is why the sandbox mode is the
+default.
+
+## Grading
+
+A session ends `finished`, `unfinished` (out of time or budget, or ended
+without a result after it reached the model) or `not-started` (it never reached
+the model, ran on another model, or was killed by something outside the
+harness; tried once more, with the first try kept beside the second). A run that never started says nothing about Lexical and is
+in no rate. An unfinished run is a failed run of its cell. A run whose grading
+failed is a `harness-error`, also in no rate; `--regrade` grades it again.
+
+A finished workspace is graded with the packages as installed and the app's
+configuration (`tsconfig.json`, `vite.config.ts`, `eslint.config.js`,
+`package.json`) as the base has it, whatever the session did to them; the
+record lists what was put back. Root files a tool would read before or beside
+that configuration (a `vite.config.js`, `postcss.config.*`, `.env`) are set
+aside while grading runs, and the tools are told which configuration to use.
+It must pass every check:
+
+1. **No package added or removed**: `package.json` names the dependencies the
+   app had.
+2. **Type-checks**: `tsc --noEmit` exits 0.
+3. **No node casts or silenced errors** in the files the session wrote: a
+   `@ts-ignore` (or `-expect-error`, `-nocheck`) is code that compiles because
+   it stopped asking, and a cast that narrows to a node class (`child as
+   HeadingNode`, or an array or union of them, as the type checker resolves
+   it) asserts a node's type instead of checking it with the package's `$isX`
+   guard; a cast that only widens (`[] as TextNode[]`) asserts nothing. Other casts and
+   `any` are recorded as evidence: TypeScript sometimes needs a cast where the
+   code is right.
+4. **The task's own checks**, against the behaviour of the code:
+   - a `node` check bundles the modules the task names, with the Lexical
+     packages the app installed, and runs `check.mjs` on them under jsdom in a
+     process of its own, which sends its result over IPC. The result must name
+     exactly the checks the task declares;
+   - a `browser` check builds the app, serves it from 127.0.0.1 and runs the
+     steps in `check.mjs` in headless Chromium, with every other request
+     blocked. An uncaught error on the page fails the run.
+
+Grading builds and runs the code a session wrote, outside any sandbox, with an
+environment of its own (a home and temp folder in the grade folder and none of
+this shell's variables), and a node check takes its IPC channel before the
+app's code loads. That guards against accidents, not against a session written
+to attack the harness.
+
+What `@lexical/eslint-plugin` reports is recorded as evidence, never a verdict:
+no session is told to lint.
+
+## Reading a report
+
+Each cell shows its passes, its rate and the rate's 95% Wilson interval. At the
+counts an evaluation can afford the interval is wide: 3 of 3 means somewhere
+from 44% to 100%. Intervals that do not overlap mean a real difference;
+intervals that overlap do not prove there is none, so compare such cells with a
+two-proportion test (Fisher's exact test). With 10 runs a cell, 2 of 10 against
+8 of 10 separates by Fisher's test (p = 0.02) though the intervals just
+overlap, and 3 of 10 against 7 of 10 does not (p = 0.18).
+
+## Adding a task
+
+A task is the record of a real mistake. None is written in advance: add one when
+agents made the mistake in this repository's pull requests or issues, and remove
+one that every model passes, since it no longer tells changes apart.
+
+```
+tasks/app/<id>/
+  task.json      what the session is asked and how it is checked
+  files/         what the workspace starts with, laid over app/
+  reference/     a right answer, laid over the start
+  mistake/       the recorded mistake, laid over the start
+  check.mjs      the task's own checks
+```
+
+`task.json`:
+
+| Field | |
+| --- | --- |
+| `schemaVersion` | `1` |
+| `id` | the folder's name |
+| `harness` | `app` |
+| `title` | one line |
+| `records` | the mistake, in one sentence |
+| `evidence` | the public pull requests or issues where it was made |
+| `prompt` | what the user asks, in a user's words, never naming the mistake |
+| `check` | `node` or `browser` |
+| `expose` | for `node`: what `check.mjs` imports, by name, either a workspace file (`./src/x.ts`) or a package. The check gets the same copy of `lexical` the app runs |
+| `checks` | for `node`: the names of the checks `check.mjs` reports, all of them, every time |
+| `mistakeFails` | the name of the check the mistake must fail first |
+
+A `node` check's default export is `async function check(modules, {window}) =>
+[{name, pass, note?}]`, where `modules` holds what `expose` names and `window`
+is jsdom's. A `browser` check's default export is `function steps(page) =>
+[[name, async () => {}]]`, built from `lib/probe-kit.mjs`; the first step that
+throws fails the run.
+
+`pnpm run eval --self-test --tasks <id>` must pass before the task is used: the
+untouched start fails, the reference passes, and the mistake fails first on the
+check `mistakeFails` names.

@@ -97,6 +97,7 @@
     "lint": "eslint ./",
     "lint:fix": "eslint ./ --fix",
     "prettier": "prettier --list-different .",
+    "eval": "node scripts/evals/run.mjs",
     "ci-check": "npm-run-all --parallel tsc tsc-test tsc-scripts tsc-extension tsc-website flow prettier lint check-changesets",
     "prettier:fix": "prettier --write .",
     "prepare-ci": "pnpm run build-playground-dev",
