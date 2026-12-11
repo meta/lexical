@@ -6,7 +6,10 @@
  *
  */
 
-import type {INTERNAL_DOMExportOutputWithChildPlacement} from '@lexical/html';
+import type {
+  INTERNAL_DOMExportChildPlacement,
+  INTERNAL_NodeWithChildPlacement,
+} from '@lexical/html';
 
 import {
   $applyNodeReplacement,
@@ -119,7 +122,10 @@ export interface ListNode {
 
 /** @noInheritDoc */
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
-export class ListNode extends ElementNode {
+export class ListNode
+  extends ElementNode
+  implements INTERNAL_NodeWithChildPlacement
+{
   /** @internal */
   __tag: ListNodeTagType;
   /** @internal */
@@ -256,11 +262,14 @@ export class ListNode extends ElementNode {
         element.dir = direction;
       }
     }
-    const output: INTERNAL_DOMExportOutputWithChildPlacement = {
-      INTERNAL_childPlacement: createListChildPlacement(),
+    return {
       element,
     };
-    return output;
+  }
+
+  /** @internal How the HTML export places this list's items' DOM. */
+  INTERNAL_createChildPlacement(): INTERNAL_DOMExportChildPlacement {
+    return createListChildPlacement();
   }
 
   canBeEmpty(): false {

@@ -29,7 +29,6 @@ import {
   type DOMChildConversion,
   type DOMConversion,
   type DOMConversionFn,
-  type DOMExportOutput,
   type EditorDOMRenderConfig,
   type ElementFormatType,
   type ElementNode,
@@ -317,13 +316,12 @@ function $appendTerminatingLineBreak(
  * @internal For Lexical's own nodes; not public API.
  *
  * Places the DOM each child of a node exports, instead of the export
- * appending it to the node's children in order. A node's `exportDOM` returns
- * it as `INTERNAL_childPlacement` (see {@link INTERNAL_DOMExportOutputWithChildPlacement});
- * @lexical/list uses it to put a nested-list wrapper's output in the `<li>`
- * of the item before it. The export still walks, includes and exports every
- * child exactly as without it (each child's `$shouldInclude`,
- * `$shouldExclude`, `$exportDOM` and `after` run once, in order); only where
- * the result goes changes. An override that drops it gets the default order.
+ * appending it to the node's children in order. A node creates one for each
+ * of its exports (see {@link INTERNAL_NodeWithChildPlacement}); @lexical/list
+ * uses it to put a nested-list wrapper's output in the `<li>` of the item
+ * before it. The export still walks, includes and exports every child exactly
+ * as without it (each child's `$shouldInclude`, `$shouldExclude`, `$exportDOM`
+ * and `after` run once, in order); only where the result goes changes.
  */
 export interface INTERNAL_DOMExportChildPlacement {
   /**
@@ -353,11 +351,22 @@ export interface INTERNAL_DOMExportChildPlacement {
 }
 
 /**
- * @internal A {@link DOMExportOutput} that places its children's DOM itself.
+ * @internal A node that places its children's DOM itself. The export asks the
+ * node rather than its `exportDOM` output, so an export override or a
+ * subclass that builds its own output keeps the placement.
  */
-export type INTERNAL_DOMExportOutputWithChildPlacement = DOMExportOutput & {
-  INTERNAL_childPlacement?: INTERNAL_DOMExportChildPlacement;
-};
+export interface INTERNAL_NodeWithChildPlacement {
+  INTERNAL_createChildPlacement(): INTERNAL_DOMExportChildPlacement;
+}
+
+function createChildPlacement(
+  node: LexicalNode,
+): INTERNAL_DOMExportChildPlacement | undefined {
+  const withPlacement = node as Partial<INTERNAL_NodeWithChildPlacement>;
+  return typeof withPlacement.INTERNAL_createChildPlacement === 'function'
+    ? withPlacement.INTERNAL_createChildPlacement()
+    : undefined;
+}
 
 function $appendNodesToHTML(
   editor: LexicalEditor,
@@ -378,8 +387,7 @@ function $appendNodesToHTML(
   if (selection !== null && $isTextNode(currentNode)) {
     target = $sliceSelectedTextNodeContent(selection, currentNode, 'clone');
   }
-  const exportProps: INTERNAL_DOMExportOutputWithChildPlacement =
-    domConfig.$exportDOM(target, editor);
+  const exportProps = domConfig.$exportDOM(target, editor);
   const {element, after, append, $getChildNodes} = exportProps;
 
   if (!element) {
@@ -410,7 +418,7 @@ function $appendNodesToHTML(
       : selection;
   const fragmentAppend = fragment.append.bind(fragment);
   let lastIncludedChild: null | LexicalNode = null;
-  const childPlacement = exportProps.INTERNAL_childPlacement;
+  const childPlacement = createChildPlacement(currentNode);
   for (const childNode of children) {
     const shouldIncludeChild = $appendNodesToHTML(
       editor,

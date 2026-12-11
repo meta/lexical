@@ -21,10 +21,11 @@ import {
   $isListNode,
   ListExtension,
   ListItemNode,
-  type ListNode,
+  ListNode,
 } from '@lexical/list';
 import {RichTextExtension} from '@lexical/rich-text';
 import {
+  $create,
   $createLineBreakNode,
   $createNodeSelection,
   $createTextNode,
@@ -41,6 +42,7 @@ import {
   isHTMLElement,
   type LexicalEditor,
   type LexicalNode,
+  ParagraphNode,
   type TextNode,
 } from 'lexical';
 import {assert, describe, expect, test} from 'vitest';
@@ -56,7 +58,13 @@ type ExportOverride = (
   $next: () => DOMExportOutput,
 ) => DOMExportOutput;
 
-function buildEditor(override?: ExportOverride) {
+function buildEditor(
+  override?: ExportOverride,
+  listOverride?: (
+    node: ListNode,
+    $next: () => DOMExportOutput,
+  ) => DOMExportOutput,
+) {
   return buildEditorFromExtensions(
     defineExtension({
       $initialEditorState: null,
@@ -64,10 +72,14 @@ function buildEditor(override?: ExportOverride) {
         RichTextExtension,
         ListExtension,
         configExtension(DOMRenderExtension, {
-          overrides:
-            override === undefined
+          overrides: [
+            ...(override === undefined
               ? []
-              : [domOverride([ListItemNode], {$exportDOM: override})],
+              : [domOverride([ListItemNode], {$exportDOM: override})]),
+            ...(listOverride === undefined
+              ? []
+              : [domOverride([ListNode], {$exportDOM: listOverride})]),
+          ],
         }),
       ],
       name: '[list-html-wrapper-placement]',
@@ -271,6 +283,23 @@ describe('where a wrapper goes in the exported HTML', () => {
     );
   });
 
+  test('the same way in every export', () => {
+    // Each export of a list places its items afresh.
+    using editor = buildEditor();
+    setList(editor, () =>
+      $createListNode('number').append($wrapper('b'), $item('c')),
+    );
+    const html = exportHtml(editor);
+    expect(html).toBe(
+      '<ol>' +
+        '<li value="1" style="list-style-type: none;">' +
+        '<ul><li value="1"><span style="white-space: pre-wrap;">b</span></li></ul></li>' +
+        '<li value="1"><span style="white-space: pre-wrap;">c</span></li>' +
+        '</ol>',
+    );
+    expect(exportHtml(editor)).toBe(html);
+  });
+
   test('into a <li> of its own with no marker, after an empty item', () => {
     // Put into the empty item's <li>, it would import back without the
     // empty item.
@@ -464,6 +493,199 @@ describe('an export override keeps the items apart', () => {
       importHtml(editor, $import, html);
       expect(describeRoot(editor)).toBe(tree);
     }
+  });
+});
+
+/** A ListNode subclass whose `exportDOM` builds its own output. */
+class OwnOutputListNode extends ListNode {
+  $config() {
+    return this.config('own-output-list', {extends: ListNode});
+  }
+  exportDOM(editor: LexicalEditor): DOMExportOutput {
+    return {element: super.exportDOM(editor).element};
+  }
+}
+
+/** A node with a field that shares the placement method's name. */
+class FieldNamedLikePlacementNode extends ParagraphNode {
+  INTERNAL_createChildPlacement = 'not a method';
+  $config() {
+    return this.config('field-named-like-placement', {extends: ParagraphNode});
+  }
+}
+
+describe('a node that is not a list', () => {
+  test('with a field named like the placement method exports as usual', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        $initialEditorState: null,
+        dependencies: [RichTextExtension],
+        name: '[list-html-wrapper-placement-field]',
+        nodes: [FieldNamedLikePlacementNode],
+      }),
+    );
+    let html = '';
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $create(FieldNamedLikePlacementNode).append($createTextNode('a')),
+          );
+        html = $generateHtmlFromNodes(editor, null);
+      },
+      {discrete: true},
+    );
+    expect(html).toBe('<p><span style="white-space: pre-wrap;">a</span></p>');
+  });
+});
+
+describe('a ListNode export override that returns its own output', () => {
+  // The list places its items' DOM whatever its export returns.
+  const $ownOutput = (_node: ListNode, $next: () => DOMExportOutput) => ({
+    element: $next().element,
+  });
+  test.for(Object.keys(SHAPES) as (keyof typeof SHAPES)[])(
+    '%s exports as without the override',
+    shape => {
+      using plain = buildEditor();
+      setList(plain, SHAPES[shape]);
+      using editor = buildEditor(undefined, $ownOutput);
+      setList(editor, SHAPES[shape]);
+      expect(exportHtml(editor)).toBe(exportHtml(plain));
+    },
+  );
+
+  const ITEM_OVERRIDES: [string, () => ListNode, ExportOverride][] = [
+    [
+      'an item <li> that ends in a <br> of its own',
+      SHAPES.wrapperAfterItem,
+      (node, $next) => {
+        const output = $next();
+        const {element} = output;
+        if ($isWrapper(node) || !isHTMLElement(element)) {
+          return output;
+        }
+        return {
+          ...output,
+          append: fragment =>
+            element.append(fragment, document.createElement('br')),
+        };
+      },
+    ],
+    [
+      'an item exported as a <p> with text',
+      SHAPES.wrapperAfterItem,
+      (node, $next) => {
+        if ($isWrapper(node)) {
+          return $next();
+        }
+        const p = document.createElement('p');
+        p.append(span('P'));
+        return {element: p};
+      },
+    ],
+    [
+      'a wrapper <li> with content before its nested list',
+      () => $createListNode('number').append($wrapper('b'), $wrapper('d')),
+      (node, $next) => {
+        const output = $next();
+        if ($isWrapper(node) && isHTMLElement(output.element)) {
+          output.element.prepend(span('X'));
+        }
+        return output;
+      },
+    ],
+  ];
+  test.for(ITEM_OVERRIDES)(
+    'with %s exports as without the override',
+    ([, $list, override]) => {
+      using plain = buildEditor(override);
+      setList(plain, $list);
+      using editor = buildEditor(override, $ownOutput);
+      setList(editor, $list);
+      expect(exportHtml(editor)).toBe(exportHtml(plain));
+    },
+  );
+
+  test('places a wrapper <li> an item override reuses in a later export', () => {
+    const reused = new Map<string, HTMLElement>();
+    const $reuse: ExportOverride = (node, $next) => {
+      const output = $next();
+      const {element} = output;
+      if (!$isWrapper(node) || !isHTMLElement(element)) {
+        return output;
+      }
+      const li = reused.get(node.getKey()) || element;
+      reused.set(node.getKey(), li);
+      li.replaceChildren(...element.childNodes);
+      li.style.cssText = element.style.cssText;
+      return {...output, element: li};
+    };
+    // The first export spreads the list's output, the later ones do not.
+    let exports = 0;
+    using plain = buildEditor();
+    setList(plain, SHAPES.wrapperAfterItem);
+    using editor = buildEditor($reuse, (node, $next) =>
+      exports++ === 0 ? $next() : $ownOutput(node, $next),
+    );
+    setList(editor, SHAPES.wrapperAfterItem);
+    for (let i = 0; i < 3; i++) {
+      expect(exportHtml(editor)).toBe(exportHtml(plain));
+    }
+  });
+
+  test('a subclass that builds its own output exports as a ListNode', () => {
+    using plain = buildEditor();
+    setList(plain, SHAPES.wrapperAfterItem);
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        $initialEditorState: null,
+        dependencies: [RichTextExtension, ListExtension],
+        name: '[list-html-wrapper-placement-subclass]',
+        nodes: [
+          OwnOutputListNode,
+          {
+            replace: ListNode,
+            with: (node: ListNode) =>
+              new OwnOutputListNode(node.getListType(), node.getStart()),
+            withKlass: OwnOutputListNode,
+          },
+        ],
+      }),
+    );
+    setList(editor, SHAPES.wrapperAfterItem);
+    editor.read(() => {
+      assert(
+        $getRoot().getFirstChild() instanceof OwnOutputListNode,
+        'expected the replacement',
+      );
+    });
+    expect(exportHtml(editor)).toBe(exportHtml(plain));
+  });
+
+  test('keeps a wrapper an item override exports as a <div> apart', () => {
+    // Only a wrapper exported as an <li> joins the <li> before it.
+    const $asDiv: ExportOverride = (node, $next) => {
+      if (!$isWrapper(node)) {
+        return $next();
+      }
+      const {after, element} = $next();
+      const div = document.createElement('div');
+      if (isHTMLElement(element)) {
+        div.append(...element.childNodes);
+      }
+      return {after, element: div};
+    };
+    using editor = buildEditor($asDiv, $ownOutput);
+    setList(editor, SHAPES.wrapperAfterItem);
+    expect(exportHtml(editor)).toBe(
+      '<ol>' +
+        '<li value="1"><span style="white-space: pre-wrap;">a</span></li>' +
+        '<div><ul><li value="1"><span style="white-space: pre-wrap;">b</span></li></ul></div>' +
+        '<li value="2"><span style="white-space: pre-wrap;">c</span></li>' +
+        '</ol>',
+    );
   });
 });
 
