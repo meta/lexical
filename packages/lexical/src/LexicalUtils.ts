@@ -3213,6 +3213,40 @@ export function $getDOMTextNode(
 }
 
 const cachedSelectedKeys = new WeakMap<LexicalNode[], Set<NodeKey> | null>();
+const committedSelectedKeys = new WeakMap<
+  BaseSelection,
+  [EditorState, Set<NodeKey> | null]
+>();
+/**
+ * The keys of the nodes of a committed EditorState's own selection, read in
+ * read-only mode, from the second lookup on. A read does not cache
+ * `getNodes()` on the selection (a committed state is frozen), so without
+ * this each `isSelected()` in a read walks the whole selection again: a
+ * listener asking it of every table in a long document under a large
+ * selection was quadratic. A committed state and its selection never change,
+ * so the keys never go stale. Null when the lookup should scan instead.
+ */
+function $committedSelectionKeys(
+  selection: BaseSelection,
+): Set<NodeKey> | null {
+  if (!isCurrentlyReadOnlyMode()) {
+    return null;
+  }
+  const editorState = getActiveEditorState();
+  if (!editorState._readOnly || editorState._selection !== selection) {
+    return null;
+  }
+  const entry = committedSelectedKeys.get(selection);
+  if (entry === undefined || entry[0] !== editorState) {
+    // The first lookup scans, as an uncached one always did.
+    committedSelectedKeys.set(selection, [editorState, null]);
+    return null;
+  }
+  if (entry[1] === null) {
+    entry[1] = new Set(selection.getNodes().map(node => node.__key));
+  }
+  return entry[1];
+}
 /**
  * @internal
  * Whether the node with `key` is among the nodes of `selection`. When the
@@ -3224,6 +3258,10 @@ export function $isKeyInSelectionNodes(
   selection: BaseSelection,
   key: NodeKey,
 ): boolean {
+  const committedKeys = $committedSelectionKeys(selection);
+  if (committedKeys !== null) {
+    return committedKeys.has(key);
+  }
   const nodes = selection.getNodes();
   if (nodes === selection.getCachedNodes()) {
     let keys = cachedSelectedKeys.get(nodes);
