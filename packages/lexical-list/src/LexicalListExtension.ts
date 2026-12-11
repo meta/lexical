@@ -44,7 +44,10 @@ export interface ListConfig {
    * it writes that list. Set it when the editor is built: changing it later does not
    * restructure or renumber lists already in the editor. `@lexical/mdast`
    * writes a block item back inside the item before it; `@lexical/markdown`
-   * does not (it writes one as a numbered item of its own). Default: none.
+   * does not (it writes one as a numbered item of its own). A block item
+   * with no item before it (its item deleted at the top of a list) is
+   * written as an item of its own, which reads back as an empty item before
+   * it, one number more. Default: none.
    * Requires `NodeStructureExtension` for the normalization to keep them.
    */
   blockItemTypes?: readonly string[];
