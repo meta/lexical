@@ -94,7 +94,6 @@ function $ids(): {all: string[]; exportable: string[]} {
   return {all, exportable};
 }
 
-/** Each block that carries an id, as [id, type], holders of one id apart. */
 /** For each list block item with an id, the type of the block it holds. */
 function $blockItemHeldTypes(): [string, string][] {
   const out: [string, string][] = [];
@@ -112,6 +111,7 @@ function $blockItemHeldTypes(): [string, string][] {
   return out;
 }
 
+/** Each block that carries an id, as [id, type], holders of one id apart. */
 function $blockTypes(): [string, string][] {
   const out: [string, string][] = [];
   const walk = (node: LexicalNode) => {
