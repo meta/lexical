@@ -66,7 +66,15 @@ function $normalizeListChildren(
     if ($isListItemNode(child)) {
       out.push(child);
       const innerChildren = child.getChildren();
-      if (innerChildren.length > 1) {
+      if (
+        innerChildren.length === 1 &&
+        $canBeBlockListItemChild(innerChildren[0])
+      ) {
+        // An <li> holding only a block keeps its number: an empty item, then
+        // the block item, as the Markdown import does.
+        out.pop();
+        out.push($copyNode(child), child);
+      } else if (innerChildren.length > 1) {
         // A block the item may hold as a block item (a table, a code block:
         // ListConfig.blockItemTypes) splits it where it stands: the block in
         // an item of its own, what follows it in a copy of the item.

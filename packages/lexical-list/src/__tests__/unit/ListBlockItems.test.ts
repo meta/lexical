@@ -430,6 +430,76 @@ describe('block items, review cases', () => {
   });
 });
 
+describe('block items, fifth review', () => {
+  test('an <li> holding only a block keeps its number', () => {
+    const editor = buildEditor(['table', 'code']);
+    const dom = new DOMParser().parseFromString(
+      '<ol><li>one</li><li><table><tbody><tr><td>x</td></tr></tbody></table></li><li>three</li></ol>',
+      'text/html',
+    );
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            ...getExtensionDependencyFromEditor(
+              $getEditor(),
+              DOMImportExtension,
+            ).output.$generateNodesFromDOM(dom),
+          );
+      },
+      {discrete: true},
+    );
+    expect(shape(editor)).toEqual([
+      {number: [['one'], [], ['table'], ['three']]},
+    ]);
+  });
+
+  test('indenting keeps a selection that ends in a block item', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $item('zero'),
+              $item('one'),
+              $createListItemNode().append(
+                $createCodeNode().append($createTextNode('code')),
+              ),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        const texts = $getRoot().getAllTextNodes();
+        const one = texts.find(t => t.getTextContent() === 'one')!;
+        const code = texts.find(t => t.getTextContent() === 'code')!;
+        const selection = $createRangeSelection();
+        selection.anchor.set(one.getKey(), 1, 'text');
+        selection.focus.set(code.getKey(), 2, 'text');
+        $setSelection(selection);
+      },
+      {discrete: true},
+    );
+    editor.dispatchCommand(INDENT_CONTENT_COMMAND, undefined);
+    expect(shape(editor)).toEqual([
+      {bullet: [['zero'], [{bullet: [['one'], ['code']]}]]},
+    ]);
+    editor.read(() => {
+      const selection = $getSelection();
+      if (!$isRangeSelection(selection)) {
+        throw new Error('expected a range selection');
+      }
+      expect(selection.focus.getNode().getTextContent()).toBe('code');
+      expect(selection.focus.offset).toBe(2);
+    });
+  });
+});
+
 describe('block items, fourth review', () => {
   test('$isBlockListItem is false in a read with no editor', () => {
     const editor = buildEditor(['table', 'code']);

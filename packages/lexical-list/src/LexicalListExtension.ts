@@ -37,9 +37,11 @@ export interface ListConfig {
    * Markdown list item). Any other block in a list item is lifted out of the
    * list, as before. Content after the block in the same item (a paragraph
    * indented under it in Markdown) starts a new item, numbered after it.
-   * Every client of a collaborative document needs the same value: a client
-   * without it lifts every block item of a list out when it writes that
-   * list. Set it when the editor is built: changing it later does not
+   * Every editor that reads or writes such content needs the same value (a
+   * server-side HTML export included: without it, a block item is exported
+   * as a numbered item of its own), and every client of a collaborative
+   * document: a client without it lifts every block item of a list out when
+   * it writes that list. Set it when the editor is built: changing it later does not
    * restructure or renumber lists already in the editor. `@lexical/mdast`
    * writes a block item back inside the item before it; `@lexical/markdown`
    * does not (it writes one as a numbered item of its own). Default: none.

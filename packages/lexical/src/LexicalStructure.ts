@@ -1326,13 +1326,17 @@ const instanceRuleInputsCache = /* @__PURE__ */ new WeakMap<
  * the normalization is `full`, or the holder was never visited in its current
  * or committed version, or what its rule depends on (whether it is a root or
  * shadow root, whether it is inline) changed since, or the holder has a hook
- * that lifts allowed children (see {@link liftsFromStructure}). Otherwise only
+ * that lifts allowed children or keeps disallowed ones (see
+ * {@link liftsFromStructure}, {@link keepsInStructure}). Otherwise only
  * the children to visit can break the rule: every other child was allowed by
  * the same rule after the previous pass, and whether a child is allowed
  * depends on the child alone, which writes it when it changes.
  */
 function $checksAllChildren(holder: ElementNode, ctx: Normalization): boolean {
-  if (liftsFromStructure(holder) !== null) {
+  if (
+    liftsFromStructure(holder) !== null ||
+    keepsInStructure(holder) !== null
+  ) {
     // Whether a child is allowed depends on its siblings too.
     return true;
   }
