@@ -2580,8 +2580,24 @@ export function addRootElementEvents(
       }
     };
     removeHandles.push(
-      registerEventListener(rootElement, eventName, eventHandler, isFocusEvent),
+      registerEventListener(rootElement, eventName, eventHandler),
     );
+    if (isFocusEvent) {
+      // Preserve root-target ordering so a plugin can intercept the event in
+      // capture. Only descendant focus hosts need the capture listener.
+      removeHandles.push(
+        registerEventListener(
+          rootElement,
+          eventName,
+          event => {
+            if (getComposedEventTarget(event) !== rootElement) {
+              eventHandler(event);
+            }
+          },
+          true,
+        ),
+      );
+    }
   }
   // The latest pointerdown in the root element.
   let press: PointerEvent | undefined;
