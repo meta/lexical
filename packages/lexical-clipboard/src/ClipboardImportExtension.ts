@@ -16,9 +16,12 @@ import {
   ImportSourceDataTransfer,
 } from '@lexical/html';
 import {
+  $createParagraphNode,
   $createTabNode,
+  $createTextNode,
   $getEditor,
   $getSelection,
+  $isNodeSelection,
   $isRangeSelection,
   $setSelection,
   type BaseSelection,
@@ -230,6 +233,23 @@ const $defaultHtmlImporter: ImportMimeTypeFunction = (
  * selection types, defer to the selection's own `insertRawText`.
  */
 const $defaultPlainTextImporter: ImportMimeTypeFunction = (data, selection) => {
+  if ($isNodeSelection(selection)) {
+    if (data.length === 0) {
+      return true;
+    }
+    let paragraph = $createParagraphNode();
+    const paragraphs = [paragraph];
+    tokenizeRawText(data, {
+      linebreak: () => {
+        paragraph = $createParagraphNode();
+        paragraphs.push(paragraph);
+      },
+      tab: () => paragraph.append($createTabNode()),
+      text: part => paragraph.append($createTextNode(part)),
+    });
+    $insertGeneratedNodes($getEditor(), paragraphs, selection);
+    return true;
+  }
   if (!$isRangeSelection(selection)) {
     selection.insertRawText(data);
     return true;
