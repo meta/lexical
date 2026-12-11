@@ -12,6 +12,7 @@ import type {
   Blockquote,
   Code,
   Heading,
+  HtmlInlineRun,
   List,
   PhrasingContent,
   ThematicBreak,
@@ -103,7 +104,10 @@ function followsWordCharacter(value: string, offset: number): boolean {
  * underscores. CommonMark reads `__init__` as a bold "init", but typed it is
  * more often a name, like Python's `__init__`.
  */
-function isTypedName(node: PhrasingContent, value: string): boolean {
+function isTypedName(
+  node: HtmlInlineRun | PhrasingContent,
+  value: string,
+): boolean {
   if (
     node.type !== 'strong' ||
     !node.position ||
@@ -121,11 +125,14 @@ function isTypedName(node: PhrasingContent, value: string): boolean {
  * was typed, so `*the __init__*` keeps its underscores when its emphasis
  * converts.
  */
-function keepTypedNames(node: PhrasingContent, value: string): void {
+function keepTypedNames(
+  node: HtmlInlineRun | PhrasingContent,
+  value: string,
+): void {
   if (!('children' in node)) {
     return;
   }
-  const children: PhrasingContent[] = node.children;
+  const children: (HtmlInlineRun | PhrasingContent)[] = node.children;
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     if (

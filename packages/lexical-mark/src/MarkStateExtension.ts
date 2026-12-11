@@ -26,6 +26,7 @@ import {
 } from '@lexical/html';
 import invariant from '@lexical/internal/invariant';
 import {
+  $cloneWithProperties,
   $createTextNode,
   $fullReconcile,
   $getEditor,
@@ -41,6 +42,7 @@ import {
   $isLexicalNode,
   $isRangeSelection,
   $isTextNode,
+  $parseSerializedNode,
   $setState,
   addClassNamesToElement,
   arraySetValue,
@@ -268,6 +270,137 @@ interface MarkFlavor {
   >;
   /** The pending edits of the inserted-text rule, per editor */
   readonly editsByEditor: WeakMap<LexicalEditor, PendingEdits>;
+  /** The `$getInsertedTextIDs` of the definition, `null` for the default */
+  readonly $getInsertedTextIDs:
+    null | ((context: MarkInsertedTextContext) => readonly string[]);
+  /** The `__textChanges` of the definition, or `null` */
+  readonly textChanges: null | MarkTextChangePolicy;
+  /** The `__unsplittableText` of the definition, or `null` */
+  readonly unsplittableText: null | MarkUnsplittableTextPolicy;
+}
+
+/**
+ * How a flavor treats a TextNode that cannot be split into nodes of its own
+ * class (a code highlighting token, a hashtag, a token or segmented node)
+ * when the units of its text get different ids. Without one, the node gets
+ * every id any of its units gets, so that none of its text loses an id.
+ * With one (the flavors of Suggesting mode), none of its text gains an id it
+ * was not given: the node gets only the ids all of its units get, and while
+ * `$takesOutInsertions` says so, text that a local edit inserted into such a
+ * node, beside text that was there, is taken back out of it instead.
+ *
+ * @internal
+ */
+export interface MarkUnsplittableTextPolicy {
+  /** Whether inserted text is taken back out (in Suggesting mode) */
+  readonly $takesOutInsertions: () => boolean;
+  /** Called when inserted text was taken back out of such a node */
+  readonly $onInsertionRemoved: () => void;
+}
+
+/**
+ * What {@link MarkTextChangePolicy} is asked about text (or another leaf)
+ * that a local edit deleted.
+ *
+ * @internal
+ */
+export interface MarkDeletedTextContext {
+  /**
+   * The leaf that held the text, as it is in the last committed editor
+   * state. It may be gone from the document: read its NodeState with
+   * `NODE_STATE_DIRECT`, and do not call its methods.
+   */
+  readonly node: LexicalNode;
+  /** The flavor's ids the text had */
+  readonly ids: readonly string[];
+  /** The leaf that precedes the place the text was at, or `null` */
+  readonly beforeNode: null | LexicalNode;
+  /**
+   * The leaf that follows the place the text was at (after the text that
+   * replaced it, if any), or `null`
+   */
+  readonly afterNode: null | LexicalNode;
+}
+
+/**
+ * How a flavor revises a local text change before the ids of inserted text
+ * are settled, in the same root transform (so it also sees a change that no
+ * command made). Used by the pending deletions of Suggesting mode.
+ *
+ * It only applies to a change within one block that existed before the
+ * update, where neither the deleted nor the inserted content holds a block
+ * boundary or a leaf that cannot carry ids.
+ *
+ * @internal
+ */
+export interface MarkTextChangePolicy {
+  /**
+   * The flavor's ids to put deleted text back with, or `null` to let it be
+   * deleted. The text is put back where it was, before the text that
+   * replaced it, in a copy of the leaf that held it (so with everything
+   * else that leaf had), inside the parent it had if that still exists.
+   */
+  readonly $getDeletedTextIDs: (
+    context: MarkDeletedTextContext,
+  ) => null | readonly string[];
+  /**
+   * Whether text inserted at the caret right before `leaf` belongs after
+   * it: the text is then moved past `leaf` and the leaves that follow it for
+   * which this also returns `true`. `beforeNode` is the leaf that precedes
+   * the inserted text (which can be the one it was typed into), for the
+   * first of them.
+   */
+  readonly $isInsertedTextMovedPast: (
+    leaf: LexicalNode,
+    beforeNode: null | LexicalNode,
+  ) => boolean;
+  /**
+   * {@link $reviseTextChange} itself. A flavor with a policy passes it in,
+   * so that a bundle without such a flavor does not hold it.
+   */
+  readonly $revise: typeof $reviseTextChange;
+}
+
+/**
+ * What a flavor's `$getInsertedTextIDs` (see {@link MarkFlavorDefinition})
+ * is called with: one run of text (or other markable leaves) that a local
+ * edit inserted, as the part of it that is in `node`.
+ *
+ * @experimental
+ */
+export interface MarkInsertedTextContext {
+  /** The leaf that holds the inserted text (it may hold other text too) */
+  readonly node: LexicalNode;
+  /**
+   * The flavor's ids of what precedes the inserted run in its block, empty
+   * at the start of the block
+   */
+  readonly beforeIDs: readonly string[];
+  /** The flavor's ids of what follows the inserted run in its block */
+  readonly afterIDs: readonly string[];
+  /**
+   * The leaf that precedes the inserted run in its block, to read what other
+   * flavors have there. It can be `node` itself, for text inserted into a
+   * leaf that existed. `null` at the start of the block.
+   */
+  readonly beforeNode: null | LexicalNode;
+  /** The leaf that follows the inserted run in its block, or `null` */
+  readonly afterNode: null | LexicalNode;
+  /**
+   * The flavor's ids that all of the text the run replaced had, or `null`
+   * when it replaced nothing
+   */
+  readonly replacedIDs: null | readonly string[];
+  /**
+   * The flavor's ids that the inserted content brought with it (pasted or
+   * otherwise inserted nodes). Empty for text typed into a leaf that existed.
+   */
+  readonly ownIDs: readonly string[];
+  /**
+   * What the default rule gives the text: `ownIDs`, the ids in both
+   * `beforeIDs` and `afterIDs`, and `replacedIDs`
+   */
+  readonly defaultIDs: readonly string[];
 }
 
 /**
@@ -986,6 +1119,26 @@ function createMarkIDsImportRule(flavor: MarkFlavor) {
 }
 
 /**
+ * The tags of the updates that the `@lexical/y` binding makes on its own
+ * after it applied remote content: it runs the editor's transforms over that
+ * content (`lexical-y-normalize`, also for a transform registered later,
+ * `lexical-y-registration`) and refreshes fields it derives
+ * (`lexical-y-refresh`). They are local updates without `COLLABORATION_TAG`,
+ * and what they change is not something the local user typed or deleted.
+ *
+ * The strings are the binding's own constants, which it does not export;
+ * `@lexical/mark` does not depend on `@lexical/y`. A test of this package
+ * reads them from the binding's source, so that a rename there fails here.
+ * `HISTORY_MERGE_TAG`, which those updates also carry, is no substitute:
+ * applications tag their own edits with it.
+ */
+const BINDING_UPDATE_TAGS: readonly string[] = [
+  'lexical-y-normalize',
+  'lexical-y-refresh',
+  'lexical-y-registration',
+];
+
+/**
  * `setEditorState` replaces the whole document: its dirty sets do not list
  * the nodes it replaced (LexicalConstants `FULL_RECONCILE`).
  */
@@ -1003,6 +1156,12 @@ const FULL_RECONCILE = 2;
 interface PendingEdits {
   replaced: null | readonly [PointLike, PointLike];
   removed: Set<string>;
+  /**
+   * Set by {@link $keepReplacedSelection} when the selection that the
+   * current composition started with was kept in the document. Unlike the
+   * other two it lasts until the composition ends.
+   */
+  compositionKept: boolean;
 }
 
 function forgetEdits(edit: PendingEdits): void {
@@ -1058,6 +1217,7 @@ function registerMarkState(
   // seen to have replaced it (see $getCompositionReplacedRange)
   let compositionReplaced: null | readonly [PointLike, PointLike] = null;
   const edit: PendingEdits = {
+    compositionKept: false,
     removed: new Set(),
     replaced: null,
   };
@@ -1175,6 +1335,7 @@ function registerMarkState(
             compositionBase = null;
             compositionTainted = false;
             compositionReplaced = null;
+            edit.compositionKept = false;
           } else if (tags.has(COMPOSITION_START_TAG)) {
             compositionReplaced = $getCompositionReplacedRange(
               editor,
@@ -1182,18 +1343,33 @@ function registerMarkState(
               editorState,
             );
           } else if (!compositionTainted && tags.has(COLLABORATION_TAG)) {
-            compositionTainted = editorState.read(
+            const base = compositionBase;
+            const rebased = editorState.read(
               () => {
                 // @internal access: the node being composed
                 const key = editor._compositionKey;
                 const node = key !== null ? $getNodeByKey(key) : null;
                 const composing = node !== null ? $getBlock(node) : null;
-                return (
-                  composing === null || dirtyElements.has(composing.getKey())
-                );
+                return composing !== null &&
+                  !dirtyElements.has(composing.getKey())
+                  ? base
+                  : $rebaseCompositionBase(
+                      editor,
+                      base,
+                      prevEditorState,
+                      editorState,
+                    );
               },
               {editor},
             );
+            if (rebased === null) {
+              compositionTainted = true;
+            } else if (rebased !== base) {
+              // The selection the composition replaced, if any, is already
+              // gone from the new base
+              compositionBase = rebased;
+              compositionReplaced = null;
+            }
           }
         }
         if (
@@ -1277,7 +1453,8 @@ function registerMarkState(
       if (
         editor.isComposing() ||
         $hasUpdateTag(COLLABORATION_TAG) ||
-        $hasUpdateTag(HISTORIC_TAG)
+        $hasUpdateTag(HISTORIC_TAG) ||
+        BINDING_UPDATE_TAGS.some($hasUpdateTag)
       ) {
         return;
       }
@@ -1294,9 +1471,12 @@ function registerMarkState(
             compositionBase,
             compositionReplaced !== null
               ? compositionReplaced
-              : compositionBase.read(() => $getReplacedRange($getSelection()), {
-                  editor,
-                }),
+              : edit.compositionKept
+                ? null
+                : compositionBase.read(
+                    () => $getReplacedRange($getSelection()),
+                    {editor},
+                  ),
             edit.removed,
             splits,
             compositionReplaced !== null,
@@ -1321,6 +1501,7 @@ function registerMarkState(
         compositionBase = editor.getEditorState();
         compositionTainted = false;
         compositionReplaced = null;
+        edit.compositionKept = false;
         return false;
       },
       COMMAND_PRIORITY_CRITICAL,
@@ -1342,6 +1523,7 @@ function registerMarkState(
       disposed = true;
       compositionBase = null;
       compositionReplaced = null;
+      edit.compositionKept = false;
       forgetEdits(edit);
       if (flavor.editsByEditor.get(editor) === edit) {
         flavor.editsByEditor.delete(editor);
@@ -1353,8 +1535,101 @@ function registerMarkState(
   );
 }
 
-/** The nearest ancestor of `node` (or `node` itself) that is a block. */
-function $getBlock(node: LexicalNode): null | ElementNode {
+/**
+ * When another editor's update (`next`, on top of `prev`) changed the block
+ * of a composition in progress: the state to compare the composed text with
+ * once it ends, in place of `base` (the state from before the composition).
+ * It is `next` with the composition undone in the composing TextNode: the
+ * text composed so far taken out, and the text that the composition
+ * replaced there put back in its place, with the caret at that place. So it
+ * holds the other editor's change and not the composition, and the
+ * comparison still finds what the composition replaced (for a flavor that
+ * puts deleted text back, or gives the composed text the ids of the text it
+ * replaced). The composed and the replaced text are what differs between
+ * the composing TextNode in `base` and in `prev`, and the composed text must
+ * be right before the caret in `next`. `null` when that cannot be told (the
+ * composing node or its caret is not in all of them), which leaves the
+ * composed text as the composition wrote it. Called while `next` is read.
+ *
+ * Only the composing TextNode is undone: text that the composition replaced
+ * in other nodes stays replaced.
+ *
+ * Known limit: the replaced text is put back whatever the other editor did
+ * to it. When the other editor deleted the same characters that the
+ * composition replaced, `prev` no longer has them (the composition took
+ * them out), so `next` shows no trace of that deletion: the composing node
+ * goes from `prev` to `next` exactly as it does when the other editor left
+ * those characters alone. The three states cannot tell the two apart, only
+ * the collaboration layer could. The characters are then compared as
+ * replaced by the composition, and a flavor that puts deleted text back
+ * (Suggesting mode) brings them back as a pending deletion, visibly, rather
+ * than losing text that may still be in the document.
+ */
+function $rebaseCompositionBase(
+  editor: LexicalEditor,
+  base: EditorState,
+  prev: EditorState,
+  next: EditorState,
+): null | EditorState {
+  // @internal access: the node being composed, the node maps and selections
+  // of the three states, and the text of a version of a node
+  const key = editor._compositionKey;
+  const prevSelection = prev._selection;
+  const nextSelection = next._selection;
+  const prevNode = key !== null ? prev._nodeMap.get(key) : undefined;
+  const nextNode = key !== null ? next._nodeMap.get(key) : undefined;
+  if (
+    key === null ||
+    !$isTextNode(prevNode) ||
+    !$isTextNode(nextNode) ||
+    !$isRangeSelection(prevSelection) ||
+    !$isRangeSelection(nextSelection) ||
+    prevSelection.anchor.key !== key ||
+    nextSelection.anchor.key !== key ||
+    !nextSelection.isCollapsed()
+  ) {
+    return null;
+  }
+  const baseNode = base._nodeMap.get(key);
+  const baseText = $isTextNode(baseNode) ? baseNode.__text : '';
+  const prevText = prevNode.__text;
+  const nextText = nextNode.__text;
+  const [start, end] = getInsertedRange(
+    baseText,
+    prevText,
+    prevSelection.anchor.offset,
+  );
+  const composed = prevText.slice(start, end);
+  // What the composition put `composed` in place of
+  const replaced = baseText.slice(
+    start,
+    Math.max(start, baseText.length - (prevText.length - end)),
+  );
+  const caret = nextSelection.anchor.offset;
+  const from = caret - composed.length;
+  if (from < 0 || nextText.slice(from, caret) !== composed) {
+    return null;
+  }
+  // A version of the composing node for the returned state alone: a clone
+  // with the node's key, which no editor state that is committed or edited
+  // holds. It is compared with, never written to.
+  const node = $cloneWithProperties(nextNode);
+  // @internal access: `setTextContent` would write to the editor's node
+  node.__text = nextText.slice(0, from) + replaced + nextText.slice(caret);
+  const selection = nextSelection.clone();
+  selection.anchor.set(key, from, 'text');
+  selection.focus.set(key, from, 'text');
+  const state = next.clone(selection);
+  state._nodeMap = new Map(next._nodeMap).set(key, node);
+  return state;
+}
+
+/**
+ * The nearest ancestor of `node` (or `node` itself) that is a block.
+ *
+ * @internal
+ */
+export function $getBlock(node: LexicalNode): null | ElementNode {
   let current: null | LexicalNode = node;
   while (current !== null) {
     if ($isElementNode(current) && !current.isInline()) {
@@ -1370,8 +1645,10 @@ function $getBlock(node: LexicalNode): null | ElementNode {
  * the boundaries of inline elements such as links: the last leaf of a
  * preceding link, or the leaf after the link that `node` ends. An empty
  * inline element is returned as is (it carries no ids).
+ *
+ * @internal
  */
-function $getAdjacentLeaf(
+export function $getAdjacentLeaf(
   node: LexicalNode,
   direction: 'previous' | 'next',
 ): null | LexicalNode {
@@ -1458,6 +1735,8 @@ interface Segments {
   text: string;
   /** The code of each other unit, by position */
   codes: Map<number, string>;
+  /** How many block windows were flattened */
+  windows: number;
 }
 
 /**
@@ -1683,6 +1962,7 @@ function $collectSegments(
     points: points.map(() => -1),
     segs: [],
     text: '',
+    windows: windows.length,
   };
   const texts: string[] = [];
   // The first segment of the current window, and whether the units that
@@ -1975,6 +2255,13 @@ function union(a: readonly string[], b: readonly string[]): readonly string[] {
   return Array.from(new Set([...a, ...b])).sort();
 }
 
+/** `ids` as the state stores them: the valid ones, sorted, without duplicates. */
+function normalizeMarkIDs(ids: readonly string[]): readonly string[] {
+  return ids.length === 0
+    ? NO_IDS
+    : Array.from(new Set(ids.filter(isValidMarkID))).sort();
+}
+
 /**
  * The largest number of unit pairs {@link matchUnits} compares. A change
  * that is larger and is not a replaced selection is taken as one replacement.
@@ -2052,8 +2339,10 @@ function $hasMarkIDsState(flavor: MarkFlavor, node: LexicalNode): boolean {
  * this editor (a node replacement), since the pieces after the first are
  * created with `$createTextNode`. The pieces of another subclass (a hashtag,
  * a code token) would be plain text, which its transforms merge back.
+ *
+ * @internal
  */
-function $splitsIntoOwnClass(node: TextNode): boolean {
+export function $splitsIntoOwnClass(node: TextNode): boolean {
   return (
     node.getMode() === 'normal' &&
     (node.isSimpleText() ||
@@ -2065,9 +2354,13 @@ function $splitsIntoOwnClass(node: TextNode): boolean {
 /**
  * Set the ids of the units `[start, end)` of `flat`, which are all the units
  * of one node, to `ids[start, end)`. A TextNode is split where they differ
- * when its pieces are of its own class; another TextNode (a token or
+ * when its pieces are of its own class. Another TextNode (a token or
  * segmented node, a hashtag, a code token) gets all of them, so that none of
- * its text loses an id it had.
+ * its text loses an id it had, or, for a flavor with a
+ * {@link MarkUnsplittableTextPolicy} (the flavors of Suggesting mode), only
+ * those all of its units get, so that none of its text gains an id it was
+ * not given: a pending insertion or deletion never covers text that it did
+ * not insert or delete.
  */
 function $setUnitIDs(
   flavor: MarkFlavor,
@@ -2090,9 +2383,10 @@ function $setUnitIDs(
     }
   }
   if (offsets.length > 0 && !$splitsIntoOwnClass(node)) {
-    let all = NO_IDS;
-    for (let i = start; i < end; i++) {
-      all = union(all, ids[i]);
+    const isIntersection = flavor.unsplittableText !== null;
+    let all = ids[start];
+    for (let i = start + 1; i < end; i++) {
+      all = isIntersection ? intersect(all, ids[i]) : union(all, ids[i]);
     }
     if (!state.isEqual($readNodeMarkIDs(flavor, node), all)) {
       $setState(node, state, all);
@@ -2123,8 +2417,10 @@ function $setUnitIDs(
  * at each end. With `caret` (an offset in `text`, -1 when the caret is
  * elsewhere), the insertion ends at the caret when the text after the caret
  * is the end of `prevText`. Neither end splits a surrogate pair.
+ *
+ * @internal
  */
-function getInsertedRange(
+export function getInsertedRange(
   prevText: string,
   text: string,
   caret: number,
@@ -2634,6 +2930,7 @@ function $applyInsertedTextMarkIDs(
   }
   const unitIDs = (i: number): readonly string[] =>
     i >= 0 && i < n && after.kinds[i] <= LEAF ? ids[i] : NO_IDS;
+  const {$getInsertedTextIDs} = flavor;
   // The leaves whose text in `prevState` is part of `before`
   const compared = new Set<NodeKey>();
   for (const node of before.nodes) {
@@ -2684,6 +2981,32 @@ function $applyInsertedTextMarkIDs(
     const [start, end] = $getInsertedRange(node, prevText);
     return after.offsets[i] < start || after.offsets[i] >= end;
   };
+  // The flavor may put deleted text back, or move inserted text: the
+  // document then changed, and the transform runs again on the result
+  if (
+    flavor.textChanges !== null &&
+    windows.length === 1 &&
+    beforeSegments.windows === 1 &&
+    first !== null &&
+    first.is(block) &&
+    flavor.textChanges.$revise(
+      flavor,
+      flavor.textChanges,
+      editor,
+      prevState,
+      after,
+      before,
+      gaps,
+      c,
+      block,
+      splits,
+      $isKeptUnit,
+    )
+  ) {
+    return;
+  }
+  // The units of `after` that the edit inserted
+  const insertedUnits = new Set<number>();
   for (const [g0, g1, r0, r1] of gaps) {
     if (g1 === g0) {
       continue;
@@ -2712,10 +3035,19 @@ function $applyInsertedTextMarkIDs(
       while (end < g1 && !kept[end - g0]) {
         end++;
       }
-      let shared = intersect(unitIDs(start - 1), unitIDs(end));
-      if (replacedIDs !== null) {
-        shared = union(shared, without(replacedIDs, removed));
+      for (let i = start; i < end; i++) {
+        insertedUnits.add(i);
       }
+      const beforeIDs = unitIDs(start - 1);
+      const afterIDs = unitIDs(end);
+      let shared = intersect(beforeIDs, afterIDs);
+      const replacedKept =
+        replacedIDs !== null ? without(replacedIDs, removed) : null;
+      if (replacedKept !== null) {
+        shared = union(shared, replacedKept);
+      }
+      // The flavor's own rule is asked once for each leaf of the run
+      const custom = new Map<LexicalNode, readonly string[]>();
       for (let i = start; i < end; i++) {
         if (after.kinds[i] <= LEAF) {
           // Text inserted into a node that existed, or split off one, has no
@@ -2727,11 +3059,45 @@ function $applyInsertedTextMarkIDs(
             !$isSplitOffEntity(node)
               ? after.ids[i]
               : NO_IDS;
-          ids[i] = union(own, shared);
+          if ($getInsertedTextIDs === null) {
+            ids[i] = union(own, shared);
+            continue;
+          }
+          let customIDs = custom.get(node);
+          if (customIDs === undefined) {
+            customIDs = normalizeMarkIDs(
+              $getInsertedTextIDs({
+                afterIDs,
+                afterNode:
+                  end < n && after.kinds[end] <= LEAF ? after.nodes[end] : null,
+                beforeIDs,
+                beforeNode:
+                  start > 0 && after.kinds[start - 1] <= LEAF
+                    ? after.nodes[start - 1]
+                    : null,
+                defaultIDs: union(own, shared),
+                node,
+                ownIDs: own,
+                replacedIDs: replacedKept,
+              }),
+            );
+            custom.set(node, customIDs);
+          }
+          ids[i] = customIDs;
         }
       }
       start = end;
     }
+  }
+  if (
+    flavor.unsplittableText !== null &&
+    insertedUnits.size > 0 &&
+    flavor.unsplittableText.$takesOutInsertions() &&
+    $takeOutUnsplittableInsertions(flavor, after, ids, insertedUnits, caret)
+  ) {
+    // The document changed: the transform runs again on the result
+    flavor.unsplittableText.$onInsertionRemoved();
+    return;
   }
   for (let i = 0; i < n;) {
     let end = i + 1;
@@ -2749,6 +3115,309 @@ function $applyInsertedTextMarkIDs(
     }
     i = end;
   }
+}
+
+/**
+ * For a flavor with a {@link MarkUnsplittableTextPolicy}: take the units in
+ * `inserted` back out of each TextNode that cannot be split into its own
+ * class and also holds units that were there, when its units are to get
+ * different ids (`ids`, by unit of `after`): one id for all of the node
+ * would cover text that the edit did not insert, or leave the inserted text
+ * without the id it was given. `caret` (the collapsed selection) stays
+ * where it was relative to the text that remains. Returns whether it took
+ * any out.
+ */
+function $takeOutUnsplittableInsertions(
+  flavor: MarkFlavor,
+  after: Flattened,
+  ids: readonly (readonly string[])[],
+  inserted: ReadonlySet<number>,
+  caret: PointType,
+): boolean {
+  const n = after.codes.length;
+  let changed = false;
+  for (let i = 0; i < n;) {
+    const node = after.nodes[i];
+    let end = i + 1;
+    while (end < n && after.nodes[end] === node) {
+      end++;
+    }
+    const start = i;
+    i = end;
+    if (!$isTextNode(node) || $splitsIntoOwnClass(node)) {
+      continue;
+    }
+    let hasInserted = false;
+    let hasKept = false;
+    let isMixed = false;
+    for (let u = start; u < end; u++) {
+      if (inserted.has(u)) {
+        hasInserted = true;
+      } else {
+        hasKept = true;
+      }
+      isMixed = isMixed || !flavor.state.isEqual(ids[u], ids[start]);
+    }
+    if (!hasInserted || !hasKept || !isMixed) {
+      continue;
+    }
+    const isCaretNode = caret.type === 'text' && caret.key === node.getKey();
+    let caretOffset = caret.offset;
+    // From the end, so that the offsets before each unit hold
+    for (let u = end - 1; u >= start; u--) {
+      if (inserted.has(u) && after.kinds[u] === CHAR) {
+        const offset = after.offsets[u];
+        const size = after.codes[u].length;
+        node.spliceText(offset, size, '');
+        if (isCaretNode && caretOffset > offset) {
+          caretOffset -= Math.min(size, caretOffset - offset);
+        }
+        changed = true;
+      }
+    }
+    if (isCaretNode) {
+      node.select(caretOffset, caretOffset);
+    }
+  }
+  return changed;
+}
+
+/** The ancestor of `node` (or `node`) that is a child of the node `parentKey`. */
+function $getAncestorIn(
+  node: LexicalNode,
+  parentKey: NodeKey,
+): null | LexicalNode {
+  for (
+    let current: null | LexicalNode = node;
+    current !== null;
+    current = current.getParent()
+  ) {
+    const parent = current.getParent();
+    if (parent !== null && parent.getKey() === parentKey) {
+      return current;
+    }
+  }
+  return null;
+}
+
+/** Whether the code of a unit is its text (see {@link flattenSide}). */
+function isCharacterCode(code: string): boolean {
+  const first = code.charCodeAt(0);
+  return first !== 3 && first !== 4;
+}
+
+/**
+ * Apply the {@link MarkTextChangePolicy} of `flavor` to the change that
+ * {@link $applyInsertedTextMarkIDs} found: `gaps` are the runs `[g0, g1)` of
+ * `after` that replaced the runs `[r0, r1)` of `before`, and `c` is the
+ * caret. Returns whether it changed the document.
+ *
+ * Deleted text is put back first. Text that is still in the document
+ * outside the compared block (moved there by the update) was not deleted.
+ * A deletion at the caret leaves the caret before the text that is put
+ * back, as Backspace does.
+ *
+ * @internal
+ */
+export function $reviseTextChange(
+  flavor: MarkFlavor,
+  policy: MarkTextChangePolicy,
+  editor: LexicalEditor,
+  prevState: EditorState,
+  after: Flattened,
+  before: Flattened,
+  gaps: readonly (readonly [number, number, number, number])[],
+  c: number,
+  block: ElementNode,
+  splits: SplitOrigins,
+  $isKeptUnit: (i: number) => boolean,
+): boolean {
+  const n = after.codes.length;
+  const leafAt = (i: number): null | LexicalNode =>
+    i >= 0 && i < n && after.kinds[i] <= LEAF ? after.nodes[i] : null;
+  const afterKeys = new Set<NodeKey>();
+  for (const node of after.nodes) {
+    afterKeys.add(node.getKey());
+  }
+  let revised = false;
+  let caretTarget: null | LexicalNode = null;
+  // The last gap first, so that the offsets of the gaps before it hold
+  for (let g = gaps.length - 1; g >= 0; g--) {
+    const [g0, g1, r0, r1] = gaps[g];
+    if (r1 === r0) {
+      continue;
+    }
+    let simple = true;
+    for (let i = g0; i < g1 && simple; i++) {
+      simple = after.kinds[i] <= LEAF;
+    }
+    const pieces: {ids: readonly string[]; node: LexicalNode; text: string}[] =
+      [];
+    for (let j = r0; j < r1 && simple; j++) {
+      const isText = before.kinds[j] === CHAR;
+      simple =
+        before.kinds[j] <= LEAF &&
+        (!isText || isCharacterCode(before.codes[j]));
+      const last = pieces[pieces.length - 1];
+      const text = isText ? before.codes[j] : '';
+      if (last !== undefined && last.node === before.nodes[j]) {
+        last.text += text;
+      } else {
+        pieces.push({ids: before.ids[j], node: before.nodes[j], text});
+      }
+    }
+    if (!simple) {
+      continue;
+    }
+    let leftNode = leafAt(g0 - 1);
+    let rightNode = leafAt(g0);
+    const afterNode = leafAt(g1);
+    const restored: LexicalNode[] = [];
+    for (const piece of pieces) {
+      const prevNode = piece.node;
+      // @internal access: the key and the parent of the committed version,
+      // whose methods would read the pending one
+      const key = prevNode.__key;
+      const parentKey = prevNode.__parent;
+      const current = $getNodeByKey(key);
+      if (
+        parentKey === null ||
+        (current !== null && current.isAttached() && !afterKeys.has(key))
+      ) {
+        continue;
+      }
+      const ids = policy.$getDeletedTextIDs({
+        afterNode,
+        beforeNode: leftNode,
+        ids: piece.ids,
+        node: prevNode,
+      });
+      if (ids === null) {
+        continue;
+      }
+      // Where the leaf goes, in the parent it had (each piece is placed in
+      // its own: the pieces of one gap can come from several inline
+      // elements): after the leaf that was put back before it, after what
+      // precedes the gap, or before what follows it
+      const cursor = restored[restored.length - 1];
+      let anchor: null | LexicalNode =
+        cursor !== undefined ? $getAncestorIn(cursor, parentKey) : null;
+      let insertAfter = true;
+      if (anchor === null && leftNode !== null) {
+        anchor = $getAncestorIn(leftNode, parentKey);
+        if (leftNode === rightNode) {
+          // Inside a TextNode: cut it there, once
+          if (anchor === leftNode && $isTextNode(leftNode)) {
+            const parts: LexicalNode[] = leftNode.splitText(after.offsets[g0]);
+            for (let p = 1; p < parts.length; p++) {
+              splits.set(parts[p].getKey(), {
+                flavor,
+                origin: leftNode.getKey(),
+              });
+            }
+            leftNode = anchor = parts[0];
+            rightNode = parts.length > 1 ? parts[1] : null;
+          } else {
+            anchor = null;
+          }
+        }
+      }
+      if (anchor === null && rightNode !== null && rightNode !== leftNode) {
+        anchor = $getAncestorIn(rightNode, parentKey);
+        insertAfter = false;
+      }
+      if (anchor === null && !(n === 0 && parentKey === block.getKey())) {
+        continue;
+      }
+      const node = $parseSerializedNode(
+        prevState.read(() => prevNode.exportJSON(), {editor}),
+      );
+      if ($isTextNode(node)) {
+        node.setTextContent(piece.text);
+      }
+      $setState(node, flavor.state, normalizeMarkIDs(ids));
+      if (anchor === null) {
+        block.append(node);
+      } else if (insertAfter) {
+        anchor.insertAfter(node);
+      } else {
+        anchor.insertBefore(node);
+      }
+      restored.push(node);
+    }
+    if (restored.length > 0) {
+      revised = true;
+      if (g0 === g1 && g1 === c) {
+        caretTarget = restored[0];
+      }
+    }
+  }
+  if (revised) {
+    if ($isTextNode(caretTarget)) {
+      caretTarget.select(0, 0);
+    } else if (caretTarget !== null) {
+      caretTarget.selectPrevious();
+    }
+    return true;
+  }
+  // Text inserted at the caret, in one TextNode, right before a leaf it
+  // belongs after
+  const last = gaps[gaps.length - 1];
+  if (last === undefined || last[1] !== c || last[1] === last[0]) {
+    return false;
+  }
+  const [g0, g1] = last;
+  const node = after.nodes[g0];
+  const next = leafAt(g1);
+  let size = 0;
+  for (let i = g0; i < g1; i++) {
+    if (
+      after.kinds[i] !== CHAR ||
+      after.nodes[i] !== node ||
+      !isCharacterCode(after.codes[i]) ||
+      $isKeptUnit(i)
+    ) {
+      return false;
+    }
+    size += after.codes[i].length;
+  }
+  const start = after.offsets[g0];
+  if (
+    !$isTextNode(node) ||
+    next === null ||
+    !policy.$isInsertedTextMovedPast(next, leafAt(g0 - 1))
+  ) {
+    return false;
+  }
+  const isWhole = start === 0 && size === node.getTextContentSize();
+  if (!isWhole && !$splitsIntoOwnClass(node)) {
+    return false;
+  }
+  const parts = isWhole
+    ? [node]
+    : node.splitText(
+        ...(start > 0 ? [start] : []),
+        ...(start + size < node.getTextContentSize() ? [start + size] : []),
+      );
+  for (let p = 1; p < parts.length; p++) {
+    splits.set(parts[p].getKey(), {flavor, origin: node.getKey()});
+  }
+  const moved = parts[start > 0 ? 1 : 0];
+  let target: null | LexicalNode = null;
+  for (
+    let leaf = $getAdjacentLeaf(moved, 'next');
+    leaf !== null && policy.$isInsertedTextMovedPast(leaf, null);
+    leaf = $getAdjacentLeaf(leaf, 'next')
+  ) {
+    target = leaf;
+  }
+  if (target === null) {
+    return parts.length > 1;
+  }
+  target.insertAfter(moved);
+  const end = moved.getTextContentSize();
+  moved.select(end, end);
+  return true;
 }
 
 /**
@@ -2799,6 +3468,76 @@ function getSplitOrigin(
 }
 
 const MARK_BASE_EXTENSION_NAME = '@lexical/mark/MarkBase';
+
+/**
+ * Tell the inserted-text rule of every flavor of `editor` that the selection
+ * of the current insertion, paste or composition was kept in the document
+ * (marked, say) rather than replaced, so that the text that follows it is
+ * compared as text inserted at a caret.
+ *
+ * @internal
+ */
+export function $keepReplacedSelection(editor: LexicalEditor): void {
+  const base = getPeerDependencyFromEditor<typeof MarkBaseExtension>(
+    editor,
+    MARK_BASE_EXTENSION_NAME,
+  );
+  if (base) {
+    for (const extension of base.output.flavors.values()) {
+      const edit = extension.__markFlavor.editsByEditor.get(editor);
+      if (edit) {
+        edit.replaced = null;
+        edit.compositionKept = true;
+      }
+    }
+  }
+}
+
+/**
+ * Record that code acting for the flavor `extension` cut `pieces` off the
+ * TextNode `origin` in this update (the pieces `splitText` returned after
+ * the first), so that the other flavors do not take them for inserted
+ * content that brought ids of its own.
+ *
+ * @internal
+ */
+export function $recordSplitPieces(
+  extension: AnyMarkFlavorExtension,
+  origin: LexicalNode,
+  pieces: readonly LexicalNode[],
+): void {
+  const base = getPeerDependencyFromEditor<typeof MarkBaseExtension>(
+    $getEditor(),
+    MARK_BASE_EXTENSION_NAME,
+  );
+  if (base) {
+    for (const piece of pieces) {
+      if (!piece.is(origin)) {
+        base.init.splits.set(piece.getKey(), {
+          flavor: extension.__markFlavor,
+          origin: origin.getKey(),
+        });
+      }
+    }
+  }
+}
+
+/**
+ * The attached leaves that carry `id` in the flavor `extension`, in no
+ * particular order: found through the `markIDNodeKeys` output, or by walking
+ * the document when the flavor is not active.
+ *
+ * @internal
+ */
+export function $getMarkIDNodes(
+  extension: AnyMarkFlavorExtension,
+  id: string,
+): LexicalNode[] {
+  const flavor = extension.__markFlavor;
+  return (
+    $getMarkIDCandidates(flavor, id) || $markableNodesIn(flavor, $getRoot())
+  ).filter(node => $readNodeMarkIDs(flavor, node).includes(id));
+}
 
 /**
  * The init result of {@link MarkBaseExtension}.
@@ -2937,6 +3676,29 @@ export interface MarkFlavorDefinition<Name extends string, Key extends string> {
   overlapClassName?: string;
   /** Defaults for the flavor's config, which `configExtension` overrides */
   config?: Partial<MarkStateConfig>;
+  /**
+   * The flavor's own rule for the ids of text that a local edit inserted
+   * (typed, composed, pasted, or inserted by code that leaves the caret after
+   * it), in place of the default one that {@link MarkStateExtension}
+   * documents: text inserted inside a marked run joins it, text at its edge
+   * does not, text that replaces a selection gets the ids all of the
+   * replaced text had, and inserted content keeps its own ids. It returns
+   * the ids of the inserted text in `context.node`; return
+   * `context.defaultIDs` where the default applies.
+   *
+   * It is called from a root transform, in the update that inserted the text
+   * (the one that ends a composition, for composed text), so it also sees
+   * text that no command inserted. A transform can run several times before
+   * the editor commits and compares with the last committed state each time,
+   * so the same text can be asked about more than once: return the same ids
+   * for it, and do not change the document. Everything else the default
+   * rule does still applies: text that the edit kept or moved keeps its ids.
+   */
+  $getInsertedTextIDs?: (context: MarkInsertedTextContext) => readonly string[];
+  /** @internal */
+  __textChanges?: MarkTextChangePolicy;
+  /** @internal */
+  __unsplittableText?: MarkUnsplittableTextPolicy;
 }
 
 /** `commentIds` to `data-lexical-comment-ids` */
@@ -3014,8 +3776,12 @@ function createMarkFlavorExtension<Name extends string, Key extends string>(
   classNames: MarkFlavor['classNames'],
   renderStateName: string,
   configDefaults: Partial<MarkStateConfig>,
+  $getInsertedTextIDs: MarkFlavor['$getInsertedTextIDs'],
+  textChanges: null | MarkTextChangePolicy,
+  unsplittableText: null | MarkUnsplittableTextPolicy = null,
 ): MarkFlavorExtension<Name, Key> {
   const flavor: MarkFlavor = {
+    $getInsertedTextIDs,
     attribute,
     classNames,
     editsByEditor: new WeakMap(),
@@ -3024,6 +3790,8 @@ function createMarkFlavorExtension<Name extends string, Key extends string>(
     renderDisabled: createRenderState(renderStateName, () => false),
     state: createMarkIDsState(stateKey),
     stateKey,
+    textChanges,
+    unsplittableText,
   };
   // A guard rather than the predicate itself: narrowing a `LexicalNode`
   // with `node is LexicalNode` leaves `never` where it returns `false`
@@ -3132,8 +3900,7 @@ function createMarkFlavorExtension<Name extends string, Key extends string>(
           registerMarkIDShownRerender(
             editor,
             isMarkIDShown,
-            disabled,
-            init.markIDNodeKeys,
+            () => !disabled.peek() && init.markIDNodeKeys.peek().size > 0,
           ),
         );
       },
@@ -3197,6 +3964,9 @@ export function defineMarkExtension<
     () => classes,
     `markStateDisabled:${stateKey}`,
     config,
+    definition.$getInsertedTextIDs || null,
+    definition.__textChanges || null,
+    definition.__unsplittableText || null,
   );
 }
 
@@ -3340,6 +4110,8 @@ export const MarkStateExtension: MarkFlavorExtension<
   }),
   'markStateDisabled',
   {},
+  null,
+  null,
 );
 
 /**
@@ -3359,24 +4131,24 @@ export const MarkStateExtension: MarkFlavorExtension<
  * `setEditorState` to {@link registerMarkState}. It does not move the DOM
  * selection, which may be in another editable (a comment reply box) when a
  * thread is resolved.
+ *
+ * Also used for any other signal that the rendering of marked leaves reads
+ * (`SuggestionMarkupExtension`'s `describe` and `details`):
+ * `hasMarksToRender` says whether there is anything to re-render.
+ *
+ * @internal
  */
-function registerMarkIDShownRerender(
+export function registerMarkIDShownRerender(
   editor: LexicalEditor,
-  isMarkIDShown: ReadonlySignal<(id: string) => boolean>,
-  disabled: ReadonlySignal<boolean>,
-  markIDNodeKeys: ReadonlySignal<ReadonlyMap<string, readonly NodeKey[]>>,
+  isMarkIDShown: ReadonlySignal<unknown>,
+  hasMarksToRender: () => boolean,
 ): () => void {
   let prev = isMarkIDShown.peek();
   let scheduled = false;
   let disposed = false;
   const rerender = () => {
     scheduled = false;
-    if (
-      disposed ||
-      disabled.peek() ||
-      editor.getRootElement() === null ||
-      markIDNodeKeys.peek().size === 0
-    ) {
+    if (disposed || editor.getRootElement() === null || !hasMarksToRender()) {
       return;
     }
     // @internal access: whether an update is in progress or waiting to

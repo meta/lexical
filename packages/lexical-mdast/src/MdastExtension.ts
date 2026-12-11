@@ -91,7 +91,11 @@ import {
   importInlineCode,
   importText,
 } from './handlers';
-import {createMdastExport} from './MdastExport';
+import {
+  createMdastExport,
+  registerLexicalEscapes,
+  registerLexicalWriters,
+} from './MdastExport';
 import {createMdastImport} from './MdastImport';
 import {registerMarkdownShortcuts} from './MdastShortcuts';
 import {hrMarkerState} from './state';
@@ -140,9 +144,7 @@ export interface MdastConfig {
    * Defaults to `'strict-commonmark'`, which writes a character reference where
    * a marker beside punctuation would otherwise not open or close
    * (`**你好。**&#x4E16;界`), so that every CommonMark, GFM and CJK-friendly reader
-   * reads it the same way, but for a run of three or more markers that a pair
-   * uses only part of (`***a*b*c***`, `***x****y*`), which commonmark.js and markdown-it read
-   * differently from micromark, and a selector after a tab, a line ending, a
+   * reads it the same way, but for a selector after a tab, a line ending, a
    * vertical tab or a form feed that ends a run (`**。\v︎**`), which
    * `markdown-it-cjk-friendly` reads as that whitespace, leaving those
    * markers literal, and a vertical tab beside a marker (`p\v**.**\vq`),
@@ -163,7 +165,10 @@ export interface MdastConfig {
    * literal (`**a©**x`, which only an export rule writes), and where its
    * bounded search finds no repair. `'cjk-friendly'` writes CJK text as
    * typed (`**你好。**世界`, `**你好。**abc`), for readers that follow the
-   * CJK-friendly amendment, such as a CJK-friendly import.
+   * CJK-friendly amendment, such as a CJK-friendly import, but keeps the
+   * references beside a `_` run, which no reader opens or closes between two
+   * letters (`&#x61;*__。__&#x4E16;*&#x62;`), also in CJK text
+   * (`**日&#x672C;_&#x8A9E;_**`).
    */
   readonly exportPunctuation?: MdastPunctuationMode;
 }
@@ -428,6 +433,22 @@ export const MdastListExtension = defineExtension({
 });
 
 /**
+ * The task list item serializer of mdast-util-gfm, with its handlers and
+ * escapes recorded with `registerLexicalWriters` and
+ * `registerLexicalEscapes`, so that a strict export beside them searches the
+ * blocks of a document one by one without loading the serializer when the
+ * extension is not used.
+ *
+ * @__NO_SIDE_EFFECTS__
+ */
+function lexicalTaskListItemToMarkdown(): ToMarkdownExtension {
+  const extension = gfmTaskListItemToMarkdown();
+  registerLexicalWriters(extension.handlers || {});
+  registerLexicalEscapes(extension.unsafe);
+  return extension;
+}
+
+/**
  * Opt-in: GFM task lists (`- [x] done`), layered on
  * {@link MdastListExtension}. Contributes the `gfmTaskListItem` grammar; the
  * list import/export handlers already understand `checked`, and the typing
@@ -446,7 +467,7 @@ export const MdastTaskListExtension = defineExtension({
       // right after it, where a check needs its `]`, and one before the `[`
       // leaves the `[` where it was.
       micromarkExtensions: [referenceAgnostic(gfmTaskListItem)],
-      toMarkdownExtensions: [/* @__PURE__ */ gfmTaskListItemToMarkdown()],
+      toMarkdownExtensions: [lexicalTaskListItemToMarkdown()],
     }),
   ],
   name: '@lexical/mdast/TaskList',
@@ -493,6 +514,20 @@ export const MdastLinkExtension = defineExtension({
 });
 
 /**
+ * The literal autolink serializer of mdast-util-gfm, with its escapes
+ * recorded with `registerLexicalEscapes`, so that a strict export beside
+ * them searches the blocks of a document one by one without loading the
+ * serializer when the extension is not used.
+ *
+ * @__NO_SIDE_EFFECTS__
+ */
+function lexicalAutolinkLiteralToMarkdown(): ToMarkdownExtension {
+  const extension = gfmAutolinkLiteralToMarkdown();
+  registerLexicalEscapes(extension.unsafe);
+  return extension;
+}
+
+/**
  * Opt-in: GFM literal autolinks — bare `https://…` / `www.…` URLs and email
  * addresses in prose become links, the way GitHub renders them in comments.
  * A URL links only where micromark finds one in the Markdown as written, so
@@ -518,7 +553,7 @@ export const MdastAutolinkLiteralExtension = defineExtension({
       // literal, and the mdast transform finds email literals, and no URL
       // literal, in the decoded text, where a reference is its character.
       micromarkExtensions: [referenceAgnostic(gfmAutolinkLiteral)],
-      toMarkdownExtensions: [/* @__PURE__ */ gfmAutolinkLiteralToMarkdown()],
+      toMarkdownExtensions: [lexicalAutolinkLiteralToMarkdown()],
     }),
   ],
   name: '@lexical/mdast/AutolinkLiteral',
@@ -678,6 +713,21 @@ export interface MdastShortcutsConfig {
  * feature extensions in the editor and no others. Combine with
  * {@link MdastCommonMarkExtension} (and `MdastGfmExtension`) — this extension
  * only wires up the behavior, it does not pull in any grammar of its own.
+ *
+ * Typed, two constructs that CommonMark reads stay as typed, since typed they
+ * are more often something else:
+ * - emphasis, strong and strikethrough whose opening delimiter follows a
+ *   letter or decimal digit of any script, as in `2*3*4`, `x*y*z` or
+ *   `café*x*` (math or a name). After a space, punctuation, a symbol, a
+ *   number that is not a decimal digit (`½`) or a letter of a script written
+ *   without spaces between words (CJK, Thai, Lao, Khmer, Myanmar and the
+ *   other Tai scripts), they still convert.
+ * - a `__` run around one word of ASCII letters, digits and underscores, as
+ *   in Python's `__init__` (a name), also inside another construct such as
+ *   `*the __init__*` or a link. `**word**`, `__two words__`, `_word_` and
+ *   `___word___` (bold italic) still convert.
+ *
+ * Imported Markdown is read as CommonMark reads it.
  * @experimental
  */
 export const MdastShortcutsExtension = defineExtension({

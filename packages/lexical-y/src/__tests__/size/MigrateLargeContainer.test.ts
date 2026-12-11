@@ -25,8 +25,7 @@
 // limit, with flat NodeState over it (rewritten) and without (left as it
 // is, step 0), as one long line and as many short lines, migrates to layout
 // 4 and reads the same; the layout 4 reader reads it and the writer edits
-// it. Run this file with `--pool=forks` too: its stack is the main
-// thread's, whose argument limit is the smallest.
+// it. The unit-size project runs this file on a child process's main thread.
 
 import * as Y from '@y/y';
 import {
@@ -42,18 +41,20 @@ import {
 } from 'lexical';
 import {describe, expect, test} from 'vitest';
 
-import {editYState, readYState} from '../../../headless';
-import {createRawYDoc} from '../../../internal/RawYDoc';
+import {editYState, readYState} from '../../headless';
+import {createRawYDoc} from '../../internal/RawYDoc';
 import {
   getYLayoutInfo,
   migrateYState,
   type YLayoutMigration,
   YMigrationError,
-} from '../../../migrate';
-import step1to2 from '../../../migrate/1to2';
-import step2to3 from '../../../migrate/2to3';
-import step3to4 from '../../../migrate/3to4';
-import {NODES} from '../../utils/harness';
+} from '../../migrate';
+import step1to2 from '../../migrate/1to2';
+import step2to3 from '../../migrate/2to3';
+import step3to4 from '../../migrate/3to4';
+import {NODES} from '../utils/harness';
+import {layout1Document} from '../utils/layout1Document';
+import {LIMIT} from '../utils/sizeShapes';
 
 const STEPS = [step1to2, step2to3, step3to4];
 const CONFIG = {nodes: NODES, onWarn: () => {}, schemaVersion: 1};
@@ -63,31 +64,6 @@ const recordedLayout = (doc: Y.Doc, root = 'lexical-y'): number | null => {
   const info = getYLayoutInfo(doc, root);
   return 'layout' in info ? info.layout : null;
 };
-
-/**
- * A layout 1 document of `lines` top-level paragraphs, each holding `text`:
- * the root container holds each line's text then its line marker, so it
- * has `lines * (text.length + 1)` live countable units.
- */
-function layout1Document(lines: number, text: string): Uint8Array {
-  const doc = new Y.Doc({gc: false});
-  doc.cleanupFormatting = false;
-  doc.clientID = 4243;
-  const root = doc.get('lexical-y');
-  doc.transact(() => {
-    root.setAttr('lexical-y:1', true);
-    root.setAttr('lexical-y-schema:1', true);
-    root.setAttr('k:paragraph', 'line');
-    let index = 0;
-    for (let i = 0; i < lines; i++) {
-      root.insert(index, text);
-      index += text.length;
-      root.insert(index, [new Y.Node('¶')]);
-      index += 1;
-    }
-  });
-  return Y.encodeStateAsUpdate(doc);
-}
 
 const rootLength = (state: Uint8Array) =>
   createRawYDoc(state).get('lexical-y').length;
@@ -99,24 +75,8 @@ const paragraphs = (state: Uint8Array) =>
       .map(p => p.getTextContent()),
   );
 
-/**
- * The smallest power of two of arguments a spread into a call throws on in
- * this runtime (Node's main thread: 131,072; a Vitest worker: 524,288).
- */
-function argumentLimit(): number {
-  for (let n = 1 << 16; n <= 1 << 24; n *= 2) {
-    const items = new Array<string>(n).fill('x');
-    try {
-      [].push(...(items as never[]));
-    } catch {
-      return n;
-    }
-  }
-  throw new Error('no argument limit up to 2^24');
-}
-
 describe('a layout 1 root container with more units than a call takes as arguments', () => {
-  const limit = argumentLimit();
+  const limit = LIMIT;
   const LINE = 'x'.repeat(99);
   const cases: [string, number, string][] = [
     // One unit per character and per marker: 100 units a line.
@@ -156,25 +116,8 @@ describe('a layout 1 root container with more units than a call takes as argumen
 
 const color = createState('color', {parse: stringValue()});
 
-/**
- * A layout 3 document from `layout1Document(lines, text)` (2to3's output,
- * gc off), with a raw writer's flat NodeState (`s:color`, plain values, as
- * layout 3 stored it) over every `every`-th stretch of 50 units when
- * `every` is not null.
- */
-function layout3Document(
-  lines: number,
-  text: string,
-  every: number | null,
-): Uint8Array {
-  const three = migrateYState(layout1Document(lines, text), STEPS, {
-    gc: false,
-    pending: 'discard',
-    to: 3,
-  }).state;
-  if (every === null) {
-    return three;
-  }
+/** Add raw flat NodeState to the existing layout 3 document. */
+function withFlatState(three: Uint8Array, every: number): Uint8Array {
   const doc = createRawYDoc(three, {gc: false});
   doc.clientID = 4244;
   const root = doc.get('lexical-y');
@@ -205,7 +148,7 @@ const colorRuns = (state: Uint8Array) =>
   });
 
 describe('3to4 on a layout 3 root container with more units than a call takes', () => {
-  const limit = Math.max(argumentLimit(), 130_000);
+  const limit = Math.max(LIMIT, 130_000);
   const LINE = 'x'.repeat(99);
   const cases: [string, number, string][] = [
     [
@@ -216,9 +159,14 @@ describe('3to4 on a layout 3 root container with more units than a call takes', 
     [`one line of ${limit} characters`, 1, 'y'.repeat(limit)],
   ];
   for (const [name, lines, text] of cases) {
+    const three = migrateYState(layout1Document(lines, text), STEPS, {
+      gc: false,
+      pending: 'discard',
+      to: 3,
+    }).state;
     for (const every of [null, 997]) {
       const what = every === null ? 'no flat state' : 'flat state';
-      const input = layout3Document(lines, text, every);
+      const input = every === null ? three : withFlatState(three, every);
       for (const gc of [false, true]) {
         test(`${name}, ${what}: migrates to layout 4, reads the same, and edits (gc ${gc ? 'on' : 'off'})`, () => {
           expect(recordedLayout(createRawYDoc(input))).toBe(3);

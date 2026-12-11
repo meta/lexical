@@ -34,6 +34,13 @@
     },
     "./dom": {
       "source": "./src/dom.ts",
+      "workerd": {
+        "types@<5.2": "./dist/typescript-too-old.d.ts",
+        "types": "./dist/dom.d.ts",
+        "development": "./dist/LexicalHeadlessDom.dev.js",
+        "production": "./dist/LexicalHeadlessDom.prod.js",
+        "default": "./dist/LexicalHeadlessDom.js"
+      },
       "browser": {
         "types@<5.2": "./dist/typescript-too-old.d.ts",
         "types": "./dist/dom.d.ts",

@@ -16,6 +16,11 @@ import {
   test,
 } from '../utils/index.mjs';
 
+test.skip(
+  ({isCollab}) => !isCollab,
+  'Standalone editing is covered by browser tests',
+);
+
 test.describe('Extensions', () => {
   test.beforeEach(({isCollab, page}) => initialize({isCollab, page}));
 

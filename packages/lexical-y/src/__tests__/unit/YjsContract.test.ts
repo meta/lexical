@@ -480,9 +480,11 @@ describe('the contract', () => {
         : key.startsWith('new ')
           ? `export ${exportName(key.slice(4))}`
           : key;
-    // The runner, the server entry and the steps check their own part of
-    // the contract (YjsMigrationContract); the core checks the rest.
+    // The runner, the server entry (its compaction included) and the steps
+    // check their own part of the contract (YjsMigrationContract); the core
+    // checks the rest.
     const isMigration = (file: string) =>
+      file === 'internal/EmptyRuns.ts' ||
       file === 'internal/Runner.ts' ||
       file === 'internal/Server.ts' ||
       file.startsWith('migrate/') ||

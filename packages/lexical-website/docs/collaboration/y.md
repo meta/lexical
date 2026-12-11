@@ -1870,6 +1870,15 @@ not merge as a user might expect:
 - **NodeState on the root** is not stored and does not reach other clients:
   it stays on the editor that set it. An app that keeps document metadata
   there shares it itself.
+- **Text inserted inside a marked range.** A NodeState value on text (a
+  comment id, a suggestion id) is a pair around its characters, so text a
+  collaborator inserts inside the range at the same time shows the value
+  too. That is what a comment wants. For a pending deletion of
+  [Suggesting mode](./suggestions.md#limits) it means that text typed
+  concurrently inside the range is under the deletion: `@lexical/mark` keeps
+  such text when it is itself a pending insertion, and ordinary text typed
+  in Editing mode is deleted when the deletion is accepted. There is no way
+  yet to declare a key that does not extend over concurrent insertions.
 - **A shadow-root quote's paragraphs.** `$createQuoteNode({shadowRoot:
   true})` declares inline content, so it is stored as one line, its
   paragraphs as nodes inside that line. Enter in one of them writes the
@@ -2057,6 +2066,12 @@ not merge as a user might expect:
   formatted text is typed and deleted over and over, where edits also get
   slower (a comment added and its word deleted 3,000 times at one place:
   41 ms per edit, against 27 ms when a delete still removed those items).
+  No client removes those items, at the delete or later: it cannot know
+  that no collaborator still relies on them. The server that stores the
+  document can remove the eligible ones, either while the room is closed
+  and reopened under a new incarnation or behind a barrier that stops every
+  write to it and leaves no unsent offline copy (see
+  [Compacting empty format runs](./y-server.md#compacting-empty-format-runs)).
 - **Deleted format items a client can undo.** While a client can undo a
   format change, it keeps that change's format items, even after a
   collaborator deletes them, so its undo still reads them; it lets them go
