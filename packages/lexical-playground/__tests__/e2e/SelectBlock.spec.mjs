@@ -139,12 +139,12 @@ test.describe('SelectBlock', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -154,24 +154,24 @@ test.describe('SelectBlock', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}" />
-              </div>
+              </span>
             </span>
             <span
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   class="focused"
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -258,12 +258,12 @@ test.describe('SelectBlock', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -273,47 +273,47 @@ test.describe('SelectBlock', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="true">
+              <span draggable="true">
                 <img
                   class="focused draggable"
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}" />
-              </div>
-              <div>
+              </span>
+              <span>
                 <button class="image-caption-button">Add Caption</button>
-                <div class="image-resizer image-resizer-n"></div>
-                <div class="image-resizer image-resizer-ne"></div>
-                <div class="image-resizer image-resizer-e"></div>
-                <div class="image-resizer image-resizer-se"></div>
-                <div class="image-resizer image-resizer-s"></div>
-                <div class="image-resizer image-resizer-sw"></div>
-                <div class="image-resizer image-resizer-w"></div>
-                <div class="image-resizer image-resizer-nw"></div>
-              </div>
+                <span class="image-resizer image-resizer-n"></span>
+                <span class="image-resizer image-resizer-ne"></span>
+                <span class="image-resizer image-resizer-e"></span>
+                <span class="image-resizer image-resizer-se"></span>
+                <span class="image-resizer image-resizer-s"></span>
+                <span class="image-resizer image-resizer-sw"></span>
+                <span class="image-resizer image-resizer-w"></span>
+                <span class="image-resizer image-resizer-nw"></span>
+              </span>
             </span>
             <span
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="true">
+              <span draggable="true">
                 <img
                   class="focused draggable"
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}" />
-              </div>
-              <div>
+              </span>
+              <span>
                 <button class="image-caption-button">Add Caption</button>
-                <div class="image-resizer image-resizer-n"></div>
-                <div class="image-resizer image-resizer-ne"></div>
-                <div class="image-resizer image-resizer-e"></div>
-                <div class="image-resizer image-resizer-se"></div>
-                <div class="image-resizer image-resizer-s"></div>
-                <div class="image-resizer image-resizer-sw"></div>
-                <div class="image-resizer image-resizer-w"></div>
-                <div class="image-resizer image-resizer-nw"></div>
-              </div>
+                <span class="image-resizer image-resizer-n"></span>
+                <span class="image-resizer image-resizer-ne"></span>
+                <span class="image-resizer image-resizer-e"></span>
+                <span class="image-resizer image-resizer-se"></span>
+                <span class="image-resizer image-resizer-s"></span>
+                <span class="image-resizer image-resizer-sw"></span>
+                <span class="image-resizer image-resizer-w"></span>
+                <span class="image-resizer image-resizer-nw"></span>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -400,24 +400,24 @@ test.describe('SelectBlock', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="true">
+              <span draggable="true">
                 <img
                   class="focused draggable"
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}" />
-              </div>
-              <div>
+              </span>
+              <span>
                 <button class="image-caption-button">Add Caption</button>
-                <div class="image-resizer image-resizer-n"></div>
-                <div class="image-resizer image-resizer-ne"></div>
-                <div class="image-resizer image-resizer-e"></div>
-                <div class="image-resizer image-resizer-se"></div>
-                <div class="image-resizer image-resizer-s"></div>
-                <div class="image-resizer image-resizer-sw"></div>
-                <div class="image-resizer image-resizer-w"></div>
-                <div class="image-resizer image-resizer-nw"></div>
-              </div>
+                <span class="image-resizer image-resizer-n"></span>
+                <span class="image-resizer image-resizer-ne"></span>
+                <span class="image-resizer image-resizer-e"></span>
+                <span class="image-resizer image-resizer-se"></span>
+                <span class="image-resizer image-resizer-s"></span>
+                <span class="image-resizer image-resizer-sw"></span>
+                <span class="image-resizer image-resizer-w"></span>
+                <span class="image-resizer image-resizer-nw"></span>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -427,35 +427,35 @@ test.describe('SelectBlock', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="true">
+              <span draggable="true">
                 <img
                   class="focused draggable"
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}" />
-              </div>
-              <div>
+              </span>
+              <span>
                 <button class="image-caption-button">Add Caption</button>
-                <div class="image-resizer image-resizer-n"></div>
-                <div class="image-resizer image-resizer-ne"></div>
-                <div class="image-resizer image-resizer-e"></div>
-                <div class="image-resizer image-resizer-se"></div>
-                <div class="image-resizer image-resizer-s"></div>
-                <div class="image-resizer image-resizer-sw"></div>
-                <div class="image-resizer image-resizer-w"></div>
-                <div class="image-resizer image-resizer-nw"></div>
-              </div>
+                <span class="image-resizer image-resizer-n"></span>
+                <span class="image-resizer image-resizer-ne"></span>
+                <span class="image-resizer image-resizer-e"></span>
+                <span class="image-resizer image-resizer-se"></span>
+                <span class="image-resizer image-resizer-s"></span>
+                <span class="image-resizer image-resizer-sw"></span>
+                <span class="image-resizer image-resizer-w"></span>
+                <span class="image-resizer image-resizer-nw"></span>
+              </span>
             </span>
             <span
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
