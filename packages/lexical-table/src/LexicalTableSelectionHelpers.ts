@@ -65,6 +65,7 @@ import {
   isDOMDocumentNode,
   isDOMNode,
   isDOMShadowRoot,
+  isDOMTextNode,
   isHTMLElement,
   KEY_ARROW_DOWN_COMMAND,
   KEY_ARROW_LEFT_COMMAND,
@@ -265,6 +266,12 @@ export function registerTableWindowHandlers(
 
     const pointerDownCallback = (event: PointerEvent) => {
       tableObservers.touchTapCellKey = null;
+      // A pointer interaction invalidates a pending vertical exit armed by a
+      // vertical arrow key at a soft wrap: if the deferred native movement
+      // never happened, the next selection change is this pointer one and
+      // must not be corrected. Cleared before the checks so any button and
+      // any target invalidate it.
+      tableObservers.pendingVerticalExit = null;
       // Listener is on editorWindow; the composed target is needed so the
       // rootElement.contains check below sees the shadow-internal target.
       const target = getComposedEventTarget(event);
@@ -310,19 +317,24 @@ export function registerTableWindowHandlers(
       });
     };
 
-    const clearTouchTap = () => {
+    // Keydown and blur clear pending interaction state in the capture
+    // phase, before any key handler can extend the selection or stop
+    // propagation: a later keyboard selection is not a tap, and a keydown
+    // that does not move the caret (Alt+ArrowDown does not on Linux and
+    // Windows) must not leave a pending vertical exit armed for the next,
+    // unrelated selection change to correct.
+    const clearPendingInteraction = () => {
       tableObservers.touchTapCellKey = null;
+      tableObservers.pendingVerticalExit = null;
     };
     return mergeRegister(
       registerEventListener(editorWindow, 'pointerdown', pointerDownCallback),
-      // Clear before a key handler can extend the selection, including when
-      // that handler stops propagation. A later keyboard selection is not a tap.
       registerEventListeners(
         editorWindow,
-        {blur: clearTouchTap, keydown: clearTouchTap},
+        {blur: clearPendingInteraction, keydown: clearPendingInteraction},
         {capture: true},
       ),
-      clearTouchTap,
+      clearPendingInteraction,
     );
   });
 }
@@ -1381,6 +1393,79 @@ export function $handleTableSelectionChangeCommand(
         ) {
           // The selection moved to the table, but not in the first cell
           firstCell.selectStart();
+          return true;
+        }
+      }
+    }
+  }
+  const pendingVerticalExit = tableObservers.getAndClearPendingVerticalExit();
+  // A vertical arrow key was pressed with the caret at an ambiguous soft
+  // wrap boundary, so the native movement ran with the engine's own
+  // affinity. If the caret left the original cell's column it was placed
+  // outside the cell (or outside the table): move it to the cell the exit
+  // detection would have chosen. Within the column the native movement
+  // found a line of the same cell, which is correct.
+  if (
+    pendingVerticalExit !== null &&
+    $isRangeSelection(selection) &&
+    selection.isCollapsed()
+  ) {
+    // The correction is only for the selection change the deferred native
+    // movement causes: the engine moves the DOM selection before Lexical
+    // dispatches the command for it, while a selection change made by code
+    // or a collaborator dispatches before reconciliation writes the DOM
+    // selection. When the DOM selection still sits at the armed caret, the
+    // native movement never happened (a modifier combo that moves nothing,
+    // for example) and the intent is void.
+    const domSelection = getDOMSelection(getEditorWindow(editor));
+    const domRange =
+      domSelection === null || domSelection.rangeCount === 0
+        ? null
+        : getDOMSelectionRange(domSelection, editor.getRootElement());
+    const nativeMovement =
+      domRange !== null &&
+      (domRange.startContainer !== pendingVerticalExit.domAnchorNode ||
+        domRange.startOffset !== pendingVerticalExit.domAnchorOffset);
+    // The table may have been removed before this selection change was
+    // dispatched, in which case there is nothing to correct. A grid whose
+    // armed cell is gone is stale: correcting from its coordinates would
+    // throw or land at a wrong cell.
+    const tableNode = $getNodeByKey(pendingVerticalExit.tableKey);
+    const observerAndTable = tableObservers.observers.get(
+      pendingVerticalExit.tableKey,
+    );
+    const originCellNode = $getNodeByKey(pendingVerticalExit.cellKey);
+    if (
+      nativeMovement &&
+      $isTableNode(tableNode) &&
+      observerAndTable !== undefined &&
+      $isTableCellNode(originCellNode)
+    ) {
+      const [tableObserver] = observerAndTable;
+      // A native landing inside the armed cell's own subtree (a nested
+      // table under the cell's text, for example) is a line of the same
+      // cell: trust it like a same-column landing.
+      const anchorInOriginCell =
+        $findMatchingParent(selection.anchor.getNode(), node =>
+          node.is(originCellNode),
+        ) !== null;
+      if (!anchorInOriginCell) {
+        const anchorCellNode = $findCellNode(selection.anchor.getNode());
+        const leftTheColumn =
+          !(
+            $isTableCellNode(anchorCellNode) &&
+            tableNode.is($findTableNode(anchorCellNode))
+          ) ||
+          tableNode.getCordsFromCellNode(anchorCellNode, tableObserver.table)
+            .x !== pendingVerticalExit.x;
+        if (leftTheColumn) {
+          selectTableNodeInDirection(
+            tableObserver,
+            tableNode,
+            pendingVerticalExit.x,
+            pendingVerticalExit.y,
+            pendingVerticalExit.direction,
+          );
           return true;
         }
       }
@@ -2449,6 +2534,50 @@ function $isSelectionBeforeTable(
   );
 }
 
+/**
+ * Returns whether the characters on either side of the caret render on
+ * different visual lines, which is the case exactly when the caret sits at
+ * a soft wrap boundary: "end of line N" and "start of line N+1" are the
+ * same DOM position, and only the caret's affinity (not exposed in the
+ * DOM) tells them apart. Both characters are measured as non-collapsed
+ * ranges, whose rect every engine reports on the line the character
+ * renders on. The collapsed range's own rect would not do: engines
+ * disagree on which side of the boundary it reports (Chromium and Firefox
+ * at the end of the previous line, WebKit at the start of the next one).
+ * Both characters must be in the start container, so a wrap whose next
+ * line starts a new text node is not detected as a boundary; engines
+ * without layout (such as jsdom) get false.
+ */
+function isAtVisualWrapBoundary(range: Range): boolean {
+  if (typeof range.getClientRects !== 'function') {
+    return false;
+  }
+  const {startContainer, startOffset} = range;
+  if (!isDOMTextNode(startContainer)) {
+    return false;
+  }
+  const {length} = startContainer.data;
+  // A boundary needs a character on each side, within the container.
+  if (startOffset < 1 || startOffset >= length) {
+    return false;
+  }
+  // The range may alias the live selection, so mutate a clone only
+  const characterRange = range.cloneRange();
+  const lineTop = (start: number, end: number): number | null => {
+    characterRange.setStart(startContainer, start);
+    characterRange.setEnd(startContainer, end);
+    const rects = characterRange.getClientRects();
+    return rects.length > 0 ? rects[rects.length - 1].top : null;
+  };
+  const beforeTop = lineTop(startOffset - 1, startOffset);
+  const afterTop = lineTop(startOffset, startOffset + 1);
+  return (
+    beforeTop !== null &&
+    afterTop !== null &&
+    Math.abs(beforeTop - afterTop) > 4
+  );
+}
+
 function $handleArrowKey(
   editor: LexicalEditor,
   event: KeyboardEvent,
@@ -2690,18 +2819,28 @@ function $handleArrowKey(
           editor.getElementByKey(anchorCellTable.getKey()),
         );
         if (anchorCellTableElement != null) {
+          // The recursive frame needs the nested table's grid, but the
+          // observer belongs to the outer table: assigning it permanently
+          // would leave every later grid lookup on the outer table reading
+          // the nested grid and throwing for its own cells. Restore it on
+          // the way out, throws included.
+          const outerTable = tableObserver.table;
           tableObserver.table = getTable(
             anchorCellTable,
             anchorCellTableElement,
           );
-          return $handleArrowKey(
-            editor,
-            event,
-            direction,
-            anchorCellTable,
-            tableObserver,
-            tableObservers,
-          );
+          try {
+            return $handleArrowKey(
+              editor,
+              event,
+              direction,
+              anchorCellTable,
+              tableObserver,
+              tableObservers,
+            );
+          } finally {
+            tableObserver.table = outerTable;
+          }
         }
       }
 
@@ -2729,7 +2868,33 @@ function $handleArrowKey(
         if (range === null) {
           return false;
         }
-        edgeSelectionRect = range.getBoundingClientRect();
+        // A collapsed range at a soft wrap sits between two visual lines:
+        // "end of line N" and "start of line N+1" are the same DOM position,
+        // and only the caret's affinity, which the DOM does not expose,
+        // tells them apart. Rather than guess the affinity, let the native
+        // movement run and correct the landing if it leaves the cell's
+        // column (see $handleTableSelectionChangeCommand). This deferral is
+        // collapsed-caret only: with shift, the keypress extends the
+        // selection and the correction cannot repair a non-collapsed
+        // landing, so the pre-existing caret-rect behavior is kept there.
+        const caretRect = range.getBoundingClientRect();
+        if (!event.shiftKey && isAtVisualWrapBoundary(range)) {
+          const cords = tableNode.getCordsFromCellNode(
+            anchorCellNode,
+            tableObserver.table,
+          );
+          tableObservers.setPendingVerticalExit({
+            cellKey: anchorCellNode.getKey(),
+            direction,
+            domAnchorNode: range.startContainer,
+            domAnchorOffset: range.startOffset,
+            tableKey: tableNode.getKey(),
+            x: cords.x,
+            y: cords.y,
+          });
+          return false;
+        }
+        edgeSelectionRect = caretRect;
       }
 
       const edgeChild =
