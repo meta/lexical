@@ -29,6 +29,29 @@ Both the `anchor` and `focus` points refer to an object that represents a specif
 - `offset` representing the position from within its selected Lexical node. For the `text` type this is the character, and for the `element` type this is the child index from within the `ElementNode`
 - `type` representing either `element` or `text`.
 
+To show the active text formats (for example in a toolbar), read the format with
+`$getEffectiveTextFormat(selection)` rather than `selection.format` or
+`selection.hasFormat()`. When a format command such as Bold is sent while the
+browser is composing text with an input method (IME), Lexical does not change
+the composed text: it applies the format to the caret once the composition
+ends, so the text typed after it gets the format. Until then the change is not
+in `selection.format`, and `$getEffectiveTextFormat` includes it. Read it as
+well when code decides a value from the current format, such as
+`{bold: !selection.hasFormat('bold')}` for `SET_TEXT_FORMAT_COMMAND` or
+`$setTextFormat`: with `hasFormat()`, a second press in the same composition
+sets Bold again instead of turning it off. `FORMAT_TEXT_COMMAND` needs no
+change, as it toggles the pending change itself. The pending change is
+kept on the editor, so read it in `editor.read()` or
+`editorState.read(fn, {editor})`: without an active editor the function returns
+`selection.format`.
+
+```js
+import {$getEffectiveTextFormat, TEXT_TYPE_TO_FORMAT} from 'lexical';
+
+const isBold =
+  ($getEffectiveTextFormat(selection) & TEXT_TYPE_TO_FORMAT.bold) !== 0;
+```
+
 ### `NodeSelection`
 
 NodeSelection represents a selection of multiple arbitrary nodes. For example, three images selected at the same time.
