@@ -35,7 +35,12 @@ To show the active text formats (for example in a toolbar), read the format with
 browser is composing text with an input method (IME), Lexical does not change
 the composed text: it applies the format to the caret once the composition
 ends, so the text typed after it gets the format. Until then the change is not
-in `selection.format`, and `$getEffectiveTextFormat` includes it. The change is
+in `selection.format`, and `$getEffectiveTextFormat` includes it. Read it as
+well when code decides a value from the current format, such as
+`{bold: !selection.hasFormat('bold')}` for `SET_TEXT_FORMAT_COMMAND` or
+`$setTextFormat`: with `hasFormat()`, a second press in the same composition
+sets Bold again instead of turning it off. `FORMAT_TEXT_COMMAND` needs no
+change, as it toggles the pending change itself. The pending change is
 kept on the editor, so read it in `editor.read()` or
 `editorState.read(fn, {editor})`: without an active editor the function returns
 `selection.format`.
