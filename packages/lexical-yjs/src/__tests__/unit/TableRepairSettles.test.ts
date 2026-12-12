@@ -159,8 +159,7 @@ class Client {
       this.sharedTypeOf = row =>
         (
           binding.collabNodeMap.get(row.getKey()) as unknown as
-            | {_xmlText?: {_item: Item | null}}
-            | undefined
+            {_xmlText?: {_item: Item | null}} | undefined
         )?._xmlText?._item ?? null;
     } else {
       const binding = createBindingV2__EXPERIMENTAL(
@@ -201,8 +200,7 @@ class Client {
       this.sharedTypeOf = row =>
         (
           binding.mapping.getSharedType(row as never) as unknown as
-            | {_item: Item | null}
-            | undefined
+            {_item: Item | null} | undefined
         )?._item ?? null;
     }
     if (repair) {

@@ -138,6 +138,7 @@ const sidebars = {
         'collaboration/y',
         'collaboration/y-server',
         'collaboration/comments',
+        'collaboration/suggestions',
         'collaboration/block-ids',
         'collaboration/faq',
       ],

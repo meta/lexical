@@ -107,6 +107,7 @@ function peer(id: number) {
       dependencies: [
         configExtension(YCollabExtension, {
           doc,
+          onYStatus: null,
           schemaVersion: 1,
           selfCheck: true,
         }),
@@ -724,10 +725,7 @@ describe('a run deleted in the same update as an equal run is merged', () => {
     },
   };
   type Meanwhile =
-    | 'none'
-    | 'merged: delete'
-    | 'merged: type'
-    | 'deleted: delete';
+    'none' | 'merged: delete' | 'merged: type' | 'deleted: delete';
   const MEANWHILE_TEXT: Record<Meanwhile, string> = {
     'deleted: delete':
       '; meanwhile a peer deletes the start of the deleted run',

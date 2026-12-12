@@ -47,6 +47,7 @@ import {
   $setSelectionFromCaretRange,
   $splitTextPointCaretSlice,
   $updateRangeSelectionFromCaretRange,
+  type CaretDirection,
   type CaretRange,
   type ChildCaret,
   COLLABORATION_TAG,
@@ -69,6 +70,7 @@ import {
 } from './LexicalEvents';
 import {getIsProcessingMutations} from './LexicalMutations';
 import {insertRangeAfter, type LexicalNode, type NodeKey} from './LexicalNode';
+import {$carryNodeState} from './LexicalNodeState';
 import {$normalizeSelection} from './LexicalNormalization';
 import {
   $getSelectionSlotFrame,
@@ -86,6 +88,7 @@ import {
 } from './LexicalUpdates';
 import {SKIP_SELECTION_FOCUS_TAG} from './LexicalUpdateTags';
 import {
+  $appendAll,
   $findMatchingParent,
   $getCompositionKey,
   $getDOMSlot,
@@ -123,6 +126,7 @@ import {
   isDOMNode,
   isDOMShadowRoot,
   isDOMTextNode,
+  isEditorFocusHost,
   isHTMLElement,
   isSelectionWithinEditor,
   removeDOMBlockCursorElement,
@@ -454,6 +458,9 @@ function $insertText(
         const replacement = $createTextNode(anchorNode.getTextContent());
         replacement.setFormat(format);
         replacement.setStyle(style);
+        replacement.setDetail(anchorNode.getDetail());
+        // The characters keep their NodeState (comment ids, for example)
+        $carryNodeState(anchorNode, replacement);
         const isCurrentSelection = $getSelection() === selection;
         anchorNode.replace(replacement);
         // replace() installs a clone of the active selection, so this
@@ -516,19 +523,11 @@ function $insertText(
     return;
   }
 
-  const atStartOfInline =
-    anchorParent.isInline() && offset === 0 && !anchorNode.__prev;
-  const atEndOfInline =
-    anchorParent.isInline() && offset === anchorSize && !anchorNode.__next;
-  const formatDiffers =
-    anchorNode.getFormat() !== format || anchorNode.getStyle() !== style;
-
-  if (atStartOfInline || atEndOfInline || formatDiffers) {
-    if (
-      anchorNode.getTextContent() === '' &&
-      !atStartOfInline &&
-      !atEndOfInline
-    ) {
+  // A boundary of an inline parent that refuses text was already handled by
+  // needsRedirect above, so the parent accepts text at this point and it is
+  // inserted in place.
+  if (anchorNode.getFormat() !== format || anchorNode.getStyle() !== style) {
+    if (anchorNode.getTextContent() === '') {
       anchorNode.setFormat(format);
       anchorNode.setStyle(style);
     } else {
@@ -564,7 +563,8 @@ function $insertTextAtPoint(
   if (
     atBoundary &&
     parent.isInline() &&
-    !(before ? anchorNode.__prev : anchorNode.__next)
+    !(before ? anchorNode.__prev : anchorNode.__next) &&
+    !(before ? parent.canInsertTextBefore() : parent.canInsertTextAfter())
   ) {
     $getSiblingCaret(parent, before ? 'previous' : 'next').insert(textNode);
   } else {
@@ -1356,7 +1356,7 @@ export class RangeSelection implements BaseSelection {
         firstNode.constructor.name,
         firstNode.getType(),
       );
-      firstBlock.append(...firstToInsert.getChildren());
+      $appendAll(firstBlock, firstToInsert.getChildren());
       firstToInsert = blocks[1];
     }
     if (firstToInsert) {
@@ -1389,7 +1389,7 @@ export class RangeSelection implements BaseSelection {
         (insertedParagraph.canMergeWhenEmpty() ||
           INTERNAL_$isBlock(lastToInsert))
       ) {
-        lastInsertedBlock.append(...insertedParagraph.getChildren());
+        $appendAll(lastInsertedBlock, insertedParagraph.getChildren());
         insertedParagraph.remove();
       } else if (insertedParagraph.isEmpty()) {
         // The split-off paragraph could not be merged into the last inserted
@@ -1467,7 +1467,7 @@ export class RangeSelection implements BaseSelection {
       : [];
     const newBlock = block.insertNewAfter(this, false) as ElementNode | null;
     if (newBlock) {
-      newBlock.append(...nodesToInsert);
+      $appendAll(newBlock, nodesToInsert);
       newBlock.selectStart();
       return newBlock;
     }
@@ -1766,14 +1766,12 @@ export class RangeSelection implements BaseSelection {
         const nextSibling = $isElementNode(anchorNode)
           ? anchorNode.getNextSibling()
           : null;
-        if (
-          !(
-            $isElementNode(anchorNode) &&
-            anchorNode.isEmpty() &&
-            $isElementNode(nextSibling) &&
-            nextSibling.isShadowRoot()
-          )
-        ) {
+        if (!(
+          $isElementNode(anchorNode) &&
+          anchorNode.isEmpty() &&
+          $isElementNode(nextSibling) &&
+          nextSibling.isShadowRoot()
+        )) {
           return;
         }
       }
@@ -1934,16 +1932,30 @@ export class RangeSelection implements BaseSelection {
             caret.origin.remove(true);
             return;
           }
+          const removesEmptyBlock = !caret.origin.isEmpty() && block.isEmpty();
+          const previousAnchorKey = this.anchor.key;
           $updateRangeSelectionFromCaretRange(
             this,
             $getCaretRange(
-              !caret.origin.isEmpty() && block.isEmpty()
+              removesEmptyBlock
                 ? $rewindSiblingCaret($getSiblingCaret(block, caret.direction))
                 : initialRange.anchor,
               caret,
             ),
           );
-          return this.removeText();
+          this.removeText();
+          // Removing the empty block from just outside it collapses the
+          // range onto the parent, between two blocks. Typing there creates
+          // a new paragraph, so land on the near edge of the adjacent block.
+          if (removesEmptyBlock && caret.origin.isAttached()) {
+            const edge = $getBlockEdgeCaret(caret);
+            $updateRangeSelectionFromCaretRange(
+              this,
+              $getCaretRange(edge, edge),
+            );
+            $internalRefreshSelectionFormatAndStyle(this, previousAnchorKey);
+          }
+          return;
         }
         // No text lies in the deletion direction and nothing in scope was
         // found to delete, so the caret sits at a slot edge. A slot value is
@@ -1953,7 +1965,7 @@ export class RangeSelection implements BaseSelection {
         // slot link is a virtual shadow root, so this applies whether or not
         // the value is itself a shadow root; an ordinary (non-slotted)
         // shadow root keeps the native behavior.
-        for (let node: LexicalNode | null = anchor.getNode(); node !== null; ) {
+        for (let node: LexicalNode | null = anchor.getNode(); node !== null;) {
           if ($getSlotHostKey(node) !== null) {
             return;
           }
@@ -3356,7 +3368,7 @@ function $getSlotHostInFrame(
   frame: LexicalNode,
   target: LexicalNode | null,
 ): LexicalNode | null {
-  for (let host = $getSlotHost(frame); host !== null; ) {
+  for (let host = $getSlotHost(frame); host !== null;) {
     const hostFrame = $getSlotFrame(host);
     if ($isSameFrame(hostFrame, target)) {
       // A host outside every slot is in the main tree only when attached.
@@ -3380,7 +3392,6 @@ function $getSlotHostInFrame(
  * (both frames null), evaluated before any direction work, so non-slot and
  * headless callers are unaffected.
  *
- * @experimental named-slots
  * @internal
  */
 export function $clampRangeSelectionToSlotFrame(
@@ -3649,7 +3660,7 @@ export function $internalCreateRangeSelection(
     isDOMNode(target) &&
     getNearestEditorFromDOMNode(target) === editor;
   const useDOMSelection =
-    !getIsProcessingMutations() &&
+    !getIsProcessingMutations(editor) &&
     (isSelectionChange ||
       isSelectionKeyDown ||
       eventType === 'beforeinput' ||
@@ -3987,6 +3998,26 @@ export function $getElementAndOffsetForPoint(
 }
 
 /**
+ * The caret at the near edge of the block that `caret` points into. It
+ * descends into a block-level child at that edge, such as a shadow root that
+ * opens the block, but never into an inline element such as a link, so the
+ * caret stays beside it.
+ */
+function $getBlockEdgeCaret<D extends CaretDirection>(
+  caret: ChildCaret<ElementNode, D>,
+): PointCaret<D> {
+  let edge: ChildCaret<ElementNode, D> = caret;
+  for (
+    let node = edge.getNodeAtCaret();
+    $isElementNode(node) && !node.isInline();
+    node = edge.getNodeAtCaret()
+  ) {
+    edge = $getChildCaret(node, edge.direction);
+  }
+  return $isTextNode(edge.getNodeAtCaret()) ? $normalizeCaret(edge) : edge;
+}
+
+/**
  * The DOM node that a caret at an element point is measured on to scroll it
  * into view: the child at `offset` in the element's slot, which the caret is
  * just before. When that child is the keyed DOM of a leaf node whose DOM slot
@@ -4029,7 +4060,8 @@ export function $updateDOMSelection(
   // TODO: make this not hard-coded, and add another config option
   // that makes this configurable.
   if (
-    (tags.has(COLLABORATION_TAG) && activeElement !== rootElement) ||
+    (tags.has(COLLABORATION_TAG) &&
+      !isEditorFocusHost(editor, rootElement, activeElement)) ||
     (activeElement !== null &&
       $isSelectionCapturedInDecoratorInput(activeElement, activeElement))
   ) {
@@ -4257,15 +4289,26 @@ export function $updateDOMSelection(
     // restore / selection mutation above, which can become stale (e.g. when
     // setting the DOM selection focuses the contentEditable as a side effect).
     // Shallow is sufficient here for the same reason as the Firefox branch
-    // above: the equality check doesn't cross the shadow boundary.
-    rootElement === getActiveElement(rootElement)
+    // above: the containment check doesn't cross the shadow boundary. A caret
+    // in a named slot or another editable island focuses that island, not the
+    // root.
+    isEditorFocusHost(editor, rootElement, getActiveElement(rootElement))
   ) {
     const selectionTarget: null | Range | HTMLElement | Text =
       $isRangeSelection(nextSelection) &&
       nextSelection.anchor.type === 'element'
         ? $getElementPointScrollTarget(editor, nextAnchorNode, nextAnchorOffset)
         : getCurrentRange();
-    if (selectionTarget !== null) {
+    if (
+      selectionTarget !== null &&
+      // An element that renders no box (e.g. `display: none` from a
+      // stylesheet) measures as an empty rect at the viewport's origin,
+      // which says nothing about where the caret is.
+      !(
+        isHTMLElement(selectionTarget) &&
+        selectionTarget.getClientRects().length === 0
+      )
+    ) {
       let selectionRect: DOMRect;
       if (isDOMTextNode(selectionTarget)) {
         const range = selectionTarget.ownerDocument.createRange();
@@ -4382,7 +4425,9 @@ function $extractInlineFromBlocks(nodes: LexicalNode[]): LexicalNode[] {
     }
     if (($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline()) {
       if ($isElementNode(node)) {
-        inlineNodes.push(...$extractInlineFromBlocks(node.getChildren()));
+        for (const inline of $extractInlineFromBlocks(node.getChildren())) {
+          inlineNodes.push(inline);
+        }
       }
       continue;
     }
@@ -4495,7 +4540,10 @@ function $splitNodeAtPoint(
     );
     const newElement = node.insertNewAfter(insertPoint) as ElementNode | null;
     if (newElement) {
-      newElement.append(firstToAppend, ...firstToAppend.getNextSiblings());
+      $appendAll(newElement, [
+        firstToAppend,
+        ...firstToAppend.getNextSiblings(),
+      ]);
     } else if (stopAtUnsplittableNode) {
       return [node, offset];
     }

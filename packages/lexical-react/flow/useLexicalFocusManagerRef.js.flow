@@ -7,10 +7,12 @@
  * @flow strict
  */
 
-export type FocusManagerOptions = {
-  toolbarItemSelector?: string,
-};
+import type {FocusManagerOptions} from '@lexical/a11y';
+
+import * as React from 'react';
+
+export type {FocusManagerOptions} from '@lexical/a11y';
 
 declare export hook useLexicalFocusManagerRef(
   options?: FocusManagerOptions,
-): (node: HTMLElement | null) => void;
+): React.RefCallback<HTMLElement>;

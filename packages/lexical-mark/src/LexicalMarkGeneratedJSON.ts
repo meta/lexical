@@ -64,13 +64,7 @@ export function afterCloneMarkNode(node: MarkNode, prevNode: MarkNode): void {
 export const GENERATED_MARK: GeneratedJSONFactory = fields => {
   const MARK_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const MARK_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -78,13 +72,7 @@ export const GENERATED_MARK: GeneratedJSONFactory = fields => {
   };
 
   const MARK_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from MarkNode's serialization schema. Do not edit by hand. */
   function exportMarkNode(node: MarkNode): {[key: string]: unknown} {

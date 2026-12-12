@@ -75,8 +75,8 @@ type Variant = {
   tables: boolean;
 };
 
-const TABLE_DOC = ['table/list-in-cell', 'text/normal'].map(
-  name => NODE_SHAPES.find(s => s.name === name)!,
+const TABLE_DOC = ['table/list-in-cell', 'text/normal'].map(name =>
+  NODE_SHAPES.find(s => s.name === name)!,
 );
 const TABLE_OPS = CORE_OPS.filter(
   op => op.name.startsWith('table-insert') || op.name === 'type',

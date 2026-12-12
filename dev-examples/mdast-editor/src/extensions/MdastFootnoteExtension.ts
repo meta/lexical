@@ -298,7 +298,7 @@ function renderBacklinks(
  */
 export function registerFootnoteAnchors(editor: LexicalEditor): () => void {
   return editor.registerUpdateListener(({editorState}) => {
-    editorState.read(() => {
+    editor.read(editorState, () => {
       const refsByLabel = $collectFootnoteRefsByLabel();
       for (const [label, refs] of refsByLabel) {
         refs.forEach((ref, index) => {
@@ -833,7 +833,7 @@ function formattedLeaves(
  */
 function groupEmphasis(leaves: readonly FormattedLeaf[]): PhrasingLike[] {
   const out: PhrasingLike[] = [];
-  for (let i = 0; i < leaves.length; ) {
+  for (let i = 0; i < leaves.length;) {
     let wrapper: string | null = null;
     let end = i + 1;
     for (const type of ['emphasis', 'strong']) {
@@ -880,7 +880,7 @@ function without(
  */
 function groupLeaves(leaves: readonly FormattedLeaf[]): PhrasingLike[] {
   const out: PhrasingLike[] = [];
-  for (let i = 0; i < leaves.length; ) {
+  for (let i = 0; i < leaves.length;) {
     const struck = leaves[i].formats.includes('delete');
     let end = i + 1;
     while (
@@ -1131,39 +1131,36 @@ function registerFootnoteShortcut(editor: LexicalEditor): () => void {
     ) {
       return;
     }
-    const match = editorState.read(
-      () => {
-        const selection = $getSelection();
-        if (
-          !$isRangeSelection(selection) ||
-          !selection.isCollapsed() ||
-          selection.anchor.type !== 'text'
-        ) {
-          return null;
-        }
-        const node = selection.anchor.getNode();
-        const offset = selection.anchor.offset;
-        if (
-          !$isTextNode(node) ||
-          !node.isSimpleText() ||
-          node.hasFormat('code') ||
-          !dirtyLeaves.has(node.getKey()) ||
-          node.getTextContent().charAt(offset - 1) !== ']'
-        ) {
-          return null;
-        }
-        const found = SHORTCUT_RE.exec(node.getTextContent().slice(0, offset));
-        return found === null
-          ? null
-          : {
-              end: offset,
-              key: node.getKey(),
-              label: found[1],
-              start: offset - found[0].length,
-            };
-      },
-      {editor},
-    );
+    const match = editor.read(editorState, () => {
+      const selection = $getSelection();
+      if (
+        !$isRangeSelection(selection) ||
+        !selection.isCollapsed() ||
+        selection.anchor.type !== 'text'
+      ) {
+        return null;
+      }
+      const node = selection.anchor.getNode();
+      const offset = selection.anchor.offset;
+      if (
+        !$isTextNode(node) ||
+        !node.isSimpleText() ||
+        node.hasFormat('code') ||
+        !dirtyLeaves.has(node.getKey()) ||
+        node.getTextContent().charAt(offset - 1) !== ']'
+      ) {
+        return null;
+      }
+      const found = SHORTCUT_RE.exec(node.getTextContent().slice(0, offset));
+      return found === null
+        ? null
+        : {
+            end: offset,
+            key: node.getKey(),
+            label: found[1],
+            start: offset - found[0].length,
+          };
+    });
     if (match === null) {
       return;
     }

@@ -850,7 +850,7 @@ function $mergeChildren(
   all = false,
 ): void {
   if (all || ctx.full) {
-    for (let c = parent.getFirstChild(); c !== null; ) {
+    for (let c = parent.getFirstChild(); c !== null;) {
       c = $mergeRun(c, ctx).getNextSibling();
     }
     return;
@@ -924,7 +924,9 @@ function $rebuild(
     }
     $append(target, piece.content);
     piece.holder = target;
-    preceding.push(...piece.content);
+    for (const node of piece.content) {
+      preceding.push(node);
+    }
     placed.push(target);
     holders.push(target);
   }
@@ -1137,7 +1139,9 @@ function $applyInlineRule(
           segment,
         });
       }
-      segment.content.push(...content);
+      for (const node of content) {
+        segment.content.push(node);
+      }
       last = 'line';
       continue;
     }
@@ -1686,8 +1690,7 @@ interface StructureRegistration {
 }
 
 let structureRegistrations:
-  | WeakMap<LexicalEditor, StructureRegistration>
-  | undefined;
+  WeakMap<LexicalEditor, StructureRegistration> | undefined;
 
 /**
  * @internal For `@lexical/extension`'s `NodeStructureExtension` and

@@ -36,6 +36,7 @@ import {
   $getChildCaret,
   $getChildCaretOrSelf,
   $getCollapsedCaretRange,
+  $getNodeByKey,
   $getPreviousSelection,
   $getRoot,
   $getSelection,
@@ -258,7 +259,6 @@ export function $dfsIterator(
  * Like {@link $dfs}, but also descends into named slots. Slots are not on the
  * linked-list spine, so each host's slot subtrees are emitted slots-first,
  * right after the host node and before its linked-list children.
- * @experimental
  * @param startNode - The node to start the search (inclusive), defaults to the root node.
  * @param endNode - The node to end the search (inclusive), defaults to all descendants of startNode.
  * Like {@link $dfs}, reaching endNode stops the traversal before visiting any of its
@@ -278,7 +278,6 @@ export function $dfsWithSlots(
  * Slot-aware {@link $dfsIterator}: a host's slot subtrees are emitted
  * slots-first, right after the host node and before its linked-list children.
  * The caret iterator drives the linked-list spine untouched.
- * @experimental
  * @param startNode - The node to start the search (inclusive), defaults to the root node.
  * @param endNode - The node to end the search (inclusive), defaults to all descendants of startNode.
  * Like {@link $dfs}, reaching endNode stops the traversal before visiting any of its
@@ -444,7 +443,6 @@ export function $reverseDfsIterator(
 /**
  * Like {@link $reverseDfs}, but also descends into named slots. Mirror of
  * {@link $dfsWithSlots}.
- * @experimental
  * @param startNode - The node to start the search (inclusive), defaults to the root node.
  * @param endNode - The node to end the search (inclusive), defaults to all descendants of startNode.
  * Mirroring {@link $dfsWithSlots}, reaching endNode stops the traversal without
@@ -467,7 +465,6 @@ export function $reverseDfsWithSlots(
  * traversed. Because the caret spine streams nodes, "left the host subtree" is
  * detected when a node at the host's depth or shallower arrives, flushing the
  * host's pending slots. The caret iterator drives the spine untouched.
- * @experimental
  * @param startNode - The node to start the search (inclusive), defaults to the root node.
  * @param endNode - The node to end the search (inclusive), defaults to all descendants of startNode.
  * Mirroring {@link $dfsWithSlotsIterator}, reaching endNode stops the traversal
@@ -743,21 +740,25 @@ function $hasContentAfter(caret: PointCaret<'next'>): boolean {
 export function $insertNodeToNearestRoot<T extends LexicalNode>(node: T): T {
   const selection = $getSelection() || $getPreviousSelection();
   let initialCaret: undefined | PointCaret<'next'>;
-  if ($isRangeSelection(selection)) {
-    initialCaret = $caretFromPoint(selection.focus, 'next');
-  } else {
-    if (selection != null) {
+  if (selection !== null) {
+    const points = selection.getStartEndPoints();
+    const focusNode = points && $getNodeByKey(points[1].key);
+    if ($isRangeSelection(selection)) {
+      initialCaret = $caretFromPoint(selection.focus, 'next');
+    } else if ($isBlockContainer(focusNode)) {
+      initialCaret = $getChildCaret(focusNode, 'previous').getFlipped();
+    } else {
       const nodes = selection.getNodes();
       const lastNode = nodes[nodes.length - 1];
       if (lastNode) {
         initialCaret = $getSiblingCaret(lastNode, 'next');
       }
     }
-    initialCaret =
-      initialCaret ||
-      $getChildCaret($getRoot(), 'previous')
-        .getFlipped()
-        .insert($createParagraphNode());
+  }
+  if (initialCaret === undefined) {
+    initialCaret = $getChildCaret($getRoot(), 'previous')
+      .getFlipped()
+      .insert($createParagraphNode());
   }
   // Splitting at the end of a block would otherwise leave an empty copy of
   // that block after the inserted node. That empty block is only useful when

@@ -14,12 +14,19 @@ import {
   $isLineBreakNode,
   $isTextNode,
   type EditorState,
+  type LexicalEditor,
   type LexicalNode,
   type NodeKey,
   type NodeMap,
 } from 'lexical';
 
-import {keptStretches, setTextEnds, snapToWords} from './Inline';
+import {pushAll} from './Arrays';
+import {
+  keptStretches,
+  setTextEnds,
+  setTextStretches,
+  snapToWords,
+} from './Inline';
 import {$isWrapper} from './Schema';
 
 const __DEV__ = process.env.NODE_ENV !== 'production';
@@ -394,6 +401,8 @@ export class TextReplay {
     /** The caret of the new state, where it is in a text node. */
     private readonly caret: {key: NodeKey; offset: number} | null,
     private readonly composing: boolean,
+    /** The editor whose update this replays, active in reads of prevState. */
+    private readonly editor: LexicalEditor,
   ) {
     this.prevMap = prevState._nodeMap;
     if (log !== null) {
@@ -864,7 +873,9 @@ export class TextReplay {
    * update removed no longer has.
    */
   private oldKind(node: LexicalNode | undefined): Kind | null {
-    return node === undefined ? null : this.prevState.read(() => kindOf(node));
+    return node === undefined
+      ? null
+      : this.editor.read(this.prevState, () => kindOf(node));
   }
 
   /** An old text node's runs: its whole old text. Null if not a text node. */
@@ -908,7 +919,7 @@ export class TextReplay {
       list = {head: null, key, live: new Map(), tail: null};
       const old = this.prevMap.get(key);
       if ($isElementNode(old)) {
-        for (let c = old.__first; c !== null; ) {
+        for (let c = old.__first; c !== null;) {
           const node = this.prevMap.get(c);
           if (node === undefined) {
             list = null;
@@ -1188,7 +1199,7 @@ export class TextReplay {
       if (!$isElementNode(el)) {
         return;
       }
-      for (let c = el.__first; c !== null; ) {
+      for (let c = el.__first; c !== null;) {
         const node = this.prevMap.get(c);
         if (node === undefined) {
           return;
@@ -1492,7 +1503,7 @@ export class TextReplay {
           pk = g;
         }
         let back = left.length;
-        for (let j = s.length; back > pk && j > pj; ) {
+        for (let j = s.length; back > pk && j > pj;) {
           const [g, t] = group(back, true);
           if (left[back - 1].from === null) {
             const m = same(t, j, pj, true);
@@ -1637,7 +1648,7 @@ export class TextReplay {
             if (j < before.length && filled[i] === before[j]) {
               next.push(kept[j++]);
             } else {
-              next.push(...toLeft([filled[i]], runs));
+              pushAll(next, toLeft([filled[i]], runs));
             }
           }
           // Between what that keeps, what the made text's alignment of
@@ -1797,11 +1808,7 @@ export class TextReplay {
       if (made) {
         keep = keptStretches(w, text, caret, this.composing);
       } else {
-        const {prefix, suffix} = setTextEnds(w, text, caret, this.composing);
-        keep = [
-          [0, prefix, 0],
-          [tl - suffix, tl, shift],
-        ];
+        keep = setTextStretches(w, text, caret, this.composing);
       }
       if (sure.length > 0) {
         // Only what the diff that takes the common end first keeps too (see
@@ -1854,7 +1861,7 @@ export class TextReplay {
             [tl - oq, tl, from + was.length - tl],
           ];
           for (const [x0, x1, dx] of keep) {
-            for (let x = x0; x < x1; ) {
+            for (let x = x0; x < x1;) {
               const run = runOf(r, o0 + x + dx);
               const end = Math.min(x1, run[0] + run[2] - o0 - dx);
               const c = o0 + dx + run[1] - run[0];

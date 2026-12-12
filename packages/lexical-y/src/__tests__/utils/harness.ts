@@ -51,6 +51,13 @@ import {
 import {expect} from 'vitest';
 
 import {createYDoc, YBinding, YCollabExtension, type YDoc} from '../..';
+import {setFullStackChecks} from '../../internal/Ident';
+import {setUnitLeftChecks} from '../../internal/Seen';
+import {misLinkedItems} from './structure';
+
+// Test harnesses check every run stack push in full (see Ident, Rule 4).
+setFullStackChecks(true);
+setUnitLeftChecks(true);
 
 // An undeclared block container with a schema field ('node').
 const boxSchema = nodeSchema<BoxNode>()({
@@ -221,6 +228,8 @@ export class Peer {
   pending = new Map<Peer, Uint8Array[]>();
   errors: unknown[] = [];
   warnings: string[] = [];
+  /** The warnings themselves (a `LexicalWarning`'s code and data). */
+  warningEvents: unknown[] = [];
   stop: () => void;
 
   constructor(
@@ -230,8 +239,10 @@ export class Peer {
     /** Runs on the editor before the binding starts. */
     readonly prepare?: (editor: LexicalEditor) => void,
     readonly withBlockIds: boolean = WITH_BLOCK_IDS,
+    /** Yjs garbage collection (products use Yjs's default, on). */
+    readonly gc: boolean = WITH_GC,
   ) {
-    this.doc = createYDoc(null, {gc: false});
+    this.doc = createYDoc(null, {gc});
     this.doc.clientID = clientID;
     const bound = createBoundEditor(this.doc, {
       namespace: 'test',
@@ -242,6 +253,7 @@ export class Peer {
       },
       onWarn: e => {
         this.warnings.push(String(e && (e as Error).message));
+        this.warningEvents.push(e);
       },
       // The binding's warnings go to the editor's onWarn (above). The tests
       // turn the self-check on (it is off by default), so that a mismatch
@@ -356,6 +368,7 @@ export async function setup(
     nodes?: Klass<LexicalNode>[];
     prepare?: (editor: LexicalEditor) => void;
     withBlockIds?: boolean;
+    gc?: boolean;
   } = {},
 ): Promise<Setup> {
   const net: Network = {
@@ -367,7 +380,14 @@ export async function setup(
   const ids = options.ids ?? [1, 2];
   const peers = ids.map(
     id =>
-      new Peer(id, net, options.nodes, options.prepare, options.withBlockIds),
+      new Peer(
+        id,
+        net,
+        options.nodes,
+        options.prepare,
+        options.withBlockIds,
+        options.gc,
+      ),
   );
   const [a] = peers;
   a.update(() => {
@@ -416,6 +436,12 @@ export async function setup(
     }
     await flush();
     for (let round = 0; round < 3; round++) {
+      // flush has drained the binding's queued microtasks. Only sender-order
+      // delivery can still have follow-up updates waiting for the network;
+      // an idle round would just wait for another timer without doing work.
+      if (peers.every(peer => peer.pending.size === 0)) {
+        break;
+      }
       deliverMerged();
       await flush();
     }
@@ -450,6 +476,7 @@ export async function freshReader(
     nodes || from.nodes,
     from.prepare,
     from.withBlockIds,
+    from.gc,
   );
   Y.applyUpdate(peer.doc, Y.encodeStateAsUpdate(from.doc), 'load');
   peer.binding.initialize();
@@ -464,18 +491,30 @@ export function shape(peer: Peer): unknown {
 
 export async function expectConverged(peers: Peer[], expected?: string) {
   const first = peers[0];
+  const description = first.describe();
+  const firstShape = shape(first);
   for (const peer of peers) {
     expect(peer.errors).toEqual([]);
     expect(peer.warnings.filter(w => w.includes('self-check'))).toEqual([]);
-    expect(peer.describe()).toBe(first.describe());
-    expect(shape(peer)).toEqual(shape(first));
+    // A write the binding could not store is recovered from (rewritten from
+    // the editor) and reported: never expected in a test that converges, as
+    // a recovery could hide the failure it recovered from.
+    expect(
+      peer.warnings.filter(w => w.includes('could not be written')),
+    ).toEqual([]);
+    expect(misLinkedItems(peer.doc)).toEqual([]);
+    if (peer !== first) {
+      expect(peer.describe()).toBe(description);
+      expect(shape(peer)).toEqual(firstShape);
+    }
   }
   const fresh = await freshReader(first);
-  expect(fresh.describe()).toBe(first.describe());
-  expect(shape(fresh)).toEqual(shape(first));
+  expect(fresh.describe()).toBe(description);
+  expect(shape(fresh)).toEqual(firstShape);
   if (expected !== undefined) {
-    expect(first.describe()).toBe(expected);
+    expect(description).toBe(expected);
   }
+  return fresh;
 }
 
 export function $block(path: number[]): ElementNode {
@@ -549,6 +588,11 @@ export function mainNormalizes(peer: Peer): string | null {
  * YCollabExtension and BlockIdExtension, as an app that uses both does.
  */
 export const WITH_BLOCK_IDS = process.env.LEXICAL_Y_BLOCK_ID === '1';
+/**
+ * Peers' Yjs garbage collection: off unless a test asks for it, or
+ * `LEXICAL_Y_GC=1` runs every harness test with it on (as products run).
+ */
+export const WITH_GC = process.env.LEXICAL_Y_GC === '1';
 
 /**
  * An editor bound to `doc`: `createEditor` and a `YBinding` (started by
@@ -577,6 +621,7 @@ export function createBoundEditor(
       onWarn: config.onWarn,
     });
     const binding = new YBinding(editor, doc, {
+      onStatus: null,
       schemaVersion: config.schemaVersion ?? 1,
       selfCheck: config.selfCheck,
     });
@@ -587,6 +632,7 @@ export function createBoundEditor(
       dependencies: [
         configExtension(YCollabExtension, {
           doc,
+          onYStatus: null,
           schemaVersion: config.schemaVersion ?? 1,
           selfCheck: config.selfCheck,
         }),

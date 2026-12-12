@@ -7,8 +7,8 @@
  * @flow strict
  */
 
-type Props = Readonly<{
+type Props = {
   defaultSelection?: 'rootStart' | 'rootEnd',
-}>;
+};
 
 declare export function AutoFocusPlugin(props: Props): null;
