@@ -640,10 +640,11 @@ describe('BlockIdHTMLExtension: handles: true', () => {
 });
 
 // #9606: a list item that only wraps a nested list (Lexical's shape for a
-// nested list) has no element of its own in exported HTML: the nested list
-// is written inside the previous item's element. Its id goes on the nested
-// list's element in data-block-wrapper-id, and import puts it back on the
-// item the importer wraps that list in.
+// nested list) has no element of its own in exported HTML when the export
+// writes the nested list inside the <li> of an item before it, as it does in
+// these lists. Its id goes on the nested list's element in
+// data-block-wrapper-id, and import puts it back on the item the importer
+// wraps that list in.
 describe('BlockIdHTMLExtension: a list item that only wraps a nested list', () => {
   const NESTED =
     '<ul><li>first</li><li>second<ul><li>inner one</li>' +

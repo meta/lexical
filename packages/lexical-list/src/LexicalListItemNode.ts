@@ -6,6 +6,8 @@
  *
  */
 
+import type {INTERNAL_DOMExportChildPlacement} from '@lexical/html';
+
 import invariant from '@lexical/internal/invariant';
 import {
   $applyNodeReplacement,
@@ -37,6 +39,7 @@ import {
   ElementNode,
   getStyleObjectFromCSS,
   INTERNAL_isNodeStructureEnforced,
+  isDOMTextNode,
   isHTMLElement,
   type LexicalEditor,
   type LexicalNode,
@@ -364,21 +367,11 @@ export class ListItemNode extends ElementNode {
     }
 
     if ($isNestedListNode(this)) {
-      return {
-        after(containerElement) {
-          if (isHTMLElement(containerElement)) {
-            const prevSibling = containerElement.previousElementSibling;
-            if (isHTMLElement(prevSibling) && prevSibling.nodeName === 'LI') {
-              while (containerElement.firstChild) {
-                prevSibling.append(containerElement.firstChild);
-              }
-              containerElement.remove();
-            }
-          }
-          return containerElement;
-        },
-        element,
-      };
+      // A wrapper shows no number of its own (#7207). The list may place it
+      // in the <li> of an item before it (see ListChildPlacement), and its
+      // `after` unwraps it there.
+      element.style.listStyleType = 'none';
+      return {after: $finishWrapper, element};
     }
 
     return {
@@ -1016,6 +1009,244 @@ function $updateListItemValueDOM(dom: HTMLLIElement, node: ListItemNode): void {
  * `value` as it always did.
  */
 let exportingListItemValues = false;
+
+/** Elements that draw without text. */
+const DRAWN_WITHOUT_TEXT =
+  'br,img,hr,input,iframe,video,audio,canvas,svg,object,embed,picture';
+
+function isDrawn(node: Node): boolean {
+  if (isHTMLElement(node)) {
+    return (
+      node.textContent !== '' ||
+      node.matches(DRAWN_WITHOUT_TEXT) ||
+      node.querySelector(DRAWN_WITHOUT_TEXT) !== null
+    );
+  }
+  return isDOMTextNode(node) && /\S/.test(node.textContent || '');
+}
+
+/**
+ * Whether an `<li>` holds anything besides nested lists: what an override put
+ * there, before or after the lists, even an empty element or whitespace.
+ */
+function holdsMoreThanNestedLists(li: HTMLElement): boolean {
+  for (let node = li.firstChild; node !== null; node = node.nextSibling) {
+    if (
+      !isHTMLElement(node) ||
+      (node.nodeName !== 'UL' && node.nodeName !== 'OL')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether an `<li>` carries data of its own (a `data-` attribute that is not
+ * Lexical's), which merging it into another `<li>` would lose.
+ */
+function carriesData(li: HTMLElement): boolean {
+  for (const {name} of Array.from(li.attributes)) {
+    if (name.startsWith('data-') && !name.startsWith('data-lexical-')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether an item's `<li>` draws something before any nested list in it. */
+function hasDrawnContent(li: HTMLElement): boolean {
+  for (let node = li.firstChild; node !== null; node = node.nextSibling) {
+    if (
+      isHTMLElement(node) &&
+      (node.nodeName === 'LI' ||
+        node.nodeName === 'UL' ||
+        node.nodeName === 'OL')
+    ) {
+      return false;
+    }
+    if (isDrawn(node)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Replaces a wrapper `<li>` that sits in an item's `<li>` with its content, so
+ * the nested list sits directly in the numbered `<li>` (#8313).
+ */
+function unwrapInPlace(wrapper: HTMLElement, parent: Node): void {
+  while (wrapper.firstChild !== null) {
+    parent.insertBefore(wrapper.firstChild, wrapper);
+  }
+  wrapper.remove();
+}
+
+/**
+ * The `after` of a nested-list wrapper. When the list placed the wrapper in an
+ * item's `<li>` (see ListChildPlacement), the wrapper gives way to its content
+ * and returns its `<li>`, now out of the tree, like any `after` that removes
+ * its element (BlockIdHTMLExtension then marks the nested list with the
+ * wrapper's id). On its own after another `<li>`, a wrapper that the
+ * selection left empty is removed, so it adds no empty line.
+ */
+function $finishWrapper(
+  generated: HTMLElement | DocumentFragment | Text | null | undefined,
+): HTMLElement | DocumentFragment | Text | null | undefined {
+  if (isHTMLElement(generated)) {
+    const parent = generated.parentNode;
+    const prev = generated.previousElementSibling;
+    if (isHTMLElement(parent) && parent.nodeName === 'LI') {
+      unwrapInPlace(generated, parent);
+    } else if (!isHTMLElement(prev) || prev.nodeName !== 'LI') {
+      return generated;
+    } else if (generated.firstChild === null) {
+      generated.remove();
+    }
+  }
+  return generated;
+}
+
+function isManagedLineBreak(node: Node | null): boolean {
+  return (
+    isHTMLElement(node) &&
+    node.nodeName === 'BR' &&
+    node.hasAttribute('data-lexical-managed-linebreak')
+  );
+}
+
+/**
+ * How a ListNode's export places its items' DOM (#7207, #8313): the
+ * nested-list wrappers right after an item with content go into that item's
+ * `<li>`, so the nested lists sit in the numbered `<li>` and no wrapper shows a
+ * number of its own. Everything else goes where the export puts it. The export
+ * decides what each item exports (once, as for any node); this only decides
+ * where it goes. One per ListNode export.
+ */
+class ListChildPlacement implements INTERNAL_DOMExportChildPlacement {
+  /** The `<li>` of the item the next wrappers go into, if any. */
+  host: HTMLElement | null = null;
+  /** Whether `host` draws content of its own; null until a wrapper asks. */
+  hostDrawn: boolean | null = null;
+  /**
+   * Whether `host` is a wrapper's `<li>` that the export left empty (a
+   * selection or an override left out its nested list): the next wrapper with
+   * content goes into it, so the two make one line.
+   */
+  hostIsEmptyWrapper = false;
+  /** Whether the current child went with `host` (into it, or none of it). */
+  joined = false;
+  /** Whether `host` takes no more wrappers once the current child is done. */
+  closesHost = false;
+
+  $append(
+    child: LexicalNode,
+    dom: HTMLElement | DocumentFragment | Text,
+    exported: boolean,
+    append: (node: Node) => void,
+  ): void {
+    const host = this.host;
+    if (host !== null && $isNestedListNode(child)) {
+      if (!exported) {
+        if (dom.firstChild === null) {
+          // Left out with nothing of it exported: a wrapper after it still
+          // joins the item.
+          this.joined = true;
+          return;
+        }
+      } else if (isHTMLElement(dom) && dom.nodeName === 'LI') {
+        // Only a wrapper exported as an <li> joins: text or a fragment an
+        // override exported in its place reads back as an item of its own.
+        if (this.hostDrawn === null) {
+          this.hostDrawn = hasDrawnContent(host);
+        }
+        if (this.hostDrawn) {
+          // The export ends an <li> whose last child is a <br> with a
+          // terminator, but only at its end; the wrapper's content now
+          // follows the <br>.
+          const last = host.lastChild;
+          if (
+            isHTMLElement(last) &&
+            last.nodeName === 'BR' &&
+            !isManagedLineBreak(last)
+          ) {
+            const br = host.ownerDocument.createElement('br');
+            br.setAttribute('data-lexical-managed-linebreak', 'true');
+            host.append(br);
+          }
+          host.append(dom);
+          this.joined = true;
+          this.closesHost = this.hostIsEmptyWrapper && dom.firstChild !== null;
+          return;
+        }
+      }
+    }
+    append(dom);
+  }
+
+  $done(
+    child: LexicalNode,
+    result: HTMLElement | DocumentFragment | Text | null,
+  ): void {
+    const host = this.host;
+    if (this.joined) {
+      this.joined = false;
+      // A wrapper <li> an override kept (it dropped or replaced the
+      // wrapper's `after`).
+      if (
+        host !== null &&
+        isHTMLElement(result) &&
+        result.nodeName === 'LI' &&
+        result.parentNode === host
+      ) {
+        if (holdsMoreThanNestedLists(result) || carriesData(result)) {
+          // Content or data an override kept in the wrapper <li> (a block id,
+          // for one) keeps an item of its own. It becomes the host: the
+          // wrappers after it join it if it draws content, unless the host
+          // was a wrapper's emptied <li> (it takes one wrapper with content).
+          host.after(result);
+          this.host = result;
+          this.hostDrawn = null;
+        } else {
+          unwrapInPlace(result, host);
+        }
+      }
+      if (this.closesHost) {
+        this.host = null;
+        this.hostIsEmptyWrapper = false;
+      }
+      this.closesHost = false;
+      return;
+    }
+    this.hostDrawn = null;
+    this.hostIsEmptyWrapper = false;
+    // Only an item exported as an <li> takes wrappers: a <p> or <div> that an
+    // override exported cannot hold a nested list in HTML.
+    if (
+      !isHTMLElement(result) ||
+      result.nodeName !== 'LI' ||
+      result.parentNode === null
+    ) {
+      this.host = null;
+    } else if (!$isNestedListNode(child)) {
+      this.host = result;
+    } else if (result.firstChild === null) {
+      // Told apart from an empty item by its node, not by its style: an
+      // empty item may have `list-style-type: none` of its own.
+      this.host = result;
+      this.hostDrawn = true;
+      this.hostIsEmptyWrapper = true;
+    } else {
+      this.host = null;
+    }
+  }
+}
+
+/** @internal The child placement of a ListNode's export. */
+export function createListChildPlacement(): INTERNAL_DOMExportChildPlacement {
+  return new ListChildPlacement();
+}
 
 /**
  * Re-decides the next item's `value` after this item's number changed. Only

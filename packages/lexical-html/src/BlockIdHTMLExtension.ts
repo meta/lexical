@@ -65,12 +65,14 @@ export const BLOCK_HANDLE_ATTRIBUTE = 'data-block-handle';
 /**
  * The attribute that carries the block id of a block whose own element its
  * export removes, handing its children to another element: a list item that
- * only wraps a nested list is exported as that nested list, inside the
- * previous item's element. The id goes on the first element the block's
- * element held (the nested list), and import puts it back on the block that
- * ends up holding only what that element produced (the wrapper item), where
- * the import of that element, its parent or its grandparent makes it (the
- * list importer does, in the outer list); otherwise that block gets a new id.
+ * only wraps a nested list, when the export puts that nested list inside the
+ * `<li>` of an item before it. A wrapper the export leaves in an `<li>` of its
+ * own carries its `data-block-id` there. The id goes on the first element the
+ * block's element held (the nested list), and import puts it back on the
+ * block that ends up holding only what that element produced (the wrapper
+ * item), where the import of that element, its parent or its grandparent
+ * makes it (the list importer does, in the outer list); otherwise that block
+ * gets a new id.
  *
  * @experimental
  */

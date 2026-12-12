@@ -3604,7 +3604,7 @@ describe('Sublist indent boundaries', () => {
     editor.update(() => {}, {discrete: true});
 
     expect(editor.read('latest', () => $generateHtmlFromNodes(editor))).toBe(
-      '<ol><li value="1"><ol><li value="1"><span style="white-space: pre-wrap;">z</span></li></ol><ul><li value="1"><span style="white-space: pre-wrap;">x</span></li></ul></li><li value="1"><span style="white-space: pre-wrap;">y</span></li></ol>',
+      '<ol><li value="1" style="list-style-type: none;"><ol><li value="1"><span style="white-space: pre-wrap;">z</span></li></ol></li><li value="1" style="list-style-type: none;"><ul><li value="1"><span style="white-space: pre-wrap;">x</span></li></ul></li><li value="1"><span style="white-space: pre-wrap;">y</span></li></ol>',
     );
   });
 });
@@ -3719,15 +3719,27 @@ describe('Typed sublist shortcuts', () => {
   // same shapes.
   it.each([
     ['1. ', '<ol><li value="1"></li></ol>'],
-    ['    1. ', '<ol><li value="1"><ol><li value="1"></li></ol></li></ol>'],
+    [
+      '    1. ',
+      '<ol><li value="1" style="list-style-type: none;"><ol><li value="1"></li></ol></li></ol>',
+    ],
     ['- ', '<ul><li value="1"></li></ul>'],
-    ['    - ', '<ul><li value="1"><ul><li value="1"></li></ul></li></ul>'],
-    ['      * ', '<ul><li value="1"><ul><li value="1"></li></ul></li></ul>'],
+    [
+      '    - ',
+      '<ul><li value="1" style="list-style-type: none;"><ul><li value="1"></li></ul></li></ul>',
+    ],
+    [
+      '      * ',
+      '<ul><li value="1" style="list-style-type: none;"><ul><li value="1"></li></ul></li></ul>',
+    ],
     [
       '        * ',
-      '<ul><li value="1"><ul><li value="1"><ul><li value="1"></li></ul></li></ul></li></ul>',
+      '<ul><li value="1" style="list-style-type: none;"><ul><li value="1" style="list-style-type: none;"><ul><li value="1"></li></ul></li></ul></li></ul>',
     ],
-    ['\t- ', '<ul><li value="1"><ul><li value="1"></li></ul></li></ul>'],
+    [
+      '\t- ',
+      '<ul><li value="1" style="list-style-type: none;"><ul><li value="1"></li></ul></li></ul>',
+    ],
   ])('indents a typed "%s" with no list above it', (text, html) => {
     const editor = createTestEditor({nodes: baseNodes});
     registerMarkdownShortcuts(editor, TRANSFORMERS);
