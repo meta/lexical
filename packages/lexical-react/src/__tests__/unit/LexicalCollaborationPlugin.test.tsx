@@ -235,21 +235,26 @@ describe(`LexicalCollaborationPlugin`, () => {
   });
 
   /**
-   * Render a collaborative editor against an empty shared document, so the
-   * `shouldBootstrap` path writes `initialEditorState` into it.
+   * Render a collaborative editor with a provider whose sync can be controlled.
    */
   async function renderBootstrapped(
     initialEditorState: InitialEditorStateType,
     {
       autoSync = true,
+      doc = new Y.Doc(),
       onError,
-    }: {autoSync?: boolean; onError?: (error: Error) => void} = {},
+      shouldBootstrap = true,
+    }: {
+      autoSync?: boolean;
+      doc?: Y.Doc;
+      onError?: (error: Error) => void;
+      shouldBootstrap?: boolean;
+    } = {},
   ): Promise<{
     editor: LexicalEditor;
     readText: () => string;
     sync: () => Promise<void>;
   }> {
-    const doc = new Y.Doc();
     const provider = createSyncedProvider({autoSync});
     let editor: LexicalEditor | null = null;
 
@@ -272,7 +277,7 @@ describe(`LexicalCollaborationPlugin`, () => {
                 yjsDocMap.set(id, doc);
                 return provider;
               }}
-              shouldBootstrap={true}
+              shouldBootstrap={shouldBootstrap}
               initialEditorState={initialEditorState}
             />
             <RichTextPlugin
@@ -301,6 +306,25 @@ describe(`LexicalCollaborationPlugin`, () => {
       },
     };
   }
+
+  test(`loads a Yjs document populated before the provider connects`, async () => {
+    const seed = new Y.Doc();
+    await renderBootstrapped($appendInitialContent, {doc: seed});
+
+    const preloaded = new Y.Doc();
+    const original = Y.encodeStateAsUpdate(seed);
+    Y.applyUpdate(preloaded, original);
+    const {readText, sync} = await renderBootstrapped(null, {
+      autoSync: false,
+      doc: preloaded,
+      shouldBootstrap: false,
+    });
+
+    await sync();
+
+    expect(readText()).toBe('Initial content');
+    expect(Y.encodeStateAsUpdate(preloaded)).toEqual(original);
+  });
 
   // https://github.com/meta/lexical/issues/7110
   test(`the bootstrapped initialEditorState can not be undone`, async () => {
