@@ -14,13 +14,16 @@ import {
   $createChildrenArray,
   $getNodeByKey,
   $getNodeByKeyOrThrow,
+  $getSelection,
   $isDecoratorNode,
   $isElementNode,
+  $isRangeSelection,
   $isTextNode,
   $removeFromParent,
   type ElementNode,
   type NodeKey,
   type NodeMap,
+  type Point,
 } from 'lexical';
 
 import {CollabDecoratorNode} from './CollabDecoratorNode';
@@ -119,6 +122,11 @@ function getStableChildKeys(
   return stableKeys;
 }
 
+type NormalizedTextPosition = {
+  node: CollabTextNode | CollabElementNode;
+  offset: number;
+};
+
 export class CollabElementNode {
   _key: NodeKey;
   _children: (
@@ -127,6 +135,9 @@ export class CollabElementNode {
     | CollabDecoratorNode
     | CollabLineBreakNode
   )[];
+  // Text runs present in Yjs but removed or merged in this editor. A remote
+  // change to this paragraph materializes the runs again before normalization.
+  _normalizedText: null | Map<CollabTextNode, NormalizedTextPosition> = null;
   _xmlText: XmlText;
   _type: string;
   // Normally an element's parent is another element, but a slot-value element
@@ -321,9 +332,10 @@ export class CollabElementNode {
           if (
             node instanceof CollabTextNode &&
             length > 0 &&
-            length < node._text.length
+            length <= node._text.length
           ) {
-            // Trying to insert in the middle of a text node; split the text.
+            // The new marker is after this text node's marker, including when
+            // it comes before the first character of the text.
             const text = node._text;
             const splitIdx = text.length - length;
             node._text = spliceString(text, splitIdx, length, '');
@@ -350,6 +362,44 @@ export class CollabElementNode {
     }
   }
 
+  $preserveEmptyTextRuns(binding: Binding): boolean {
+    if (
+      !this._children.some(
+        child =>
+          child instanceof CollabTextNode &&
+          child._text === '' &&
+          child.getNode() === null,
+      )
+    ) {
+      return false;
+    }
+    // A peer may still deliver an insertion or undo into the empty run. Keep
+    // its format in Yjs and remember where it falls in the normalized editor.
+    const normalized = new Map<CollabTextNode, NormalizedTextPosition>();
+    let node: CollabElementNode | CollabTextNode = this;
+    let index = 0;
+    let offset = 0;
+    for (const child of this._children) {
+      if (!(child instanceof CollabTextNode)) {
+        index++;
+        node = this;
+        offset = index;
+      } else {
+        if (child.getNode() !== null) {
+          index++;
+          node = child;
+          offset = 0;
+        } else {
+          normalized.set(child, {node, offset});
+          child.destroy(binding);
+        }
+        offset += child._text.length;
+      }
+    }
+    this._normalizedText = normalized;
+    return true;
+  }
+
   syncChildrenFromYjs(binding: Binding): void {
     // Now diff the children of the collab node with that of our existing Lexical node.
     const lexicalNode = this.getNode();
@@ -360,6 +410,30 @@ export class CollabElementNode {
       return;
     }
 
+    const normalized = this._normalizedText;
+    let points: Map<Point, {run: CollabTextNode; offset: number}> | undefined;
+    if (normalized !== null) {
+      // A selected Lexical text node can span several Yjs runs. Remember the
+      // physical run before the merged node temporarily shrinks to its first
+      // fragment, even when the provider has no local awareness state.
+      const selection = $getSelection();
+      if ($isRangeSelection(selection)) {
+        for (const point of [selection.anchor, selection.focus]) {
+          if (point.type !== 'text') continue;
+          for (const [run, position] of normalized) {
+            const offset = point.offset - position.offset;
+            if (
+              position.node._key === point.key &&
+              offset > 0 &&
+              run._text.length > 0
+            ) {
+              (points ??= new Map()).set(point, {offset, run});
+            }
+          }
+        }
+      }
+    }
+    this._normalizedText = null;
     const key = lexicalNode.__key;
     const prevLexicalChildrenKeys = $createChildrenArray(lexicalNode, null);
     const nextLexicalChildrenKeys: NodeKey[] = [];
@@ -489,6 +563,14 @@ export class CollabElementNode {
       }
     }
 
+    if (points !== undefined) {
+      for (const [point, {run, offset}] of points) {
+        const node = run.getNode();
+        if (node !== null) {
+          point.set(node.getKey(), Math.min(offset, run._text.length), 'text');
+        }
+      }
+    }
     this.syncSlotsFromYjs(binding, lexicalNode);
   }
 
@@ -525,7 +607,10 @@ export class CollabElementNode {
     dirtyElements: null | Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
     dirtyLeaves: null | Set<NodeKey>,
   ): void {
-    const childCollabNode = this._children[index];
+    const childCollabNode =
+      this._normalizedText === null
+        ? this._children[index]
+        : binding.collabNodeMap.get(key);
     // Update
     const nextChildNode = $getNodeByKeyOrThrow(key);
 
@@ -704,9 +789,16 @@ export class CollabElementNode {
         collabNodeMap.set(key, collabNode);
       }
     } else if (removeOldChildren && !appendNewChildren) {
-      for (let i = this._children.length - 1; i >= nextIndex; i--) {
-        this.splice(binding, i, 1);
+      for (let i = prevEndIndex - prevIndex; i >= 0; i--) {
+        this.splice(binding, nextIndex + i, 1);
       }
+    }
+    if (
+      this._normalizedText !== null &&
+      dirtyElements !== null &&
+      dirtyElements.has(this._key)
+    ) {
+      this.$preserveEmptyTextRuns(binding);
     }
   }
 
@@ -753,6 +845,30 @@ export class CollabElementNode {
       | CollabLineBreakNode,
   ): void {
     const children = this._children;
+    const normalized = this._normalizedText;
+    if (normalized !== null) {
+      const visibleIndex = index;
+      let visible = 0;
+      index = children.findIndex(child => {
+        if (child instanceof CollabTextNode && normalized.has(child)) {
+          return false;
+        }
+        return visible++ === visibleIndex;
+      });
+      const removed = children[index];
+      if (delCount !== 0 && removed instanceof CollabTextNode) {
+        // Remove the nonempty fragments of the same visible run. A hidden
+        // empty marker can still receive an edit from another peer.
+        for (const [run, position] of normalized) {
+          if (position.node === removed && run._text.length > 0) {
+            this._xmlText.delete(run.getOffset(), run.getSize());
+            children.splice(children.indexOf(run), 1);
+            normalized.delete(run);
+            run.destroy(binding);
+          }
+        }
+      }
+    }
     const child = children[index];
 
     if (child === undefined) {
