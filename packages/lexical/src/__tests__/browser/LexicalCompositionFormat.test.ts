@@ -140,12 +140,26 @@ async function startComposing(root: HTMLElement, texts: string[]) {
     new CompositionEvent('compositionstart', {bubbles: true, data: ''}),
   );
   await flush();
+  await updateComposition(root, texts);
+}
+
+/**
+ * Sends the composition updates of `texts`. `composed` is the text the
+ * composition already holds before the caret.
+ */
+async function updateComposition(
+  root: HTMLElement,
+  texts: string[],
+  composed = '',
+) {
   const domSelection = document.getSelection();
   assert(domSelection !== null);
-  let start = Math.min(domSelection.anchorOffset, domSelection.focusOffset);
-  let previousLength = Math.abs(
-    domSelection.focusOffset - domSelection.anchorOffset,
-  );
+  let start =
+    Math.min(domSelection.anchorOffset, domSelection.focusOffset) -
+    composed.length;
+  let previousLength =
+    Math.abs(domSelection.focusOffset - domSelection.anchorOffset) +
+    composed.length;
   for (const text of texts) {
     root.dispatchEvent(
       new CompositionEvent('compositionupdate', {bubbles: true, data: text}),
@@ -324,6 +338,25 @@ describe('Text format command while the browser composes', () => {
     await typeText(root, 'a');
     expect(getTexts(editor)).toEqual([
       ['に', 0],
+      ['a', BOLD],
+    ]);
+  });
+
+  test('the composition goes on after the command and keeps the word as typed', async () => {
+    const editor = createEditor();
+    const root = getRoot(editor);
+    await focusParagraph(editor);
+    await startComposing(root, ['n', 'に']);
+    await formatText(editor, 'bold');
+    await updateComposition(root, ['にh', 'にほ'], 'に');
+    expect(editor.isComposing()).toBe(true);
+    expect(getPending(editor)).toEqual({mask: BOLD, value: BOLD});
+    expect(getEffectiveFormat(editor)).toBe(BOLD);
+    await endComposition(root, 'にほ');
+    expect(getTexts(editor)).toEqual([['にほ', 0]]);
+    await typeText(root, 'a');
+    expect(getTexts(editor)).toEqual([
+      ['にほ', 0],
       ['a', BOLD],
     ]);
   });
