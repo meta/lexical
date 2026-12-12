@@ -15,7 +15,9 @@ import {
   $getSelection,
   $isRangeSelection,
   $isTextNode,
+  $setCompositionKey,
   FORMAT_TEXT_COMMAND,
+  TEXT_TYPE_TO_FORMAT,
 } from 'lexical';
 import {assert, describe, expect, onTestFinished, test, vi} from 'vitest';
 
@@ -118,49 +120,121 @@ function mount(text: string) {
     composition('compositionend', data);
     await flush();
   };
-  return {compose, composition, confirm, editor, flush, keyDown, root};
+  return {
+    compose,
+    composition,
+    confirm,
+    dispatchInput,
+    editor,
+    flush,
+    keyDown,
+    root,
+    setDOMText,
+  };
 }
 
 describe('iOS composition', () => {
   test.each([
-    ['without a format change', false, true],
-    ['with Bold tapped while composing', true, true],
+    ['without a format change', 'none', true],
+    ['with Bold tapped while composing', 'bold', true],
     // The sequence the orphaned composition guard was written for: the
+    // composition key was released while the browser kept composing, and the
     // word is already in the DOM, so committing it must not insert it twice.
-    ['once with Bold tapped and no deletion before the commit', true, false],
-  ])('confirming a Kana word keeps it %s', async (_, tapBold, deletesFirst) => {
-    const text = 'Second paragraph.';
-    const t = mount(text);
-    t.keyDown('た');
+    // A format command no longer releases the key, so an update releases it.
+    [
+      'once with the composition key released and no deletion before the commit',
+      'releaseKey',
+      false,
+    ],
+  ] as const)(
+    'confirming a Kana word keeps it %s',
+    async (_, interrupt, deletesFirst) => {
+      const text = 'Second paragraph.';
+      const t = mount(text);
+      t.keyDown('た');
+      t.composition('compositionstart');
+      await t.flush();
+      await t.compose('た', 'た', `${text}た\u00a0`);
+      await t.compose('か', 'たか', `${text}たか\u00a0`);
+      await t.compose('ら', 'たから', `${text}たから\u00a0`);
+      if (interrupt === 'bold') {
+        // The toolbar button sends no key, composition or input event.
+        t.editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
+        await t.flush();
+      } else if (interrupt === 'releaseKey') {
+        t.editor.update(() => $setCompositionKey(null), {discrete: true});
+        await t.flush();
+      }
+      await t.compose('な', 'たからな', `${text}たからな`);
+      await t.confirm('たからな', deletesFirst);
+
+      expect(t.editor.read(() => $getRoot().getTextContent())).toBe(
+        `${text}たからな`,
+      );
+      expect(t.root.textContent).toBe(`${text}たからな`);
+      expect(t.editor.isComposing()).toBe(false);
+      // The caret ends after the word.
+      t.editor.read(() => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected a RangeSelection');
+        expect(selection.isCollapsed()).toBe(true);
+        const last = $getRoot().getLastDescendant();
+        assert($isTextNode(last), 'Expected a TextNode');
+        expect([selection.anchor.key, selection.anchor.offset]).toEqual([
+          last.getKey(),
+          last.getTextContentSize(),
+        ]);
+      });
+    },
+  );
+
+  test('Bold tapped while composing on an empty line formats the next word only', async () => {
+    // The events an iPhone 12 (iOS 26.5, Japanese Romaji keyboard) sends for:
+    // type "nihon" on an empty line, tap Bold, confirm, then type "a".
+    // Formatting the composing node released the composition key, and the
+    // commit did not keep the word as typed.
+    const t = mount('');
+    t.keyDown('n');
     t.composition('compositionstart');
     await t.flush();
-    await t.compose('た', 'た', `${text}た\u00a0`);
-    await t.compose('か', 'たか', `${text}たか\u00a0`);
-    await t.compose('ら', 'たから', `${text}たから\u00a0`);
-    if (tapBold) {
-      // The toolbar button sends no key, composition or input event.
-      t.editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
+    // The DOM keeps the composition suffix after the composed text.
+    await t.compose('n', 'n', 'n\u00a0');
+    await t.compose('i', 'に', 'に\u00a0');
+    await t.compose('h', 'にh', 'にh\u00a0');
+    await t.compose('o', 'にほ', 'にほ\u00a0');
+    await t.compose('n', 'にほn', 'にほn\u00a0');
+    t.editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
+    await t.flush();
+    const confirm = async (data: string) => {
+      t.composition('compositionupdate', data);
+      t.dispatchInput('beforeinput', 'insertCompositionText', data);
+      t.dispatchInput('input', 'insertCompositionText', data);
+      t.dispatchInput('beforeinput', 'deleteCompositionText', null);
+      t.setDOMText('\u00a0', 0);
+      t.dispatchInput('input', 'deleteCompositionText', null);
+      t.dispatchInput('beforeinput', 'insertFromComposition', data);
       await t.flush();
-    }
-    await t.compose('な', 'たからな', `${text}たからな`);
-    await t.confirm('たからな', deletesFirst);
+      t.composition('compositionend', data);
+      await t.flush();
+    };
+    await confirm('にほn');
+    t.keyDown('a');
+    t.composition('compositionstart');
+    await t.flush();
+    await t.compose('a', 'あ', 'あ\u00a0');
+    await confirm('あ');
 
-    expect(t.editor.read(() => $getRoot().getTextContent())).toBe(
-      `${text}たからな`,
-    );
-    expect(t.root.textContent).toBe(`${text}たからな`);
     expect(t.editor.isComposing()).toBe(false);
-    // The caret ends after the word.
-    t.editor.read(() => {
-      const selection = $getSelection();
-      assert($isRangeSelection(selection), 'Expected a RangeSelection');
-      expect(selection.isCollapsed()).toBe(true);
-      const last = $getRoot().getLastDescendant();
-      assert($isTextNode(last), 'Expected a TextNode');
-      expect([selection.anchor.key, selection.anchor.offset]).toEqual([
-        last.getKey(),
-        last.getTextContentSize(),
-      ]);
-    });
+    expect(
+      t.editor.read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .map(node => [node.getTextContent(), node.getFormat()]),
+      ),
+    ).toEqual([
+      ['にほn', 0],
+      ['あ', TEXT_TYPE_TO_FORMAT.bold],
+    ]);
+    expect(t.root.textContent).toBe('にほnあ');
   });
 });
