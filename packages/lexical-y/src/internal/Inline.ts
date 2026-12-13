@@ -78,6 +78,11 @@ export class Atoms {
    */
   ids: string[] | null = null;
   /**
+   * Stored-view format runs aligned with the shown atoms, where set to an
+   * array before old atoms are read under a composition hold (see readAtoms).
+   */
+  storedRuns: Run[] | null = null;
+  /**
    * Where each text range comes from (desired atoms only): the text node it
    * was in before this update. The diff keeps an old character only for the
    * same origin, so text that moved between nodes or lines is never built
@@ -316,14 +321,23 @@ export function readAtoms(
   end: {folded: Item | null} | null = null,
   storedFormats: Formats = formats,
   leftOut: LeftOut = null,
+  storedFrontier: Item | null = frontier,
 ): Formats {
   const current = new Map(storedFormats);
   // The formats the editor shows (see Reader#held).
   const shown = hidden === null ? current : new Map(formats);
   let attrs: Attrs | null = null;
+  let storedAttrs: Attrs | null = null;
   // Format items up to `frontier` are in `formats` already (see
   // seedFrontier). What is handed on is stored; what the atoms show, held.
-  const stored = new Folder(current, view, 'stored', hidden, null, frontier);
+  const stored = new Folder(
+    current,
+    view,
+    'stored',
+    hidden,
+    null,
+    storedFrontier,
+  );
   const showing =
     hidden === null
       ? null
@@ -332,6 +346,9 @@ export function readAtoms(
     stored.step(it);
     if (showing !== null) {
       showing.step(it);
+    }
+    if (it.content instanceof ContentFormat) {
+      storedAttrs = null;
     }
     if (isGoneFromLineIn(view, it, hidden)) {
       continue;
@@ -347,6 +364,7 @@ export function readAtoms(
     if (attrs === null) {
       attrs = attrsOf(shown) as Attrs;
     }
+    const prevLen = out.length;
     if (hidden !== null) {
       const runs = heldRuns(it, hidden);
       if (runs.length > 1 || runs[0][1]) {
@@ -361,6 +379,12 @@ export function readAtoms(
             }
             pos += len;
           }
+        }
+        if (out.storedRuns !== null && out.length > prevLen) {
+          if (storedAttrs === null) {
+            storedAttrs = attrsOf(current) as Attrs;
+          }
+          pushStoredRun(out, prevLen, out.length, storedAttrs);
         }
         continue;
       }
@@ -384,6 +408,12 @@ export function readAtoms(
         out.pushSpecial({item: it, kind: 'oldNode', name: ''}, attrs, it);
       }
     }
+    if (out.storedRuns !== null && out.length > prevLen) {
+      if (storedAttrs === null) {
+        storedAttrs = attrsOf(current) as Attrs;
+      }
+      pushStoredRun(out, prevLen, out.length, storedAttrs);
+    }
   }
   if (stop !== null) {
     stored.note(current, stop.left);
@@ -402,6 +432,25 @@ function pushIds(out: Atoms, it: Item, from: number, len: number): void {
     for (let i = 0; i < len; i++) {
       ids.push(prefix + (it.id.clock + from + i));
     }
+  }
+}
+
+/** Append a stored-view run to `out.storedRuns` (see Atoms.storedRuns). */
+function pushStoredRun(
+  out: Atoms,
+  start: number,
+  end: number,
+  attrs: Attrs,
+): void {
+  const runs = out.storedRuns;
+  if (runs === null || end <= start) {
+    return;
+  }
+  const last = runs[runs.length - 1];
+  if (last !== undefined && last.end === start && last.attrs === attrs) {
+    last.end = end;
+  } else {
+    runs.push({attrs, end, start});
   }
 }
 
