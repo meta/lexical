@@ -9,9 +9,8 @@
 // Wiring for the size tests that apply one Yjs transaction changing thousands
 // of paragraphs. Two headless peers are wired directly with the exported
 // `@lexical/yjs` v1 API, the way `useYjsCollaboration` does, and updates are
-// applied with `Y.applyUpdate` outside any transaction, as a real provider
-// delivers them (a harness that relays updates inside the sender's
-// transaction would hide the bug).
+// applied with `Y.applyUpdate`. The tests run in the `unit-size` project
+// because a worker thread's larger stack hides the overflow.
 
 import {
   type Binding,
