@@ -32,8 +32,10 @@ import {
 import * as Y from 'yjs';
 
 // Enough paragraphs to overflow the stack of a Node main thread (where the
-// `unit-size` project runs each file) without the fix.
-export const N = 5000;
+// `unit-size` project runs each file) without the fix, with room to spare:
+// a fresh process starts overflowing somewhere past 3,000, and the threshold
+// rises once V8 has optimized Yjs's cleanup path or if frame sizes change.
+export const N = 10000;
 
 class Awareness {
   clientID: number;
