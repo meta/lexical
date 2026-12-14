@@ -1106,7 +1106,15 @@ export class Cursor {
    *    wrapper end right after the content (with the same stops), or where a
    *    run this change deleted ended. Only paired items are written.
    */
-  format(
+  format(n: number, given: Record<string, unknown>): void {
+    this.formatForced(n, given);
+  }
+
+  /**
+   * Like `format`, but also writes paired runs for keys in `forceKeys` even
+   * where the shown view hides a held run of that key (see Writer#$formatPass).
+   */
+  formatForced(
     n: number,
     given: Record<string, unknown>,
     forceKeys?: ReadonlySet<string>,

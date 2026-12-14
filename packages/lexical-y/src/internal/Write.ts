@@ -3278,7 +3278,10 @@ export class Writer {
    * what is stored, as do the line's marker and its text, which the update
    * did not change. Nothing is written where the line's content does not
    * match what is stored (its characters, inline nodes and line breaks, in
-   * order).
+   * order), except when a transform flattened one or more inline decorators
+   * into their text: then the line is aligned back onto the stored atoms,
+   * each flattened decorator stays as stored, and surrounding changes and
+   * `heldIds` are written and recorded as usual.
    */
   private $writeSkippedLine(key: NodeKey): void {
     const unit = this.state.unitByKey.get(key);
@@ -5140,6 +5143,7 @@ export class Writer {
     let ra = 0;
     let rb = 0;
     let rs = 0;
+    let lineLeft = left;
     const layout = remapStored ? this.stateLayout() : null;
     for (let c = 0; c < cuts.length - 1; c++) {
       const start = cuts[c];
@@ -5152,6 +5156,10 @@ export class Writer {
         special !== undefined &&
         (special.kind === 'marker' || special.kind === 'runEnd')
       ) {
+        const marker = actual.items.get(start);
+        if (marker !== undefined) {
+          lineLeft = marker;
+        }
         continue;
       }
       while (ra < atoms.runs.length && atoms.runs[ra].end <= start) {
@@ -5239,7 +5247,7 @@ export class Writer {
                   diff[targetKey] = val;
                   (forceKeys || (forceKeys = new Set())).add(targetKey);
                 }
-                this.noteRemapped(y, left, k, targetKey);
+                this.noteRemapped(y, lineLeft, k, targetKey);
               }
             } else if (k.startsWith(STATE_PREFIX)) {
               const name = k.slice(STATE_PREFIX.length);
@@ -5260,7 +5268,7 @@ export class Writer {
                   diff[targetKey] = val;
                   (forceKeys || (forceKeys = new Set())).add(targetKey);
                 }
-                this.noteRemapped(y, left, k, targetKey);
+                this.noteRemapped(y, lineLeft, k, targetKey);
               }
             }
           }
@@ -5291,11 +5299,11 @@ export class Writer {
     let pos = 0;
     for (const op of ops) {
       cursor.advance(op.start - pos);
-      cursor.format(
-        op.end - op.start,
-        {...op.formats},
-        op.forceKeys ?? undefined,
-      );
+      if (op.forceKeys !== null) {
+        cursor.formatForced(op.end - op.start, {...op.formats}, op.forceKeys);
+      } else {
+        cursor.format(op.end - op.start, {...op.formats});
+      }
       pos = op.end;
     }
   }
@@ -6055,8 +6063,8 @@ export class Writer {
 
   /**
    * Format keys remapped to the held stored type's flat/nested layout per
-   * `(y, left)` as a composition ended: their shown-view self check is
-   * skipped because the hold releases immediately afterward.
+   * line (`(y, prevShownEnd)`) as a composition ended: their shown-view self
+   * check is skipped because the hold releases immediately afterward.
    */
   private readonly remappedPasses = new Map<
     YNode,
@@ -6065,7 +6073,7 @@ export class Writer {
 
   private noteRemapped(
     y: YNode,
-    left: Item | null,
+    lineLeft: Item | null,
     fromKey: string,
     toKey: string,
   ): void {
@@ -6074,16 +6082,16 @@ export class Writer {
       byLeft = new Map();
       this.remappedPasses.set(y, byLeft);
     }
-    let keys = byLeft.get(left);
+    let keys = byLeft.get(lineLeft);
     if (keys === undefined) {
       keys = new Set();
-      byLeft.set(left, keys);
+      byLeft.set(lineLeft, keys);
     }
     keys.add(fromKey);
     keys.add(toKey);
   }
 
-  /** Format keys remapped by `$formatPass` for `(y, left)`, if any. */
+  /** Format keys remapped by `$formatPass` for the line after `left`, if any. */
   remappedKeys(y: YNode, left: Item | null): ReadonlySet<string> | undefined {
     const byLeft = this.remappedPasses.get(y);
     return byLeft === undefined ? undefined : byLeft.get(left);
@@ -7204,26 +7212,6 @@ function putScalarAsStored(
   }
 }
 
-/**
- * Runs of desired atoms (`runs`) where the atoms of each node the update made
- * (`ranges`: the atom range of each node holding the line's atoms, and
- * whether the update kept it, see Writer#$writeSkippedLine) take the stored
- * attributes instead (`stored`, the same atoms as stored): what a transform
- * made of the line is left as stored, and what changed on the nodes the
- * update kept is written. On a node the update made, a scalar NodeState
- * value that is not a default and that none of its characters had before
- * the update, and a format bit its characters did not have before it
- * (`before`, their NodeState entries and format bits, or null where not
- * known), are written too: what the user or the app set in this update,
- * which the tokenizer carried onto its tokens; a format bit the node no
- * longer has stays as stored. A value is compared
- * whatever layout each class stores it in (see scalarState: flat or nested),
- * and written as the stored type's class reads it (see putScalarAsStored). A
- * set-valued or object value stays as stored there, as does a value the
- * stored type's class would read as part of a set (see readsAsSet) and an
- * ordinary field (a node's style, a property of its JSON), which is never
- * taken for NodeState.
- */
 /** Inline decorator recorded in `before` for flattened-decorator alignment. */
 type FlattenedDeco = {flat: string; key: NodeKey};
 
@@ -7409,6 +7397,26 @@ function projectFlattenedDecorators(
   return {atoms: projected, ranges};
 }
 
+/**
+ * Runs of desired atoms (`runs`) where the atoms of each node the update made
+ * (`ranges`: the atom range of each node holding the line's atoms, and
+ * whether the update kept it, see Writer#$writeSkippedLine) take the stored
+ * attributes instead (`stored`, the same atoms as stored): what a transform
+ * made of the line is left as stored, and what changed on the nodes the
+ * update kept is written. On a node the update made, a scalar NodeState
+ * value that is not a default and that none of its characters had before
+ * the update, and a format bit its characters did not have before it
+ * (`before`, their NodeState entries and format bits, or null where not
+ * known), are written too: what the user or the app set in this update,
+ * which the tokenizer carried onto its tokens; a format bit the node no
+ * longer has stays as stored. A value is compared
+ * whatever layout each class stores it in (see scalarState: flat or nested),
+ * and written as the stored type's class reads it (see putScalarAsStored). A
+ * set-valued or object value stays as stored there, as does a value the
+ * stored type's class would read as part of a set (see readsAsSet) and an
+ * ordinary field (a node's style, a property of its JSON), which is never
+ * taken for NodeState.
+ */
 function keepMadeAsStored(
   runs: readonly Run[],
   stored: readonly Run[],

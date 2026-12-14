@@ -3929,100 +3929,114 @@ for (const gc of [false, true]) {
     }
 
     for (const direction of ['flat-to-nested', 'nested-to-flat'] as const) {
-      test(`a NodeState value changed in the update that ends the composition stays when a collaborator converted the held code block into a text class with a different flat/nested layout (${direction}, ${variant})`, async () => {
-        const flatHl = direction === 'flat-to-nested';
-        const t = await setup(
-          () => {
-            const first = flatHl
-              ? $create(FlatAnchorHighlightNode).setTextContent('let ')
-              : $createCodeHighlightNode('let ');
-            $setState(first, flatAnchor, true);
-            const second = flatHl
-              ? $create(FlatAnchorHighlightNode).setTextContent('x = 1;')
-              : $createCodeHighlightNode('x = 1;');
-            $getRoot().append(
-              $createCodeNode('javascript').append(first, second),
-            );
-          },
-          {
-            gc,
-            ids,
-            nodes: [...NODES, FlatAnchorTextNode, FlatAnchorHighlightNode],
-            prepare: (editor: LexicalEditor) => {
-              const SourceHl = flatHl
-                ? FlatAnchorHighlightNode
-                : CodeHighlightNode;
-              editor.registerNodeTransform(SourceHl, n => {
-                if (!$isCodeNode(n.getParent())) {
-                  const replacement = flatHl
-                    ? $createTextNode(n.getTextContent())
-                    : $create(FlatAnchorTextNode).setTextContent(
-                        n.getTextContent(),
-                      );
-                  $setState(replacement, flatAnchor, $getState(n, flatAnchor));
-                  n.replace(replacement);
-                }
-              });
+      for (const prependParagraph of [false, true] as const) {
+        test(`a NodeState value changed in the update that ends the composition stays when a collaborator converted the held code block into a text class with a different flat/nested layout (${direction}, ${prependParagraph ? 'prepend, ' : ''}${variant})`, async () => {
+          const flatHl = direction === 'flat-to-nested';
+          const t = await setup(
+            () => {
+              const first = flatHl
+                ? $create(FlatAnchorHighlightNode).setTextContent('let ')
+                : $createCodeHighlightNode('let ');
+              $setState(first, flatAnchor, true);
+              const second = flatHl
+                ? $create(FlatAnchorHighlightNode).setTextContent('x = 1;')
+                : $createCodeHighlightNode('x = 1;');
+              $getRoot().append(
+                $createCodeNode('javascript').append(first, second),
+              );
             },
-          },
-        );
-        const host = document.createElement('div');
-        host.contentEditable = 'true';
-        document.body.append(host);
-        t.a.editor.setRootElement(host);
-        host.focus();
-        onTestFinished(() => {
-          t.a.editor.setRootElement(null);
-          host.remove();
-          t.peers.forEach(p => p.stop());
-        });
-        t.a.update(() => {
-          const n = $getRoot().getAllTextNodes()[0];
-          n.select(1, 1);
-          $setCompositionKey(n.getKey());
-        });
-        await t.sync();
-        t.b.update(() => {
-          const code = $getRoot().getFirstChildOrThrow();
-          if ($isElementNode(code)) {
-            code.replace($createParagraphNode(), true);
-          }
-          $setSelection(null);
-        });
-        await t.sync();
-        t.a.update(() => {
-          $setCompositionKey(null);
-          for (const n of $selectIn([0], 0, 4).extract()) {
-            if ($isTextNode(n)) {
-              $setState(n, flatAnchor, false);
-            }
-          }
-          for (const n of $selectIn([0], 4, 10).extract()) {
-            if ($isTextNode(n)) {
-              $setState(n, flatAnchor, true);
-            }
-          }
-          $setSelection(null);
-        });
-        await converged(t);
-        const fresh = await freshReader(t.a);
-        onTestFinished(() => fresh.stop());
-        for (const peer of [...t.peers, fresh]) {
-          const flags = peer.read(() =>
-            $getRoot()
-              .getAllTextNodes()
-              .flatMap(n =>
-                [...n.getTextContent()].map(() =>
-                  $getState(n, flatAnchor) ? '1' : '0',
-                ),
-              )
-              .join(''),
+            {
+              gc,
+              ids,
+              nodes: [...NODES, FlatAnchorTextNode, FlatAnchorHighlightNode],
+              prepare: (editor: LexicalEditor) => {
+                const SourceHl = flatHl
+                  ? FlatAnchorHighlightNode
+                  : CodeHighlightNode;
+                editor.registerNodeTransform(SourceHl, n => {
+                  if (!$isCodeNode(n.getParent())) {
+                    const replacement = flatHl
+                      ? $createTextNode(n.getTextContent())
+                      : $create(FlatAnchorTextNode).setTextContent(
+                          n.getTextContent(),
+                        );
+                    $setState(
+                      replacement,
+                      flatAnchor,
+                      $getState(n, flatAnchor),
+                    );
+                    n.replace(replacement);
+                  }
+                });
+              },
+            },
           );
-          expect(flags).toBe('0000111111');
-          expect(peer.errors).toEqual([]);
-          expect(peer.warnings).toEqual([]);
-        }
-      });
+          const host = document.createElement('div');
+          host.contentEditable = 'true';
+          document.body.append(host);
+          t.a.editor.setRootElement(host);
+          host.focus();
+          onTestFinished(() => {
+            t.a.editor.setRootElement(null);
+            host.remove();
+            t.peers.forEach(p => p.stop());
+          });
+          t.a.update(() => {
+            const n = $getRoot().getAllTextNodes()[0];
+            n.select(1, 1);
+            $setCompositionKey(n.getKey());
+          });
+          await t.sync();
+          t.b.update(() => {
+            const code = $getRoot().getFirstChildOrThrow();
+            if ($isElementNode(code)) {
+              code.replace($createParagraphNode(), true);
+            }
+            $setSelection(null);
+          });
+          await t.sync();
+          t.a.update(() => {
+            $setCompositionKey(null);
+            if (prependParagraph) {
+              $getRoot()
+                .getFirstChildOrThrow()
+                .insertBefore(
+                  $createParagraphNode().append($createTextNode('prep ')),
+                );
+            }
+            const lineIndex = prependParagraph ? 1 : 0;
+            for (const n of $selectIn([lineIndex], 0, 4).extract()) {
+              if ($isTextNode(n)) {
+                $setState(n, flatAnchor, false);
+              }
+            }
+            for (const n of $selectIn([lineIndex], 4, 10).extract()) {
+              if ($isTextNode(n)) {
+                $setState(n, flatAnchor, true);
+              }
+            }
+            $setSelection(null);
+          });
+          await converged(t);
+          const fresh = await freshReader(t.a);
+          onTestFinished(() => fresh.stop());
+          for (const peer of [...t.peers, fresh]) {
+            const flags = peer.read(() => {
+              const target = $getRoot().getLastChildOrThrow();
+              return ($isElementNode(target) ? target.getAllTextNodes() : [])
+                .flatMap(n =>
+                  [...n.getTextContent()].map(() =>
+                    $getState(n, flatAnchor) ? '1' : '0',
+                  ),
+                )
+                .join('');
+            });
+            expect(flags).toBe('0000111111');
+            expect(peer.errors).toEqual([]);
+            expect(peer.warnings).toEqual([]);
+          }
+        });
+      }
     }
   }
 }
