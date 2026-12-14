@@ -55,7 +55,8 @@ for subclasses. So unless your replacement overrides `isSimpleText()`:
 - when Lexical normalizes the document, it does not merge adjacent text that
   has the same format, style and NodeState, and it does not remove empty text;
 - features that only work in simple text stay off, such as typeahead menus
-  (`LexicalTypeaheadMenuPlugin`: mentions, the component picker).
+  (`LexicalTypeaheadMenuPlugin`: mentions, the component picker), hashtags
+  (`HashtagPlugin`) and automatic links (`AutoLinkPlugin`).
 
 Override `isSimpleText()` so that your replacement is simple text in normal
 mode, the same way `TextNode` checks for its own `text` type and normal mode:
@@ -74,8 +75,10 @@ Keep both checks:
 
 - **The type check.** Subclasses of `CustomTextNode` inherit this method. If
   you also have, for example, a hashtag node that extends `CustomTextNode`, it
-  must not count as simple text, or normalization merges it into the text
-  around it and the hashtag node is lost.
+  must not count as simple text. Otherwise normalization merges it with the
+  text next to it, and the merged node takes the type of whichever node comes
+  first: text before the hashtag absorbs it, and when the hashtag comes first,
+  the text after it becomes part of the hashtag.
 - **The mode check.** Without it, token and segmented text, such as mentions,
   would be simple text too: two mentions next to each other would be merged
   into one, and typeahead menus would open inside a mention.
