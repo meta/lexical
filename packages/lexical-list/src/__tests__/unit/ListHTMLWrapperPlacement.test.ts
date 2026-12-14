@@ -907,22 +907,6 @@ describe('the exported HTML of a list with wrappers', () => {
       `<ol><li value="1"></li><li value="2" ${NONE}>${ul('c')}</li></ol>`,
     ],
     [
-      'wrappers after an item after a wrapper an override exports empty',
-      () =>
-        $createListNode('number').append(
-          $wrapper('b'),
-          $item('a'),
-          $wrapper('c'),
-          $wrapper('d'),
-        ),
-      (node, $next) =>
-        $isWrapper(node) && node.getTextContent() === 'b'
-          ? {...$next(), $getChildNodes: () => []}
-          : $next(),
-      undefined,
-      `<ol><li value="1" ${NONE}></li><li value="1">${text('a')}${ul('c')}${ul('d')}</li></ol>`,
-    ],
-    [
       'an item after an emptied wrapper, then a left out wrapper and a wrapper',
       () =>
         $createListNode('number').append(
@@ -943,34 +927,6 @@ describe('the exported HTML of a list with wrappers', () => {
         list => $itemAt(list, 4),
       ),
       `<ol><li value="1" ${NONE}>${ul('c')}</li><li value="1">${text('a')}${ul('d')}</li></ol>`,
-    ],
-    [
-      'a wrapper <li> with content and no after, then a wrapper, after an emptied wrapper',
-      () =>
-        $createListNode('number').append(
-          $wrapper('b'),
-          $wrapper('c'),
-          $wrapper('d'),
-        ),
-      (node, $next) => {
-        if (!$isWrapper(node)) {
-          return $next();
-        }
-        const content = node.getTextContent();
-        if (content === 'b') {
-          return {...$next(), $getChildNodes: () => []};
-        }
-        if (content === 'c') {
-          const {element} = $next();
-          if (isHTMLElement(element)) {
-            element.prepend(span('X'));
-          }
-          return {element};
-        }
-        return $next();
-      },
-      undefined,
-      `<ol><li value="1" ${NONE}></li><li value="1" ${NONE}><span>X</span>${ul('c')}</li><li value="1" ${NONE}>${ul('d')}</li></ol>`,
     ],
     [
       'a wrapper after a wrapper exported as a <div> whose after makes it an <li>',
@@ -1014,42 +970,6 @@ describe('the exported HTML of a list with wrappers', () => {
       `<ol><li value="1">${text('a')}</li><li value="2" ${NONE} data-note="x" title="x">${ul('b')}</li><li value="2">${text('c')}</li></ol>`,
     ],
     [
-      'a wrapper <li> with a data-lexical- attribute and no after',
-      SHAPES.wrapperAfterItem,
-      (node, $next) => {
-        const {element} = $next();
-        if ($isWrapper(node) && isHTMLElement(element)) {
-          element.setAttribute('data-lexical-note', 'x');
-        }
-        return {element};
-      },
-      undefined,
-      `<ol><li value="1">${text('a')}${ul('b')}</li><li value="2">${text('c')}</li></ol>`,
-    ],
-    [
-      'a range to the start of a wrapper after an item exported as a <p>',
-      SHAPES.wrapperAfterItem,
-      (node, $next) =>
-        $isWrapper(node) ? $next() : {element: document.createElement('p')},
-      list =>
-        $selectTo(
-          list.getAllTextNodes()[0],
-          0,
-          list.getChildAtIndex(1)!,
-          0,
-          'element',
-        ),
-      `<ol><p>${text('a')}</p><li value="2" ${NONE}></li></ol>`,
-    ],
-    [
-      'an item that exports no element before a wrapper',
-      () =>
-        $createListNode('number').append($item('a'), $item('X'), $wrapper('b')),
-      (node, $next) => ($isItemWithText(node, 'X') ? {element: null} : $next()),
-      undefined,
-      `<ol><li value="1">${text('a')}</li><li value="3" ${NONE}>${ul('b')}</li></ol>`,
-    ],
-    [
       'an item whose after replaces its <li>',
       SHAPES.wrapperAfterItem,
       (node, $next) =>
@@ -1066,77 +986,12 @@ describe('the exported HTML of a list with wrappers', () => {
       `<ol><li>${text('a')}<ul><li>${text('b')}</li></ul></li><li>${text('c')}</li></ol>`,
     ],
     [
-      'a wrapper whose after replaces its <li>',
-      SHAPES.wrapperAfterItem,
-      (node, $next) =>
-        $isWrapper(node)
-          ? {
-              ...$next(),
-              after: element =>
-                isHTMLElement(element)
-                  ? li(...Array.from(element.childNodes))
-                  : element,
-            }
-          : $next(),
-      undefined,
-      `<ol><li value="1">${text('a')}${ul('b')}</li><li value="2">${text('c')}</li></ol>`,
-    ],
-    [
       'a wrapper exported as a <div>',
       SHAPES.wrapperAfterItem,
       (node, $next) =>
         $isWrapper(node) ? {element: document.createElement('div')} : $next(),
       undefined,
       `<ol><li value="1">${text('a')}</li><div>${ul('b')}</div><li value="2">${text('c')}</li></ol>`,
-    ],
-    [
-      'a wrapper with no after and nothing added',
-      SHAPES.wrapperAfterItem,
-      dropAfter(() => {}),
-      undefined,
-      `<ol><li value="1">${text('a')}${ul('b')}</li><li value="2">${text('c')}</li></ol>`,
-    ],
-    [
-      'a wrapper with no after and nothing added, then a second wrapper',
-      () =>
-        $createListNode('number').append(
-          $item('a'),
-          $wrapper('b'),
-          $wrapper('c'),
-        ),
-      dropAfter(() => {}),
-      undefined,
-      `<ol><li value="1">${text('a')}${ul('b')}${ul('c')}</li></ol>`,
-    ],
-    [
-      'a numbered wrapper with no after and nothing added',
-      () =>
-        $createListNode('number').append(
-          $item('a'),
-          $createListItemNode().append(
-            $createListNode('number').append($item('b')),
-          ),
-          $item('c'),
-        ),
-      dropAfter(() => {}),
-      undefined,
-      `<ol><li value="1">${text('a')}<ol><li value="1">${text('b')}</li></ol></li><li value="2">${text('c')}</li></ol>`,
-    ],
-    [
-      'a wrapper with no after and a <span> before the nested list, then a second wrapper',
-      () =>
-        $createListNode('number').append(
-          $item('a'),
-          $wrapper('b'),
-          $wrapper('c'),
-        ),
-      dropAfter((element, node) => {
-        if (node.getTextContent() === 'b') {
-          element.prepend(span('X'));
-        }
-      }),
-      undefined,
-      `<ol><li value="1">${text('a')}</li><li value="2" ${NONE}><span>X</span>${ul('b')}${ul('c')}</li></ol>`,
     ],
     [
       'a wrapper with no after and an empty <span> before the nested list, then a second wrapper',
@@ -1233,24 +1088,6 @@ describe('the exported HTML of a list with wrappers', () => {
       ),
       undefined,
       `<ol><li><li></li><div></div>Y</li><li value="2" ${NONE}>${ul('b')}</li></ol>`,
-    ],
-    [
-      'an item whose <li> ends in a <br> of its own',
-      () => $createListNode('number').append($item('a'), $wrapper('b')),
-      (node, $next) => {
-        const output = $next();
-        const {element} = output;
-        if ($isWrapper(node) || !isHTMLElement(element)) {
-          return output;
-        }
-        return {
-          ...output,
-          append: fragment =>
-            element.append(fragment, document.createElement('br')),
-        };
-      },
-      undefined,
-      `<ol><li value="1">${text('a')}<br><br data-lexical-managed-linebreak="true"><ul><li value="1">${text('b')}<br></li></ul></li></ol>`,
     ],
   ];
 

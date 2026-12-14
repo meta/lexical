@@ -6,11 +6,6 @@
  *
  */
 
-import type {
-  INTERNAL_DOMExportChildPlacement,
-  INTERNAL_NodeWithChildPlacement,
-} from '@lexical/html';
-
 import {
   $applyNodeReplacement,
   $getDocument,
@@ -52,11 +47,7 @@ import {
   updateChildrenListItemValue,
 } from './formatList';
 import {GENERATED_LIST} from './LexicalListGeneratedJSON';
-import {
-  $adoptTaskListItem,
-  createListChildPlacement,
-  ListItemNode,
-} from './LexicalListItemNode';
+import {$adoptTaskListItem, ListItemNode} from './LexicalListItemNode';
 import {$getListDepth} from './utils';
 
 function $structureMerges(list: ListNode): boolean {
@@ -122,10 +113,7 @@ export interface ListNode {
 
 /** @noInheritDoc */
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
-export class ListNode
-  extends ElementNode
-  implements INTERNAL_NodeWithChildPlacement
-{
+export class ListNode extends ElementNode {
   /** @internal */
   __tag: ListNodeTagType;
   /** @internal */
@@ -265,11 +253,6 @@ export class ListNode
     return {
       element,
     };
-  }
-
-  /** @internal How the HTML export places this list's items' DOM. */
-  INTERNAL_createChildPlacement(): INTERNAL_DOMExportChildPlacement {
-    return createListChildPlacement();
   }
 
   canBeEmpty(): false {
