@@ -214,6 +214,9 @@ export type YBindingOptions = {
   schemaVersion: number,
   root?: YNode,
   captureTimeout?: number | null,
+  // The undo history another binding on the same document and root
+  // detached (binding.detachUndo()), adopted once.
+  readonly undo?: {readonly adopt: YUndoHandle},
   // Required: shows the user the status (a read-only document may hold
   // edits only the editor has); null where the app's own code reads
   // binding.status.
@@ -307,6 +310,14 @@ declare export function createYDoc(
   options?: YDocOptions,
 ): YDoc;
 
+// A binding's undo history, detached with YBinding.detachUndo() for the next
+// binding on the same document and root to adopt (YBindingOptions.undo).
+// Not constructed by apps.
+declare export class YUndoHandle {
+  get state(): 'detached' | 'adopted' | 'disposed';
+  dispose(): void;
+}
+
 declare export class YBinding {
   get editor(): LexicalEditor;
   get doc(): YDoc;
@@ -323,6 +334,7 @@ declare export class YBinding {
   initialize(): void;
   undo(): boolean;
   redo(): boolean;
+  detachUndo(): YUndoHandle | null;
   getCursor(): YCursor | null;
   quiesce(): YQuiescedState;
   $resolveCursor(cursor: YCursor): {anchor: PointType, focus: PointType} | null;

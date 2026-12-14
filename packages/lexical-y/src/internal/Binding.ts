@@ -586,6 +586,305 @@ const undoSteps = new WeakMap<
 /** Transactions of an undo or redo refused inside them: not captured. */
 const refusedHistory = new WeakSet<Transaction>();
 
+/**
+ * What an undo history needs from the binding that owns it (see
+ * UndoHistory#attach): the binding as the origin its stacks track, its
+ * write permission, its delete filter's rule and the selections its steps
+ * keep.
+ */
+type UndoOwner = {
+  readonly origin: object;
+  readonly admits: () => boolean;
+  readonly keptByUndo: (item: Item) => boolean;
+  readonly cursor: (fromStep: boolean) => YCursor | null;
+};
+
+/**
+ * A binding's undo history: its BindingUndoManager and what it keeps from
+ * garbage collection for it (D88, UndoKeeps). Owned by one binding at a
+ * time. A binding started with undo makes one and disposes of it when it
+ * stops, unless it detached it first (YBinding#detachUndo): then it lives on,
+ * owned by no one (its stacks track no origin, its steps are refused, its
+ * keeps stay), until a binding on the same root adopts it (`undo.adopt`) or
+ * the handle is disposed (D141).
+ */
+class UndoHistory {
+  readonly um: BindingUndoManager;
+  private readonly keeps = new UndoKeeps();
+  private owner: UndoOwner | null = null;
+  /** A release queued until Yjs is idle (see release). */
+  private queued: 'empty' | 'always' | null = null;
+  /** Disposed, or its document destroyed: it keeps nothing again. */
+  disposed = false;
+  private readonly stops: (() => void)[] = [];
+
+  constructor(
+    readonly doc: YDoc,
+    readonly root: YNode,
+    captureTimeout: number,
+  ) {
+    const um = new BindingUndoManager(
+      root,
+      () => this.owner !== null && this.owner.admits(),
+      {
+        captureTimeout,
+        // Steps are refused while no binding owns the history: no delete
+        // runs then.
+        deleteFilter: item =>
+          this.owner === null || !this.owner.keptByUndo(item),
+        // The owner's origin, while there is one (see attach).
+        trackedOrigins: new Set(),
+      },
+    );
+    this.um = um;
+    // A layout migration (a change of the root's epoch) replaced items the
+    // undo stacks name: clear them once every capture of its transaction has
+    // run (D102). Earlier, the migration's own capture would stay. Also while
+    // no binding owns the history.
+    this.stops.push(onYMigrationEpoch(doc, () => um.clear(), root));
+    // Undo reads the format items of the changes on its stacks, and the
+    // ends of each run it deleted (see Ident.endsOf), after a
+    // collaborator deleted them:
+    // keep those from garbage collection (Item.keep, as UndoManager keeps
+    // the items a change deletes) so a collected item's key and value
+    // stay readable (#9623). The flag is local; while an item is kept,
+    // this document still holds its content (D88).
+    // What this history keeps is released when both stacks are empty
+    // (after a clear, an undo that leaves nothing to redo, or a write the
+    // stacks did not capture) and when it is disposed. Another
+    // binding on the same document, or an UndoManager, may keep the same
+    // item: it stays kept until every binding that kept it released it.
+    // Releasing collects nothing: an item deleted while kept keeps its
+    // content until the document reloads, as Yjs leaves the items an
+    // UndoManager step kept (any UndoManager on the document may still
+    // restore it). A history handed from one binding to the next keeps its
+    // items in between (D141).
+    doc.on('destroy', this.onDestroy);
+    um.on('stack-cleared', () => {
+      this.release(true);
+      this.keeps.keepAgain();
+    });
+    doc.on('afterTransaction', this.keepFormats);
+    this.stops.push(() => doc.off('afterTransaction', this.keepFormats));
+    // Each step keeps the selection from before it, which undoing it
+    // restores (as @lexical/history does): a local edit's from before the
+    // edit, and the step an undo or redo pushes to the other stack the
+    // selection from when it was undone or redone. Keyed by the history, so
+    // a binding that adopts it reads them.
+    um.on('stack-item-added', ({stackItem, origin}) => {
+      const owner = this.owner;
+      stackItem.meta.set(
+        this,
+        owner === null ? null : owner.cursor(origin === um),
+      );
+    });
+  }
+
+  /** `owner`'s from now on: its origin is the one the stacks track. */
+  attach(owner: UndoOwner): void {
+    this.owner = owner;
+    this.um.addTrackedOrigin(owner.origin);
+  }
+
+  /**
+   * Owned by no one: nothing is captured or undone, and what it keeps
+   * stays kept. The next edit of an adopter starts a step of its own.
+   */
+  detach(): void {
+    const owner = this.owner;
+    if (owner !== null) {
+      this.um.removeTrackedOrigin(owner.origin);
+      this.owner = null;
+    }
+    this.um.stopCapturing();
+  }
+
+  /** Release what it keeps and stop listening (idempotent). */
+  dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.detach();
+    this.disposed = true;
+    this.release(false);
+    for (const stop of this.stops.splice(0)) {
+      stop();
+    }
+    this.um.destroy();
+  }
+
+  private readonly onDestroy = (): void => {
+    this.disposed = true;
+    this.queued = null;
+    this.releaseNow();
+  };
+
+  private inTransaction(): boolean {
+    return (
+      this.doc._transaction !== null || this.doc._transactionCleanups.length > 0
+    );
+  }
+
+  private releaseNow(): void {
+    this.keeps.release();
+    if (this.disposed) {
+      this.doc.off('destroy', this.onDestroy);
+      this.keeps.releaseRekept();
+    }
+  }
+
+  /**
+   * Released only between transactions: inside one (another
+   * UndoManager's stack event, a listener) the transaction's own
+   * collection, which runs after its listeners, would still collect an
+   * item it deleted that another UndoManager has just kept.
+   * A queued release keeps the stronger request (dispose releases
+   * whatever the stacks hold), and a document destroyed meanwhile
+   * releases at once (its listeners, the queued one too, are gone).
+   */
+  private release(onlyWhenEmpty: boolean): void {
+    const keeps = this.keeps;
+    const um = this.um;
+    if (!keeps.keepsAny && (!this.disposed || !keeps.rekeepsAny)) {
+      if (this.disposed) {
+        this.doc.off('destroy', this.onDestroy);
+      }
+      return;
+    }
+    if (onlyWhenEmpty && (um.undoStack.length > 0 || um.redoStack.length > 0)) {
+      return;
+    }
+    if (this.inTransaction() && !this.doc.isDestroyed) {
+      if (this.queued === null) {
+        this.doc.once('afterAllTransactions', () => {
+          const always = this.queued === 'always';
+          this.queued = null;
+          this.release(!always);
+        });
+      }
+      if (this.queued !== 'always') {
+        this.queued = onlyWhenEmpty ? 'empty' : 'always';
+      }
+      return;
+    }
+    this.releaseNow();
+  }
+
+  private readonly keepFormats = (tr: Transaction): void => {
+    // A listener call already under way when the history was disposed
+    // keeps nothing.
+    if (!tr.local || this.disposed) {
+      return;
+    }
+    const um = this.um;
+    if (tr.origin === um) {
+      // An undo or redo that leaves both stacks empty (one that changes
+      // nothing pops its step without an event).
+      this.release(true);
+    }
+    const owner = this.owner;
+    if (tr.origin !== um && (owner === null || tr.origin !== owner.origin)) {
+      return;
+    }
+    const ends: Item[] = [];
+    iterateStructsByIdSet(tr, tr.deleteSet, s => {
+      if (
+        s instanceof Item &&
+        s.content instanceof ContentFormat &&
+        s.content.value !== null
+      ) {
+        if (!isEndValue(s.content.value)) {
+          // A paired run's own ends, by id (no end is guessed).
+          pushAll(ends, endsOf(s));
+        }
+      }
+    });
+    for (const end of ends) {
+      this.keeps.keep(end);
+    }
+    iterateStructsByIdSet(tr, tr.insertSet, s => {
+      if (s instanceof Item && s.content instanceof ContentFormat) {
+        this.keeps.keep(s);
+      }
+    });
+    // A write the stacks did not capture (a capture filter, an origin no
+    // longer tracked) leaves nothing an undo could read.
+    this.release(true);
+  };
+}
+
+/** Each handle's history, until a binding adopts it or it is disposed. */
+const handleHistories = new WeakMap<YUndoHandle, UndoHistory>();
+
+/**
+ * @experimental A binding's undo history, detached from it with
+ * `YBinding#detachUndo()`, for the next binding on the same document and
+ * root to adopt (`YBindingOptions.undo.adopt`): an app that unmounts an
+ * editor and binds a new one to the same live document (a tab switch) keeps
+ * the user's undo and redo. Until it is adopted, the history captures
+ * nothing and undoes nothing, and keeps from garbage collection what its
+ * steps read (D88), so a collection meanwhile does not corrupt them. One
+ * binding adopts it, once. Dispose of a handle no binding will adopt: that
+ * releases what it keeps. Destroying the document releases it too.
+ */
+export class YUndoHandle {
+  /** Set when a binding adopted it. */
+  private adopted = false;
+
+  /** @internal */
+  constructor(history: UndoHistory) {
+    handleHistories.set(this, history);
+  }
+
+  /**
+   * `'detached'` until a binding adopts it (`'adopted'`) or it is disposed,
+   * or its document destroyed (`'disposed'`).
+   */
+  get state(): 'detached' | 'adopted' | 'disposed' {
+    const history = handleHistories.get(this);
+    if (history === undefined) {
+      return this.adopted ? 'adopted' : 'disposed';
+    }
+    return history.disposed || history.doc.isDestroyed
+      ? 'disposed'
+      : 'detached';
+  }
+
+  /**
+   * Release what the history keeps and drop it. Does nothing once a
+   * binding adopted it (that binding owns it now), or a second time.
+   */
+  dispose(): void {
+    const history = handleHistories.get(this);
+    if (history !== undefined) {
+      handleHistories.delete(this);
+      history.dispose();
+    }
+  }
+
+  /** @internal The history, for a binding on `doc` and `root` to adopt. */
+  static claim(handle: YUndoHandle, doc: YDoc, root: YNode): UndoHistory {
+    invariant(
+      handle instanceof YUndoHandle,
+      '@lexical/y: undo.adopt takes a handle from binding.detachUndo()',
+    );
+    const state = handle.state;
+    invariant(
+      state === 'detached',
+      '@lexical/y: this undo history was %s already: a handle from binding.detachUndo() is adopted once, by one binding',
+      state,
+    );
+    const history = handleHistories.get(handle)!;
+    invariant(
+      history.doc === doc && history.root === root,
+      '@lexical/y: undo.adopt takes the history of a binding on the same document and root',
+    );
+    handleHistories.delete(handle);
+    handle.adopted = true;
+    return history;
+  }
+}
+
 /** The floor a test set (see setMinLayoutForTests), null: MIN_LAYOUT. */
 let minLayoutForTests: number | null = null;
 
@@ -791,6 +1090,15 @@ export interface YBindingOptions {
   root?: YNode;
   /** Undo capture timeout in ms (default 500); null disables undo. */
   captureTimeout?: number | null;
+  /**
+   * `adopt`: the undo history another binding on the same document and root
+   * detached (`binding.detachUndo()`), to go on with instead of an empty
+   * one: an editor bound again to a document that stayed live (a tab
+   * switch) keeps the user's undo and redo. A handle is adopted once, by one
+   * binding; a second adoption, a disposed handle, another document or root,
+   * or `captureTimeout: null` throws.
+   */
+  undo?: {readonly adopt: YUndoHandle};
   /**
    * Required: called when `status` changes, once the binding's work is done
    * and Yjs is idle (like warnings, never inside a Yjs observer or
@@ -1653,6 +1961,12 @@ export class YBinding {
   private state: State;
   private readonly options: YBindingOptions;
   private disposers: (() => void)[] = [];
+  /** The undo history this binding owns while started (see startInner). */
+  private undoHistory: UndoHistory | null = null;
+  /** Its disposal, among the disposers (taken out by detachUndo). */
+  private undoHistoryStop: (() => void) | null = null;
+  /** A history adopted (options.undo), until the binding starts. */
+  private adoptedHistory: UndoHistory | null = null;
   /** Origin of the initialization transaction (not tracked by undo). */
   private readonly initOrigin = new InitOrigin(this);
   /** Origin of follow-up writes and pin records (not tracked by undo). */
@@ -2240,6 +2554,17 @@ export class YBinding {
     noteBoundRoot(this._root);
     assertOwnYjsDoc(doc, this._root);
     this.state = new State(editor, doc, this._root);
+    if (options.undo !== undefined) {
+      invariant(
+        options.captureTimeout !== null,
+        '@lexical/y: undo.adopt needs undo on: leave captureTimeout out or set a number, not null',
+      );
+      this.adoptedHistory = YUndoHandle.claim(
+        options.undo.adopt,
+        doc,
+        this._root,
+      );
+    }
     if (__DEV__) {
       registerBindingOrigins([
         this,
@@ -2404,163 +2729,34 @@ export class YBinding {
       ),
     );
     this.registerTransforms();
-    // A layout migration (a change of the root's epoch) replaced items the
-    // undo stacks name: clear them once every capture of its transaction has
-    // run (D102). Earlier, the migration's own capture would stay.
-    this.disposers.push(
-      onYMigrationEpoch(
-        this._doc,
-        () => {
-          if (this._undoManager !== null) {
-            this._undoManager.clear();
-          }
-        },
-        this._root,
-      ),
-    );
     if (this.options.captureTimeout !== null) {
-      const um = new BindingUndoManager(
-        this._root,
-        () => this.writesEdits() && this.admitsIn(null),
-        {
-          captureTimeout: this.options.captureTimeout ?? 500,
-          deleteFilter: item => !this.isKeptByUndo(item),
-          trackedOrigins: new Set([this]),
-        },
-      );
-      this._undoManager = um;
-      // Undo reads the format items of the changes on its stacks, and the
-      // ends of each run it deleted (see Ident.endsOf), after a
-      // collaborator deleted them:
-      // keep those from garbage collection (Item.keep, as UndoManager keeps
-      // the items a change deletes) so a collected item's key and value
-      // stay readable (#9623). The flag is local; while an item is kept,
-      // this document still holds its content (D88).
-      // What this binding keeps is released when both stacks are empty
-      // (after a clear, an undo that leaves nothing to redo, or a write the
-      // stacks did not capture) and when the binding is disposed. Another
-      // binding on the same document, or an UndoManager, may keep the same
-      // item: it stays kept until every binding that kept it released it.
-      // Releasing collects nothing: an item deleted while kept keeps its
-      // content until the document reloads, as Yjs leaves the items an
-      // UndoManager step kept (any UndoManager on the document may still
-      // restore it).
-      // This listening lifetime: a binding started again after a dispose
-      // owns its keeps anew, apart from a release the old one queued.
-      const keeps = new UndoKeeps();
-      const keep = (item: Item | null) => keeps.keep(item);
-      // Released only between transactions: inside one (another
-      // UndoManager's stack event, a listener) the transaction's own
-      // collection, which runs after its listeners, would still collect an
-      // item it deleted that another UndoManager has just kept.
-      // A queued release keeps the stronger request (dispose releases
-      // whatever the stacks hold), and a document destroyed meanwhile
-      // releases at once (its listeners, the queued one too, are gone).
-      let queued: 'empty' | 'always' | null = null;
-      let disposed = false;
-      const inTransaction = () =>
-        this._doc._transaction !== null ||
-        this._doc._transactionCleanups.length > 0;
-      const releaseNow = () => {
-        keeps.release();
-        if (disposed) {
-          this._doc.off('destroy', onDestroy);
-          keeps.releaseRekept();
-        }
-      };
-      const release = (onlyWhenEmpty: boolean) => {
-        if (!keeps.keepsAny && (!disposed || !keeps.rekeepsAny)) {
-          if (disposed) {
-            this._doc.off('destroy', onDestroy);
-          }
-          return;
-        }
-        if (
-          onlyWhenEmpty &&
-          (um.undoStack.length > 0 || um.redoStack.length > 0)
-        ) {
-          return;
-        }
-        if (inTransaction() && !this._doc.isDestroyed) {
-          if (queued === null) {
-            this._doc.once('afterAllTransactions', () => {
-              const always = queued === 'always';
-              queued = null;
-              release(!always);
-            });
-          }
-          if (queued !== 'always') {
-            queued = onlyWhenEmpty ? 'empty' : 'always';
-          }
-          return;
-        }
-        releaseNow();
-      };
-      const onDestroy = () => {
-        disposed = true;
-        queued = null;
-        releaseNow();
-      };
-      this._doc.on('destroy', onDestroy);
-      const releaseWhenEmpty = () => release(true);
-      um.on('stack-cleared', () => {
-        releaseWhenEmpty();
-        keeps.keepAgain();
+      // A history another binding detached (options.undo), or a new one.
+      const captureTimeout = this.options.captureTimeout ?? 500;
+      let history = this.adoptedHistory;
+      this.adoptedHistory = null;
+      if (history !== null && history.disposed) {
+        // Its document was destroyed meanwhile.
+        history = null;
+      }
+      if (history === null) {
+        history = new UndoHistory(this._doc, this._root, captureTimeout);
+      } else {
+        history.um.captureTimeout = captureTimeout;
+      }
+      history.attach({
+        admits: () => this.writesEdits() && this.admitsIn(null),
+        cursor: fromStep => (fromStep ? this.undoneCursor : this.writeCursor),
+        keptByUndo: item => this.isKeptByUndo(item),
+        origin: this,
       });
-      this.disposers.push(() => {
-        disposed = true;
-        release(false);
-      });
-      const keepFormats = (tr: Transaction) => {
-        // A listener call already under way when the binding was disposed
-        // keeps nothing.
-        if (!tr.local || disposed) {
-          return;
-        }
-        if (tr.origin === um) {
-          // An undo or redo that leaves both stacks empty (one that changes
-          // nothing pops its step without an event).
-          releaseWhenEmpty();
-        }
-        if (tr.origin !== this && tr.origin !== um) {
-          return;
-        }
-        const ends: Item[] = [];
-        iterateStructsByIdSet(tr, tr.deleteSet, s => {
-          if (
-            s instanceof Item &&
-            s.content instanceof ContentFormat &&
-            s.content.value !== null
-          ) {
-            if (!isEndValue(s.content.value)) {
-              // A paired run's own ends, by id (no end is guessed).
-              pushAll(ends, endsOf(s));
-            }
-          }
-        });
-        ends.forEach(keep);
-        iterateStructsByIdSet(tr, tr.insertSet, s => {
-          if (s instanceof Item && s.content instanceof ContentFormat) {
-            keep(s);
-          }
-        });
-        // A write the stacks did not capture (a capture filter, an origin no
-        // longer tracked) leaves nothing an undo could read.
-        releaseWhenEmpty();
+      this.undoHistory = history;
+      this._undoManager = history.um;
+      const owned = history;
+      const stop = () => {
+        owned.dispose();
       };
-      this._doc.on('afterTransaction', keepFormats);
-      this.disposers.push(() => this._doc.off('afterTransaction', keepFormats));
-      // Each step keeps the selection from before it, which undoing it
-      // restores (as @lexical/history does): a local edit's from before the
-      // edit, and the step an undo or redo pushes to the other stack the
-      // selection from when it was undone or redone.
-      um.on('stack-item-added', ({stackItem, origin}) => {
-        stackItem.meta.set(
-          this,
-          origin === um ? this.undoneCursor : this.writeCursor,
-        );
-      });
-      this.disposers.push(() => um.destroy());
+      this.undoHistoryStop = stop;
+      this.disposers.push(stop);
     }
     this.noteTransforms();
     this.evaluate();
@@ -2912,6 +3108,48 @@ export class YBinding {
     return kept;
   }
 
+  /**
+   * @experimental Hand this binding's undo history (its undo and redo
+   * stacks, and what it keeps from garbage collection for them) to the next
+   * binding on the same document and root: pass the handle as that
+   * binding's `undo.adopt`. Call it right before `dispose()`, when the
+   * editor goes away but the document stays live (a tab switch). From then
+   * on this binding has no undo (`undoManager` is null, `undo()` returns
+   * false). Until a binding adopts it, the history captures and undoes
+   * nothing and keeps its items; `handle.dispose()` releases them, for a
+   * history nothing will adopt. Listeners the app added to the
+   * `UndoManager` stay on it: remove them with the editor. Returns null
+   * when the binding has no undo history (not started, or
+   * `captureTimeout: null`).
+   */
+  detachUndo(): YUndoHandle | null {
+    const history = this.undoHistory;
+    if (history === null) {
+      return null;
+    }
+    const um = history.um;
+    invariant(
+      !um.undoing && !um.redoing,
+      '@lexical/y: detachUndo() was called during an undo or redo; call it once the step has returned',
+    );
+    const stop = this.undoHistoryStop;
+    if (stop !== null) {
+      const at = this.disposers.indexOf(stop);
+      if (at !== -1) {
+        this.disposers.splice(at, 1);
+      }
+    }
+    history.detach();
+    this.undoHistory = null;
+    this.undoHistoryStop = null;
+    this._undoManager = null;
+    // A step's follow-ups no longer fold into it (see stepFold), and no
+    // later write joins the step a composition ended (see releaseStep).
+    this.stepFold = null;
+    this.releaseStep = null;
+    return new YUndoHandle(history);
+  }
+
   /** Disconnect from the document and the editor (`start` returns this). */
   dispose(): void {
     this.started = false;
@@ -2981,6 +3219,13 @@ export class YBinding {
     this.storedHoles.clear();
     this.registrationPasses.length = 0;
     this._undoManager = null;
+    this.undoHistory = null;
+    this.undoHistoryStop = null;
+    // Adopted but never started: what it keeps is released with it.
+    if (this.adoptedHistory !== null) {
+      this.adoptedHistory.dispose();
+      this.adoptedHistory = null;
+    }
     this.flushWarnings();
   }
 
@@ -9705,7 +9950,9 @@ export class YBinding {
     this.scanStackItem(stack);
     const top = stack[stack.length - 1];
     this.stepCursor =
-      top === undefined ? null : ((top.meta.get(this) as YCursor) ?? null);
+      top === undefined || this.undoHistory === null
+        ? null
+        : ((top.meta.get(this.undoHistory) as YCursor) ?? null);
     try {
       // Queued undos run later: admitted then, as any write (see
       // recordAdmits); the UndoManager checks the same (BindingUndoManager).
