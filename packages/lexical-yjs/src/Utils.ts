@@ -475,6 +475,10 @@ export function $getOrInitCollabNodeFromSharedType(
     }
   }
 
+  invariant(
+    collabNode !== undefined,
+    'Expected a collab node for this shared type',
+  );
   return collabNode;
 }
 
