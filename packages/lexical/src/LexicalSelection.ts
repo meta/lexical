@@ -378,6 +378,32 @@ export function $prepareCompositionTarget(selection: RangeSelection): void {
   $insertText(selection, '', true);
 }
 
+/**
+ * @internal
+ *
+ * Whether `$insertText` does not simply insert text typed at `offset` into
+ * `node` at that offset: `node` is a token or segmented, or `offset` is an
+ * edge where `node` takes no text, or (unless `checkParent` is false) where
+ * its parent takes none and `node` is the parent's first (or last) child, as
+ * at the end of a LinkNode.
+ */
+export function $isTextInsertionRedirected(
+  node: TextNode,
+  offset: number,
+  checkParent: boolean = true,
+): boolean {
+  const parent = node.getParentOrThrow();
+  return (
+    $isTokenOrSegmented(node) ||
+    (offset === 0 &&
+      (!node.canInsertTextBefore() ||
+        (checkParent && !parent.canInsertTextBefore() && !node.__prev))) ||
+    (offset === node.getTextContentSize() &&
+      (!node.canInsertTextAfter() ||
+        (checkParent && !parent.canInsertTextAfter() && !node.__next)))
+  );
+}
+
 function $insertText(
   selection: RangeSelection,
   text: string,
@@ -434,14 +460,7 @@ function $insertText(
 
   const anchorParent = anchorNode.getParentOrThrow();
   const anchorSize = anchorNode.getTextContentSize();
-  const needsRedirect =
-    $isTokenOrSegmented(anchorNode) ||
-    (offset === 0 &&
-      (!anchorNode.canInsertTextBefore() ||
-        (!anchorParent.canInsertTextBefore() && !anchorNode.__prev))) ||
-    (offset === anchorSize &&
-      (!anchorNode.canInsertTextAfter() ||
-        (!anchorParent.canInsertTextAfter() && !anchorNode.__next)));
+  const needsRedirect = $isTextInsertionRedirected(anchorNode, offset);
 
   if (needsRedirect) {
     // Token/segmented nodes and nodes whose parent forbids text insertion
@@ -483,7 +502,14 @@ function $insertText(
       return;
     }
     if (offset === 0 || offset === anchorSize) {
-      const before = offset === 0;
+      // Go before the node only when its start is what redirects: an empty
+      // node is at both edges (an empty node after a link, as the last child
+      // of a MarkNode, redirects only at its end).
+      const before =
+        offset === 0 &&
+        ($isTokenOrSegmented(anchorNode) ||
+          !anchorNode.canInsertTextBefore() ||
+          (!anchorParent.canInsertTextBefore() && !anchorNode.__prev));
       const direction = before ? 'previous' : 'next';
       const sibling = $getSiblingCaret(anchorNode, direction).getNodeAtCaret();
       let target: TextNode;
