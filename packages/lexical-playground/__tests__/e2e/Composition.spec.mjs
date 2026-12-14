@@ -826,6 +826,55 @@ test.describe('Composition', () => {
         );
       });
     });
+
+    test.describe(() => {
+      test.skip(
+        ({browserName, isPlainText}) =>
+          browserName !== 'chromium' || isPlainText,
+      );
+      test('Bold pressed during IME composition formats the text typed after it', async ({
+        page,
+      }) => {
+        await focusEditor(page);
+        await enableCompositionKeyEvents(page);
+
+        const client = await page.context().newCDPSession(page);
+        for (const text of HIRAGANA_SUSHI.steps) {
+          await client.send('Input.imeSetComposition', {
+            selectionEnd: text.length,
+            selectionStart: text.length,
+            text,
+          });
+        }
+
+        await toggleBold(page);
+        const isToolbarBoldButtonActive = await evaluate(page, () => {
+          return !!document.querySelector(
+            '.toolbar .toolbar-item.active i.format.bold',
+          );
+        });
+        expect(isToolbarBoldButtonActive).toBe(true);
+
+        await client.send('Input.insertText', {
+          text: HIRAGANA_SUSHI.commitText,
+        });
+        await page.keyboard.type('a');
+
+        await assertHTML(
+          page,
+          html`
+            <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+              <span data-lexical-text="true">すし</span>
+              <strong
+                class="PlaygroundEditorTheme__textBold"
+                data-lexical-text="true">
+                a
+              </strong>
+            </p>
+          `,
+        );
+      });
+    });
   });
   /* eslint-enable sort-keys-fix/sort-keys-fix */
 });

@@ -820,6 +820,9 @@ declare export function $setTextFormat(
   selection: RangeSelection | NodeSelection,
   formats: Partial<Record<TextFormatType, boolean>>,
 ): void;
+declare export function $getEffectiveTextFormat(
+  selection: RangeSelection,
+): number;
 declare export function $getSelection(): null | BaseSelection;
 declare export function $getTextContent(): string;
 declare export function $getPreviousSelection(): null | BaseSelection;

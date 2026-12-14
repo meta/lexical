@@ -342,6 +342,12 @@ export interface InputState {
 
   isInsertTextAfterHandledSelectionCommand: boolean;
   handledSelectionCommandTimeoutId: ReturnType<typeof setTimeout> | null;
+  /**
+   * A text format change requested while the browser was composing, applied
+   * to the collapsed caret once the composition ends. The bits in `mask` take
+   * their value from `value`; the other bits keep the caret's own format.
+   */
+  pendingCompositionFormat: null | {mask: number; value: number};
 }
 
 /** @internal */
@@ -368,6 +374,7 @@ export function createInputState(): InputState {
     lastKeyDownTimeStamp: 0,
     lastPointerType: '',
     mouseDrag: null,
+    pendingCompositionFormat: null,
     postDeleteSelectionToRestore: null,
     savedInputMode: undefined,
     selectionChangeFromDOMUpdatePoints: null,
@@ -1863,6 +1870,7 @@ export class LexicalEditor {
     this._dirtyType = FULL_RECONCILE;
     this._dirtyElements.set('root', false);
     this._compositionKey = null;
+    this._inputState.pendingCompositionFormat = null;
     this._slotsUsed = this._slotsUsed || editorState._slotsUsed;
 
     // Only commit pending updates if not already in an editor.update

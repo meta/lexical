@@ -330,6 +330,7 @@ export {
   $formatText,
   $generateNodesFromRawText,
   $getCharacterOffsets,
+  $getEffectiveTextFormat,
   $getElementAndOffsetForPoint,
   $getPreviousSelection,
   $getSelection,

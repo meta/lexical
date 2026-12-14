@@ -84,6 +84,7 @@ import {$isBlockContainer} from './LexicalStructure';
 import {
   getActiveEditor,
   getActiveEditorState,
+  internalGetActiveEditor,
   isCurrentlyReadOnlyMode,
 } from './LexicalUpdates';
 import {SKIP_SELECTION_FOCUS_TAG} from './LexicalUpdateTags';
@@ -1137,7 +1138,8 @@ export class RangeSelection implements BaseSelection {
 
   /**
    * Applies the provided format to the TextNodes in the Selection, splitting or
-   * merging nodes as necessary.
+   * merging nodes as necessary. See {@link $formatText} for a selection in
+   * text the browser is composing.
    *
    * @param formatType the format type to apply to the nodes in the Selection.
    * @param alignWithFormat a 32-bit integer representing formatting flags to align with.
@@ -2153,13 +2155,134 @@ function $stopLineDeletionAtLineBreak(selection: RangeSelection): void {
 }
 
 /**
+ * The format bits that setting `formatType` on or off decides: its own bit,
+ * and when it is turned on, the bits of the formats that
+ * {@link toggleTextFormatType} clears with it.
+ */
+function getTextFormatTypeMask(
+  formatType: TextFormatType,
+  on: boolean,
+): number {
+  return on
+    ? ~toggleTextFormatType(~0, formatType, null)
+    : TEXT_TYPE_TO_FORMAT[formatType];
+}
+
+/** @internal */
+export function mergePendingCompositionFormat(
+  format: number,
+  pending: {mask: number; value: number},
+): number {
+  return (format & ~pending.mask) | (pending.value & pending.mask);
+}
+
+/**
+ * True when a text format command on this selection changes the pending
+ * composition format instead of the document: a selection inside the node
+ * the browser is composing in, or, once a change is pending, a caret.
+ */
+function $isPendingCompositionFormatTarget(selection: RangeSelection): boolean {
+  const editor = getActiveEditor();
+  const inputState = editor._inputState;
+  const compositionKey = editor._compositionKey;
+  return (
+    (inputState.compositionPhase === 'composing' &&
+      compositionKey !== null &&
+      selection.anchor.key === compositionKey &&
+      selection.focus.key === compositionKey) ||
+    (inputState.pendingCompositionFormat !== null && selection.isCollapsed())
+  );
+}
+
+/**
+ * The format a text format command starts from when it is recorded as a
+ * pending composition format, or null when it runs as usual.
+ *
+ * Formatting the node the browser is composing in would change the DOM under
+ * the composition and end the editor's composition tracking, so a change made
+ * while the browser composes is kept in the input state and applied to the
+ * caret when the composition ends. When the composition is already over but
+ * that apply has not run yet, the pending change becomes the caret's format
+ * here and the command runs as usual on top of it.
+ */
+function $preparePendingCompositionFormat(
+  selection: RangeSelection | NodeSelection,
+): number | null {
+  if (!$isRangeSelection(selection)) {
+    return null;
+  }
+  const inputState = getActiveEditor()._inputState;
+  const pending = inputState.pendingCompositionFormat;
+  if (pending === null) {
+    return $isPendingCompositionFormatTarget(selection)
+      ? selection.format
+      : null;
+  }
+  if (inputState.compositionPhase === 'idle' && selection.isCollapsed()) {
+    selection.setFormat(
+      mergePendingCompositionFormat(selection.format, pending),
+    );
+    inputState.pendingCompositionFormat = null;
+    return null;
+  }
+  return $isPendingCompositionFormatTarget(selection)
+    ? mergePendingCompositionFormat(selection.format, pending)
+    : null;
+}
+
+/**
+ * Returns `selection.format`, including a text format change requested while
+ * the browser was composing. Such a change does not touch the composed text:
+ * it is applied to the caret when the composition ends, so the text typed
+ * after the composition gets it. A toolbar can read this instead of
+ * `selection.hasFormat` so that its buttons show the requested format at
+ * once. For a caret, or a range inside the node being composed, the pending
+ * change is included; any other range returns its own `selection.format`.
+ *
+ * The result reflects the active editor's pending change at the time of the
+ * call; it is not stored in the selection. Without an active editor (e.g.
+ * `editorState.read()` with no `editor` option) it is `selection.format`.
+ *
+ * @param selection - the selection to read the format of.
+ * @returns the format bitmask (see TEXT_TYPE_TO_FORMAT).
+ */
+export function $getEffectiveTextFormat(selection: RangeSelection): number {
+  const editor = internalGetActiveEditor();
+  const pending =
+    editor !== null ? editor._inputState.pendingCompositionFormat : null;
+  return pending !== null && $isPendingCompositionFormatTarget(selection)
+    ? mergePendingCompositionFormat(selection.format, pending)
+    : selection.format;
+}
+
+/**
  * Apply a pure bitmask transform to every formattable node, using caret
  * slices to isolate partially selected text. ElementNodes use textFormat.
+ * `formatMask` names the bits the command sets, which a pending composition
+ * format records even when they keep their value.
  */
 function $updateTextFormat(
   selection: RangeSelection | NodeSelection,
   applyFormat: (format: number) => number,
+  formatMask: number,
 ): void {
+  const pendingBase = $preparePendingCompositionFormat(selection);
+  if (pendingBase !== null) {
+    const inputState = getActiveEditor()._inputState;
+    const pending = inputState.pendingCompositionFormat;
+    const nextFormat = applyFormat(pendingBase);
+    inputState.pendingCompositionFormat = {
+      mask:
+        (pending !== null ? pending.mask : 0) |
+        (pendingBase ^ nextFormat) |
+        formatMask,
+      value: nextFormat,
+    };
+    // Write the DOM selection again, as any other format change does: iOS
+    // commits the composition when a toolbar tap leaves it alone.
+    selection.dirty = true;
+    return;
+  }
   if ($isNodeSelection(selection)) {
     for (const node of selection.getNodes()) {
       if ($isInlineFormattable(node)) {
@@ -2244,6 +2367,11 @@ function $updateTextFormat(
  * reconciled by {@link toggleTextFormatType}, with later entries winning when
  * the requested formats conflict.
  *
+ * While the browser composes text with an input method, a caret or a range
+ * inside the node being composed is not formatted: the change is applied to
+ * the caret when the composition ends, and
+ * {@link $getEffectiveTextFormat} includes it until then.
+ *
  * @param selection - the selection whose nodes should be formatted.
  * @param formats - a partial record mapping TextFormatType to boolean.
  */
@@ -2263,16 +2391,24 @@ export function $setTextFormat(
   if (entries.length === 0) {
     return;
   }
-  $updateTextFormat(selection, format => {
-    for (const [type, value] of entries) {
-      format = toggleTextFormatType(
-        format,
-        type,
-        value ? TEXT_TYPE_TO_FORMAT[type] : 0,
-      );
-    }
-    return format;
-  });
+  let formatMask = 0;
+  for (const [type, value] of entries) {
+    formatMask |= getTextFormatTypeMask(type, value);
+  }
+  $updateTextFormat(
+    selection,
+    format => {
+      for (const [type, value] of entries) {
+        format = toggleTextFormatType(
+          format,
+          type,
+          value ? TEXT_TYPE_TO_FORMAT[type] : 0,
+        );
+      }
+      return format;
+    },
+    formatMask,
+  );
 }
 
 /**
@@ -2286,6 +2422,11 @@ export function $setTextFormat(
  * explicit alignment is given, since there is no TextNode to use as an
  * alignment reference.
  *
+ * While the browser composes text with an input method, a caret or a range
+ * inside the node being composed is not formatted: the change is applied to
+ * the caret when the composition ends, and
+ * {@link $getEffectiveTextFormat} includes it until then.
+ *
  * @param selection - the selection whose nodes should be formatted.
  * @param formatType - the format type to apply.
  * @param alignWithFormat - optional 32-bit bitmask to align with.
@@ -2295,12 +2436,23 @@ export function $formatText(
   formatType: TextFormatType,
   alignWithFormat: number | null = null,
 ): void {
+  const pendingBase = $preparePendingCompositionFormat(selection);
   const effectiveAlign =
     alignWithFormat === null && $isRangeSelection(selection)
-      ? toggleTextFormatType(selection.format, formatType, null)
+      ? toggleTextFormatType(
+          pendingBase !== null ? pendingBase : selection.format,
+          formatType,
+          null,
+        )
       : alignWithFormat;
-  $updateTextFormat(selection, format =>
-    toggleTextFormatType(format, formatType, effectiveAlign),
+  $updateTextFormat(
+    selection,
+    format => toggleTextFormatType(format, formatType, effectiveAlign),
+    getTextFormatTypeMask(
+      formatType,
+      effectiveAlign === null ||
+        (effectiveAlign & TEXT_TYPE_TO_FORMAT[formatType]) !== 0,
+    ),
   );
 }
 
