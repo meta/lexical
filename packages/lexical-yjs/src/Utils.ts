@@ -412,7 +412,8 @@ export function $getOrInitCollabNodeFromSharedType(
   | CollabTextNode
   | CollabLineBreakNode
   | CollabDecoratorNode {
-  let collabNode = sharedType._collabNode;
+  let collabNode: typeof sharedType._collabNode | undefined =
+    sharedType._collabNode;
 
   if (
     collabNode !== undefined &&
