@@ -781,6 +781,17 @@ function $getComputedStyle(
   return $getComputedStyleForParent(anchorNode);
 }
 
+// The override check and the move must inspect the same side of the caret.
+// Reverse the mapping once if either or both conditions apply.
+function $isBackwardCharacterMove(
+  selection: RangeSelection,
+  isBackward: boolean,
+): boolean {
+  return $isEditorVerticalOrientation(selection) || $isParentElementRTL(selection)
+    ? !isBackward
+    : isBackward;
+}
+
 /**
  * Determines if the default character selection should be overridden. Used with DecoratorNodes
  * @param selection - The selection whose default character selection may need to be overridden.
@@ -791,16 +802,7 @@ export function $shouldOverrideDefaultCharacterSelection(
   selection: RangeSelection,
   isBackward: boolean,
 ): boolean {
-  const isVertical = $isEditorVerticalOrientation(selection);
-
-  // In vertical writing mode, we adjust the direction for correct caret movement
-  let adjustedIsBackward = isVertical ? !isBackward : isBackward;
-
-  // In right-to-left writing mode, we invert the direction for correct caret movement
-  if ($isParentElementRTL(selection)) {
-    adjustedIsBackward = !adjustedIsBackward;
-  }
-
+  const adjustedIsBackward = $isBackwardCharacterMove(selection, isBackward);
   const focusCaret = $caretFromPoint(
     selection.focus,
     adjustedIsBackward ? 'previous' : 'next',
@@ -872,26 +874,7 @@ export function $moveCharacter(
   isHoldingShift: boolean,
   isBackward: boolean,
 ): void {
-  const isRTL = $isParentElementRTL(selection);
-  const isVertical = $isEditorVerticalOrientation(selection);
-
-  // In vertical-rl writing mode, arrow key directions need to be flipped
-  // to match the visual flow of text (top to bottom, right to left)
-  let adjustedIsBackward;
-
-  if (isVertical) {
-    // In vertical-rl mode, we need to completely invert the direction
-    // Left arrow (backward) should move down (forward)
-    // Right arrow (forward) should move up (backward)
-    adjustedIsBackward = !isBackward;
-  } else if (isRTL) {
-    // In horizontal RTL mode, use the standard RTL behavior
-    adjustedIsBackward = !isBackward;
-  } else {
-    // Standard LTR horizontal text
-    adjustedIsBackward = isBackward;
-  }
-
+  const adjustedIsBackward = $isBackwardCharacterMove(selection, isBackward);
   // Apply the direction adjustment to move the caret
   $moveCaretSelection(
     selection,
