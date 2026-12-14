@@ -101,8 +101,10 @@ function isAndroid(): boolean {
     // a desktop Linux user agent, but not a desktop navigator.platform. An ARM
     // Linux device whose primary pointer is a mouse is not matched, nor is a
     // WebKit port (it must stay IS_SAFARI): Android browsers are Blink or
-    // Gecko. Chrome or Firefox on ARM Linux with a touch screen as its primary
-    // pointer is matched too.
+    // Gecko. Current Chrome (ChromeOS too) and Firefox 123+ report
+    // "Linux x86_64" on desktop Linux whatever the CPU, so outside Android
+    // only an older browser, or one whose platform is overridden, on ARM Linux
+    // with a touch screen as its primary pointer is matched.
     (testPlatform(/^Linux (arm|aarch64)/) &&
       testUserAgent(/Chrome\/|Firefox\//) &&
       // eslint-disable-next-line no-restricted-syntax
