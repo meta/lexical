@@ -412,7 +412,22 @@ export function $getOrInitCollabNodeFromSharedType(
   | CollabTextNode
   | CollabLineBreakNode
   | CollabDecoratorNode {
-  const collabNode = sharedType._collabNode;
+  let collabNode = sharedType._collabNode;
+
+  if (
+    collabNode !== undefined &&
+    parent !== undefined &&
+    collabNode._parent !== parent
+  ) {
+    // A previous binding can leave cached nodes on a document reused after remounting.
+    let root = collabNode;
+    while (root._parent !== null) {
+      root = root._parent;
+    }
+    if (root !== binding.root) {
+      collabNode = undefined;
+    }
+  }
 
   if (collabNode === undefined) {
     const registeredNodes = binding.editor._nodes;

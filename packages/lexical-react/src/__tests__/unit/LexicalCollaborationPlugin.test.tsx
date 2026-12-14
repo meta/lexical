@@ -326,6 +326,79 @@ describe(`LexicalCollaborationPlugin`, () => {
     expect(Y.encodeStateAsUpdate(preloaded)).toEqual(original);
   });
 
+  test('remounts a previously bound document and syncs edits to a peer', async () => {
+    const doc = new Y.Doc();
+    await renderBootstrapped($appendInitialContent, {doc});
+
+    const {editor, readText} = await renderBootstrapped(null, {
+      autoSync: false,
+      doc,
+      shouldBootstrap: false,
+    });
+    expect(readText()).toBe('Initial content');
+
+    await act(async () => {
+      editor.update(() => {
+        const text = $getRoot().getAllTextNodes()[0];
+        text.setTextContent(text.getTextContent() + '!');
+      });
+    });
+
+    const peer = new Y.Doc();
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const {readText: readPeerText} = await renderBootstrapped(null, {
+      autoSync: false,
+      doc: peer,
+      shouldBootstrap: false,
+    });
+    expect(readPeerText()).toBe('Initial content!');
+  });
+
+  test('syncs edits after normalizing text in a preloaded document', async () => {
+    const seed = new Y.Doc();
+    await renderBootstrapped(
+      () => {
+        const paragraph = $createParagraphNode();
+        paragraph.append(
+          $createTextNode('foo').toggleFormat('bold'),
+          $createTextNode('bar'),
+        );
+        $getRoot().append(paragraph);
+      },
+      {doc: seed},
+    );
+
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(seed));
+    const paragraph = doc.get('root', Y.XmlText).toDelta()[0]
+      .insert as Y.XmlText;
+    const firstText = paragraph.toDelta()[0].insert as Y.Map<unknown>;
+    firstText.set('__format', 0);
+
+    const {editor, readText} = await renderBootstrapped(null, {
+      autoSync: false,
+      doc,
+      shouldBootstrap: false,
+    });
+    expect(readText()).toBe('foobar');
+
+    await act(async () => {
+      editor.update(() => {
+        const text = $getRoot().getAllTextNodes()[0];
+        text.setTextContent(text.getTextContent() + '!');
+      });
+    });
+
+    const peer = new Y.Doc();
+    Y.applyUpdate(peer, Y.encodeStateAsUpdate(doc));
+    const {readText: readPeerText} = await renderBootstrapped(null, {
+      autoSync: false,
+      doc: peer,
+      shouldBootstrap: false,
+    });
+    expect(readPeerText()).toBe('foobar!');
+  });
+
   // https://github.com/meta/lexical/issues/7110
   test(`the bootstrapped initialEditorState can not be undone`, async () => {
     const {editor, readText} = await renderBootstrapped($appendInitialContent);

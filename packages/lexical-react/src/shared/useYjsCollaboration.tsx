@@ -118,22 +118,6 @@ export function useYjsCollaboration(
     const {root} = binding;
     const sharedRoot = root.getSharedType();
 
-    // A provider can load the document before this observer is attached.
-    if (root.isEmpty() && sharedRoot.length > 0) {
-      editor.update(
-        () => {
-          root.syncPropertiesFromYjs(binding, null);
-          root.applyChildrenYjsDelta(binding, sharedRoot.toDelta());
-          root.syncChildrenFromYjs(binding);
-        },
-        {
-          discrete: true,
-          skipTransforms: true,
-          tag: [COLLABORATION_TAG, SKIP_COLLAB_TAG],
-        },
-      );
-    }
-
     const onYjsTreeChanges: OnYjsTreeChanges = (events, transaction) => {
       const origin = transaction.origin;
       if (origin !== binding) {
@@ -173,6 +157,22 @@ export function useYjsCollaboration(
         }
       },
     );
+
+    // Register the listener first so a preload can repair normalization merges.
+    if (root.isEmpty() && sharedRoot.length > 0) {
+      editor.update(
+        () => {
+          root.syncPropertiesFromYjs(binding, null);
+          root.applyChildrenYjsDelta(binding, sharedRoot.toDelta());
+          root.syncChildrenFromYjs(binding);
+        },
+        {
+          discrete: true,
+          skipTransforms: true,
+          tag: COLLABORATION_TAG,
+        },
+      );
+    }
 
     return () => {
       sharedRoot.unobserveDeep(onYjsTreeChanges);
