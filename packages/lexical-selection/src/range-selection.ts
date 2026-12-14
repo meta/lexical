@@ -787,7 +787,8 @@ function $isBackwardCharacterMove(
   selection: RangeSelection,
   isBackward: boolean,
 ): boolean {
-  return $isEditorVerticalOrientation(selection) || $isParentElementRTL(selection)
+  return $isEditorVerticalOrientation(selection) ||
+    $isParentElementRTL(selection)
     ? !isBackward
     : isBackward;
 }
