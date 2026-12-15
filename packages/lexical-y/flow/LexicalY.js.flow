@@ -313,10 +313,11 @@ declare export function createYDoc(
 // A binding's undo history, detached with YBinding.detachUndo() for the next
 // binding on the same document and root to adopt (YBindingOptions.undo).
 // Not constructed by apps.
-declare export class YUndoHandle {
-  get state(): 'detached' | 'adopted' | 'disposed';
-  dispose(): void;
-}
+declare export opaque type YUndoHandle: {
+  readonly state: 'detached' | 'adopted' | 'disposed',
+  dispose(): void,
+  ...
+};
 
 declare export class YBinding {
   get editor(): LexicalEditor;

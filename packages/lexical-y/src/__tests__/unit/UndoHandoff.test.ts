@@ -24,8 +24,11 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
   $isElementNode,
+  $isRangeSelection,
   $isTextNode,
+  CAN_REDO_COMMAND,
   CAN_UNDO_COMMAND,
   COMMAND_PRIORITY_CRITICAL,
   configExtension,
@@ -280,6 +283,32 @@ describe('an undo history handed to the next binding on the same root', () => {
     handle.dispose();
   });
 
+  test('a detached history captures nothing an origin the app added writes either, and its redo goes on', () => {
+    const doc = createYDoc(seeded(['one']));
+    const first = bind(doc);
+    step(first, () => {
+      $selectIn([0], 0, 3).formatText('bold');
+    });
+    expect(first.binding.undo()).toBe(true);
+    const um = first.binding.undoManager!;
+    expect(um.redoStack.length).toBe(1);
+    // Another editor of the app's on the same document, whose writes the
+    // app asked the UndoManager to track.
+    const other = bind(doc, {captureTimeout: null});
+    um.addTrackedOrigin(other.binding);
+    const handle = first.binding.detachUndo()!;
+    first.binding.dispose();
+    step(other, () => {
+      $selectIn([0], 0, 3).formatText('italic');
+    });
+    expect([um.undoStack.length, um.redoStack.length]).toEqual([0, 1]);
+    const second = bind(doc, {undo: {adopt: handle}});
+    expect(second.binding.redo()).toBe(true);
+    expect(stored(doc)).toEqual(show(second.editor));
+    second.binding.dispose();
+    other.binding.dispose();
+  });
+
   for (const gc of GC) {
     for (const ids of IDS) {
       // #9623's repro with the history handed off between the format and
@@ -356,6 +385,65 @@ describe('an undo history handed to the next binding on the same root', () => {
     };
     expect(session(true)).toEqual(session(false));
   });
+});
+
+describe('the selection an undo or redo puts back, across a handoff', () => {
+  // A redo puts back the selection from when its step was undone (y.md;
+  // UndoSelection.test.ts). The step an undo pushes takes that selection
+  // while the undo's transaction is read, so it must not depend on which
+  // binding's listeners Yjs calls first: on an adopted history the
+  // UndoManager was made, and its capture registered, by an earlier binding.
+  const $offsets = () => {
+    const s = $getSelection();
+    return $isRangeSelection(s)
+      ? `${s.anchor.offset}-${s.focus.offset}`
+      : String(s);
+  };
+  function session(handoff: boolean, discrete: boolean): string[] {
+    const doc = createYDoc(seeded(['abc def']));
+    let c = bind(doc);
+    // A Backspace at 4.
+    step(c, () => {
+      $selectIn([0], 4);
+    });
+    step(c, () => {
+      const text = $getRoot().getFirstDescendant();
+      if ($isTextNode(text)) {
+        text.spliceText(3, 1, '', true);
+      }
+    });
+    if (handoff) {
+      const handle = c.binding.detachUndo()!;
+      c.binding.dispose();
+      c = bind(doc, {undo: {adopt: handle}});
+    }
+    // The caret the Backspace left, which a new editor has only once it is
+    // put there (as a click puts it).
+    c.editor.update(() => void $selectIn([0], 3), discrete ? {discrete} : {});
+    const seen: string[] = [];
+    const note = () =>
+      seen.push(c.editor.read(() => `${show(c.editor)[0]} ${$offsets()}`));
+    c.binding.undo();
+    note();
+    // Discrete, or pending when the redo runs: the redo commits it first.
+    c.editor.update(() => void $selectIn([0], 7), discrete ? {discrete} : {});
+    c.binding.redo();
+    note();
+    c.binding.undo();
+    note();
+    c.binding.redo();
+    note();
+    c.binding.dispose();
+    return seen;
+  }
+
+  for (const discrete of [true, false]) {
+    test(`is the one it would be with one editor throughout (selection updates ${discrete ? 'discrete' : 'pending'})`, () => {
+      const control = session(false, discrete);
+      expect(control.slice(0, 2)).toEqual(['abc def 4-4', 'abcdef 3-3']);
+      expect(session(true, discrete)).toEqual(control);
+    });
+  }
 });
 
 describe('the handle', () => {
@@ -517,5 +605,72 @@ describe('YCollabExtension', () => {
     expect(show(second.editor)).toEqual(['one']);
     expect(reports).toBe(before);
     second.binding.dispose();
+  });
+  test("tells its editor it has nothing to undo once detached, and reports none of the adopter's steps to it", () => {
+    const doc = createYDoc(seeded(['one']));
+    const editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          RichTextExtension,
+          configExtension(YCollabExtension, {
+            doc,
+            onYStatus: null,
+            schemaVersion: 1,
+            synced: true,
+          }),
+        ],
+        name: 'undo-handoff-can-undo',
+        onError: e => {
+          throw e;
+        },
+      }),
+    );
+    const {binding} = getExtensionDependencyFromEditor(
+      editor,
+      YCollabExtension,
+    ).output;
+    let canUndo: boolean | null = null;
+    let canRedo: boolean | null = null;
+    editor.registerCommand(
+      CAN_UNDO_COMMAND,
+      payload => {
+        canUndo = payload;
+        return false;
+      },
+      COMMAND_PRIORITY_CRITICAL,
+    );
+    editor.registerCommand(
+      CAN_REDO_COMMAND,
+      payload => {
+        canRedo = payload;
+        return false;
+      },
+      COMMAND_PRIORITY_CRITICAL,
+    );
+    editor.update(
+      () => {
+        $selectIn([0], 0, 3).formatText('bold');
+      },
+      {discrete: true},
+    );
+    expect(binding.undo()).toBe(true);
+    expect(binding.redo()).toBe(true);
+    expect(binding.undo()).toBe(true);
+    expect([canUndo, canRedo]).toEqual([false, true]);
+    expect(binding.redo()).toBe(true);
+    expect([canUndo, canRedo]).toEqual([true, false]);
+    expect(binding.undo()).toBe(true);
+    const handle = binding.detachUndo()!;
+    expect([canUndo, canRedo]).toEqual([false, false]);
+    // The editor stays mounted while the adopter undoes and edits.
+    const second = bind(doc, {undo: {adopt: handle}});
+    expect(second.binding.redo()).toBe(true);
+    expect(second.binding.undo()).toBe(true);
+    step(second, () => {
+      $selectIn([0], 0, 3).formatText('italic');
+    });
+    expect([canUndo, canRedo]).toEqual([false, false]);
+    second.binding.dispose();
+    editor.dispose();
   });
 });

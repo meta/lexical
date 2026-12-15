@@ -61,6 +61,8 @@ import {
   $removeSlot,
   $setCompositionKey,
   $setSelection,
+  CAN_REDO_COMMAND,
+  CAN_UNDO_COMMAND,
   COLLABORATION_TAG,
   COMMAND_PRIORITY_BEFORE_CRITICAL,
   COMPOSITION_START_TAG,
@@ -308,11 +310,13 @@ class BindingUndoManager extends UndoManager {
     scope: YNode,
     admits: () => boolean,
     options: ConstructorParameters<typeof UndoManager>[1],
+    captures: () => boolean = () => true,
   ) {
     super(scope, {
       ...options,
-      // A refused undo's transaction (see gatedStep) is no one's step.
-      captureTransaction: tr => !refusedHistory.has(tr),
+      // A refused undo's transaction (see gatedStep) is no one's step, and
+      // nothing is while no binding owns the history (UndoHistory, D141).
+      captureTransaction: tr => !refusedHistory.has(tr) && captures(),
     });
     undoAdmits.set(this, admits);
     undoSteps.set(this, {redo: () => super.redo(), undo: () => super.undo()});
@@ -635,6 +639,10 @@ class UndoHistory {
         // The owner's origin, while there is one (see attach).
         trackedOrigins: new Set(),
       },
+      // While no binding owns the history it captures nothing, also a write
+      // with an origin or in a scope the app added to the UndoManager: that
+      // would clear the redo stack the next owner goes on with.
+      () => this.owner !== null,
     );
     this.um = um;
     // A layout migration (a change of the root's epoch) replaced items the
@@ -677,7 +685,34 @@ class UndoHistory {
         this,
         owner === null ? null : owner.cursor(origin === um),
       );
+      this.stepItem = origin === um ? stackItem : null;
     });
+  }
+
+  /**
+   * The item the undo or redo in progress pushed to the other stack, while
+   * its transaction is read (see stampStep).
+   */
+  private stepItem: UndoManager['undoStack'][number] | null = null;
+
+  /** An undo or redo starts: nothing it pushed yet. */
+  startStep(): void {
+    this.stepItem = null;
+  }
+
+  /**
+   * The selection from when the step in progress was undone or redone, read
+   * once its transaction's pending updates committed (readChange's
+   * `before`): the item it pushed keeps it. The capture that pushed it may
+   * have run before that read, with an earlier selection: on a history a
+   * binding adopted, the UndoManager's afterTransaction listener was
+   * registered before the adopter's own (D141).
+   */
+  stampStep(cursor: YCursor | null): void {
+    if (this.stepItem !== null) {
+      this.stepItem.meta.set(this, cursor);
+      this.stepItem = null;
+    }
   }
 
   /** `owner`'s from now on: its origin is the one the stacks track. */
@@ -691,6 +726,7 @@ class UndoHistory {
    * stays kept. The next edit of an adopter starts a step of its own.
    */
   detach(): void {
+    this.stepItem = null;
     const owner = this.owner;
     if (owner !== null) {
       this.um.removeTrackedOrigin(owner.origin);
@@ -2588,6 +2624,20 @@ export class YBinding {
         tr.origin !== this.followUpOrigin
           ? this.takeCursor()
           : null;
+      if (tr.origin === this._undoManager && this._undoManager !== null) {
+        // The selection from when a step is undone or redone, which the
+        // step it pushes to the other stack keeps (UndoHistory's
+        // stack-item-added), taken before any afterTransaction listener
+        // runs: on an adopted history the UndoManager's capture was
+        // registered by the binding that made it, so it runs before this
+        // binding's own afterTransaction listener (D141). The read takes it
+        // again once the step's pending updates committed (readChange's
+        // `before`, which also stamps the item the step pushed).
+        this.undoneCursor = this.pendingCursor;
+        if (this.undoHistory !== null) {
+          this.undoHistory.startStep();
+        }
+      }
       this.noteChange(tr);
     };
   }
@@ -3109,18 +3159,19 @@ export class YBinding {
   }
 
   /**
-   * @experimental Hand this binding's undo history (its undo and redo
-   * stacks, and what it keeps from garbage collection for them) to the next
-   * binding on the same document and root: pass the handle as that
-   * binding's `undo.adopt`. Call it right before `dispose()`, when the
-   * editor goes away but the document stays live (a tab switch). From then
-   * on this binding has no undo (`undoManager` is null, `undo()` returns
-   * false). Until a binding adopts it, the history captures and undoes
-   * nothing and keeps its items; `handle.dispose()` releases them, for a
-   * history nothing will adopt. Listeners the app added to the
-   * `UndoManager` stay on it: remove them with the editor. Returns null
-   * when the binding has no undo history (not started, or
-   * `captureTimeout: null`).
+   * @experimental Hand this binding's undo history (its undo and redo stacks,
+   * and what it keeps from garbage collection for them) to the next binding
+   * on the same document and root: pass the handle as that binding's
+   * `undo.adopt`. Call it right before `dispose()`, when the editor goes away
+   * but the document stays live (a tab switch). From then on this binding has
+   * no undo (`undoManager` is null, `undo()` returns false). Until a binding
+   * adopts it, the history captures and undoes nothing and keeps its items;
+   * `handle.dispose()` releases them, for a history nothing will adopt.
+   * Listeners, origins and scope the app added to the `UndoManager` stay on
+   * it: remove them with the editor. It tells the editor it has nothing to
+   * undo or redo (`CAN_UNDO_COMMAND`, `CAN_REDO_COMMAND`), so call it outside
+   * a read (`editor.read`), as any command dispatch. Returns null when the
+   * binding has no undo history (not started, or `captureTimeout: null`).
    */
   detachUndo(): YUndoHandle | null {
     const history = this.undoHistory;
@@ -3147,6 +3198,10 @@ export class YBinding {
     // later write joins the step a composition ended (see releaseStep).
     this.stepFold = null;
     this.releaseStep = null;
+    // This editor has nothing to undo or redo any more (YCollabExtension
+    // reported its history's state to it).
+    this._editor.dispatchCommand(CAN_UNDO_COMMAND, false);
+    this._editor.dispatchCommand(CAN_REDO_COMMAND, false);
     return new YUndoHandle(history);
   }
 
@@ -5381,6 +5436,9 @@ export class YBinding {
         this.pendingCursor = null;
         if (undoing) {
           this.undoneCursor = cursor;
+          if (this.undoHistory !== null) {
+            this.undoHistory.stampStep(cursor);
+          }
           cursor = this.stepCursor ?? cursor;
         }
         // A re-read of a naming update's change is tagged as that update

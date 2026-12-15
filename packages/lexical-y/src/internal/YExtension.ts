@@ -276,6 +276,12 @@ export const YCollabExtension = defineExtension({
     let stopHistory = () => {};
     if (um !== null) {
       const update = () => {
+        // Not once the history was handed off (binding.detachUndo(), which
+        // told this editor there is nothing to undo or redo): the adopter's
+        // steps are not this editor's.
+        if (binding.undoManager !== um) {
+          return;
+        }
         editor.dispatchCommand(CAN_UNDO_COMMAND, um.canUndo());
         editor.dispatchCommand(CAN_REDO_COMMAND, um.canRedo());
       };

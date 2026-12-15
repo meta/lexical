@@ -441,17 +441,23 @@ right after that update commits, in an update of its own.
 An app that unmounts an editor while its document stays live (switching
 tabs) and binds a new editor to the same document and root can hand the undo
 history over: `const handle = binding.detachUndo()` right before
-`binding.dispose()`, then `new YBinding(editor, doc, {...options, undo:
-{adopt: handle}})`. The new binding goes on with the same undo and redo
-stacks (and the same `UndoManager` object), and the format items their
-steps read stay kept from garbage collection in between, so a
-collaborator's change that deletes them while no editor is mounted does not
-change what an undo does. Until a binding adopts it, the history captures
-and undoes nothing. A handle is adopted once, by one binding on the same
-document and root (anything else throws); `handle.dispose()` releases what
-it keeps when nothing will adopt it, and destroying the document releases it
-too. Listeners an app added to the `UndoManager` stay on it: remove them with
-the editor.
+`binding.dispose()`, then
+`new YBinding(editor, doc, {...options, undo: {adopt: handle}})`. The new
+binding goes on with the same undo and redo stacks (and the same
+`UndoManager` object), and the format items their steps read stay kept from
+garbage collection in between, so a collaborator's change that deletes them
+while no editor is mounted does not change what an undo does. Each step keeps
+its selection across the handoff: an undo puts back the one from before its
+step, and a redo the one from when it was undone. Until a binding adopts it,
+the history captures and undoes nothing, also a write with an origin or in a
+scope the app added to the `UndoManager`. `detachUndo()` tells the binding's
+editor it has nothing to undo or redo (`CAN_UNDO_COMMAND`,
+`CAN_REDO_COMMAND`), so call it outside a read. A handle is adopted once, by one
+binding on the same document and root (anything else throws);
+`handle.dispose()` releases what it keeps when nothing will adopt it, and
+destroying the document releases it too. Listeners, origins and scope an app
+added to the `UndoManager` stay on it: remove them with the editor.
+
 `binding.getCursor()` and `binding.$resolveCursor()` convert the selection
 to and from Yjs relative positions for an awareness-based cursor UI; the
 binding does not render remote cursors itself.
