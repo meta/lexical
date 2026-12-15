@@ -36,9 +36,10 @@ import {
   defineExtension,
   type LexicalEditor,
 } from 'lexical';
-import {describe, expect, test} from 'vitest';
+import {describe, expect, test, vi} from 'vitest';
 
 import {
+  createYBinding,
   createYDoc,
   YBinding,
   type YBindingOptions,
@@ -672,5 +673,122 @@ describe('YCollabExtension', () => {
     expect([canUndo, canRedo]).toEqual([false, false]);
     second.binding.dispose();
     editor.dispose();
+  });
+
+  test('a createYBinding binding hands its history off too: its editor and its history view stop following it', () => {
+    const doc = createYDoc(seeded(['one']));
+    const editor = createEditor({
+      namespace: 'undo-handoff-collab',
+      nodes: NODES,
+      onError: e => {
+        throw e;
+      },
+    });
+    const collab = createYBinding(editor, {
+      doc,
+      history: {captureTimeout: 0},
+      onStatus: () => {},
+      schemaVersion: 1,
+      synced: true,
+    });
+    let canUndo: boolean | null = null;
+    editor.registerCommand(
+      CAN_UNDO_COMMAND,
+      payload => {
+        canUndo = payload;
+        return false;
+      },
+      COMMAND_PRIORITY_CRITICAL,
+    );
+    const history = collab.history!;
+    let notified = 0;
+    // What a subscriber reads when told (as useSyncExternalStore does).
+    const seen: unknown[] = [];
+    history.subscribe(() => {
+      notified++;
+      seen.push([history.canUndo, collab.history === null]);
+    });
+    editor.update(() => void $selectIn([0], 0, 3).formatText('bold'), {
+      discrete: true,
+    });
+    expect([canUndo, history.canUndo]).toEqual([true, true]);
+    seen.length = 0;
+    notified = 0;
+    const handle = collab.binding.detachUndo()!;
+    expect(canUndo).toBe(false);
+    expect(collab.history).toBe(null);
+    // Its subscribers hear that canUndo changed, and read the new state.
+    expect([history.canUndo, notified, seen]).toEqual([
+      false,
+      1,
+      [[false, true]],
+    ]);
+    const second = bind(doc, {undo: {adopt: handle}});
+    notified = 0;
+    step(second, () => {
+      $selectIn([0], 0, 3).formatText('italic');
+    });
+    expect(second.binding.undoManager!.undoStack.length).toBe(2);
+    // The view kept from before the handoff reads, clears and undoes
+    // nothing of the adopter's.
+    expect([canUndo, history.canUndo, notified]).toEqual([false, false, 0]);
+    history.clear();
+    expect(history.undo()).toBe(false);
+    expect(second.binding.undoManager!.undoStack.length).toBe(2);
+    second.binding.dispose();
+    collab.dispose();
+  });
+
+  test("a createYBinding binding's history view tells its subscribers when the binding stops", () => {
+    const doc = createYDoc(seeded(['one']));
+    const editor = createEditor({
+      namespace: 'undo-handoff-collab-dispose',
+      nodes: NODES,
+      onError: e => {
+        throw e;
+      },
+    });
+    const collab = createYBinding(editor, {
+      doc,
+      history: {captureTimeout: 0},
+      onStatus: () => {},
+      schemaVersion: 1,
+      synced: true,
+    });
+    const history = collab.history!;
+    let notified = 0;
+    const seen: unknown[] = [];
+    history.subscribe(() => {
+      notified++;
+      seen.push([history.canUndo, collab.history === null]);
+    });
+    editor.update(() => void $selectIn([0], 0, 3).formatText('bold'), {
+      discrete: true,
+    });
+    expect(history.canUndo).toBe(true);
+    notified = 0;
+    seen.length = 0;
+    // A subscriber that throws stops neither the others nor the dispose:
+    // its error is rethrown in a microtask.
+    history.subscribe(() => {
+      throw new Error('subscriber');
+    });
+    const later: (() => void)[] = [];
+    const microtask = vi
+      .spyOn(globalThis, 'queueMicrotask')
+      .mockImplementation(fn => later.push(fn));
+    try {
+      collab.dispose();
+    } finally {
+      microtask.mockRestore();
+    }
+    expect([history.canUndo, notified, seen, collab.history]).toEqual([
+      false,
+      1,
+      [[false, true]],
+      null,
+    ]);
+    expect(later.length).toBe(1);
+    expect(() => later[0]()).toThrow('subscriber');
   });
 });

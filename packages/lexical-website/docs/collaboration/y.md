@@ -452,11 +452,13 @@ step, and a redo the one from when it was undone. Until a binding adopts it,
 the history captures and undoes nothing, also a write with an origin or in a
 scope the app added to the `UndoManager`. `detachUndo()` tells the binding's
 editor it has nothing to undo or redo (`CAN_UNDO_COMMAND`,
-`CAN_REDO_COMMAND`), so call it outside a read. A handle is adopted once, by one
-binding on the same document and root (anything else throws);
+`CAN_REDO_COMMAND`), so call it outside a read. A handle is adopted once, by
+one binding on the same document and root (anything else throws);
 `handle.dispose()` releases what it keeps when nothing will adopt it, and
 destroying the document releases it too. Listeners, origins and scope an app
-added to the `UndoManager` stay on it: remove them with the editor.
+added to the `UndoManager` stay on it: remove them with the editor. Only
+`new YBinding` takes a handle (`undo.adopt`): `YCollabExtension`, `yCollab`
+and `createYBinding` do not yet, though their bindings can `detachUndo()`.
 
 `binding.getCursor()` and `binding.$resolveCursor()` convert the selection
 to and from Yjs relative positions for an awareness-based cursor UI; the

@@ -645,6 +645,7 @@ class UndoHistory {
       () => this.owner !== null,
     );
     this.um = um;
+    undoHistories.set(um, this);
     // A layout migration (a change of the root's epoch) replaced items the
     // undo stacks name: clear them once every capture of its transaction has
     // run (D102). Earlier, the migration's own capture would stay. Also while
@@ -733,6 +734,37 @@ class UndoHistory {
       this.owner = null;
     }
     this.um.stopCapturing();
+    if (owner !== null) {
+      this.released = true;
+    }
+  }
+
+  /** Called when the binding that owned it lets it go (see onUndoReleased). */
+  readonly ownerListeners = new Set<() => void>();
+  /** Let go by its owner, and not told yet (see notifyReleased). */
+  private released = false;
+
+  /**
+   * Tells the listeners (onUndoReleased) that the owner let it go. The
+   * owner calls it once it has cleared its own fields (`undoManager` is
+   * null), so a listener reads the state after the release; a listener that
+   * throws is rethrown later and stops neither the others nor the owner.
+   */
+  notifyReleased(): void {
+    if (!this.released) {
+      return;
+    }
+    this.released = false;
+    for (const listener of [...this.ownerListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        rethrowLater(error);
+      }
+    }
+    if (this.disposed) {
+      this.ownerListeners.clear();
+    }
   }
 
   /** Release what it keeps and stop listening (idempotent). */
@@ -851,6 +883,31 @@ class UndoHistory {
 
 /** Each handle's history, until a binding adopts it or it is disposed. */
 const handleHistories = new WeakMap<YUndoHandle, UndoHistory>();
+
+/** The history each binding's UndoManager belongs to. */
+const undoHistories = new WeakMap<UndoManager, UndoHistory>();
+
+/**
+ * Calls `listener` whenever the binding that owns `um`'s history lets it go:
+ * it detached it (YBinding#detachUndo) or stopped (dispose), once that
+ * binding's `undoManager` is null. For a view of
+ * the history that reports `canUndo` and `canRedo` (YCollabBinding.history),
+ * which read false from then on. Returns its removal.
+ * @internal
+ */
+export function onUndoReleased(
+  um: UndoManager,
+  listener: () => void,
+): () => void {
+  const history = undoHistories.get(um);
+  if (history === undefined) {
+    return () => {};
+  }
+  history.ownerListeners.add(listener);
+  return () => {
+    history.ownerListeners.delete(listener);
+  };
+}
 
 /**
  * @experimental A binding's undo history, detached from it with
@@ -3198,16 +3255,22 @@ export class YBinding {
     // later write joins the step a composition ended (see releaseStep).
     this.stepFold = null;
     this.releaseStep = null;
+    // Made, and the release told, before the editor runs its command
+    // handlers: one that throws does not lose the handle.
+    const handle = new YUndoHandle(history);
+    history.notifyReleased();
     // This editor has nothing to undo or redo any more (YCollabExtension
     // reported its history's state to it).
     this._editor.dispatchCommand(CAN_UNDO_COMMAND, false);
     this._editor.dispatchCommand(CAN_REDO_COMMAND, false);
-    return new YUndoHandle(history);
+    return handle;
   }
 
   /** Disconnect from the document and the editor (`start` returns this). */
   dispose(): void {
     this.started = false;
+    // Told it was let go once the fields below are cleared (notifyReleased).
+    const ownHistory = this.undoHistory;
     // This binding's own registration only, once (see registerRoot).
     if (this.unregisterRoot !== null) {
       this.unregisterRoot();
@@ -3276,6 +3339,9 @@ export class YBinding {
     this._undoManager = null;
     this.undoHistory = null;
     this.undoHistoryStop = null;
+    if (ownHistory !== null) {
+      ownHistory.notifyReleased();
+    }
     // Adopted but never started: what it keeps is released with it.
     if (this.adoptedHistory !== null) {
       this.adoptedHistory.dispose();
