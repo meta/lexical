@@ -123,6 +123,46 @@ describe('typing at the end of a link inside a MarkNode', () => {
   });
 });
 
+describe('typing at the end of a MarkNode inside a link', () => {
+  test.for([
+    ['before more text', true, 'qy'],
+    ['at the end of the paragraph', false, 'q'],
+  ] as const)('goes after the link, %s', ([, withText, after]) => {
+    using editor = buildEditorFromExtensions({
+      dependencies: [LinkExtension],
+      name: 'mark-in-link',
+      nodes: [MarkNode],
+    });
+    editor.update(
+      () => {
+        const text = $createTextNode('ab');
+        const paragraph = $createParagraphNode().append(
+          $createLinkNode('https://lexical.dev').append(
+            $createMarkNode(['id']).append(text),
+          ),
+        );
+        if (withText) {
+          paragraph.append($createTextNode('y'));
+        }
+        $getRoot().clear().append(paragraph);
+        text.select(2, 2);
+        const selection = $getSelection();
+        assert($isRangeSelection(selection));
+        selection.insertText('q');
+      },
+      {discrete: true},
+    );
+    // Before, the text went before the link.
+    editor.read(() => {
+      const paragraph = $getRoot().getFirstChild();
+      assert($isElementNode(paragraph));
+      const [link, ...rest] = paragraph.getChildren();
+      expect(link.getTextContent()).toBe('ab');
+      expect(rest.map(node => node.getTextContent()).join('')).toBe(after);
+    });
+  });
+});
+
 describe('typing into an empty text node whose start redirects', () => {
   test.for([
     // [description, build the empty node, first child text after typing]
