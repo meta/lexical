@@ -6,7 +6,9 @@
  *
  */
 
+import {type BaseBinding, createUndoManager} from '@lexical/yjs';
 import {
+  $create,
   $createParagraphNode,
   $createTextNode,
   $getRoot,
@@ -14,11 +16,22 @@ import {
   $isTextNode,
   $setState,
   createState,
+  nodeSchema,
+  optional,
   REDO_COMMAND,
+  stringValue,
+  TextNode,
   UNDO_COMMAND,
+  withField,
 } from 'lexical';
 import {expect, it} from 'vitest';
-import {encodeStateAsUpdate, type UndoManager} from 'yjs';
+import {
+  applyUpdate,
+  Doc,
+  encodeStateAsUpdate,
+  type UndoManager,
+  XmlText,
+} from 'yjs';
 
 import {type Client, createTestConnection, waitForReact} from '../utils';
 
@@ -390,3 +403,212 @@ it.each([false, true])(
     }
   },
 );
+
+it.each(
+  [false, true].flatMap(useV2 =>
+    [false, true].flatMap(reverse =>
+      [false, true].map(styled => ({reverse, styled, useV2})),
+    ),
+  ),
+)(
+  'text properties survive later property undo then creation undo (v2: $useV2, reversed IDs: $reverse, styled: $styled)',
+  async ({useV2, reverse, styled}) => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const connection = createTestConnection(useV2);
+    const a = connection.createClient('1');
+    const b = connection.createClient('2');
+    a.getDoc().clientID = reverse ? 200 : 100;
+    b.getDoc().clientID = reverse ? 100 : 200;
+    let reloaded: Client | undefined;
+    a.start(container);
+    b.start(container);
+    const $textNode = () => {
+      const paragraph = $getRoot().getLastChildOrThrow();
+      if (!$isElementNode(paragraph)) throw new Error('Expected paragraph');
+      const text = paragraph.getFirstChildOrThrow();
+      if (!$isTextNode(text)) throw new Error('Expected text');
+      return text;
+    };
+    const properties = (client: Client) =>
+      client.getEditor().read('latest', () => {
+        const {text: _text, ...rest} = $textNode().exportJSON();
+        return rest;
+      });
+    try {
+      await waitForReact(() => {});
+      await waitForReact(() =>
+        a.update(() => {
+          $getRoot()
+            .clear()
+            .append($createParagraphNode().append($createTextNode('Title')));
+        }),
+      );
+      const manager = (a.getEditor() as unknown as Record<symbol, UndoManager>)[
+        Symbol.for('@lexical/yjs/UndoManager')
+      ];
+      manager.captureTimeout = Infinity;
+      manager.stopCapturing();
+      await waitForReact(() =>
+        a.update(() => {
+          const text = $createTextNode('Local ');
+          if (styled) text.setFormat('italic').setStyle('color: red;');
+          $getRoot().append($createParagraphNode().append(text));
+        }),
+      );
+      const expected = properties(a);
+      await waitForReact(() =>
+        b.update(() => {
+          const text = $textNode();
+          text.spliceText(text.getTextContentSize(), 0, 'Remote');
+        }),
+      );
+      manager.stopCapturing();
+      await waitForReact(() =>
+        a.update(() => $textNode().setFormat('bold').setStyle('color: blue;')),
+      );
+      for (let cycle = 0; cycle < 2; cycle++) {
+        await waitForReact(() =>
+          a.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
+        );
+        for (const client of [a, b])
+          expect(properties(client)).toEqual(expected);
+        if (cycle === 0)
+          await waitForReact(() =>
+            a.getEditor().dispatchCommand(REDO_COMMAND, undefined),
+          );
+      }
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
+      );
+      reloaded = connection.createClient('3');
+      reloaded._updates.push(encodeStateAsUpdate(a.getDoc()));
+      reloaded.start(container);
+      await waitForReact(() => {});
+      for (const client of [a, b, reloaded]) {
+        expect(
+          client.getEditor().read('latest', () => $getRoot().getTextContent()),
+        ).toBe('Title\n\nRemote');
+        // V2 stores formatting in the text delta; creation Undo removes
+        // those original formatting operations with the local text.
+        expect(properties(client)).toEqual(
+          useV2 ? {...expected, format: 0, style: ''} : expected,
+        );
+      }
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(REDO_COMMAND, undefined),
+      );
+      for (const client of [a, b, reloaded]) {
+        expect(
+          client.getEditor().read('latest', () => $getRoot().getTextContent()),
+        ).toBe('Title\n\nLocal Remote');
+        expect(properties(client)).toEqual(expected);
+      }
+    } finally {
+      reloaded?.stop();
+      a.stop();
+      b.stop();
+      container.remove();
+    }
+  },
+);
+
+const optionalTextSchema = nodeSchema<OptionalTextNode>()({
+  review: withField(optional(stringValue()), {field: '__review'}),
+});
+class OptionalTextNode extends TextNode {
+  __review: string | undefined = undefined;
+  $config() {
+    return this.config('optional-text', {
+      extends: TextNode,
+      json: optionalTextSchema,
+    });
+  }
+}
+
+it.each([false, true])(
+  'later first-assigned text property stays undoable (v2: %s)',
+  async useV2 => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const connection = createTestConnection(useV2);
+    const a = connection.createClient('1');
+    a.start(container, undefined, {nodes: [OptionalTextNode]});
+    const $textNode = () => {
+      const paragraph = $getRoot().getLastChildOrThrow();
+      if (!$isElementNode(paragraph)) throw new Error('Expected paragraph');
+      const text = paragraph.getFirstChildOrThrow();
+      if (!(text instanceof OptionalTextNode))
+        throw new Error('Expected optional text');
+      return text;
+    };
+    try {
+      await waitForReact(() => {});
+      await waitForReact(() =>
+        a.update(() => {
+          $getRoot()
+            .clear()
+            .append(
+              $createParagraphNode().append(
+                $create(OptionalTextNode).setTextContent('Local'),
+              ),
+            );
+        }),
+      );
+      const manager = (a.getEditor() as unknown as Record<symbol, UndoManager>)[
+        Symbol.for('@lexical/yjs/UndoManager')
+      ];
+      manager.stopCapturing();
+      await waitForReact(() =>
+        a.update(() => {
+          $textNode().getWritable().__review = 'later';
+        }),
+      );
+      expect(a.getEditor().read('latest', () => $textNode().__review)).toBe(
+        'later',
+      );
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(UNDO_COMMAND, undefined),
+      );
+      expect(
+        a.getEditor().read('latest', () => $textNode().__review),
+      ).toBeUndefined();
+      await waitForReact(() =>
+        a.getEditor().dispatchCommand(REDO_COMMAND, undefined),
+      );
+      expect(a.getEditor().read('latest', () => $textNode().__review)).toBe(
+        'later',
+      );
+    } finally {
+      a.stop();
+      container.remove();
+    }
+  },
+);
+
+it('null-origin updates retain the existing undo and redo-stack behavior', () => {
+  const doc = new Doc();
+  const peer = new Doc();
+  const root = doc.get('root', XmlText);
+  const binding = {isBootstrapping: false} as BaseBinding;
+  const manager = createUndoManager(binding, root);
+  try {
+    doc.transact(() => root.insert(0, 'local'), binding);
+    manager.undo();
+    expect(manager.redoStack).toHaveLength(1);
+    applyUpdate(peer, encodeStateAsUpdate(doc));
+    peer.get('root', XmlText).insert(0, 'incoming');
+    applyUpdate(doc, encodeStateAsUpdate(peer));
+    expect(root.toString()).toBe('incoming');
+    expect(manager.redoStack).toHaveLength(0);
+    expect(manager.undoStack).toHaveLength(1);
+    manager.undo();
+    expect(root.toString()).toBe('');
+    manager.redo();
+    expect(root.toString()).toBe('incoming');
+  } finally {
+    manager.destroy();
+    doc.destroy();
+    peer.destroy();
+  }
+});

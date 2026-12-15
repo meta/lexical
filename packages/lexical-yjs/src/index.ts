@@ -106,18 +106,20 @@ export function createUndoManager(
   binding: BaseBinding,
   root: XmlText | XmlElement,
 ): UndoManager {
-  const initialParagraphProperties = new WeakSet<Item>();
-  let paragraphProperties: {item: Item; paragraph: Item}[] = [];
+  const initialProperties = new WeakSet<Item>();
+  let nodeProperties: {item: Item; node: Item}[] = [];
   const undoManager = new YjsUndoManager(root, {
     // Bootstrapping the initial editor state is not a user edit, so it must not
     // become an undo entry (matching a non-collab editor, where the initial
     // state is applied with HISTORY_MERGE_TAG). See #7110.
     captureTransaction: transaction => {
-      // Collect only this transaction's new paragraph attributes. Whether
-      // they belong to the paragraph's creation capture is known after the
+      // Collect only this transaction's new node properties. Whether
+      // they belong to the node's creation capture is known after the
       // UndoManager has added or merged the transaction into its stack.
-      paragraphProperties = [];
-      if (!transaction.local || binding.isBootstrapping) return false;
+      nodeProperties = [];
+      if (!transaction.local || binding.isBootstrapping) {
+        return !binding.isBootstrapping;
+      }
       transaction.afterState.forEach((end, client) => {
         let clock = transaction.beforeState.get(client) || 0;
         while (clock < end) {
@@ -141,10 +143,12 @@ export function createUndoManager(
               parent.nodeName === 'paragraph') ||
               (parent instanceof XmlText &&
                 parent._collabNode instanceof CollabElementNode &&
-                parent._collabNode._type === 'paragraph')) &&
+                parent._collabNode._type === 'paragraph') ||
+              (parent instanceof YMap &&
+                parent._collabNode instanceof CollabTextNode)) &&
             parent._item !== null
           ) {
-            paragraphProperties.push({item: struct, paragraph: parent._item});
+            nodeProperties.push({item: struct, node: parent._item});
           }
         }
       });
@@ -152,7 +156,6 @@ export function createUndoManager(
     },
 
     deleteFilter: item => {
-      if (initialParagraphProperties.has(item)) return false;
       // Limit preservation to the paragraph type and its first text node.
       // Headings, quotes, and custom paragraph replacements are out of scope.
       // A later text node can be the suffix of an inline/formatting split;
@@ -187,15 +190,7 @@ export function createUndoManager(
         }
       }
 
-      // Initial V1 text-node properties survive as long as the node does.
-      if (
-        item.left === null &&
-        item.parentSub !== null &&
-        item.parent instanceof YMap &&
-        item.parent._collabNode instanceof CollabTextNode
-      ) {
-        return false;
-      }
+      if (initialProperties.has(item)) return false;
       if (item.content instanceof ContentType) {
         const type = item.content.type;
         // Children are undone first; remaining content belongs to another edit.
@@ -226,10 +221,10 @@ export function createUndoManager(
     stackItem: UndoManager['undoStack'][number];
     origin: unknown;
   }) => {
-    for (const {item, paragraph} of paragraphProperties) {
+    for (const {item, node} of nodeProperties) {
       // A property assigned in a later, separate capture must remain undoable.
-      if (isDeleted(stackItem.insertions, paragraph.id)) {
-        initialParagraphProperties.add(item);
+      if (isDeleted(stackItem.insertions, node.id)) {
+        initialProperties.add(item);
       } else if (origin === undoManager) {
         // Undo/Redo restores an attribute as a new item. Follow only an exact
         // restoration link, so a later assignment on the same key stays undoable.
@@ -237,19 +232,19 @@ export function createUndoManager(
         while (previous !== null) {
           const redone = previous.redone;
           if (
-            initialParagraphProperties.has(previous) &&
+            initialProperties.has(previous) &&
             redone !== null &&
             redone.client === item.id.client &&
             redone.clock === item.id.clock
           ) {
-            initialParagraphProperties.add(item);
+            initialProperties.add(item);
             break;
           }
           previous = previous.left;
         }
       }
     }
-    paragraphProperties = [];
+    nodeProperties = [];
   };
   undoManager.on('stack-item-added', rememberInitialProperties);
   undoManager.on('stack-item-updated', rememberInitialProperties);
