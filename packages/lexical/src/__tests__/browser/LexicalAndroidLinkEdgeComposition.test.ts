@@ -283,8 +283,10 @@ describe('Android Chrome composition after a link', () => {
   });
 
   test('an element caret after a link whose text is in a mark stays outside the link', async () => {
-    // C1 only moves the caret into a text node that is a direct child of the
-    // link; a nested inline (a comment's MarkNode) is left to the normal path.
+    // At compositionstart, an element caret right after a link moves to the
+    // end of the link's last text node only when that node is a direct child
+    // of the link; a nested inline (a comment's MarkNode) is left to the
+    // normal path.
     const t = mount(() => {
       const paragraph = $createParagraphNode().append(
         $createLinkNode('https://lexical.dev').append(
