@@ -2376,7 +2376,11 @@ export class YBinding {
           if (payload.dirtyElements.size > 0 || payload.dirtyLeaves.size > 0) {
             // A commit that writes no node (a caret move) changed no element.
             this._editor.read(payload.editorState, () =>
-              $noteUnsettled(this.state, payload, this.$replacedIn(payload)),
+              $noteUnsettled(
+                this.state,
+                payload,
+                $mayReplaceUnmarked(payload) ? this.$replacedIn(payload) : null,
+              ),
             );
           }
           try {
@@ -11607,6 +11611,28 @@ function $splitLineBreaks(node: TextNode): void {
       }
     }
   }
+}
+
+/**
+ * Whether commit `payload` may have replaced nodes it did not mark dirty (a
+ * state set whole, see $replacedNodes), which only $replacedNodes finds, by
+ * reading the node maps' nurseries. A remote change the binding reads is
+ * written by its own updates, which mark every node they write, so its
+ * commit replaced none, unless the binding set a state whole (see
+ * showAgain), which marks only the root. Why: on `main` a read never reached
+ * $replacedNodes, and after a large edit the scan cost about one lookup per
+ * block for each collaborator keystroke read.
+ */
+function $mayReplaceUnmarked(payload: UpdatePayload): boolean {
+  if (!payload.tags.has(COLLABORATION_TAG)) {
+    return true;
+  }
+  const {dirtyElements, dirtyLeaves} = payload;
+  return (
+    dirtyLeaves.size === 0 &&
+    dirtyElements.size === 1 &&
+    dirtyElements.has('root')
+  );
 }
 
 /**
