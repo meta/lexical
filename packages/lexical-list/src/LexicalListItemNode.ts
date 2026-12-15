@@ -365,9 +365,9 @@ export class ListItemNode extends ElementNode {
     }
 
     if ($isNestedListNode(this)) {
-      // A wrapper shows no number of its own (#7207). The list may place it
-      // in the <li> of an item before it (see ListChildPlacement), and its
-      // `after` unwraps it there.
+      // A wrapper shows no number of its own (#7207). Its `after` moves its
+      // nested list into the <li> of the item before it when that item draws
+      // content (#8313).
       element.style.listStyleType = 'none';
       return {after: finishWrapper, element};
     }

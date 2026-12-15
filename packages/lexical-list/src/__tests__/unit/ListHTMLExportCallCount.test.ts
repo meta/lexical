@@ -5,10 +5,10 @@
  * LICENSE file in the root directory of this source tree.
  *
  */
-// A ListNode places its wrappers' output itself, but the export still decides
-// and exports every node exactly once, as for any other node: each node's
-// $shouldInclude, $shouldExclude and $exportDOM run once per export, and its
-// `after` at most once.
+// A nested-list wrapper places itself in its own `after`, and the export
+// still decides and exports every node exactly once, as for any other node:
+// each node's $shouldInclude, $shouldExclude and $exportDOM run once per
+// export, and its `after` at most once.
 import {buildEditorFromExtensions} from '@lexical/extension';
 import {
   $generateHtmlFromNodes,

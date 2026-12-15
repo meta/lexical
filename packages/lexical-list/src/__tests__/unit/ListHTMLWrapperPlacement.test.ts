@@ -30,7 +30,6 @@ import {
 } from '@lexical/list';
 import {RichTextExtension} from '@lexical/rich-text';
 import {
-  $create,
   $createLineBreakNode,
   $createNodeSelection,
   $createTextNode,
@@ -45,17 +44,17 @@ import {
   type DOMExportOutput,
   type ElementNode,
   isHTMLElement,
+  isLastChildInBlockNode,
   type LexicalEditor,
   type LexicalNode,
-  ParagraphNode,
   type TextNode,
 } from 'lexical';
 import {assert, describe, expect, test} from 'vitest';
 
 // A ListItemNode whose only child is a ListNode (a "wrapper") holds a nested
 // list. The HTML export puts a wrapper's nested list in the <li> of the item
-// before it when that item has content (#7207, #8313); any other wrapper is a
-// <li> of its own with no marker. Each export must import back as the same
+// before it when that <li> draws something (#7207, #8313); any other wrapper
+// is a <li> of its own with no marker. Each export must import back as the same
 // tree.
 
 type ExportOverride = (
@@ -284,7 +283,7 @@ describe('a list survives an HTML round trip', () => {
 });
 
 describe('where a wrapper goes in the exported HTML', () => {
-  test('into the <li> of the item before it, when that item has content', () => {
+  test('into the <li> of the item before it, when that <li> draws something', () => {
     // #8313: the nested list sits in the numbered <li>.
     using editor = buildEditor();
     setList(editor, SHAPES.wrapperAfterItem);
@@ -298,7 +297,7 @@ describe('where a wrapper goes in the exported HTML', () => {
   });
 
   test('the same way in every export', () => {
-    // Each export of a list places its items afresh.
+    // A second export places the wrapper the same way as the first.
     using editor = buildEditor();
     setList(editor, () =>
       $createListNode('number').append($wrapper('b'), $item('c')),
@@ -357,6 +356,28 @@ describe('a <br> before a nested list in an <li> imports', () => {
       ],
       // The same before a nested <ol>.
       ['a<br><br><ol><li>b</li></ol>', 'bullet[1("a",BR),2(number[1("b")])]'],
+      // The nested list must follow the <br> directly: text or whitespace
+      // between them keeps both.
+      [
+        'a<br><br>x<ul><li>b</li></ul>',
+        'bullet[1("a",BR,BR,"x"),2(bullet[1("b")])]',
+      ],
+      [
+        'a<br><br> <ul><li>b</li></ul>',
+        'bullet[1("a",BR,BR),2(bullet[1("b")])]',
+      ],
+      // Several nested lists may follow, as the export writes for wrappers
+      // after an item that ends in a line break.
+      [
+        'a<br><br><ul><li>b</li></ul><ol><li>c</li></ol>',
+        'bullet[1("a",BR),2(bullet[1("b")]),2(number[1("c")])]',
+      ],
+      // The <br> before it is its previous sibling, not just an element
+      // before it: text between the two keeps both.
+      [
+        'a<br>x<br><ul><li>b</li></ul>',
+        'bullet[1("a",BR,"x",BR),2(bullet[1("b")])]',
+      ],
       // The export writes the text of an item in a <span>.
       [
         '<span>a</span><br><ul><li>b</li></ul>',
@@ -372,7 +393,7 @@ describe('a <br> before a nested list in an <li> imports', () => {
     ...LINE_BREAKS,
     // An element follows the nested list, so no <br> is a terminator. The
     // extension importer keeps both <br>. $generateNodesFromDOM produces three
-    // LineBreakNodes, the same as on origin/main.
+    // LineBreakNodes; the <li> rule does not change that.
     [
       'a<br><br><ul><li>b</li></ul><b>x</b>',
       '$generateNodesFromDOM',
@@ -520,42 +541,8 @@ class OwnOutputListNode extends ListNode {
   }
 }
 
-/** A node with a field that shares the placement method's name. */
-class FieldNamedLikePlacementNode extends ParagraphNode {
-  INTERNAL_createChildPlacement = 'not a method';
-  $config() {
-    return this.config('field-named-like-placement', {extends: ParagraphNode});
-  }
-}
-
-describe('a node that is not a list', () => {
-  test('with a field named like the placement method exports as usual', () => {
-    using editor = buildEditorFromExtensions(
-      defineExtension({
-        $initialEditorState: null,
-        dependencies: [RichTextExtension],
-        name: '[list-html-wrapper-placement-field]',
-        nodes: [FieldNamedLikePlacementNode],
-      }),
-    );
-    let html = '';
-    editor.update(
-      () => {
-        $getRoot()
-          .clear()
-          .append(
-            $create(FieldNamedLikePlacementNode).append($createTextNode('a')),
-          );
-        html = $generateHtmlFromNodes(editor, null);
-      },
-      {discrete: true},
-    );
-    expect(html).toBe('<p><span style="white-space: pre-wrap;">a</span></p>');
-  });
-});
-
 describe('a ListNode export override that returns its own output', () => {
-  // The list places its items' DOM whatever its export returns.
+  // Each wrapper's own `after` places it, whatever the list's export returns.
   const $ownOutput = (_node: ListNode, $next: () => DOMExportOutput) => ({
     element: $next().element,
   });
@@ -714,6 +701,23 @@ describe('a <br> before a nested list outside an <li> imports', () => {
   );
 });
 
+describe('isLastChildInBlockNode in an <li> before a nested list', () => {
+  const $li = (html: string) =>
+    new DOMParser()
+      .parseFromString(`<ul><li>${html}</li></ul>`, 'text/html')
+      .querySelector('li')!;
+  test('is true for a second <br>', () => {
+    expect(
+      isLastChildInBlockNode($li('a<br><br><ul><li>b</li></ul>').childNodes[2]),
+    ).toBe(true);
+  });
+  test('is false for text after a <br>', () => {
+    expect(
+      isLastChildInBlockNode($li('a<br>x<ul><li>b</li></ul>').childNodes[2]),
+    ).toBe(false);
+  });
+});
+
 describe('the exported HTML of a list with wrappers', () => {
   const $isItemWithText = (node: ListItemNode, text: string) =>
     !$isWrapper(node) && node.getTextContent() === text;
@@ -766,6 +770,22 @@ describe('the exported HTML of a list with wrappers', () => {
     html: string,
   ];
   const CASES: Case[] = [
+    [
+      'an item whose <li> holds only an <img>',
+      () => $createListNode('number').append($item('X'), $wrapper('b')),
+      exportItemAs('X', () => li(document.createElement('img'))),
+      undefined,
+      `<ol><li><img>${ul('b')}</li></ol>`,
+    ],
+    [
+      'an item whose <li> holds an empty <span> and then a text',
+      () => $createListNode('number').append($item('X'), $wrapper('b')),
+      exportItemAs('X', () =>
+        li(document.createElement('span'), document.createTextNode('Y')),
+      ),
+      undefined,
+      `<ol><li><span></span>Y${ul('b')}</li></ol>`,
+    ],
     [
       'a wrapper after another wrapper after an item goes in the <li> of the item',
       () =>
@@ -955,12 +975,11 @@ describe('the exported HTML of a list with wrappers', () => {
       `<ol><li value="1">${text('a')}</li><li>${ul('b')}</li><li value="2" ${NONE}>${ul('c')}</li></ol>`,
     ],
     [
-      'a wrapper <li> with data of its own and no after',
+      'a wrapper <li> with attributes and no after',
       SHAPES.wrapperAfterItem,
       (node, $next) => {
         const {element} = $next();
         if ($isWrapper(node) && isHTMLElement(element)) {
-          // Not the last attribute, so every attribute is looked at.
           element.setAttribute('data-note', 'x');
           element.setAttribute('title', 'x');
         }
