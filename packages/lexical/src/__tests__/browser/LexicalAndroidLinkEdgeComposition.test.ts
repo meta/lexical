@@ -940,3 +940,81 @@ describe('Android Chrome composition after a link', () => {
     expect(t.selection()).toBe('"zzzzzzzzz"@7-"zzzzzzzzz"@7');
   });
 });
+
+// HeliBoard, recorded on a Galaxy device after `hello` was typed at the end
+// of the link `ab` (this change moves it out of the link) and its trailing
+// space deleted: Backspace makes HeliBoard end and restart a composition of
+// the whole word with the link text (`abhello`), then shrink it one letter at
+// a time. When the composing text node is empty, the next letter (`abp`) is
+// written by the browser as a bare DOM text node after the link, and it is
+// lost. On the device `main` kept the letter, inside the link, because the
+// word never left it. Kept as a known loss until the recomposition across the
+// link boundary is handled.
+async function replayHeliBoardDeleteAfterLink(t: ReturnType<typeof mount>) {
+  t.composition('compositionstart');
+  await t.flush();
+  t.composition('compositionupdate', 'abhello');
+  t.composition('compositionend', 'abhello');
+  await t.flush();
+  t.composition('compositionstart');
+  await t.flush();
+  t.composition('compositionupdate', 'abhello');
+  for (const data of ['abhell', 'abhel', 'abhe', 'abh', 'ab']) {
+    t.composition('compositionupdate', data);
+    t.dispatchInput('beforeinput', data);
+    const text = t.root.querySelector('p')?.lastChild?.firstChild;
+    assert(isDOMTextNode(text));
+    text.data = data.slice(2);
+    const caret = data === 'ab' ? t.linkTextDOM() : text;
+    const offset = data === 'ab' ? 2 : data.length - 2;
+    document.getSelection()?.setBaseAndExtent(caret, offset, caret, offset);
+    t.dispatchInput('input', data);
+    await t.flush();
+  }
+  const shapeBeforeLetter = t.shape();
+  for (let i = 0; i < 2; i++) {
+    t.composition('compositionupdate', 'abp');
+    t.dispatchInput('beforeinput', 'abp');
+    const paragraph = t.root.querySelector('p');
+    assert(paragraph);
+    // The browser writes the letter again only because the first one was
+    // removed; once it is kept, the second update leaves it as is.
+    if (paragraph.textContent !== 'abp') {
+      const bare = document.createTextNode('p');
+      paragraph.append(bare);
+      document.getSelection()?.setBaseAndExtent(bare, 1, bare, 1);
+    }
+    t.dispatchInput('input', 'abp');
+    await t.flush();
+  }
+  t.composition('compositionend', 'abp');
+  await t.flush();
+  return shapeBeforeLetter;
+}
+
+function $linkThenHello() {
+  const hello = $createTextNode('hello');
+  $getRoot().append(
+    $createParagraphNode().append(
+      $createLinkNode('https://lexical.dev').append($createTextNode('ab')),
+      hello,
+    ),
+  );
+  hello.select(5, 5);
+}
+
+describe('HeliBoard recomposing across the link boundary', () => {
+  test('the replay empties the word after the link, as on the device', async () => {
+    const t = mount($linkThenHello);
+    expect(await replayHeliBoardDeleteAfterLink(t)).toBe(
+      'paragraph(link("ab"))',
+    );
+    expect(t.editor.isComposing()).toBe(false);
+  });
+
+  test.fails('a letter typed after the word is deleted is kept', async () => {
+    const t = mount($linkThenHello);
+    await replayHeliBoardDeleteAfterLink(t);
+    expect(t.editor.read(() => $getRoot().getTextContent())).toBe('abp');
+  });
+});
