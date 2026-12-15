@@ -8,11 +8,8 @@
 
 // @vitest-environment node
 
-// ProdUndoNodeSelection (a production repro): undo puts back the range
-// selection from before the step, but a step that started from a node
-// selection (a selected image or chip) or a table selection comes back as a
-// caret. HistoryExtension does the same (its snapshot holds the selection of
-// the last content change). Open (#9572).
+// #9572: when typing over a selected chip, undo used to return only a
+// caret. The reference below covers HistoryExtension in a headless editor.
 
 import {
   buildEditorFromExtensions,
@@ -35,6 +32,7 @@ import {
   DecoratorNode,
   defineExtension,
   type LexicalEditor,
+  REDO_COMMAND,
   UNDO_COMMAND,
 } from 'lexical';
 import {describe, expect, test} from 'vitest';
@@ -192,21 +190,16 @@ describe('ProdUndoNodeSelection: undo of a step that started from a node selecti
     expect(shape(editor).selection).toMatch(/^range:/);
   });
 
-  test.fails(
-    'ProdUndoNodeSelection @lexical/y restores the node selection',
-    () => {
-      const editor = openY(seed());
-      selectChipAndType(editor);
-      const typed = shape(editor);
-      editor.dispatchCommand(UNDO_COMMAND, undefined);
-      // The chip is back, but the selection is a caret.
-      expect({
-        typed: typed.text.includes('fuzz'),
-        undone: shape(editor),
-      }).toEqual({
-        typed: true,
-        undone: {selection: 'node:prod-chip', text: expect.any(String)},
-      });
-    },
-  );
+  test('ProdUndoNodeSelection @lexical/y restores the node selection', () => {
+    const editor = openY(seed());
+    selectChipAndType(editor);
+    const typed = shape(editor);
+    expect(typed.text).toContain('fuzz');
+    editor.dispatchCommand(UNDO_COMMAND, undefined);
+    expect(shape(editor).selection).toBe('node:prod-chip');
+    editor.dispatchCommand(REDO_COMMAND, undefined);
+    expect(shape(editor)).toEqual(typed);
+    editor.dispatchCommand(UNDO_COMMAND, undefined);
+    expect(shape(editor).selection).toBe('node:prod-chip');
+  });
 });
