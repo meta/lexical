@@ -131,8 +131,31 @@ function session(seed: number, size: number, dom: boolean) {
   const pick = random(seed);
   const mismatches: string[] = [];
   let found = 0;
+  let fast = 0;
   editor.registerUpdateListener(
     ({dirtyElements, dirtyLeaves, prevEditorState, editorState}) => {
+      // Ask the node map's clones to record their written keys, as the
+      // binding does after each commit (trackWrites), so that the fast path
+      // of changedKeys is checked against the whole walk too.
+      const map = editorState._nodeMap as {
+        _tracksWrites?: boolean;
+        _base?: {nurseryId: object};
+        _old?: unknown;
+      };
+      if (typeof map._tracksWrites === 'boolean') {
+        map._tracksWrites = true;
+      }
+      const prevMap = prevEditorState._nodeMap as {
+        _nurseryId?: object;
+        _old?: unknown;
+      };
+      if (
+        map._base !== undefined &&
+        map._old === prevMap._old &&
+        map._base.nurseryId === prevMap._nurseryId
+      ) {
+        fast++;
+      }
       if (dirtyElements.size === 0 && dirtyLeaves.size === 0) {
         return;
       }
@@ -186,7 +209,7 @@ function session(seed: number, size: number, dom: boolean) {
       editor.update(() => $edit(op, pick), {discrete: true});
     }
   }
-  return {found, mismatches};
+  return {fast, found, mismatches};
 }
 
 describe('the nodes of a state set whole', () => {
@@ -196,9 +219,14 @@ describe('the nodes of a state set whole', () => {
         dom ? 'a root element' : 'headless'
       })`, () => {
         for (const seed of [1, 2, 3]) {
-          const {found, mismatches} = session(seed, size, dom);
+          const {fast, found, mismatches} = session(seed, size, dom);
           expect(mismatches).toEqual([]);
           expect(found).toBeGreaterThan(0);
+          // Past 1,000 nodes the node map is copy-on-write: most commits
+          // take the fast path of changedKeys.
+          if (size >= 1000) {
+            expect(fast).toBeGreaterThan(50);
+          }
         }
       }, 60_000);
     }

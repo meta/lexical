@@ -2324,6 +2324,12 @@ export class YBinding {
       this._editor._recordNodeMoves = recordedMoves;
       this._editor._recordTextEdits = recordedTextEdits;
     });
+    // The node map's clones record what each update writes for changedKeys
+    // (see trackWrites); the listener below asks again after each commit.
+    trackWrites(this._editor.getEditorState()._nodeMap, true);
+    this.disposers.push(() =>
+      trackWrites(this._editor.getEditorState()._nodeMap, false),
+    );
     // Fail closed: not editable until the layout record has been read.
     this.wasEditable = this._editor.isEditable();
     this._editor.setEditable(false);
@@ -2359,6 +2365,9 @@ export class YBinding {
     this.disposers.push(
       this._editor.registerUpdateListener(payload =>
         this.guard(() => {
+          // The next update's clone of this state records what it writes
+          // (see trackWrites).
+          trackWrites(payload.editorState._nodeMap, true);
           if (!this.task.committed) {
             this.task.committed = true;
             queueMicrotask(endOfTask(this.task));
@@ -11111,6 +11120,24 @@ export function $replacedNodes(
 }
 
 /**
+ * Asks Lexical's copy-on-write node map (its GenMap) to have its clones
+ * record the keys each update writes to them (`_base`), which changedKeys
+ * reads. Lexical records them only for a map that asks, and a clone asks as
+ * its source did, so turning it on for the editor's current map after each
+ * commit covers the next update. A plain `Map` (a small document's), or a
+ * GenMap of a Lexical without `_tracksWrites`, has nothing to turn on.
+ */
+function trackWrites(
+  map: ReadonlyMap<NodeKey, LexicalNode>,
+  on: boolean,
+): void {
+  const genMap = map as {_tracksWrites?: boolean};
+  if (typeof genMap._tracksWrites === 'boolean') {
+    genMap._tracksWrites = on;
+  }
+}
+
+/**
  * The keys at which two node maps can hold different nodes, or null when
  * only a comparison of the whole maps tells. Lexical's node map of a large
  * document is copy-on-write (its GenMap): a map made from another shares
@@ -11137,11 +11164,11 @@ function changedKeys(
   // The usual commit: the next map is a clone of the previous one, which
   // has not been written since (its nursery is still the one they shared:
   // a write would have copied it, under a new id). The two can then differ
-  // only at the keys
-  // written to the clone, a few for a typed character, where the nurseries
-  // hold every key written since the last compaction (up to half the
-  // document's nodes), and reading them made each key cost that. A Lexical
-  // without `_base` takes the nurseries, as before.
+  // only at the keys written to the clone, a few for a typed character,
+  // where the nurseries hold every key written since the last compaction
+  // (up to half the document's nodes), and reading them made each key cost
+  // that. A map whose clones record no `_base` (see trackWrites), or a
+  // Lexical without it, takes the nurseries, as before.
   const base = b._base;
   if (base !== undefined && base.nurseryId === a._nurseryId) {
     return [base.written];

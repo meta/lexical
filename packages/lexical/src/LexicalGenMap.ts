@@ -70,9 +70,16 @@ export class GenMap<K, V> implements Map<K, V> {
    * was made, so the two can differ only at `_base.written`: a reader finds
    * what an update changed without reading the nursery, which grows to half
    * the map between compactions. `undefined` for a map that is not a clone,
-   * or was cleared.
+   * or was cleared or compacted since.
    */
   _base: undefined | {nurseryId: object; written: Set<K>} = undefined;
+  /**
+   * Whether this map's clones record `_base`. Off unless a reader of
+   * `_base` turns it on (the `@lexical/y` binding does, for its editor's
+   * current map); clones inherit it. Recording a key on every write to a
+   * clone costs time an editor without such a reader would pay for nothing.
+   */
+  _tracksWrites: boolean = false;
 
   /**
    * Returns a new GenMap that initially shares `_old` and `_nursery`
@@ -83,7 +90,10 @@ export class GenMap<K, V> implements Map<K, V> {
     this._mutable = false;
     const clone = new GenMap<K, V>().init(this._old, this._nursery, this._size);
     clone._nurseryId = this._nurseryId;
-    clone._base = {nurseryId: this._nurseryId, written: new Set()};
+    if (this._tracksWrites) {
+      clone._tracksWrites = true;
+      clone._base = {nurseryId: this._nurseryId, written: new Set()};
+    }
     return clone;
   }
 
@@ -166,6 +176,11 @@ export class GenMap<K, V> implements Map<K, V> {
       this._old = compact;
       this._nursery = undefined;
       this._nurseryId = {};
+      // Only this map and its later clones share the new `_old`, under
+      // nursery ids made from here on, so the base can never match again:
+      // drop it rather than record every later write in a Set that a
+      // state kept in history would keep alive.
+      this._base = undefined;
     }
     this._mutable = false;
     return this;

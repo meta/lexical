@@ -14,6 +14,7 @@
 // not written to the clone: a reader (the `@lexical/y` binding's update
 // listener) finds what an update changed from those keys alone.
 
+import {$createParagraphNode, $getRoot, createEditor} from 'lexical';
 import {describe, expect, test} from 'vitest';
 
 import {cloneMap, type GenMap} from '../../LexicalGenMap';
@@ -33,13 +34,18 @@ function differing(a: Map<string, number>, b: Map<string, number>) {
   return keys;
 }
 
-/** A GenMap of `n` keys (Lexical makes one from 1,000; `minSize` lowers it). */
+/**
+ * A GenMap of `n` keys (Lexical makes one from 1,000; `minSize` lowers it)
+ * whose clones record `_base`, as the `@lexical/y` binding asks.
+ */
 function large(n: number, minSize?: number): GenMap<string, number> {
   const start = new Map<string, number>();
   for (let i = 0; i < n; i++) {
     start.set(`k${i}`, i);
   }
-  return cloneMap(start, minSize) as GenMap<string, number>;
+  const map = cloneMap(start, minSize) as GenMap<string, number>;
+  map._tracksWrites = true;
+  return map;
 }
 
 describe('GenMap _base', () => {
@@ -57,6 +63,44 @@ describe('GenMap _base', () => {
     expect(b._old).toBe(a._old);
     expect([...b._base!.written].sort()).toEqual(['k2', 'k3', 'new']);
     expect(differing(a, b)).toEqual(new Set(['k2', 'k3', 'new']));
+  });
+
+  test('a map that was not asked records nothing: no `_base` on its clones, or on theirs', () => {
+    const a = large(2000);
+    a._tracksWrites = false;
+    const b = a.clone();
+    b.set('k2', -2);
+    const c = b.clone();
+    c.set('k3', -3);
+    expect(b._base).toBe(undefined);
+    expect(c._base).toBe(undefined);
+    expect(c._tracksWrites).toBe(false);
+  });
+
+  test('an editor with no reader of `_base` records nothing', () => {
+    const editor = createEditor({
+      onError: e => {
+        throw e;
+      },
+    });
+    editor.update(
+      () => {
+        for (let i = 0; i < 1200; i++) {
+          $getRoot().append($createParagraphNode());
+        }
+      },
+      {discrete: true},
+    );
+    editor.update(() => $getRoot().getFirstChildOrThrow().remove(), {
+      discrete: true,
+    });
+    editor.update(() => $getRoot().getLastChildOrThrow().remove(), {
+      discrete: true,
+    });
+    const map = editor.getEditorState()._nodeMap as GenMap<string, unknown>;
+    expect('_old' in map).toBe(true);
+    expect(map._tracksWrites).toBe(false);
+    expect(map._base).toBe(undefined);
   });
 
   test('the map cloned from, written after the clone, no longer has the shared nursery id', () => {
@@ -114,5 +158,22 @@ describe('GenMap _base', () => {
     expect(checked).toBeGreaterThan(100);
     // Compactions, forced and not, made new snapshots along the way.
     expect(snapshots.size).toBeGreaterThan(20);
+  });
+
+  test('a clone that compacts drops its base: no map can share its new snapshot and its old nursery id', () => {
+    const a = large(1200);
+    for (let i = 0; i < 700; i++) {
+      a.set(`k${i}`, -i);
+    }
+    const b = a.clone();
+    expect(b._base).not.toBe(undefined);
+    // The nursery holds more than half the map: the first write compacts.
+    b.set('k1000', -1000);
+    expect(b._old).not.toBe(a._old);
+    expect(b._base).toBe(undefined);
+    b.set('k1001', -1001);
+    expect(b._base).toBe(undefined);
+    // A later clone records its own base.
+    expect(b.clone()._base!.nurseryId).toBe(b._nurseryId);
   });
 });
