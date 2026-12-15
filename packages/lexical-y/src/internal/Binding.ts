@@ -11123,11 +11123,28 @@ function changedKeys(
   prev: ReadonlyMap<NodeKey, LexicalNode>,
   next: ReadonlyMap<NodeKey, LexicalNode>,
 ): Iterable<NodeKey>[] | null {
-  type CopyOnWrite = {_old?: unknown; _nursery?: Map<NodeKey, unknown>};
+  type CopyOnWrite = {
+    _old?: unknown;
+    _nursery?: Map<NodeKey, unknown>;
+    _nurseryId?: object;
+    _base?: {nurseryId: object; written: Set<NodeKey>};
+  };
   const a = prev as CopyOnWrite;
   const b = next as CopyOnWrite;
   if (a._old === undefined || a._old !== b._old) {
     return null;
+  }
+  // The usual commit: the next map is a clone of the previous one, which
+  // has not been written since (its nursery is still the one they shared:
+  // a write would have copied it, under a new id). The two can then differ
+  // only at the keys
+  // written to the clone, a few for a typed character, where the nurseries
+  // hold every key written since the last compaction (up to half the
+  // document's nodes), and reading them made each key cost that. A Lexical
+  // without `_base` takes the nurseries, as before.
+  const base = b._base;
+  if (base !== undefined && base.nurseryId === a._nurseryId) {
+    return [base.written];
   }
   const keys: Iterable<NodeKey>[] = [];
   if (a._nursery !== undefined) {

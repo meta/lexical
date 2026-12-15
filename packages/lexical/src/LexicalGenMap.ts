@@ -56,6 +56,23 @@ export class GenMap<K, V> implements Map<K, V> {
   _old: undefined | ReadonlyMap<K, V> = undefined;
   _nursery: undefined | Map<K, typeof TOMBSTONE | V> = undefined;
   _size: number = 0;
+  /**
+   * Names the current `_nursery`: replaced whenever `_nursery` is (a copy
+   * before a write, a compaction, a clear), and shared with a clone while
+   * the clone shares the nursery. A token rather than the nursery itself,
+   * so that a clone's `_base` keeps no nursery alive.
+   */
+  _nurseryId: object = {};
+  /**
+   * For a clone: the `_nurseryId` it was cloned with, and each key written
+   * to the clone since. A map whose `_old` and `_nurseryId` are still this
+   * clone's `_old` and `_base.nurseryId` holds what the clone held when it
+   * was made, so the two can differ only at `_base.written`: a reader finds
+   * what an update changed without reading the nursery, which grows to half
+   * the map between compactions. `undefined` for a map that is not a clone,
+   * or was cleared.
+   */
+  _base: undefined | {nurseryId: object; written: Set<K>} = undefined;
 
   /**
    * Returns a new GenMap that initially shares `_old` and `_nursery`
@@ -64,7 +81,10 @@ export class GenMap<K, V> implements Map<K, V> {
    */
   clone(): GenMap<K, V> {
     this._mutable = false;
-    return new GenMap<K, V>().init(this._old, this._nursery, this._size);
+    const clone = new GenMap<K, V>().init(this._old, this._nursery, this._size);
+    clone._nurseryId = this._nurseryId;
+    clone._base = {nurseryId: this._nurseryId, written: new Set()};
+    return clone;
   }
 
   init(
@@ -117,6 +137,7 @@ export class GenMap<K, V> implements Map<K, V> {
     if (!this._mutable || !this._nursery) {
       this.compact();
       this._nursery = new Map(this._nursery);
+      this._nurseryId = {};
       this._mutable = true;
     }
     return this._nursery;
@@ -144,6 +165,7 @@ export class GenMap<K, V> implements Map<K, V> {
       }
       this._old = compact;
       this._nursery = undefined;
+      this._nurseryId = {};
     }
     this._mutable = false;
     return this;
@@ -164,6 +186,9 @@ export class GenMap<K, V> implements Map<K, V> {
       }
     }
     nursery.set(key, value);
+    if (this._base !== undefined) {
+      this._base.written.add(key);
+    }
     return this;
   }
 
@@ -172,6 +197,9 @@ export class GenMap<K, V> implements Map<K, V> {
     if (deleted) {
       this.getNursery().set(key, TOMBSTONE);
       this._size--;
+      if (this._base !== undefined) {
+        this._base.written.add(key);
+      }
     }
     return deleted;
   }
@@ -196,6 +224,8 @@ export class GenMap<K, V> implements Map<K, V> {
   }
 
   clear(): void {
+    this._base = undefined;
+    this._nurseryId = {};
     this._mutable = false;
     this._old = undefined;
     this._nursery = undefined;
