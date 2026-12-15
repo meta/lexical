@@ -20,6 +20,7 @@ import {
   $isBlockListItem,
   $isListItemNode,
   $isListNode,
+  $isWrapperListItemNode,
   ListExtension,
   type ListItemNode,
   type ListNode,
@@ -431,6 +432,88 @@ describe('block items, review cases', () => {
     expect(shape(editor)).toEqual([
       {bullet: [['zero'], ['one'], ['table'], ['two']]},
     ]);
+  });
+});
+
+describe('a block item after a nested list', () => {
+  test('keeps the item before the nested list as its owner', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $item('a'),
+              $createListItemNode().append(
+                $createListNode('bullet').append($item('b')),
+              ),
+              $createListItemNode().append(
+                $createCodeNode().append($createTextNode('x')),
+              ),
+              $item('c'),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    expect(shape(editor)).toEqual([
+      {bullet: [['a'], [{bullet: [['b']]}], ['code'], ['c']]},
+    ]);
+  });
+
+  test('Backspace at the start of its owner takes it out with the owner', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $item('a'),
+              $createListItemNode().append(
+                $createListNode('bullet').append($item('b')),
+              ),
+              $createListItemNode().append(
+                $createCodeNode().append($createTextNode('x')),
+              ),
+              $item('c'),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        const list = $getRoot().getFirstChildOrThrow() as ListNode;
+        (list.getFirstChildOrThrow() as ListItemNode).selectStart();
+      },
+      {discrete: true},
+    );
+    editor.dispatchCommand(DELETE_CHARACTER_COMMAND, true);
+    // No block item is left with no item before it that draws a row.
+    const ownerless = editor.read(() => {
+      const found: string[] = [];
+      const visit = (node: LexicalNode) => {
+        if ($isListNode(node)) {
+          let sawRow = false;
+          for (const child of node.getChildren()) {
+            if ($isBlockListItem(child) && !sawRow) {
+              found.push(child.getTextContent());
+            }
+            if ($isListItemNode(child) && !$isWrapperListItemNode(child)) {
+              sawRow = true;
+            }
+          }
+        }
+        if ($isElementNode(node)) {
+          node.getChildren().forEach(visit);
+        }
+      };
+      visit($getRoot());
+      return found;
+    });
+    expect(ownerless).toEqual([]);
   });
 });
 

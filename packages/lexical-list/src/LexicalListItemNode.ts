@@ -236,10 +236,7 @@ export class ListItemNode extends ElementNode {
           // list, to the list around it, where the item before the nested
           // list owns it. So the editor never draws a block in a list with
           // no item to number it, which no export could write back.
-          if (
-            $isBlockListItem(node) &&
-            !$isListItemNode(node.getPreviousSibling())
-          ) {
+          if ($isBlockListItem(node) && !$hasOwnerItem(node)) {
             // A list that is a named slot's value has no parent to take the
             // block: it gets an empty item to own it instead.
             if ($getSlotHost(parent) !== null) {
@@ -815,6 +812,19 @@ export class ListItemNode extends ElementNode {
   canMergeWhenEmpty(): true {
     return true;
   }
+}
+
+/**
+ * Whether a block item has an item before it that draws a row: the items
+ * between (a nested list's wrapper, other block items) draw none, and belong
+ * to that same item.
+ */
+function $hasOwnerItem(node: ListItemNode): boolean {
+  let prev = node.getPreviousSibling();
+  while ($isWrapperListItemNode(prev)) {
+    prev = prev.getPreviousSibling();
+  }
+  return $isListItemNode(prev);
 }
 
 function $setListItemThemeClassNames(

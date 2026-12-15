@@ -196,3 +196,29 @@ describe('an item that opens with a block', () => {
     ]);
   });
 });
+
+describe('a block item after a sublist', () => {
+  it('reads back after the sublist, in the order written', () => {
+    using editor = createEditor(['table', 'code']);
+    const markdown = [
+      '- a',
+      '  - b',
+      '  ```js',
+      '  x = 1',
+      '  ```',
+      '- c',
+    ].join('\n');
+    editor.update(() => $convertFromMarkdownString(markdown), {
+      discrete: true,
+    });
+    expect(editor.read(() => $getRoot().getChildren().map($shape))).toEqual([
+      {bullet: [['a'], [{bullet: [['b']]}], {block: ['code']}, ['c']]},
+    ]);
+    const out = editor.read(() => $convertToMarkdownString());
+    using again = createEditor(['table', 'code']);
+    again.update(() => $convertFromMarkdownString(out), {discrete: true});
+    expect(again.read(() => $getRoot().getChildren().map($shape))).toEqual(
+      editor.read(() => $getRoot().getChildren().map($shape)),
+    );
+  });
+});
