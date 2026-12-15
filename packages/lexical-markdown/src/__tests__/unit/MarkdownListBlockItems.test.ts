@@ -232,3 +232,35 @@ describe('a fence under a task item', () => {
     expect(out).toBe('- [ ] one\n  ```\n  x\n  ```\n- [ ] two');
   });
 });
+
+describe('a fence under a nested item, two spaces deep', () => {
+  it('belongs to the nested item, as CommonMark reads it', () => {
+    using editor = createEditor();
+    editor.update(
+      () =>
+        $convertFromMarkdownString(
+          '- a\n  - b\n    ```\n    x\n    ```\n- c',
+          TRANSFORMERS,
+        ),
+      {discrete: true},
+    );
+    expect(editor.read(() => $getRoot().getChildren().map($shape))).toEqual([
+      {bullet: [['a'], [{bullet: [['b'], ['code']]}], ['c']]},
+    ]);
+  });
+
+  it('counts a tab before the fence as CommonMark does', () => {
+    using editor = createEditor();
+    editor.update(
+      () =>
+        $convertFromMarkdownString(
+          '1. one\n\t```\n\tx\n\t```\n2. two',
+          TRANSFORMERS,
+        ),
+      {discrete: true},
+    );
+    expect(editor.read(() => $getRoot().getChildren().map($shape))).toEqual([
+      {number: [['one'], ['code'], ['two']]},
+    ]);
+  });
+});

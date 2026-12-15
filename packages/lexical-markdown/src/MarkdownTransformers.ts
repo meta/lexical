@@ -1131,22 +1131,32 @@ function $contentPrefixLength(list: ListNode, index: number): number {
  * writes a block item, see ListConfig.blockItemTypes in @lexical/list) goes
  * back into that list as a block item of that item. As CommonMark reads a
  * list item, a line belongs to the item when it is indented at least to the
- * item's content column; the deepest nested item it reaches owns it. Only a
- * block directly under the item is read back: one after a blank line follows
- * the list. Returns false (and changes nothing) where there is no such item,
- * or the editor's lists do not keep that kind of block.
+ * item's content column (the columns the import placed the list's own lines
+ * by); the deepest nested item it reaches owns it. Only a block directly
+ * under the item is read back: one after a blank line follows the list.
+ * Returns false (and changes nothing) where there is no such item, or the
+ * editor's lists do not keep that kind of block.
  */
 function $appendAsBlockItem(
   rootNode: ElementNode,
   block: LexicalNode,
-  indent: number,
+  column: number,
 ): boolean {
   const top = rootNode.getLastChild();
   if (!$isListNode(top)) {
     return false;
   }
-  const column = $lastItemContentColumn(top, 0);
-  if (column === null || indent < column) {
+  // The content columns of the levels this import left open, as the list
+  // lines themselves were placed by (two spaces under `- a`, three under
+  // `1. a`); outside an import, or for a list it did not place, the columns
+  // `$listExport` writes.
+  const open = importListColumns;
+  const columnOf = (list: ListNode, depth: number): number | null =>
+    open !== null && depth < open.length
+      ? open[depth]
+      : $lastItemContentColumn(list, depth);
+  const first = columnOf(top, 0);
+  if (first === null || column < first) {
     return false;
   }
   let list: ListNode = top;
@@ -1158,8 +1168,8 @@ function $appendAsBlockItem(
     if (!$isListNode(nested)) {
       break;
     }
-    const nestedColumn = $lastItemContentColumn(nested, depth);
-    if (nestedColumn === null || indent < nestedColumn) {
+    const nestedColumn = columnOf(nested, depth);
+    if (nestedColumn === null || column < nestedColumn) {
       break;
     }
     list = nested;
@@ -1356,7 +1366,13 @@ export const CODE: MultilineElementTransformer = {
       // arguments.
       codeBlockNode.splice(0, 0, $generateNodesFromRawText(code));
       if (!(
-        isImport && $appendAsBlockItem(rootNode, codeBlockNode, fenceIndent)
+        isImport &&
+        $appendAsBlockItem(
+          rootNode,
+          codeBlockNode,
+          // The fence's column, a tab counted as CommonMark counts it.
+          getColumn(startMatch[1] ? startMatch[1].slice(0, fenceIndent) : ''),
+        )
       )) {
         rootNode.append(codeBlockNode);
       }
