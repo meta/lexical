@@ -41,6 +41,8 @@ import {describe, expect, test, vi} from 'vitest';
 import {
   createYBinding,
   createYDoc,
+  LAYOUT_VERSION,
+  SEED_LAYOUT,
   YBinding,
   type YBindingOptions,
   YCollabExtension,
@@ -48,7 +50,9 @@ import {
   type YUndoHandle,
 } from '../..';
 import {readYState, seedYState} from '../../headless';
+import {migrateYDoc, MIGRATION_ORIGIN} from '../../internal/Runner';
 import {$selectIn, NODES} from '../utils/harness';
+import {STAMP} from '../utils/migrateSteps';
 
 const GC = [true, false];
 const IDS = [
@@ -315,7 +319,7 @@ describe('an undo history handed to the next binding on the same root', () => {
       // #9623's repro with the history handed off between the format and
       // the collaborator's removal: the removal's transaction collects what
       // nothing keeps. The undo then reads its own format items.
-      test(`garbage collected between detach and adopt: the undo reads what it kept (gc ${gc ? 'on' : 'off'}, ids ${ids})`, () => {
+      test(`garbage collected between detach and adopt: the detached history keeps its format items, and the undo converges without spreading the bold (gc ${gc ? 'on' : 'off'}, ids ${ids})`, () => {
         const PARAS = ['zero zero', 'one one', 'two two two', 'three three'];
         const {docA, docB, sync} = pair(seeded(PARAS), ids, gc);
         const A = bind(docA);
@@ -492,6 +496,36 @@ describe('the handle', () => {
     expect(() =>
       bind(doc, {undo: {adopt: {} as unknown as YUndoHandle}}),
     ).toThrow(/takes a handle/);
+  });
+
+  // D102 while detached: a migration replaced items the stacks name.
+  test('a migration epoch while it is detached clears its stacks and releases what it keeps', () => {
+    const {doc, handle} = detached();
+    expect(keptFormats(doc)).toBeGreaterThan(0);
+    // A migration's epoch, written while no binding runs: a step to the next
+    // layout, or the record such a step writes while the seed is already at
+    // the newest layout (MigrateCore.test.ts does the same).
+    if (SEED_LAYOUT < LAYOUT_VERSION) {
+      migrateYDoc(doc, [STAMP], {to: SEED_LAYOUT + 1});
+    } else {
+      doc.transact(() => {
+        doc.get('lexical-y').setAttr('lexical-y-epoch', {
+          client: 9,
+          clock: 0,
+          layout: SEED_LAYOUT,
+          revision: 1,
+          step: `lexical-y/layout/${SEED_LAYOUT - 1}to${SEED_LAYOUT}`,
+          v: 1,
+        } as never);
+      }, MIGRATION_ORIGIN);
+    }
+    expect(keptFormats(doc)).toBe(0);
+    const second = bind(doc, {undo: {adopt: handle}});
+    const um = second.binding.undoManager!;
+    expect([um.undoStack.length, um.redoStack.length]).toEqual([0, 0]);
+    expect(second.binding.undo()).toBe(false);
+    expect(second.binding.status).toBe('active');
+    second.binding.dispose();
   });
 
   test('disposing it releases what it keeps', () => {
