@@ -40,6 +40,7 @@ import {
   iterStaticNodeConfigChain,
 } from '.';
 import {$insertSibling} from './caret/LexicalCaretTree';
+import {FULL_RECONCILE} from './LexicalConstants';
 import {$removeNode} from './LexicalNode';
 import {StateConfig} from './LexicalNodeState';
 import {internalGetActiveEditor} from './LexicalUpdates';
@@ -1530,17 +1531,25 @@ function $normalizeDirty(
   committedNormalized: boolean,
 ): void {
   const root = $getRoot();
-  if (dirty.length === 0 && !full && !$holdsInline(root)) {
+  // Core's shadow root transform, which the extension turns off, wraps the
+  // inline children of the root in every update (Lexical runs the root's
+  // transforms whenever anything changed) and those of a shadow root that
+  // was written: so does this. When the committed state was normalized, its
+  // root holds no inline child to wrap (the pass that made it checked them
+  // all, and whether a child is allowed depends on the child alone), so only
+  // the root's children written since, which are in the path, are checked:
+  // a walk of every top-level block in every update made the cost of a
+  // typed character grow with the document.
+  const wrapsRoot = full || !committedNormalized;
+  if (dirty.length === 0 && !full && !(wrapsRoot && $holdsInline(root))) {
     return;
   }
   const ctx = new Normalization();
   ctx.full = full;
   const rootKey = root.getKey();
-  // Core's shadow root transform, which the extension turns off, wraps the
-  // inline children of the root in every update (Lexical runs the root's
-  // transforms whenever anything changed) and those of a shadow root that
-  // was written: so does this, whether or not they were written.
-  ctx.wrapsAll.add(rootKey);
+  if (wrapsRoot) {
+    ctx.wrapsAll.add(rootKey);
+  }
   ctx.path.add(rootKey);
   const committed = committedNormalized
     ? $getEditor().getEditorState()._nodeMap
@@ -1577,7 +1586,7 @@ function $normalizeDirty(
     }
   }
   dirty.length = 0;
-  if (ctx.path.size > 1 || full || $holdsInline(root)) {
+  if (ctx.path.size > 1 || full || (wrapsRoot && $holdsInline(root))) {
     $normalize(ctx, () => {
       $normalizeElement(root, ctx);
     });
@@ -1732,22 +1741,39 @@ export function INTERNAL_registerNodeStructure(
       collected.add(key);
     };
     // Committed states that may not be normalized: the one before this
-    // registration, and any that an update applied without transforms
-    // (`skipTransforms`) changed.
+    // registration, any that an update applied without transforms
+    // (`skipTransforms`) changed, and any that only moved the selection from
+    // one of those.
     const unnormalized = new WeakSet<EditorState>([editor.getEditorState()]);
     // The first pass after registering normalizes the whole document.
     let full = true;
     const $normalizeTransform: Transform<LexicalNode> = () => {
       const all = full;
       full = false;
+      const active = $getEditor();
       $normalizeDirty(
         dirty,
         all,
-        !unnormalized.has($getEditor().getEditorState()),
+        // The update's state was made from the committed one by writing
+        // nodes, which are collected, unless it was set whole
+        // (`setEditorState`, an undo or redo) or every node was marked
+        // dirty: a full reconcile. A state set whole marks only the root and
+        // writes no node, so nothing is collected, and the committed state
+        // says nothing of it.
+        active._dirtyType !== FULL_RECONCILE &&
+          !unnormalized.has(active.getEditorState()),
       );
     };
     const disposeListener = editor.registerUpdateListener(
-      ({editorState, dirtyElements, dirtyLeaves}) => {
+      ({editorState, prevEditorState, dirtyElements, dirtyLeaves}) => {
+        if (dirtyElements.size === 0 && dirtyLeaves.size === 0) {
+          // No node was written: the nodes are the previous state's.
+          if (unnormalized.has(prevEditorState)) {
+            unnormalized.add(editorState);
+          }
+          collected.clear();
+          return;
+        }
         const nodeMap = editorState._nodeMap;
         const skipped = (key: NodeKey) =>
           !collected.has(key) && nodeMap.has(key);
