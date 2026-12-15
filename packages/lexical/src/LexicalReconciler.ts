@@ -17,11 +17,13 @@ import type {
 } from './LexicalEditor';
 import type {EditorState} from './LexicalEditorState';
 import type {
+  ChildTextIndex,
   LexicalNode,
   LexicalPrivateDOM,
   NodeKey,
   NodeMap,
 } from './LexicalNode';
+import type {TextNode} from './nodes/LexicalTextNode';
 
 import invariant from '@lexical/internal/invariant';
 
@@ -218,6 +220,60 @@ function $setCachedTextSize(node: LexicalNode): void {
  * Tuned via `editorCycle.bench`.
  */
 const MIN_FAST_PATH_CHILDREN = 4;
+
+/**
+ * Minimum children count for a parent to keep a `ChildTextIndex`. Below it
+ * the walk over the children is cheap and the index is not worth its upkeep.
+ */
+const MIN_INDEXED_CHILDREN = 64;
+
+function $childTextIndexOf(
+  positions: Map<NodeKey, number>,
+  shares: string[],
+): ChildTextIndex {
+  const size = shares.length;
+  let leaves = 1;
+  while (leaves < size) {
+    leaves *= 2;
+  }
+  const texts: string[] = new Array(2 * leaves).fill('');
+  for (let i = 0; i < size; i++) {
+    texts[leaves + i] = shares[i];
+  }
+  for (let i = leaves - 1; i >= 1; i--) {
+    texts[i] = texts[2 * i] + texts[2 * i + 1];
+  }
+  return {leaves, positions, size, texts};
+}
+
+function $setChildText(
+  index: ChildTextIndex,
+  position: number,
+  text: string,
+): void {
+  const texts = index.texts;
+  let i = index.leaves + position;
+  if (texts[i] === text) {
+    return;
+  }
+  texts[i] = text;
+  for (i >>= 1; i >= 1; i >>= 1) {
+    texts[i] = texts[2 * i] + texts[2 * i + 1];
+  }
+}
+
+function $canIndexChildText(
+  nextElement: ElementNode,
+  cacheDom: HTMLElement & LexicalPrivateDOM,
+): boolean {
+  // The index covers the child-only text, so a slot host (whose cache folds
+  // its slots' text in front) and an element with its own text keep none.
+  return (
+    !$hasCustomTextContent(nextElement) &&
+    !cacheDom.__lexicalSlotTextLength &&
+    $readSlots(nextElement).size === 0
+  );
+}
 
 /**
  * @internal
@@ -1421,7 +1477,9 @@ function $resolveSuffixPathFormat(
         // the prev cycle's value is still correct.
         subTreeTextFormat = textNode.getFormat();
         subTreeTextStyle = textNode.getStyle();
-        // Cache key is unchanged this cycle.
+        // The prefix's first text is the parent's, for the elements above
+        // it too. Cache key is unchanged this cycle.
+        subTreeFirstTextKey = cachedFirstTextKey;
         return;
       }
     }
@@ -1433,6 +1491,135 @@ function $resolveSuffixPathFormat(
   // first text descendant, recorded by the recursive suffix-child walks
   // into `subTreeFirstTextKey`.
   dom.__lexicalFirstTextKey = subTreeFirstTextKey;
+}
+
+// Reconciles a contiguous run of dirty children anywhere in a parent whose
+// keys and order did not change (the same gate as the same-size suffix path)
+// and puts the run's text into the parent's cached text through the
+// `ChildTextIndex`: O(run * log children), where the walk below steps over
+// every child, and with no copy of the parent's whole text (a slice of it
+// would copy it). It leaves the parent's first text, and the format and style
+// taken from it, as the walk would: the children before the one that held
+// the first text (the holder) hold none, so the first text is still the
+// holder's when the run comes after the holder, the run's own when it has
+// one, and else the holder's again. Returns false, before touching anything,
+// when the dirty children are not one run or the caches it reads are not
+// current (a holder whose first text left the parent).
+function $tryReconcileIndexedRun(
+  nextElement: ElementNode,
+  dom: HTMLElement,
+  cacheDom: HTMLElement & LexicalPrivateDOM,
+  dirtyChildren: Set<NodeKey>,
+  index: ChildTextIndex,
+): boolean {
+  const childrenSize = nextElement.__size;
+  if (index.size !== childrenSize) {
+    return false;
+  }
+  let start = childrenSize;
+  let end = -1;
+  let startKey: NodeKey | null = null;
+  for (const key of dirtyChildren) {
+    const position = index.positions.get(key);
+    if (position === undefined) {
+      return false;
+    }
+    if (position < start) {
+      start = position;
+      startKey = key;
+    }
+    if (position > end) {
+      end = position;
+    }
+  }
+  if (startKey === null || end - start + 1 !== dirtyChildren.size) {
+    return false;
+  }
+  const cachedFirstTextKey = cacheDom.__lexicalFirstTextKey;
+  if (cachedFirstTextKey === undefined) {
+    return false;
+  }
+  // The position of the child that held the parent's first text (null: the
+  // parent held no text), and that text when the holder is not in the run.
+  let holder: number | null = null;
+  let holderText: TextNode | null = null;
+  if (cachedFirstTextKey !== null) {
+    const parentKey = nextElement.__key;
+    let ancestor: NodeKey | null = cachedFirstTextKey;
+    while (ancestor !== null) {
+      const node = activeNextNodeMap.get(ancestor);
+      if (node === undefined) {
+        return false;
+      }
+      if (node.__parent === parentKey) {
+        break;
+      }
+      ancestor = node.__parent;
+    }
+    const position =
+      ancestor === null ? undefined : index.positions.get(ancestor);
+    if (position === undefined) {
+      return false;
+    }
+    holder = position;
+    if (holder < start || holder > end) {
+      const text = activeNextNodeMap.get(cachedFirstTextKey);
+      if (!$isTextNode(text)) {
+        return false;
+      }
+      holderText = text;
+    }
+  }
+  let cur: NodeKey | null = startKey;
+  for (let i = start; i <= end; i++) {
+    const node: LexicalNode | undefined =
+      cur === null ? undefined : activeNextNodeMap.get(cur);
+    invariant(
+      node !== undefined && cur !== null,
+      'reconcileChildren indexed run: missing child at position %s',
+      String(i),
+    );
+    const saved = $beginCaptureGuard();
+    $reconcileNode(cur, dom);
+    if ($isTextNode(node) && subTreeTextFormat === null) {
+      subTreeTextFormat = node.getFormat();
+      subTreeTextStyle = node.getStyle();
+      subTreeFirstTextKey = node.__key;
+    }
+    $endCaptureGuard(saved);
+    let text: string;
+    if ($isElementNode(node)) {
+      // The keyed DOM, not the prev snapshot: `$reconcileNode` may have
+      // replaced the child's DOM (see the same-size suffix path).
+      const childKeyedDom = activeEditor._keyToDOMMap.get(cur);
+      const cached = childKeyedDom && childKeyedDom.__lexicalTextContent;
+      invariant(
+        typeof cached === 'string',
+        'reconcileChildren indexed run: missing __lexicalTextContent on child of type %s after reconcile',
+        node.getType(),
+      );
+      text = cached;
+      if (i < childrenSize - 1 && !node.isInline()) {
+        text += DOUBLE_LINE_BREAK;
+      }
+    } else {
+      text = node.getTextContent();
+    }
+    $setChildText(index, i, text);
+    cur = node.__next;
+  }
+  cacheDom.__lexicalTextContent = index.texts[1];
+  if (
+    holderText !== null &&
+    holder !== null &&
+    (holder < start || subTreeFirstTextKey === null)
+  ) {
+    subTreeTextFormat = holderText.getFormat();
+    subTreeTextStyle = holderText.getStyle();
+    subTreeFirstTextKey = holderText.__key;
+  }
+  cacheDom.__lexicalFirstTextKey = subTreeFirstTextKey;
+  return true;
 }
 
 function $reconcileChildren(
@@ -1457,6 +1644,10 @@ function $reconcileChildren(
     '$reconcileChildren: Element with key %s missing from keyToDOMMap',
     nextElement.__key,
   );
+  // Valid only for the cached text written with it: each path below that
+  // writes the cache whole keeps it, or makes it again.
+  const childTextIndex = cacheDom.__lexicalChildTextIndex;
+  cacheDom.__lexicalChildTextIndex = undefined;
 
   const sizeDelta = nextChildrenSize - prevChildrenSize;
   if (
@@ -1496,6 +1687,25 @@ function $reconcileChildren(
     // — is unaffected.
     const cachedParentText = cacheDom.__lexicalTextContent;
     const dirtyChildren = activeDirtyChildrenByParent.get(prevElement.__key);
+    if (
+      sizeDelta === 0 &&
+      childTextIndex !== undefined &&
+      cachedParentText === childTextIndex.texts[1] &&
+      dirtyChildren !== undefined &&
+      $canIndexChildText(nextElement, cacheDom) &&
+      $tryReconcileIndexedRun(
+        nextElement,
+        dom,
+        cacheDom,
+        dirtyChildren,
+        childTextIndex,
+      )
+    ) {
+      cacheDom.__lexicalChildTextIndex = childTextIndex;
+      const newCachedText = cacheDom.__lexicalTextContent;
+      subTreeTextContent = previousSubTreeTextContent + newCachedText;
+      return;
+    }
     if (
       !treatAllNodesAsDirty &&
       // Custom element text need not be a concatenation of child text.
@@ -1624,7 +1834,16 @@ function $reconcileChildren(
     if (sizeDelta === 0) {
       let nodeKey: NodeKey | null = prevElement.__first;
       let i = 0;
+      const indexed =
+        nextChildrenSize >= MIN_INDEXED_CHILDREN &&
+        $canIndexChildText(nextElement, cacheDom);
+      const positions: Map<NodeKey, number> | null = indexed ? new Map() : null;
+      const shares: string[] | null = indexed ? [] : null;
       while (nodeKey !== null) {
+        if (shares !== null) {
+          // Each child's share on its own; the index joins them below.
+          subTreeTextContent = '';
+        }
         const node = activeNextNodeMap.get(nodeKey);
         if (node === undefined) {
           break;
@@ -1673,8 +1892,23 @@ function $reconcileChildren(
           subTreeTextContent += DOUBLE_LINE_BREAK;
         }
         $endCaptureGuard(saved);
+        if (positions !== null && shares !== null) {
+          positions.set(nodeKey, i);
+          shares.push(subTreeTextContent);
+        }
         nodeKey = node.__next;
         i++;
+      }
+      if (positions !== null && shares !== null) {
+        if (i === nextChildrenSize) {
+          // The children's text, as the tree that the next change to a
+          // child updates.
+          const index = $childTextIndexOf(positions, shares);
+          cacheDom.__lexicalChildTextIndex = index;
+          subTreeTextContent = index.texts[1];
+        } else {
+          subTreeTextContent = shares.join('');
+        }
       }
       cacheDom.__lexicalTextContent = subTreeTextContent;
       cacheDom.__lexicalFirstTextKey = subTreeFirstTextKey;
