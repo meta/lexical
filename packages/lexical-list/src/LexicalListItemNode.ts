@@ -237,9 +237,15 @@ export class ListItemNode extends ElementNode {
           // list owns it. So the editor never draws a block in a list with
           // no item to number it, which no export could write back.
           if ($isBlockListItem(node) && !$hasOwnerItem(node)) {
-            // A list that is a named slot's value has no parent to take the
-            // block: it gets an empty item to own it instead.
-            if ($getSlotHost(parent) !== null) {
+            // Where something comes before it in the list (a nested list's
+            // wrapper item, whose owner went), moving the block out would
+            // put it above what it followed: it gets an empty item to own it
+            // in place instead, keeping the order. So does a list that is a
+            // named slot's value, which has no parent to take the block.
+            if (
+              node.getPreviousSibling() !== null ||
+              $getSlotHost(parent) !== null
+            ) {
               node.insertBefore(parent.createListItemNode());
               return;
             }

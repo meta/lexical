@@ -20,7 +20,6 @@ import {
   $isBlockListItem,
   $isListItemNode,
   $isListNode,
-  $isWrapperListItemNode,
   ListExtension,
   type ListItemNode,
   type ListNode,
@@ -462,7 +461,43 @@ describe('a block item after a nested list', () => {
     ]);
   });
 
-  test('Backspace at the start of its owner takes it out with the owner', () => {
+  function $nested() {
+    $getRoot()
+      .clear()
+      .append(
+        $createListNode('bullet').append(
+          $item('a'),
+          $createListItemNode().append(
+            $createListNode('bullet').append($item('b')),
+          ),
+          $createListItemNode().append(
+            $createCodeNode().append($createTextNode('x')),
+          ),
+          $item('c'),
+        ),
+      );
+  }
+
+  test('Backspace at the start of its owner keeps it after the nested list', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update($nested, {discrete: true});
+    editor.update(
+      () => {
+        const list = $getRoot().getFirstChildOrThrow() as ListNode;
+        (list.getFirstChildOrThrow() as ListItemNode).selectStart();
+      },
+      {discrete: true},
+    );
+    editor.dispatchCommand(DELETE_CHARACTER_COMMAND, true);
+    // `a` is a paragraph; the code block keeps its place after `b`, owned by
+    // an empty item, so the order and the numbers are what they were.
+    expect(shape(editor)).toEqual([
+      'paragraph',
+      {bullet: [[{bullet: [['b']]}], [], ['code'], ['c']]},
+    ]);
+  });
+
+  test('removing the nested item it follows keeps it in place', () => {
     const editor = buildEditor(['table', 'code']);
     editor.update(
       () => {
@@ -472,12 +507,18 @@ describe('a block item after a nested list', () => {
             $createListNode('bullet').append(
               $item('a'),
               $createListItemNode().append(
-                $createListNode('bullet').append($item('b')),
+                $createListNode('bullet').append(
+                  $item('b'),
+                  $createListItemNode().append(
+                    $createListNode('bullet').append($item('y')),
+                  ),
+                  $createListItemNode().append(
+                    $createCodeNode().append($createTextNode('x')),
+                  ),
+                  $item('d'),
+                ),
               ),
-              $createListItemNode().append(
-                $createCodeNode().append($createTextNode('x')),
-              ),
-              $item('c'),
+              $item('e'),
             ),
           );
       },
@@ -485,35 +526,22 @@ describe('a block item after a nested list', () => {
     );
     editor.update(
       () => {
-        const list = $getRoot().getFirstChildOrThrow() as ListNode;
-        (list.getFirstChildOrThrow() as ListItemNode).selectStart();
+        const b = $getRoot()
+          .getAllTextNodes()
+          .find(t => t.getTextContent() === 'b')!;
+        b.getParentOrThrow().remove();
       },
       {discrete: true},
     );
-    editor.dispatchCommand(DELETE_CHARACTER_COMMAND, true);
-    // No block item is left with no item before it that draws a row.
-    const ownerless = editor.read(() => {
-      const found: string[] = [];
-      const visit = (node: LexicalNode) => {
-        if ($isListNode(node)) {
-          let sawRow = false;
-          for (const child of node.getChildren()) {
-            if ($isBlockListItem(child) && !sawRow) {
-              found.push(child.getTextContent());
-            }
-            if ($isListItemNode(child) && !$isWrapperListItemNode(child)) {
-              sawRow = true;
-            }
-          }
-        }
-        if ($isElementNode(node)) {
-          node.getChildren().forEach(visit);
-        }
-      };
-      visit($getRoot());
-      return found;
-    });
-    expect(ownerless).toEqual([]);
+    expect(shape(editor)).toEqual([
+      {
+        bullet: [
+          ['a'],
+          [{bullet: [[{bullet: [['y']]}], [], ['code'], ['d']]}],
+          ['e'],
+        ],
+      },
+    ]);
   });
 });
 
