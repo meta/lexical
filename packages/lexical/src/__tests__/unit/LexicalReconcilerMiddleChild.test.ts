@@ -233,6 +233,43 @@ describe('a change to one child of a long parent', () => {
     120_000,
   );
 
+  test("in a block of a long container below the root: does not step over the container's other children", async () => {
+    // root > [4 blocks, C > [box > blocks, a block]]: the box is not the
+    // root, so its first text is found by climbing from the text to the box.
+    const reads = async (blocks: number) => {
+      const {editor} = setup(4);
+      let middle = '';
+      editor.update(
+        () => {
+          const box = new ContainerNode();
+          for (let i = 0; i < blocks; i++) {
+            const text = $createTextNode(`item ${i}`);
+            if (i === Math.floor(blocks / 2)) {
+              middle = text.getKey();
+            }
+            box.append($createParagraphNode().append(text));
+          }
+          $getRoot().append(
+            new ContainerNode().append(
+              box,
+              $createParagraphNode().append($createTextNode('q')),
+            ),
+          );
+        },
+        {discrete: true},
+      );
+      // The first key walks the box and builds its index.
+      await commitReads(editor, () => $type(middle));
+      const n = await commitReads(editor, () => $type(middle));
+      expectCachesWalked(editor);
+      return n;
+    };
+    const small = await reads(200);
+    const big = await reads(5000);
+    expect(small).toBeGreaterThan(0);
+    expect(big).toBe(small);
+  }, 120_000);
+
   test('gives what the walk gives, over random edits anywhere: DOM, cached texts and derived text formats', () => {
     // Two editors take the same edits; the second reconciles every parent
     // by the general walk (`__benchOnly.skipChildrenFastPath`).
@@ -386,6 +423,39 @@ describe('a change to one child of a long parent', () => {
       );
       expect(textFormats(fast.editor)).toEqual(textFormats(walk.editor));
     }
+  }, 120_000);
+
+  test('a paragraph of 80 text children: keys in one of them give what the walk gives', () => {
+    const run = (skip: boolean) => {
+      const {editor, container} = setup(3);
+      const texts: NodeKey[] = [];
+      editor.update(
+        () => {
+          const p = $createParagraphNode();
+          for (let i = 0; i < 80; i++) {
+            const text = $createTextNode(`t${i} `);
+            if (i % 2 === 0) {
+              text.toggleFormat('bold');
+            }
+            texts.push(text.getKey());
+            p.append(text);
+          }
+          $getRoot().append(p);
+        },
+        {discrete: true},
+      );
+      __benchOnly.skipChildrenFastPath = skip;
+      try {
+        for (const i of [40, 40, 40, 10, 79, 0]) {
+          editor.update(() => $type(texts[i]), {discrete: true});
+          expectCachesWalked(editor);
+        }
+      } finally {
+        __benchOnly.skipChildrenFastPath = false;
+      }
+      return container.innerHTML;
+    };
+    expect(run(false)).toBe(run(true));
   });
 
   test.each([
