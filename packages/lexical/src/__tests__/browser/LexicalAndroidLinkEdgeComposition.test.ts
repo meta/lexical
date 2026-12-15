@@ -196,18 +196,14 @@ function mount(initialize: () => void, nodes: Klass<LexicalNode>[] = []) {
   };
 }
 
-function $linkEnd(after?: string) {
+function $linkEnd() {
   const text = $createTextNode('ab');
-  const paragraph = $createParagraphNode().append(
-    $createLinkNode('https://lexical.dev').append(text),
-  );
   $getRoot().append(
-    paragraph,
+    $createParagraphNode().append(
+      $createLinkNode('https://lexical.dev').append(text),
+    ),
     $createParagraphNode().append($createTextNode('zzzz')),
   );
-  if (after !== undefined) {
-    paragraph.append($createTextNode(after));
-  }
   text.select(2, 2);
 }
 
@@ -940,6 +936,42 @@ describe('Android Chrome composition after a link', () => {
       'paragraph(link("ab"),"hello"),paragraph("zzzzzzzzz")',
     );
     expect(t.selection()).toBe('"zzzzzzzzz"@7-"zzzzzzzzz"@7');
+  });
+});
+
+// A link followed by text, recorded on a Galaxy device: the caret is at the
+// start of the text after the link, so Samsung Keyboard and Gboard type
+// `hello` there without a composition. SwiftKey then recomposes the word with
+// the link text (`abhello`) while the composing text stays in the text after
+// the link, so nothing moves.
+describe('Android Chrome composition before text that follows a link', () => {
+  test('SwiftKey recomposing the word after the link leaves it in place', async () => {
+    const t = mount(() => {
+      const text = $createTextNode('hellocd');
+      $getRoot().append(
+        $createParagraphNode().append(
+          $createLinkNode('https://lexical.dev').append($createTextNode('ab')),
+          text,
+        ),
+      );
+      text.select(5, 5);
+    });
+    t.composition('compositionstart');
+    await t.flush();
+    t.composition('compositionupdate', 'abhello');
+    const link = t.linkTextDOM();
+    document.getSelection()?.setBaseAndExtent(link, 0, link, 2);
+    t.dispatchInput('beforeinput', 'abhello');
+    const text = t.root.querySelector('p')?.lastChild?.firstChild;
+    assert(isDOMTextNode(text));
+    document.getSelection()?.setBaseAndExtent(text, 5, text, 5);
+    t.dispatchInput('input', 'abhello');
+    await t.flush();
+    t.composition('compositionend', 'abhello');
+    await t.flush();
+    expect(t.shape()).toBe('paragraph(link("ab"),"hellocd")');
+    expect(t.selection()).toBe('"hellocd"@5-"hellocd"@5');
+    expect(t.editor.isComposing()).toBe(false);
   });
 });
 

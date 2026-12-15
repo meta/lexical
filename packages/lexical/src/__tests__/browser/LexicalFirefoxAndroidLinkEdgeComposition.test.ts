@@ -148,18 +148,14 @@ function mount(initialize: () => void) {
   };
 }
 
-function $linkEnd(after?: string) {
+function $linkEnd() {
   const text = $createTextNode('ab');
-  const paragraph = $createParagraphNode().append(
-    $createLinkNode('https://lexical.dev').append(text),
-  );
   $getRoot().append(
-    paragraph,
+    $createParagraphNode().append(
+      $createLinkNode('https://lexical.dev').append(text),
+    ),
     $createParagraphNode().append($createTextNode('zzzz')),
   );
-  if (after !== undefined) {
-    paragraph.append($createTextNode(after));
-  }
   text.select(2, 2);
 }
 
