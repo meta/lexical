@@ -24,9 +24,15 @@ import {
 import {
   $convertFromMarkdownString,
   $convertToMarkdownString,
+  CHECK_LIST,
   TRANSFORMERS,
 } from '@lexical/markdown';
 import {RichTextExtension} from '@lexical/rich-text';
+import {
+  $createTableNodeWithDimensions,
+  $isTableNode,
+  TableExtension,
+} from '@lexical/table';
 import {
   $createParagraphNode,
   $createTextNode,
@@ -36,6 +42,16 @@ import {
   type LexicalNode,
 } from 'lexical';
 import {describe, expect, it} from 'vitest';
+
+/** A minimal table writer, standing in for an app's table transformer. */
+const TABLE_TEST = {
+  dependencies: [],
+  export: (node: LexicalNode) =>
+    $isTableNode(node) ? '| ' + node.getTextContent() + ' |\n| - |' : null,
+  regExp: /^\|(.*)\|$/,
+  replace: () => false,
+  type: 'element' as const,
+};
 
 /*
  * A code block kept in its list item (ListConfig.blockItemTypes in
@@ -152,5 +168,67 @@ describe('a fence under a list item', () => {
       'code',
       {number: [['two'], ['code']]},
     ]);
+  });
+});
+
+describe('block items @lexical/markdown does not read back', () => {
+  it('writes a table block item at the margin, between the items', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          RichTextExtension,
+          configExtension(ListExtension, {blockItemTypes: ['table', 'code']}),
+          CodeExtension,
+          TableExtension,
+          NodeStructureExtension,
+        ],
+        name: 'markdown-list-table-block-item',
+        theme: {tableScrollableWrapper: 'table-wrapper'},
+      }),
+    );
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('number').append(
+              $createListItemNode().append(
+                $createParagraphNode().append($createTextNode('one')),
+                $createTableNodeWithDimensions(1, 1, false),
+              ),
+              $createListItemNode().append($createTextNode('two')),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    const markdown = editor.read(() =>
+      $convertToMarkdownString([TABLE_TEST, ...TRANSFORMERS]),
+    );
+    // Not indented: the table is its own block, and item 2 keeps its number.
+    expect(markdown.split('\n').filter(l => l.startsWith(' '))).toEqual([]);
+    expect(markdown).toContain('1. one');
+    expect(markdown).toContain('2. two');
+  });
+});
+
+describe('a fence under a task item', () => {
+  it('belongs to the item at the column after the bullet', () => {
+    using editor = createEditor();
+    editor.update(
+      () =>
+        $convertFromMarkdownString('- [ ] one\n  ```\n  x\n  ```\n- [ ] two', [
+          CHECK_LIST,
+          ...TRANSFORMERS,
+        ]),
+      {discrete: true},
+    );
+    expect(editor.read(() => $getRoot().getChildren().map($shape))).toEqual([
+      {check: [['one'], ['code'], ['two']]},
+    ]);
+    const out = editor.read(() =>
+      $convertToMarkdownString([CHECK_LIST, ...TRANSFORMERS]),
+    );
+    expect(out).toBe('- [ ] one\n  ```\n  x\n  ```\n- [ ] two');
   });
 });

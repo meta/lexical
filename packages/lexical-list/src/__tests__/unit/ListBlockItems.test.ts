@@ -34,10 +34,12 @@ import {
   $getEditor,
   $getRoot,
   $getSelection,
+  $getSlot,
   $isElementNode,
   $isRangeSelection,
   $isTextNode,
   $setSelection,
+  $setSlot,
   defineExtension,
   DELETE_CHARACTER_COMMAND,
   INDENT_CONTENT_COMMAND,
@@ -429,6 +431,44 @@ describe('block items, review cases', () => {
     expect(shape(editor)).toEqual([
       {bullet: [['zero'], ['one'], ['table'], ['two']]},
     ]);
+  });
+});
+
+describe('a block item in a list that is a named slot', () => {
+  test('removing the item before it gives it an empty owner', () => {
+    const editor = buildEditor(['table', 'code']);
+    editor.update(
+      () => {
+        const host = $createParagraphNode();
+        $getRoot().clear().append(host);
+        $setSlot(
+          host,
+          'items',
+          $createListNode('number').append(
+            $item('one'),
+            $createListItemNode().append(
+              $createCodeNode().append($createTextNode('x')),
+            ),
+            $item('two'),
+          ),
+        );
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        const host = $getRoot().getFirstChildOrThrow();
+        const list = $getSlot(host, 'items') as ListNode;
+        list.getFirstChildOrThrow().remove();
+      },
+      {discrete: true},
+    );
+    expect(
+      editor.read(() => {
+        const host = $getRoot().getFirstChildOrThrow();
+        return $shape($getSlot(host, 'items') as ListNode);
+      }),
+    ).toEqual({number: [[], ['code'], ['two']]});
   });
 });
 

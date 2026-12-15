@@ -815,6 +815,14 @@ const $listExport = (
         ) {
           continue;
         }
+        // Only a code block is read back from under its item (the CODE
+        // transformer); any other block (a table) is written at the margin,
+        // between the items, where the import reads it as a block of its
+        // own, as it was before block items.
+        if (!$isCodeNode(listItemNode.getFirstChild())) {
+          output.push('\n' + exportBlocks(listItemNode) + '\n');
+          continue;
+        }
         const pad = ' '.repeat(contentColumn);
         output.push(
           exportBlocks(listItemNode)
@@ -861,7 +869,7 @@ const $listExport = (
         childrenText = childrenText.replace(/^(\s{0,3}\d+)(\.\s)/, '$1\\$2');
       }
       output.push(indent + prefix + childrenText);
-      contentColumn = indent.length + prefix.length;
+      contentColumn = indent.length + $contentPrefixLength(listNode, index);
       index++;
     }
   }
@@ -1100,14 +1108,22 @@ function $lastItemContentColumn(list: ListNode, depth: number): number | null {
   if (last === null) {
     return null;
   }
+  return depth * LIST_INDENT_SIZE + $contentPrefixLength(list, count - 1);
+}
+
+/**
+ * Where an item's content starts after its marker, as CommonMark reads a list
+ * item: after the number or bullet and one space. A task item's `[ ] ` is the
+ * start of its first paragraph (GFM), not part of the marker. `index` is the
+ * item's position among the list's items (a number's width depends on it).
+ */
+function $contentPrefixLength(list: ListNode, index: number): number {
   const listType = list.getListType();
-  const prefix =
-    listType === 'number'
-      ? `${list.getStart() + count - 1}. `
-      : listType === 'check'
-        ? `${$getState(list, listMarkerState)} [ ] `
-        : $getState(list, listMarkerState) + ' ';
-  return depth * LIST_INDENT_SIZE + prefix.length;
+  if (listType === 'number') {
+    const n = list.getStart() + index;
+    return `${n}. `.length;
+  }
+  return ($getState(list, listMarkerState) + ' ').length;
 }
 
 /**

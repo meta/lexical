@@ -15,6 +15,7 @@ import {
   $getEditor,
   $getSelection,
   $getSiblingCaret,
+  $getSlotHost,
   $getState,
   $insertNodeToNearestRootAtCaret,
   $isElementNode,
@@ -239,6 +240,12 @@ export class ListItemNode extends ElementNode {
             $isBlockListItem(node) &&
             !$isListItemNode(node.getPreviousSibling())
           ) {
+            // A list that is a named slot's value has no parent to take the
+            // block: it gets an empty item to own it instead.
+            if ($getSlotHost(parent) !== null) {
+              node.insertBefore(parent.createListItemNode());
+              return;
+            }
             const host = parent.getParent();
             if ($isListItemNode(host) && $isListNode(host.getParent())) {
               host.insertBefore(node);

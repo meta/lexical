@@ -41,10 +41,15 @@ export interface ListConfig {
    *   leaves the list with it.
    * - Content after the block in the same item (a paragraph indented under
    *   it in Markdown) starts a new item, numbered after it.
-   * - `@lexical/mdast` and `@lexical/markdown` write a block item indented
-   *   under the item before it and read it back there (`@lexical/markdown`
-   *   for code blocks, the one kept block it has a transformer for); HTML
-   *   export writes it inside the previous `<li>`.
+   * - `@lexical/mdast` writes a block item indented under the item before it
+   *   and reads it back there; `@lexical/markdown` does so for a code block
+   *   (the one kept block it reads back) and writes any other block item (a
+   *   table) at the margin between the items. HTML export writes it inside
+   *   the previous `<li>`.
+   * - Exports read the option from the editor, so run them in `editor.read()`
+   *   or `editorState.read(fn, {editor})`: in a bare `editorState.read(fn)`
+   *   no block item is recognized, and each is written as an item of its own
+   *   (an `onChange` handler gets the editor as an argument).
    * - Every editor that reads or writes such content needs the same value (a
    *   server-side HTML export included: without it, a block item is exported
    *   as a numbered item of its own), and every client of a collaborative
