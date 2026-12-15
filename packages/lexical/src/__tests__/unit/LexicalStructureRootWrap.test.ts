@@ -15,6 +15,7 @@
 // without transforms, a state set whole) are still checked whole.
 
 import {createEmptyHistoryState, registerHistory} from '@lexical/history';
+import {$restoreEditorState} from '@lexical/utils';
 import {
   $createParagraphNode,
   $createTextNode,
@@ -134,6 +135,17 @@ describe('the root wrap', () => {
   test('in a state set whole, it is wrapped', () => {
     const {editor, last, state} = unwrapped();
     editor.setEditorState(state);
+    expect(types(editor)).toEqual(Array(5).fill('paragraph'));
+    editor.update(() => $type(last), {discrete: true});
+    expect(types(editor)).toEqual(Array(5).fill('paragraph'));
+  });
+
+  test('and in a state restored with $restoreEditorState, which marks nothing, it is wrapped', () => {
+    const {editor, last, state} = unwrapped();
+    editor.update(() => $restoreEditorState(editor, state), {discrete: true});
+    expect(types(editor)[2]).toBe('test_inline_holder');
+    // The next updates, which write elsewhere, wrap it, as on main.
+    editor.update(() => $type(last), {discrete: true});
     expect(types(editor)).toEqual(Array(5).fill('paragraph'));
     editor.update(() => $type(last), {discrete: true});
     expect(types(editor)).toEqual(Array(5).fill('paragraph'));

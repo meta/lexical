@@ -1742,8 +1742,9 @@ export function INTERNAL_registerNodeStructure(
     };
     // Committed states that may not be normalized: the one before this
     // registration, any that an update applied without transforms
-    // (`skipTransforms`) changed, and any that only moved the selection from
-    // one of those.
+    // (`skipTransforms`) changed, any whose node map an update replaced
+    // without marking it (`$restoreEditorState`), and any that only moved
+    // the selection from one of those.
     const unnormalized = new WeakSet<EditorState>([editor.getEditorState()]);
     // The first pass after registering normalizes the whole document.
     let full = true;
@@ -1767,8 +1768,18 @@ export function INTERNAL_registerNodeStructure(
     const disposeListener = editor.registerUpdateListener(
       ({editorState, prevEditorState, dirtyElements, dirtyLeaves}) => {
         if (dirtyElements.size === 0 && dirtyLeaves.size === 0) {
-          // No node was written: the nodes are the previous state's.
-          if (unnormalized.has(prevEditorState)) {
+          // No node was marked dirty. The nodes are then the previous
+          // state's, and so is its mark, unless the update replaced the node
+          // map itself, as `$restoreEditorState` does: it swaps in a map of
+          // clones and marks nothing, so no transform ran on them. A map of
+          // other nodes holds another root (every node is cloned with it,
+          // the root included), and is not known to be normalized.
+          const nodeMap = editorState._nodeMap;
+          const prevMap = prevEditorState._nodeMap;
+          if (
+            unnormalized.has(prevEditorState) ||
+            (nodeMap !== prevMap && nodeMap.get('root') !== prevMap.get('root'))
+          ) {
             unnormalized.add(editorState);
           }
           collected.clear();
