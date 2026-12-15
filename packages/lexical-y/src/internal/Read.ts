@@ -1733,14 +1733,31 @@ export class Reader {
     old: Unit[],
   ): void {
     const keep = new Set(fresh);
+    const unsettled = this.state.unsettled.get(cs.key);
     for (const u of old) {
       if (!keep.has(u)) {
         this.state.dropUnit(u);
+        // A node no unit stores any more is no longer noted (a fresh unit
+        // notes it again below). The first child a group's lines name stays:
+        // its other lines may still store it.
+        if (
+          unsettled !== undefined &&
+          u.key !== null &&
+          !this.state.unitByKey.has(u.key)
+        ) {
+          unsettled.delete(u.key);
+        }
       }
     }
     for (const u of fresh) {
       this.state.setUnit(u);
       this.settler.$placeUnit(u);
+      if (u.key !== null) {
+        this.state.noteUnsettled(cs.key, u.key);
+      }
+      if (u.first !== null) {
+        this.state.noteUnsettled(cs.key, u.first);
+      }
     }
     spliceAll(cs.units, from, to - from, fresh);
     // A container that is a group itself (stored as a node) recomputes its
