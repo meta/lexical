@@ -12,11 +12,12 @@
 // nothing. Each seed runs one random two-client session twice, with Yjs's
 // default garbage collection on: once with each client's binding kept for
 // the whole session, and once where, at random points, a client detaches
-// its history (`detachUndo()`), disposes of its editor, and binds a new
-// editor that adopts it (`undo.adopt`), with the other client's ops (which
-// delete format items the history's steps read, and collect them unless
-// they are kept) run in between. Both runs must store the same bytes, and
-// show the same content, after every op. Env: UH_SEEDS (default 40),
+// its history (`detachUndo()`) and disposes of its editor, and binds a new
+// editor that adopts it (`undo.adopt`) only before its own next op: the
+// other client's ops (which delete format items the history's steps read,
+// and collect them unless they are kept) run while no editor of its is
+// mounted. Both runs must store the same bytes after every op, and show the
+// same content in every mounted editor. Env: UH_SEEDS (default 40),
 // UH_START, UH_OPS (default 30), UH_HANDOFF (default 0.2: the chance a
 // client hands off after an op).
 
@@ -216,13 +217,32 @@ function show(editor: LexicalEditor): string[] {
   );
 }
 
-/** Runs the session; `handoffs` says after which ops which client hands off. */
+/**
+ * Runs the session; `handoffs` says after which ops which client hands off.
+ * A client that hands off stays unmounted (`mounted` false) until its own
+ * next op, or the end of the session.
+ */
 function run(
   seeded: Uint8Array,
   ops: Op[],
   handoffs: Set<string>,
-  after: (i: number, clients: Client[]) => void,
+  after: (i: number, clients: Client[], mounted: boolean[]) => void,
 ): void {
+  // The handle of each client whose editor is unmounted.
+  const parked = new Map<number, YUndoHandle | null>();
+  const mount = (e: number, i: number) => {
+    const handle = parked.get(e);
+    if (handle === undefined) {
+      return;
+    }
+    const bound = bindEditor(
+      clients[e].doc,
+      handle,
+      `undo-handoff-fuzz/${e}/${i}`,
+    );
+    parked.delete(e);
+    clients[e] = {doc: clients[e].doc, ...bound};
+  };
   const clients: Client[] = [0, 1].map(e => {
     const doc = createYDoc(seeded);
     doc.clientID = e + 1;
@@ -241,6 +261,7 @@ function run(
   };
   try {
     ops.forEach((op, i) => {
+      mount(op.e, i);
       const client = clients[op.e];
       if (op.k === 'undo') {
         client.binding.undo();
@@ -252,23 +273,35 @@ function run(
       client.binding.undoManager?.stopCapturing();
       sync();
       for (const e of [0, 1]) {
-        if (handoffs.has(`${i}:${e}`)) {
+        if (handoffs.has(`${i}:${e}`) && !parked.has(e)) {
           const old = clients[e];
-          const handle = old.binding.detachUndo();
+          parked.set(e, old.binding.detachUndo());
           old.binding.dispose();
           old.editor.dispose();
-          clients[e] = {
-            doc: old.doc,
-            ...bindEditor(old.doc, handle, `undo-handoff-fuzz/${e}/${i}`),
-          };
         }
       }
-      after(i, clients);
+      if (i === ops.length - 1) {
+        // The end: every client mounted again, to compare what each shows.
+        mount(0, i + 1);
+        mount(1, i + 1);
+      }
+      after(
+        i,
+        clients,
+        clients.map((_, e) => !parked.has(e)),
+      );
     });
   } finally {
-    for (const client of clients) {
-      client.binding.dispose();
-      client.editor.dispose();
+    for (const [e, client] of clients.entries()) {
+      if (!parked.has(e)) {
+        client.binding.dispose();
+        client.editor.dispose();
+      }
+    }
+    for (const handle of parked.values()) {
+      if (handle !== null) {
+        handle.dispose();
+      }
     }
   }
 }
@@ -295,24 +328,32 @@ for (let seed = START; seed < START + SEEDS; seed++) {
         }
       }
     }
-    const control: {state: Uint8Array[]; shown: string[][][]} = {
+    const control: {state: Uint8Array[][]; shown: string[][][]} = {
       shown: [],
       state: [],
     };
     run(seeded, ops, new Set(), (_i, clients) => {
-      control.state.push(Y.encodeStateAsUpdate(clients[0].doc));
+      control.state.push(clients.map(c => Y.encodeStateAsUpdate(c.doc)));
       control.shown.push(clients.map(c => show(c.editor)));
     });
-    run(seeded, ops, handoffs, (i, clients) => {
+    run(seeded, ops, handoffs, (i, clients, mounted) => {
       const at = `after op ${i}: ${JSON.stringify(ops.slice(0, i + 1))}; handoffs ${JSON.stringify([...handoffs])}`;
       expect(
-        clients.map(c => show(c.editor)),
+        clients.map((c, e) => (mounted[e] ? show(c.editor) : null)),
         at,
-      ).toEqual(control.shown[i]);
+      ).toEqual(
+        control.shown[i].map((shown, e) => (mounted[e] ? shown : null)),
+      );
+      // Each client's document: garbage collection is per document, and a
+      // parked history keeps only in its own.
       expect(
-        Buffer.from(Y.encodeStateAsUpdate(clients[0].doc)).toString('base64'),
+        clients.map(c =>
+          Buffer.from(Y.encodeStateAsUpdate(c.doc)).toString('base64'),
+        ),
         at,
-      ).toBe(Buffer.from(control.state[i]).toString('base64'));
+      ).toEqual(
+        control.state[i].map(state => Buffer.from(state).toString('base64')),
+      );
     });
   });
 }
