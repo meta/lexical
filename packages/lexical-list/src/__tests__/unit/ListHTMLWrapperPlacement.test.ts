@@ -771,6 +771,19 @@ describe('the exported HTML of a list with wrappers', () => {
   ];
   const CASES: Case[] = [
     [
+      'a wrapper whose override adds a text before its nested list',
+      SHAPES.wrapperAfterItem,
+      (node, $next) => {
+        const output = $next();
+        if ($isWrapper(node) && isHTMLElement(output.element)) {
+          output.element.append(document.createTextNode('Z'));
+        }
+        return output;
+      },
+      undefined,
+      `<ol><li value="1">${text('a')}Z${ul('b')}</li><li value="2">${text('c')}</li></ol>`,
+    ],
+    [
       'an item whose <li> holds only an <img>',
       () => $createListNode('number').append($item('X'), $wrapper('b')),
       exportItemAs('X', () => li(document.createElement('img'))),

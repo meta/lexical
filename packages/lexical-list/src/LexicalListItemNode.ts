@@ -1060,7 +1060,9 @@ function finishWrapper(
       prev.nodeName === 'LI' &&
       hasDrawnContent(prev)
     ) {
-      prev.append(...Array.from(generated.childNodes));
+      while (generated.firstChild !== null) {
+        prev.append(generated.firstChild);
+      }
       generated.remove();
     }
   }
