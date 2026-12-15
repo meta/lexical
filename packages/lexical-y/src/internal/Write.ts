@@ -2215,6 +2215,7 @@ export class Writer {
       cs.units = written[0];
       this.$recomputeStarts(cs);
       this.state.unsettled.delete(cs.key);
+      this.state.wholeNext.delete(cs.key);
       return;
     }
     let units: Unit[] = [];
@@ -2474,6 +2475,7 @@ export class Writer {
       this.rewriteAll ||
       this.followUp ||
       this.state.hidden !== null ||
+      this.state.wholeNext.has(cs.key) ||
       this.$someLineHoldsLines()
     ) {
       return null;

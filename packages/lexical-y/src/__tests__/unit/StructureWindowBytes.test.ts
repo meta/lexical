@@ -16,6 +16,9 @@
 // in every other session the node shapes of the catalog, are run with the
 // window and without it, and every update either document emits is
 // compared byte for byte, as are the documents and editors at the end.
+// Then a client that loads the stored document makes structural edits (its
+// first structural write after the load is whole, the next ones take the
+// window), and every update it emits is compared too.
 // Seeds: LEXICAL_Y_WINDOW_SEEDS (default 60) from LEXICAL_Y_WINDOW_FIRST
 // (default 1); LEXICAL_Y_GC=1 and LEXICAL_Y_BLOCK_ID=1 as for the harness.
 
@@ -48,7 +51,14 @@ import {expect, test, vi} from 'vitest';
 
 import {STRUCTURE_WINDOW, Writer} from '../../internal/Write';
 import {CATALOG_NODES, NODE_SHAPES, shapeDocs} from '../catalog';
-import {$createBoxNode, $p, NODES, type Peer, setup} from '../utils/harness';
+import {
+  $createBoxNode,
+  $p,
+  freshReader,
+  NODES,
+  type Peer,
+  setup,
+} from '../utils/harness';
 
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -343,6 +353,17 @@ async function session(seed: number, windowed: boolean): Promise<string[]> {
       Buffer.from(Y.encodeStateAsUpdate(t.b.doc)).toString('hex'),
     );
     out.push(...t.a.warnings, ...t.b.warnings);
+    // A client that loads the stored document, then makes structural edits
+    // (Enter, joins, pastes, range deletes).
+    const loaded = await freshReader(t.a);
+    loaded.doc.on('update', (u: Uint8Array) => {
+      out.push(`loaded:${Buffer.from(u).toString('hex')}`);
+    });
+    for (let i = 0; i < 4; i++) {
+      const op = OPS[Math.floor(r() * 5)];
+      loaded.update(() => op(r));
+    }
+    out.push(loaded.describe(), ...loaded.warnings);
     return out;
   } finally {
     STRUCTURE_WINDOW.enabled = true;

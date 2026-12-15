@@ -14,14 +14,21 @@
 // and a node a collaborator removed is no longer noted once no unit stores
 // it. Before, a client that read a table inserted and removed 50 times kept
 // an entry for every removed table cell, and the root's set kept the keys of
-// every block a collaborator removed.
+// every block a collaborator removed. A removed block also takes the notes
+// of the elements it held that no unit stores (a link, a nested list):
+// before, each paragraph with a link or list with a nested list a
+// collaborator inserted and removed left their keys in the root's set on a
+// client that only types.
 
+import {$createLinkNode} from '@lexical/link';
+import {$createListItemNode, $createListNode} from '@lexical/list';
 import {
   $createTableCellNode,
   $createTableNode,
   $createTableRowNode,
 } from '@lexical/table';
 import {
+  $createTextNode,
   $getNodeByKey,
   $getRoot,
   $getSelection,
@@ -130,5 +137,70 @@ for (const gc of [false, true]) {
     expect(first === null ? null : t.a.read(() => first.getTextContent())).toBe(
       'line 0',
     );
+  }, 120_000);
+}
+
+const $typeInFirst = () => {
+  ($getRoot().getFirstChild() as ElementNode).selectEnd();
+  $getSelection()?.insertText('x');
+};
+
+for (const gc of [false, true]) {
+  test(`elements a removed block held are not kept noted, gc ${gc}`, async () => {
+    const t = await setup(
+      () => {
+        for (let i = 0; i < 20; i++) {
+          $getRoot().append($p(`line ${i}`));
+        }
+      },
+      {gc},
+    );
+    for (let round = 0; round < 50; round++) {
+      t.b.update(() => {
+        $getRoot()
+          .getChildAtIndex(5)!
+          .insertAfter(
+            $p(`before ${round} `).append(
+              $createLinkNode('https://example.com').append(
+                $createTextNode(`link ${round}`),
+              ),
+            ),
+          );
+      });
+      await t.sync();
+      t.b.update(() => {
+        $getRoot().getChildAtIndex(6)!.remove();
+      });
+      await t.sync();
+      t.b.update(() => {
+        $getRoot()
+          .getChildAtIndex(10)!
+          .insertAfter(
+            $createListNode('bullet').append(
+              $createListItemNode().append($createTextNode(`item ${round}`)),
+              $createListItemNode().append(
+                $createListNode('bullet').append(
+                  $createListItemNode().append(
+                    $createTextNode(`nested ${round}`),
+                  ),
+                ),
+              ),
+            ),
+          );
+      });
+      await t.sync();
+      t.b.update(() => {
+        $getRoot().getChildAtIndex(11)!.remove();
+      });
+      await t.sync();
+      // This client only types: no structural write settles the root.
+      t.a.update($typeInFirst);
+      await t.sync();
+    }
+    expect(stale(t.a)).toEqual({containers: 0, keys: 0});
+    t.a.update($enterInFirst);
+    await t.sync();
+    expect(stale(t.a)).toEqual({containers: 0, keys: 0});
+    expect(t.b.describe()).toBe(t.a.describe());
   }, 120_000);
 }

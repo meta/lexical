@@ -155,6 +155,17 @@ export class State {
    * so that a write reads and settles only its own.
    */
   readonly unsettled = new Map<NodeKey, Set<NodeKey>>();
+  /**
+   * Stored containers (by key, the root's included) whose next structural
+   * write writes all of them (see Writer#$structureWindow): those a commit
+   * the binding did not write changed (SKIP_COLLAB_TAG, or a local change
+   * kept while it does not write), and every container after BlockIdExtension
+   * is turned on or off. Why: such a change leaves stored units that differ
+   * from the editor's nodes where nothing written marks them (a line write
+   * settles a line by its own fields, not its place), so only the whole
+   * write, which compares every child, is sure to write it.
+   */
+  readonly wholeNext = new Set<NodeKey>();
   /** Stored nodes (b: and i:) by Lexical key, and back. */
   readonly yByKey = new Map<NodeKey, YNode>();
   keyByY = new WeakMap<YNode, NodeKey>();
@@ -290,6 +301,9 @@ export class State {
         if (this.csByKey.get(cs.key) === cs) {
           this.csByKey.delete(cs.key);
         }
+        if (this.wholeNext.delete(cs.key)) {
+          this.wholeNext.add(key);
+        }
         // Its unsettled nodes go with it, under its new key.
         const unsettled = this.unsettled.get(cs.key);
         if (unsettled !== undefined) {
@@ -342,6 +356,7 @@ export class State {
       if (this.csByKey.get(key) === cs) {
         this.csByKey.delete(key);
         this.unsettled.delete(key);
+        this.wholeNext.delete(key);
       }
       for (const u of cs.units) {
         this.dropUnit(u);
@@ -375,6 +390,7 @@ export class State {
     const unsettled = new Map(
       [...this.unsettled].map(([k, keys]) => [k, new Set(keys)] as const),
     );
+    const wholeNext = new Set(this.wholeNext);
     const segments = new Map(this.segments);
     const refresh = new Set(this.refresh);
     const inlineRunStart = new Map(this.inlineRunStart);
@@ -403,6 +419,7 @@ export class State {
       refillSet(this.holders, holders);
       this.unsettled.clear();
       unsettled.forEach((keys, k) => this.unsettled.set(k, new Set(keys)));
+      refillSet(this.wholeNext, wholeNext);
       refill(this.segments, segments);
       refillSet(this.refresh, refresh);
       refill(this.inlineRunStart, inlineRunStart);
@@ -471,6 +488,7 @@ export class State {
     this.unitByKey.clear();
     this.holders.clear();
     this.unsettled.clear();
+    this.wholeNext.clear();
     this.yByKey.clear();
     this.segments.clear();
     this.refresh.clear();

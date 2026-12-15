@@ -2290,7 +2290,12 @@ not merge as a user might expect:
   write stored, and its rewrite, when the rewrite takes longer than the
   undo manager's `captureTimeout` (a very long line).
 - **Large lists.** A structural edit in a list costs time proportional to
-  the list on every client.
+  the list on every client. Outside a list, an Enter, a join or a paste
+  writes only the blocks around it, but the first such edit in a container
+  after the document is loaded, after a collaborator's change reaches most
+  of it, after an update tagged `SKIP_COLLAB_TAG` changes it, or after
+  `BlockIdExtension` is turned on or off costs time proportional to the
+  container.
 - **Older app versions.** Clients of different `schemaVersion`s never
   edit a document together: the older one is read only (see
   [Versioning your schema](#versioning-your-schema)). What follows applies

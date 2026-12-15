@@ -1941,6 +1941,12 @@ export class YBinding {
    * (see $replacedNodes), computed once for both of its readers (see
    * $replacedIn), and dropped when the listener returns.
    */
+  /**
+   * Whether BlockIdExtension is turned off (null: no BlockIdExtension), and
+   * what the last commit saw of it (see noteBlockIdsMode).
+   */
+  private blockIdsDisabled: (() => boolean) | null = null;
+  private lastBlockIdsDisabled: boolean | null = null;
   private replaced: {
     payload: UpdatePayload;
     result: [Map<NodeKey, boolean>, Set<NodeKey>] | null;
@@ -2302,6 +2308,10 @@ export class YBinding {
         : node =>
             !blockIds.output.disabled.peek() &&
             blockIds.output.$isIdentifiedBlock(node);
+    this.blockIdsDisabled =
+      blockIds === undefined ? null : () => blockIds.output.disabled.peek();
+    this.lastBlockIdsDisabled =
+      this.blockIdsDisabled === null ? null : this.blockIdsDisabled();
     // With transforms, BlockIdExtension's naming update changes what remote
     // changes bring, in ways the binding does not write; what they derive
     // (the start of a list they split) can differ between clients, which
@@ -2373,6 +2383,7 @@ export class YBinding {
             queueMicrotask(endOfTask(this.task));
           }
           this.noteCompositionStart(payload.tags);
+          this.noteBlockIdsMode();
           if (payload.dirtyElements.size > 0 || payload.dirtyLeaves.size > 0) {
             // A commit that writes no node (a caret move) changed no element.
             this._editor.read(payload.editorState, () =>
@@ -6923,6 +6934,11 @@ export class YBinding {
       commit.skip ||
       (dirtyElements.size === 0 && dirtyLeaves.size === 0)
     ) {
+      if (!commit.remote && (dirtyElements.size > 0 || dirtyLeaves.size > 0)) {
+        // A local change not written: what it changed is written by the
+        // whole write of its containers (see State#wholeNext).
+        this.noteUnwritten(payload);
+      }
       if (
         this.emptyHeld.size > 0 &&
         this.writesEdits() &&
@@ -7083,6 +7099,68 @@ export class YBinding {
       'a local update left an empty text node Lexical keeps (not mergeable simple text), which the document does not store: the editor reads it back',
       {reason: 'unstorable'},
     );
+  }
+
+  /**
+   * After BlockIdExtension is turned on or off, which changes what the
+   * writer stores for every identified block without changing a node, every
+   * stored container's next structural write writes all of it (see
+   * State#wholeNext), as before that write wrote only what changed.
+   */
+  private noteBlockIdsMode(): void {
+    const disabled = this.blockIdsDisabled;
+    if (disabled === null) {
+      return;
+    }
+    const now = disabled();
+    if (now !== this.lastBlockIdsDisabled) {
+      this.lastBlockIdsDisabled = now;
+      this.state.wholeNext.add('root');
+      for (const key of this.state.csByKey.keys()) {
+        this.state.wholeNext.add(key);
+      }
+    }
+  }
+
+  /**
+   * A commit the binding does not write (SKIP_COLLAB_TAG, or a local change
+   * kept while it does not write): the stored containers that held or hold
+   * a node it changed (the root where none does) are written whole at their
+   * next structural write (see State#wholeNext). Why: the nodes it changed
+   * are noted unsettled, but a later line write settles a line by its own
+   * fields, not its place, so a windowed write could leave a node it moved
+   * or removed as stored, or drop it (Writer#$structureWindow).
+   */
+  private noteUnwritten(payload: UpdatePayload): void {
+    const replaced = this.$replacedIn(payload);
+    const [elements, leaves] =
+      replaced === null
+        ? [payload.dirtyElements, payload.dirtyLeaves]
+        : replaced;
+    const prev = payload.prevEditorState._nodeMap;
+    const now = payload.editorState._nodeMap;
+    const note = (key: NodeKey) => {
+      if (prev.get(key) === now.get(key)) {
+        return;
+      }
+      let found = false;
+      for (const map of [now, prev]) {
+        const container = this.state.containerKeyIn(map, key);
+        if (container !== null) {
+          this.state.wholeNext.add(container);
+          found = true;
+        }
+      }
+      if (!found) {
+        this.state.wholeNext.add('root');
+      }
+    };
+    for (const key of elements.keys()) {
+      note(key);
+    }
+    for (const key of leaves) {
+      note(key);
+    }
   }
 
   /** $replacedNodes of the commit `payload`, once per commit. */
@@ -11654,14 +11732,24 @@ function $noteUnsettled(
     if (prev.get(key) === latest) {
       continue;
     }
-    if (latest === undefined && state.unsettled.size > 1) {
+    if (latest === undefined) {
       // A removed container, and every container it held, is written no
       // more: their entries go (were one set again whole, $replacedNodes
-      // marks its nodes). Lexical marks only the removed node itself.
+      // marks its nodes). Lexical marks only the removed node itself, so
+      // the nodes it held that no unit stores (a link, a nested list) are
+      // no longer noted either, as for the removed node below.
       const stack = [key];
       while (stack.length > 0) {
         const k = stack.pop()!;
         state.unsettled.delete(k);
+        if (k !== key && !state.unitByKey.has(k) && !state.yByKey.has(k)) {
+          const container = state.containerKeyIn(prev, k);
+          const noted =
+            container === null ? undefined : state.unsettled.get(container);
+          if (noted !== undefined) {
+            noted.delete(k);
+          }
+        }
         const node = prev.get(k);
         if ($isElementNode(node)) {
           for (let c = node.__first; c !== null;) {
