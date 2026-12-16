@@ -79,7 +79,7 @@ collab.markSynced();
 
 ```sh
 npm i --save-exact @lexical/y@nightly @lexical/extension@nightly \
-  @lexical/rich-text@nightly lexical@nightly @y/y@14.0.0-rc.29
+  @lexical/rich-text@nightly lexical@nightly @y/y@14.0.0-rc.31
 ```
 
 `@y/y` is a peer dependency pinned to the one release candidate this package

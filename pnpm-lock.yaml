@@ -1285,10 +1285,10 @@ importers:
         version: 2.0.0(react@19.2.5)
       '@y/websocket':
         specifier: 4.0.0-rc.2
-        version: 4.0.0-rc.2(@y/y@14.0.0-rc.29)
+        version: 4.0.0-rc.2(@y/y@14.0.0-rc.31)
       '@y/y':
-        specifier: 14.0.0-rc.29
-        version: 14.0.0-rc.29
+        specifier: 14.0.0-rc.31
+        version: 14.0.0-rc.31
       katex:
         specifier: ^0.16.10
         version: 0.16.27
@@ -1343,10 +1343,10 @@ importers:
         version: 6.1.1(vite@8.3.8(@types/node@26.4.1)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(tsx@4.23.15)(yaml@2.9.0))
       '@y/protocols':
         specifier: 1.0.6-rc.1
-        version: 1.0.6-rc.1(@y/y@14.0.0-rc.29)
+        version: 1.0.6-rc.1(@y/y@14.0.0-rc.31)
       lib0:
-        specifier: 1.0.0-rc.36
-        version: 1.0.0-rc.36
+        specifier: 1.0.0-rc.37
+        version: 1.0.0-rc.37
       rollup-plugin-copy:
         specifier: ^3.5.0
         version: 3.5.0
@@ -1730,11 +1730,11 @@ importers:
         version: 6.0.3
     devDependencies:
       '@y/y':
-        specifier: 14.0.0-rc.29
-        version: 14.0.0-rc.29
+        specifier: 14.0.0-rc.31
+        version: 14.0.0-rc.31
       lib0:
-        specifier: 1.0.0-rc.36
-        version: 1.0.0-rc.36
+        specifier: 1.0.0-rc.37
+        version: 1.0.0-rc.37
       ywasm:
         specifier: 0.28.0
         version: 0.28.0
@@ -6516,8 +6516,8 @@ packages:
     peerDependencies:
       '@y/y': '*'
 
-  '@y/y@14.0.0-rc.29':
-    resolution: {integrity: sha512-A4W9Bnrfj7N7IgampoaMSygJlzShLkWZ2uqKjx92tsEqGnbjpfr7jFP1i3zQ37h3L1cXIeipr9QDneUrZHuDjA==}
+  '@y/y@14.0.0-rc.31':
+    resolution: {integrity: sha512-7HkhejvSRQ91IB3L9rU1IQoORropRPp8s/nVweMUUd1ZRt+4voArL7zygi1FYA5jEydSGd3I0OLr7CsP1AKWXQ==}
     engines: {node: '>=22.0.0', npm: '>=8.0.0'}
 
   '@zag-js/accordion@1.40.0':
@@ -9693,8 +9693,8 @@ packages:
     engines: {node: '>=16'}
     hasBin: true
 
-  lib0@1.0.0-rc.36:
-    resolution: {integrity: sha512-7t/I+PCQqakal22rhXq5giOUtDP/RfecQtdeKvzCtnAvPkxSLAE+/Zvzi/kJDopg+hBAYKo46qmxmlkhX0tYlQ==}
+  lib0@1.0.0-rc.37:
+    resolution: {integrity: sha512-t8Ukvvd1Y+rgOJV5vi4Y+BBg0HuVH2/ejBsVXsvKsAU0vawqzUuUGwLMjFwv9DHucTUBmoCHb3Kyv/xJ4lR0UQ==}
     engines: {node: '>=22'}
     hasBin: true
 
@@ -17496,7 +17496,7 @@ snapshots:
     dependencies:
       '@emnapi/core': 1.10.0
       '@emnapi/runtime': 1.10.0
-      '@tybys/wasm-util': 0.10.2
+      '@tybys/wasm-util': 0.10.5
     optional: true
 
   '@napi-rs/wasm-runtime@1.2.6(@emnapi/core@2.0.0-beta.2)(@emnapi/runtime@2.0.0-beta.2)':
@@ -19774,20 +19774,20 @@ snapshots:
 
   '@xtuc/long@4.2.2': {}
 
-  '@y/protocols@1.0.6-rc.1(@y/y@14.0.0-rc.29)':
+  '@y/protocols@1.0.6-rc.1(@y/y@14.0.0-rc.31)':
     dependencies:
-      '@y/y': 14.0.0-rc.29
-      lib0: 1.0.0-rc.36
+      '@y/y': 14.0.0-rc.31
+      lib0: 1.0.0-rc.37
 
-  '@y/websocket@4.0.0-rc.2(@y/y@14.0.0-rc.29)':
+  '@y/websocket@4.0.0-rc.2(@y/y@14.0.0-rc.31)':
     dependencies:
-      '@y/protocols': 1.0.6-rc.1(@y/y@14.0.0-rc.29)
-      '@y/y': 14.0.0-rc.29
-      lib0: 1.0.0-rc.36
+      '@y/protocols': 1.0.6-rc.1(@y/y@14.0.0-rc.31)
+      '@y/y': 14.0.0-rc.31
+      lib0: 1.0.0-rc.37
 
-  '@y/y@14.0.0-rc.29':
+  '@y/y@14.0.0-rc.31':
     dependencies:
-      lib0: 1.0.0-rc.36
+      lib0: 1.0.0-rc.37
 
   '@zag-js/accordion@1.40.0':
     dependencies:
@@ -23881,7 +23881,7 @@ snapshots:
     dependencies:
       isomorphic.js: 0.2.5
 
-  lib0@1.0.0-rc.36: {}
+  lib0@1.0.0-rc.37: {}
 
   lightningcss-android-arm64@1.32.0:
     optional: true
