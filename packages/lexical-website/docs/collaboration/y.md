@@ -440,10 +440,21 @@ right after that update commits, in an update of its own.
 
 An app that unmounts an editor while its document stays live (switching
 tabs) and binds a new editor to the same document and root can hand the undo
-history over: `const handle = binding.detachUndo()` right before
-`binding.dispose()`, then
-`new YBinding(editor, doc, {...options, undo: {adopt: handle}})`. The new
-binding goes on with the same undo and redo stacks (and the same
+history over, detaching it right before `binding.dispose()` and adopting it
+in the new binding:
+
+```ts
+// Null when there is no history to hand over (no undo, not started, or
+// already detached or disposed).
+const handle = binding.detachUndo();
+binding.dispose();
+const next = new YBinding(editor, doc, {
+  ...options,
+  undo: handle === null ? undefined : {adopt: handle},
+});
+```
+
+The new binding goes on with the same undo and redo stacks (and the same
 `UndoManager` object), and the format items their steps read stay kept from
 garbage collection in between, so a collaborator's change that deletes them
 while no editor is mounted does not change what an undo does. Each step keeps

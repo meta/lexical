@@ -3233,7 +3233,8 @@ export class YBinding {
    * it: remove them with the editor. It tells the editor it has nothing to
    * undo or redo (`CAN_UNDO_COMMAND`, `CAN_REDO_COMMAND`), so call it outside
    * a read (`editor.read`), as any command dispatch. Returns null when the
-   * binding has no undo history (not started, or `captureTimeout: null`).
+   * binding has no undo history: not started, `captureTimeout: null`, or
+   * after an earlier `detachUndo()` or `dispose()`.
    */
   detachUndo(): YUndoHandle | null {
     const history = this.undoHistory;
