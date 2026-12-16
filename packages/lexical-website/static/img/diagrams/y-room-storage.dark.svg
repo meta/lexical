@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 390" width="700" height="390" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif">
+<title id="title">Where a room lives: the relay, the durable store and the JSON snapshot</title>
+<desc id="desc">Editors, each with Lexical, @lexical/y and its own Y.Doc, and server edits made with editYState, exchange Yjs updates with the relay. The relay holds the room's live Y.Doc, made with createYDoc(stored), with Yjs's format cleanup off. It stores the room's Yjs state in a durable store, the source of truth, with the room's incarnation and generation, and loads it from there when the room opens. Now and then it reads a JSON snapshot of the content with readYState, for readers such as search, previews and exports. The snapshot never goes back into the room.</desc>
+<style>
+.group{fill:#242526;stroke:#444950}
+.inner{fill:none;stroke-dasharray:4 4}
+.box{fill:#1b1b1d;stroke:#444950}
+.box.accent{fill:#14263b;stroke:#76b6ff}
+.rim{fill:none;stroke:#444950}
+.group-title{font-size:12.5px;font-weight:600;fill:#b4b8bf;paint-order:stroke;stroke:#242526;stroke-width:6px;stroke-linejoin:round}
+.title{font-size:13px;font-weight:600;fill:#e3e3e3}
+.title.accent{fill:#9bcaff}
+.line{font-size:12px;fill:#b4b8bf}
+.edge{fill:none;stroke:#8d9196;stroke-width:1.4}
+.edge.dashed{stroke-dasharray:5 4}
+.head{fill:#8d9196}
+.edge-label{font-size:11.5px;font-weight:500;fill:#9bcaff;paint-order:stroke;stroke:#1b1b1d;stroke-width:5px;stroke-linejoin:round}
+.edge-label.inside{stroke:#242526}
+</style>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" fill="#8d9196" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="group" x="0" y="0" width="700" height="96" rx="12"/>
+<rect class="box" x="16" y="34" width="320" height="52" rx="8"/>
+<text class="title" x="28" y="56">An editor</text>
+<text class="line" x="28" y="74">Lexical with @lexical/y, its own Y.Doc</text>
+<rect class="box" x="364" y="34" width="320" height="52" rx="8"/>
+<text class="title" x="376" y="56">A server edit</text>
+<text class="line" x="376" y="74">editYState, under its own writer</text>
+<rect class="box accent" x="16" y="150" width="668" height="70" rx="8"/>
+<text class="title accent" x="28" y="172">The relay</text>
+<text class="line" x="28" y="190">the room's live Y.Doc, made with createYDoc(stored),</text>
+<text class="line" x="28" y="207">with Yjs's format cleanup off</text>
+<path class="box" d="M16 297 a160 7 0 0 1 320 0 v70 a160 7 0 0 1 -320 0 z"/>
+<path class="rim" d="M16 297 a160 7 0 0 0 320 0"/>
+<text class="title" x="28" y="322">The durable store</text>
+<text class="line" x="28" y="340">the room's Yjs state, its incarnation</text>
+<text class="line" x="28" y="357">and generation: the source of truth</text>
+<path class="box" d="M364 297 a160 7 0 0 1 320 0 v70 a160 7 0 0 1 -320 0 z"/>
+<path class="rim" d="M364 297 a160 7 0 0 0 320 0"/>
+<text class="title" x="376" y="322">A JSON snapshot</text>
+<text class="line" x="376" y="340">Lexical JSON for readers: search,</text>
+<text class="line" x="376" y="357">previews, exports; never a backup</text>
+<path class="edge" d="M300 96 L300 148" marker-end="url(#head)"/>
+<path class="edge" d="M400 150 L400 98" marker-end="url(#head)"/>
+<path class="edge" d="M176 220 L176 288" marker-end="url(#head)"/>
+<path class="edge" d="M96 288 L96 222" marker-end="url(#head)"/>
+<path class="edge" d="M524 220 L524 288" marker-end="url(#head)"/>
+<path class="edge dashed" d="M444 288 L444 222" marker-end="url(#head)"/>
+<text class="group-title" x="14" y="22">Clients</text>
+<text class="edge-label" x="292" y="128" text-anchor="end">updates</text>
+<text class="edge-label" x="408" y="128">updates</text>
+<text class="edge-label" x="184" y="258">store its Yjs state</text>
+<text class="edge-label" x="88" y="258" text-anchor="end">load on open</text>
+<text class="edge-label" x="532" y="258">readYState, now and then</text>
+<text class="edge-label" x="436" y="258" text-anchor="end">never back in</text>
+</svg>

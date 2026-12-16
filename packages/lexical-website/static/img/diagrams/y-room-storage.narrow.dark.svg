@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 478" width="350" height="478" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif">
+<title id="title">Where a room lives: the relay, the durable store and the JSON snapshot</title>
+<desc id="desc">Editors, each with Lexical, @lexical/y and its own Y.Doc, and server edits made with editYState, exchange Yjs updates with the relay. The relay holds the room's live Y.Doc, made with createYDoc(stored), with Yjs's format cleanup off. It stores the room's Yjs state in a durable store, the source of truth, with the room's incarnation and generation, and loads it from there when the room opens. Now and then it reads a JSON snapshot of the content with readYState, for readers such as search, previews and exports. The snapshot never goes back into the room.</desc>
+<style>
+.group{fill:#242526;stroke:#444950}
+.inner{fill:none;stroke-dasharray:4 4}
+.box{fill:#1b1b1d;stroke:#444950}
+.box.accent{fill:#14263b;stroke:#76b6ff}
+.rim{fill:none;stroke:#444950}
+.group-title{font-size:12.5px;font-weight:600;fill:#b4b8bf;paint-order:stroke;stroke:#242526;stroke-width:6px;stroke-linejoin:round}
+.title{font-size:13px;font-weight:600;fill:#e3e3e3}
+.title.accent{fill:#9bcaff}
+.line{font-size:12px;fill:#b4b8bf}
+.edge{fill:none;stroke:#8d9196;stroke-width:1.4}
+.edge.dashed{stroke-dasharray:5 4}
+.head{fill:#8d9196}
+.edge-label{font-size:11.5px;font-weight:500;fill:#9bcaff;paint-order:stroke;stroke:#1b1b1d;stroke-width:5px;stroke-linejoin:round}
+.edge-label.inside{stroke:#242526}
+</style>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" fill="#8d9196" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="group" x="0" y="0" width="350" height="112" rx="12"/>
+<rect class="box" x="14" y="34" width="322" height="66" rx="8"/>
+<text class="title" x="26" y="56">Editors</text>
+<text class="line" x="26" y="74">Lexical with @lexical/y, each its</text>
+<text class="line" x="26" y="91">own Y.Doc; server edits too</text>
+<rect class="box accent" x="0" y="160" width="350" height="70" rx="8"/>
+<text class="title accent" x="12" y="182">The relay</text>
+<text class="line" x="12" y="200">the room's live Y.Doc:</text>
+<text class="line" x="12" y="217">createYDoc(stored), cleanup off</text>
+<path class="box" d="M0 307 a84 7 0 0 1 168 0 v84 a84 7 0 0 1 -168 0 z"/>
+<path class="rim" d="M0 307 a84 7 0 0 0 168 0"/>
+<text class="title" x="12" y="332">Durable store</text>
+<text class="line" x="12" y="350">the Yjs state, its</text>
+<text class="line" x="12" y="367">incarnation and</text>
+<text class="line" x="12" y="384">generation</text>
+<path class="box" d="M182 307 a84 7 0 0 1 168 0 v84 a84 7 0 0 1 -168 0 z"/>
+<path class="rim" d="M182 307 a84 7 0 0 0 168 0"/>
+<text class="title" x="194" y="332">JSON snapshot</text>
+<text class="line" x="194" y="350">Lexical JSON for</text>
+<text class="line" x="194" y="367">readers, never a</text>
+<text class="line" x="194" y="384">backup</text>
+<rect class="box" x="182" y="412" width="168" height="66" rx="8"/>
+<text class="title" x="194" y="434">Readers</text>
+<text class="line" x="194" y="452">search, previews,</text>
+<text class="line" x="194" y="469">exports, agents</text>
+<path class="edge" d="M140 112 L140 158" marker-end="url(#head)"/>
+<path class="edge" d="M210 160 L210 114" marker-end="url(#head)"/>
+<path class="edge" d="M40 230 L40 298" marker-end="url(#head)"/>
+<path class="edge" d="M120 298 L120 232" marker-end="url(#head)"/>
+<path class="edge" d="M230 230 L230 298" marker-end="url(#head)"/>
+<path class="edge dashed" d="M320 298 L320 232" marker-end="url(#head)"/>
+<path class="edge" d="M266 398 L266 412"/>
+<text class="group-title" x="14" y="22">Clients</text>
+<text class="edge-label" x="132" y="140" text-anchor="end">updates</text>
+<text class="edge-label" x="218" y="140">updates</text>
+<text class="edge-label" x="48" y="270">store</text>
+<text class="edge-label" x="128" y="270">load</text>
+<text class="edge-label" x="238" y="270">readYState</text>
+<text class="edge-label" x="312" y="290" text-anchor="end">never in</text>
+</svg>

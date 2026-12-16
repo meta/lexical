@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 684" width="350" height="684" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif">
+<title id="title">A tab with unsent edits, on a room loaded from Yjs state and on one rebuilt from JSON</title>
+<desc id="desc">An offline tab holds a copy of a room and an edit the room never received. If the room is loaded from its stored Yjs state, it holds the same items with the same ids, and when the tab syncs it sends only what the room lacks: its own edit, which merges. If the room is rebuilt from a JSON snapshot instead, seedYState writes the same text as new items, under the seed's own client id. The tab's copy then holds items the room lacks, every one of them: with no fence, its sync sends them all, and the content shows twice. With a new incarnation, the server's handshake answers the tab as stale; it hands its edits off instead of syncing, and the offline layer replays them by block id.</desc>
+<style>
+.group{fill:#242526;stroke:#444950}
+.inner{fill:none;stroke-dasharray:4 4}
+.box{fill:#1b1b1d;stroke:#444950}
+.box.accent{fill:#14263b;stroke:#76b6ff}
+.rim{fill:none;stroke:#444950}
+.group-title{font-size:12.5px;font-weight:600;fill:#b4b8bf;paint-order:stroke;stroke:#242526;stroke-width:6px;stroke-linejoin:round}
+.title{font-size:13px;font-weight:600;fill:#e3e3e3}
+.title.accent{fill:#9bcaff}
+.line{font-size:12px;fill:#b4b8bf}
+.edge{fill:none;stroke:#8d9196;stroke-width:1.4}
+.edge.dashed{stroke-dasharray:5 4}
+.head{fill:#8d9196}
+.edge-label{font-size:11.5px;font-weight:500;fill:#9bcaff;paint-order:stroke;stroke:#1b1b1d;stroke-width:5px;stroke-linejoin:round}
+.edge-label.inside{stroke:#242526}
+</style>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" fill="#8d9196" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="group" x="0" y="0" width="350" height="300" rx="12"/>
+<path class="box" d="M14 43 a161 7 0 0 1 322 0 v56 a161 7 0 0 1 -322 0 z"/>
+<path class="rim" d="M14 43 a161 7 0 0 0 322 0"/>
+<text class="title" x="26" y="68">The stored state</text>
+<text class="line" x="26" y="86">Ana's and Bo's items, by id</text>
+<rect class="box" x="14" y="142" width="322" height="52" rx="8"/>
+<text class="title" x="26" y="164">The room</text>
+<text class="line" x="26" y="182">the same items, with the same ids</text>
+<rect class="box accent" x="14" y="230" width="322" height="56" rx="8"/>
+<text class="title accent" x="26" y="252">Merged</text>
+<text class="line" x="26" y="270">only what the room lacks: the tab's edit</text>
+<rect class="group" x="0" y="320" width="350" height="364" rx="12"/>
+<path class="box" d="M14 363 a161 7 0 0 1 322 0 v56 a161 7 0 0 1 -322 0 z"/>
+<path class="rim" d="M14 363 a161 7 0 0 0 322 0"/>
+<text class="title" x="26" y="388">A JSON snapshot</text>
+<text class="line" x="26" y="406">the same text, and no item ids</text>
+<rect class="box" x="14" y="462" width="322" height="52" rx="8"/>
+<text class="title" x="26" y="484">The room</text>
+<text class="line" x="26" y="502">new items, under the seed's client id</text>
+<rect class="box" x="14" y="558" width="156" height="112" rx="8"/>
+<text class="title" x="26" y="580">The text twice</text>
+<text class="line" x="26" y="598">it sends all its</text>
+<text class="line" x="26" y="615">items, as the room</text>
+<text class="line" x="26" y="632">lacks every one</text>
+<rect class="box accent" x="180" y="558" width="156" height="112" rx="8"/>
+<text class="title accent" x="192" y="580">Stale, not synced</text>
+<text class="line" x="192" y="598">a new incarnation:</text>
+<text class="line" x="192" y="615">it hands its edits</text>
+<text class="line" x="192" y="632">off; they replay</text>
+<text class="line" x="192" y="649">by block id</text>
+<path class="edge" d="M175 106 L175 140" marker-end="url(#head)"/>
+<path class="edge" d="M175 194 L175 228" marker-end="url(#head)"/>
+<path class="edge" d="M175 426 L175 460" marker-end="url(#head)"/>
+<path class="edge" d="M92 514 L92 556" marker-end="url(#head)"/>
+<path class="edge" d="M258 514 L258 556" marker-end="url(#head)"/>
+<text class="group-title" x="14" y="22">Loaded from its Yjs state</text>
+<text class="edge-label inside" x="183" y="128">createYDoc(stored)</text>
+<text class="edge-label inside" x="183" y="216">the offline tab's sync</text>
+<text class="group-title" x="14" y="342">Rebuilt from its JSON</text>
+<text class="edge-label inside" x="183" y="448">seedYState(json)</text>
+<text class="edge-label inside" x="100" y="540">no fence</text>
+<text class="edge-label inside" x="266" y="540">fenced</text>
+</svg>
