@@ -773,12 +773,21 @@ type KnownStateMap = Map<AnyStateConfig, unknown>;
 type UnknownStateRecord = Record<string, unknown>;
 
 /**
+ * Whether `record` has its own entry under `key` (not one inherited from
+ * Object.prototype: a key named `toString` or `constructor` is unset until
+ * it is set).
+ */
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+/**
  * Keys that must never be written into an {@link UnknownStateRecord} from
  * serialized (potentially untrusted) input. Writing a `__proto__` entry would
- * re-parent the record's prototype, and because {@link NodeState.getValue}
- * resolves keys with the `in` operator (which walks the prototype chain) an
- * attacker could otherwise inject arbitrary state values via a crafted
- * `__proto__`. These are never produced by {@link createState}.
+ * re-parent the record's prototype, through which an attacker could inject
+ * arbitrary state values (lookups take own entries only, see hasOwn, but
+ * the record itself would no longer be a plain object). These are never
+ * produced by {@link createState}.
  */
 const UNSAFE_STATE_KEYS: ReadonlySet<string> = new Set([
   '__proto__',
@@ -906,7 +915,7 @@ export class NodeState<T extends LexicalNode> {
     }
     this.sharedNodeState.sharedConfigMap.set(stateConfig.key, stateConfig);
     let parsed = stateConfig.defaultValue;
-    if (this.unknownState && stateConfig.key in this.unknownState) {
+    if (this.unknownState && hasOwn(this.unknownState, stateConfig.key)) {
       const jsonValue = this.unknownState[stateConfig.key];
       if (jsonValue !== undefined) {
         parsed = stateConfig.parse(jsonValue);
@@ -1015,7 +1024,7 @@ export class NodeState<T extends LexicalNode> {
     const key = stateConfig.key;
     this.sharedNodeState.sharedConfigMap.set(key, stateConfig);
     const {knownState, unknownState} = this;
-    if (unknownState && key in unknownState) {
+    if (unknownState && hasOwn(unknownState, key)) {
       // The known value replaces the JSON copy, which getValue would
       // otherwise parse again once the known value is undefined. The key is
       // already counted in size.
@@ -1050,7 +1059,7 @@ export class NodeState<T extends LexicalNode> {
       this.updateFromKnown(stateConfig, stateConfig.parse(v));
     } else {
       this.unknownState = this.unknownState || {};
-      if (!(k in this.unknownState)) {
+      if (!hasOwn(this.unknownState, k)) {
         this.size++;
       }
       this.unknownState[k] = v;
