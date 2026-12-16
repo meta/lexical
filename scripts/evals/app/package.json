@@ -35,6 +35,6 @@
     "eslint": "10.11.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.70.1",
-    "vite": "8.3.3"
+    "vite": "8.3.7"
   }
 }
