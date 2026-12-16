@@ -10,6 +10,9 @@ engineStrict: true
 
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
+  # @y/y 14.0.0-rc.31 (published 2026-12-14) is the exact pin @lexical/y needs
+  # (fixes yjs/yjs#825); exempt only this version. Remove after 2026-12-21.
+  - '@y/y@14.0.0-rc.31'
   - '@lexical/*'
   - 'flow-bin'
   - 'flow-eslint'

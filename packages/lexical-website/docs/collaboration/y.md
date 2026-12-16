@@ -117,7 +117,7 @@ other clients cannot move to Yjs 14, or when you need the
 # below; use the extensions and the provider your app needs.
 npm i --save-exact @lexical/y@nightly @lexical/extension@nightly \
   lexical@nightly @lexical/rich-text@nightly @lexical/list@nightly \
-  @y/y@14.0.0-rc.29 @y/websocket@4.0.0-rc.2
+  @y/y@14.0.0-rc.31 @y/websocket@4.0.0-rc.2
 ```
 
 **`@lexical/y` supports exactly one Yjs version: install the `@y/y`
@@ -148,7 +148,7 @@ fails earlier, when the app is built or loaded, because it lacks the
 "node_modules/@y/y/src/index.js" for import "Node"` (other bundlers word it
 their own way), and native ES modules throw `SyntaxError: The requested module
 '@y/y' does not provide an export named 'Node'`. One that provides
-everything the binding uses passes the check (`14.0.0-rc.25` to `rc.28`
+everything the binding uses passes the check (`14.0.0-rc.25` to `rc.29`
 do), and so would a later one that kept the same shape with different
 behaviour, which is why the peer dependency names one version.
 
@@ -1232,8 +1232,8 @@ with `createYDoc()` from `@lexical/y/server` (or set
 `doc.cleanupFormatting = false`, as that script does):
 
 ```bash
-npm i --save-exact @y/y@14.0.0-rc.29 @y/protocols@1.0.6-rc.1 \
-  lib0@1.0.0-rc.36 ws @lexical/y@nightly
+npm i --save-exact @y/y@14.0.0-rc.31 @y/protocols@1.0.6-rc.1 \
+  lib0@1.0.0-rc.37 ws @lexical/y@nightly
 ```
 
 To persist a room, load its stored state with `createYDoc(stored)` before
@@ -1260,7 +1260,7 @@ missing update arrives, and an edit it makes in that moment makes the
 spread permanent, on every client
 ([#9645](https://github.com/meta/lexical/issues/9645)).
 
-Causal order includes each client's own order. With Yjs 14.0.0-rc.29, a client
+Causal order includes each client's own order. With Yjs 14.0.0-rc.31, a client
 that receives an update past a gap in another client's clocks (a relay that
 reorders and batches updates) can show a character, and anything typed after
 it, that a plain `Y.applyUpdate` of that client's own `encodeStateAsUpdate`
@@ -1295,15 +1295,6 @@ live sync path: sync step 2 is the same batched
 `encodeStateAsUpdate(doc, stateVector)`, which a provider applies with
 `Y.applyUpdate`, so a peer syncing live from such a client still holds that
 text pending until the missing updates arrive.
-
-Also with Yjs 14.0.0-rc.29, a client's document can emit an update that
-cannot be decoded ([yjs/yjs#825](https://github.com/yjs/yjs/issues/825);
-a fix is proposed in [yjs/yjs#826](https://github.com/yjs/yjs/pull/826)):
-every peer fails to apply it, and that client's own `encodeStateAsUpdate`
-throws from then on, so a provider can no longer sync or store its state.
-It reproduces with Yjs alone (a long soak session hit it once). Reload such
-a client from the server's state; a Yjs release that includes the fix
-avoids it.
 
 Use **yrs 0.28 or later** (for the 53-bit client ids above). Earlier, yrs
 0.23.4 through 0.25.0 can also drop part of a
@@ -2379,7 +2370,7 @@ not merge as a user might expect:
 - **Yjs versions the run-time check cannot tell apart.** `@y/y` exposes no
   version at run time, so `@lexical/y` refuses a `@y/y` that lacks an
   export, member or event it uses (see [Install](#install)), but one with
-  the same ones passes (`14.0.0-rc.25` to `rc.28` do), even if its
+  the same ones passes (`14.0.0-rc.25` to `rc.29` do), even if its
   functions behave differently, and so does a provider that bundles its own
   copy of Yjs and applies updates to your document after the binding
   started. The exact version is the peer dependency's to enforce: install

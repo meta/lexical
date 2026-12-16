@@ -522,7 +522,7 @@ export function probeYjs(y: YjsExports = yjsExports()): string[] {
  * converging, byte for byte, with one that got every update once the
  * missing ones arrive. Upstream: "encodeStateAsUpdate drops text the doc
  * shows after it integrated a struct across a clock gap" (@y/y
- * 14.0.0-rc.29; yjs/yjs#824).
+ * 14.0.0-rc.29 through rc.31; yjs/yjs#824).
  *
  * Feature detection (D114): a @y/y that integrates the batched struct
  * itself (yjs/yjs#827) no longer needs the repair. That is not a contract
