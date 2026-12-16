@@ -31,6 +31,23 @@ This file adds to the repository's [AGENTS.md](../../AGENTS.md) for work in
 - A refactor proves it stores the same bytes: identical updates and states,
   before and after, over the seeds in `src/__tests__/fuzz/` and a run of
   random sessions.
+- The generated-history gate of record (`src/__tests__/gate/README.md`) runs
+  outside `pnpm run test-unit`. Run a family with
+  `pnpm run test-y-gate run --family gate --seeds 0:2000 --out <dir>` (the
+  families are `gate`, `keptformat`, `nodestate` with `--invariant 1`, and
+  `nohold`), run the same seeds on the base with this tree's gate copied over
+  it (the README has the commands), and compare the two with
+  `pnpm run test-y-gate compare <base-dir> <head-dir>`. A refactor changes no
+  run; a fix names every run it changes. A run with a gate class
+  (`storage-loss`, `typed-loss`, `divergence`) fails the gate. The full gate
+  runs on main nightly and on a pull request through `y-gate-pr.yml`.
+- Fault injection goes through the binding's test fault hooks
+  (`src/internal/TestFaults.ts`), not by patching prototypes: a hook is
+  called at the entry of `Writer#$run` and of each `Cursor` primitive that
+  changes the document, only in development builds. Keep those calls first
+  in their methods when you change them, and keep every write on those
+  paths: `unit/TestFaults.test.ts` and the gate's fault check fail
+  otherwise.
 
 ## Before a pull request is ready, and before merging
 

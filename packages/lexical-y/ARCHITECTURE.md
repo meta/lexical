@@ -382,14 +382,19 @@ same" is per test and per history, not a total.
    compared history by history: a refactor of the view must change
    nothing where no hold and no unread change exists, and this is where
    an accidental dependency on either shows first.
-7. **The gate of record.** The generated-history gate the maintainers run
-   before a `@lexical/y` change merges: 160,000 generated runs, part of
-   them with faults armed (a refused write, a hold released early), and
-   two more families of 16,000 runs, each run's outcome compared with the
-   base's. Zero changed runs for a refactor. Its generator is not in this
-   repository yet, so a contributor runs gates 1 to 6 and a maintainer
-   runs this one on the pull request; a step is not merged on gates 1 to
-   6 alone.
+7. **The gate of record.** The generated-history gate
+   (`src/__tests__/gate/`, its README for the commands): 160,000 generated
+   runs (`gate`), part of them with a writer fault armed through the
+   binding's test fault hooks, two more families of 16,000 runs
+   (`keptformat`, and `nodestate` with the storage invariant) and 40,000
+   no-hold histories (`nohold`), each run's outcome compared with the
+   base's, run by run, by `pnpm run test-y-gate compare`; plus the
+   standalone repros, which are unit tests. Zero changed runs for a
+   refactor. It is not part of a default run: a slice of each family runs
+   on every pull request, the full gate runs on main every night against
+   the previous main, and a maintainer runs it on the pull request
+   (`y-gate-pr.yml`, from the Actions tab) before a step merges; a step is
+   not merged on gates 1 to 6 alone.
 8. **A guard for a rule that moved.** For a step that moves a rule into
    one owner: a test that fails when another module decides it again,
    reading the sources by symbol and not by pattern

@@ -1,0 +1,210 @@
+name: '@lexical/y gate of record (call)'
+
+# The full generated-history gate of @lexical/y
+# (packages/lexical-y/src/__tests__/gate/README.md) on two trees, compared run
+# by run: the head against the base. Called by y-gate-nightly.yml (main
+# against the previous main) and y-gate-pr.yml (a pull request's head against
+# its base).
+#
+# The seed ranges are split into shards, one job each; a shard runs the same
+# seeds on the base and on the head, on the same runner. Both trees run the
+# head's gate (the generator, oracle, CLI and Vitest config are copied from
+# the head into the base), so a change to the gate itself is not read as a
+# change to the binding. The base needs the binding's test fault hooks
+# (internal/TestFaults.ts); on an older base no fault fires, and the run
+# says so.
+
+on:
+  workflow_call:
+    inputs:
+      base:
+        description: 'The base commit'
+        required: true
+        type: string
+      head:
+        description: 'The head commit'
+        required: true
+        type: string
+      strict:
+        description: 'Fail on any changed run, not only on a new gate-class run'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  shard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # gate: 20,000 seeds x 8 configurations = 160,000 runs.
+          - {family: gate, start: 0, count: 2000}
+          - {family: gate, start: 2000, count: 2000}
+          - {family: gate, start: 4000, count: 2000}
+          - {family: gate, start: 6000, count: 2000}
+          - {family: gate, start: 8000, count: 2000}
+          - {family: gate, start: 10000, count: 2000}
+          - {family: gate, start: 12000, count: 2000}
+          - {family: gate, start: 14000, count: 2000}
+          - {family: gate, start: 16000, count: 2000}
+          - {family: gate, start: 18000, count: 2000}
+          # keptformat and nodestate (with the storage invariant): 16,000 runs each.
+          - {family: keptformat, start: 0, count: 2000}
+          - {family: nodestate, start: 0, count: 2000, invariant: '1'}
+          # nohold: 20,000 seeds x gc off and on = 40,000 histories.
+          - {family: nohold, start: 1, count: 5000}
+          - {family: nohold, start: 5001, count: 5000}
+          - {family: nohold, start: 10001, count: 5000}
+          - {family: nohold, start: 15001, count: 5000}
+    env:
+      CI: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.head }}
+          path: head
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.base }}
+          path: base
+      - name: Use the head's gate on the base
+        run: |
+          for p in packages/lexical-y/src/__tests__/gate packages/lexical-y/vitest.gate.config.mts scripts/lexical-y-gate.ts; do
+            rm -rf "base/$p"
+            cp -R "head/$p" "base/$p"
+          done
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: head/package.json
+      - uses: actions/setup-node@v6
+        with:
+          cache: 'pnpm'
+          cache-dependency-path: |
+            head/pnpm-lock.yaml
+            base/pnpm-lock.yaml
+          node-version: 24.x
+      - name: Install both trees
+        run: |
+          (cd head && pnpm install --frozen-lockfile)
+          (cd base && pnpm install --frozen-lockfile)
+      - name: Run the shard on both trees
+        env:
+          FAMILY: ${{ matrix.family }}
+          SEEDS: ${{ matrix.start }}:${{ matrix.count }}
+          INVARIANT: ${{ matrix.invariant }}
+          OUT: ${{ runner.temp }}/y-gate
+        run: |
+          name="$FAMILY-${{ matrix.start }}"
+          extra=()
+          if [ -n "$INVARIANT" ]; then extra=(--invariant "$INVARIANT"); fi
+          for side in base head; do
+            rc=0
+            (cd "$side" && pnpm exec tsx scripts/lexical-y-gate.ts run --family "$FAMILY" --seeds "$SEEDS" \
+              --workers 4 --out "$OUT/$side/$name" "${extra[@]}") || rc=$?
+            # 1 is the gate's verdict, read by the compare job; 3 (a worker
+            # failed) or anything else is a broken run.
+            if [ "$rc" -gt 1 ]; then
+              echo "::error::$side: the $name shard did not complete (exit $rc)"
+              tail -n 50 "$OUT/$side/$name"/vitest-part*.log || true
+              exit 1
+            fi
+          done
+      - name: Upload the shard's records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: y-gate-${{ matrix.family }}-${{ matrix.start }}
+          path: ${{ runner.temp }}/y-gate
+          if-no-files-found: ignore
+          retention-days: 14
+
+  compare:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.head }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: y-gate-*
+          path: ${{ runner.temp }}/shards
+      - name: Merge the shards
+        env:
+          SHARDS: ${{ runner.temp }}/shards
+          MERGED: ${{ runner.temp }}/merged
+        run: |
+          # <artifact>/<side>/<family>-<start>/<records>-part<N>.jsonl ->
+          # merged/<side>/<family>/<records>-part<start>-<N>.jsonl
+          for dir in "$SHARDS"/*/*/*/; do
+            side=$(basename "$(dirname "$dir")"); shard=$(basename "$dir")
+            family=${shard%-*}; start=${shard##*-}
+            mkdir -p "$MERGED/$side/$family"
+            for f in "$dir"*-part*.jsonl; do
+              [ -e "$f" ] || continue
+              b=$(basename "$f"); prefix=${b%%-part*}; part=${b##*-part}
+              cp "$f" "$MERGED/$side/$family/$prefix-part$start-$part"
+            done
+          done
+          ls -R "$MERGED" | head -n 40
+      - name: Summarize and compare
+        env:
+          MERGED: ${{ runner.temp }}/merged
+          STRICT: ${{ inputs.strict && '--strict' || '' }}
+          BASE_SHA: ${{ inputs.base }}
+          HEAD_SHA: ${{ inputs.head }}
+        run: |
+          gate() { node scripts/lexical-y-gate.ts "$@"; }
+          status=0
+          {
+            echo "## @lexical/y gate of record"
+            echo
+            echo "Base \`$BASE_SHA\`, head \`$HEAD_SHA\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ needs.shard.result }}" != success ]; then
+            echo "::error::a shard did not complete; the comparison below is partial"
+            status=1
+          fi
+          for family in gate keptformat nodestate nohold; do
+            for side in base head; do
+              [ -d "$MERGED/$side/$family" ] || { echo "::error::no $side records for $family"; status=1; continue; }
+            done
+            [ -d "$MERGED/head/$family" ] && [ -d "$MERGED/base/$family" ] || continue
+            {
+              echo
+              echo "### $family"
+              echo
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            for side in base head; do
+              rc=0
+              gate summary "$MERGED/$side/$family" > out.txt || rc=$?
+              cat out.txt | tee -a "$GITHUB_STEP_SUMMARY"
+              # The head must pass the gate on its own.
+              if [ "$side" = head ] && [ "$rc" -ne 0 ]; then status=1; fi
+            done
+            rc=0
+            gate compare "$MERGED/base/$family" "$MERGED/head/$family" $STRICT > out.txt || rc=$?
+            head -n 60 out.txt | tee -a "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            if [ "$rc" -ne 0 ]; then status=1; fi
+          done
+          exit $status
+      - name: Upload the merged records and comparisons
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: y-gate-merged
+          path: ${{ runner.temp }}/merged
+          if-no-files-found: ignore
+          retention-days: 30

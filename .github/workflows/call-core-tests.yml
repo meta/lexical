@@ -45,6 +45,49 @@ jobs:
           node-version: ${{ matrix.node-version }}
       - run: pnpm run test-unit
 
+  # A slice of @lexical/y's generated-history gate
+  # (packages/lexical-y/src/__tests__/gate/README.md) on the head alone: no
+  # run with a gate class, the error-path faults firing, and no no-hold
+  # history whose peers differ. The full gate, compared run by run with a
+  # base, runs nightly on main (y-gate-nightly.yml) and by hand on a pull
+  # request (y-gate-pr.yml).
+  y-gate-slice:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {family: gate, seeds: '0:300'}
+          - {family: keptformat, seeds: '0:300'}
+          - {family: nodestate, seeds: '0:300', invariant: '1'}
+          - {family: nohold, seeds: '1:300'}
+    env:
+      CI: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-pnpm
+        with:
+          node-version: 24.x
+      - name: Run the slice
+        env:
+          FAMILY: ${{ matrix.family }}
+          SEEDS: ${{ matrix.seeds }}
+          INVARIANT: ${{ matrix.invariant }}
+          OUT: ${{ runner.temp }}/y-gate
+        run: |
+          extra=()
+          if [ -n "$INVARIANT" ]; then extra=(--invariant "$INVARIANT"); fi
+          pnpm run test-y-gate run --family "$FAMILY" --seeds "$SEEDS" --workers 4 --out "$OUT" "${extra[@]}"
+      - name: Upload the records
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: y-gate-slice-${{ matrix.family }}
+          path: ${{ runner.temp }}/y-gate
+          if-no-files-found: ignore
+          retention-days: 14
+
   # Default browser-mode run: linux + chromium only. The extended suite
   # (tests-extended.yml) fans these out across more browsers and operating
   # systems.

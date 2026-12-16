@@ -60,3 +60,6 @@ scripts/__tests__/integration/fixtures/*/pnpm-lock.yaml
 dist-size/
 packages/lexical-website/static/dev-examples/
 packages/lexical-website/static/examples/
+
+# Run directories of the @lexical/y generated-history gate (pnpm run test-y-gate)
+/.lexical-y-gate

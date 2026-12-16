@@ -1,0 +1,68 @@
+name: '@lexical/y gate of record (pull request)'
+
+# The full generated-history gate of @lexical/y
+# (packages/lexical-y/src/__tests__/gate/README.md) on a pull request's head,
+# compared run by run with its base (the merge base with the branch it
+# targets). Run by hand from the Actions tab, by a maintainer, before a
+# @lexical/y change merges. A run that gains a gate class, a gate class on
+# the head, or error-path faults that no longer fire fails the job; with
+# `strict`, so does any changed run (the bar for a refactor).
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Pull request number'
+        required: true
+        type: string
+      strict:
+        description: 'Fail on any changed run (a refactor changes none)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  refs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      base: ${{ steps.refs.outputs.base }}
+      head: ${{ steps.refs.outputs.head }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Find the pull request's head and base
+        id: refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+        run: |
+          if ! [[ "$PR" =~ ^[1-9][0-9]{0,6}$ ]]; then
+            echo "::error::pr must be a pull request number, got '$PR'"
+            exit 1
+          fi
+          target=$(gh pr view "$PR" --json baseRefName --jq .baseRefName)
+          git fetch --no-tags origin "refs/pull/$PR/head:refs/remotes/pr/head" "+refs/heads/$target:refs/remotes/origin/$target"
+          head=$(git rev-parse refs/remotes/pr/head)
+          base=$(git merge-base "$head" "refs/remotes/origin/$target")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "Gate of record: #$PR head \`$head\` against \`$base\` (merge base with $target)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  gate:
+    needs: refs
+    uses: ./.github/workflows/call-y-gate.yml
+    with:
+      base: ${{ needs.refs.outputs.base }}
+      head: ${{ needs.refs.outputs.head }}
+      strict: ${{ inputs.strict }}

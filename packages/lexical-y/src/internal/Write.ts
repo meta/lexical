@@ -146,6 +146,7 @@ import {
   type Unit,
 } from './State';
 import {$isHeldInline} from './Structure';
+import {faultAtWriterRun} from './TestFaults';
 import {type Segment, type TextEditLog, TextReplay} from './TextEdits';
 import {type View} from './Unread';
 
@@ -734,6 +735,9 @@ export class Writer {
   }
 
   $run(): void {
+    if (__DEV__) {
+      faultAtWriterRun(this.tr, this.rewriteAll);
+    }
     const hidden = this.state.hidden;
     let held: Set<YNode> | null = null;
     if (hidden !== null) {
