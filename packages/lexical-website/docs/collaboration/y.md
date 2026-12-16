@@ -2821,8 +2821,10 @@ flowchart LR
      $getEditor().getEditorState().toJSON(),
    );
 
-   // 2. A new room holding it.
+   // 2. A new room holding it: the root's own JSON first, which carries its
+   // NodeState (the document's metadata), then its children.
    const seed = seedYState(config, () => {
+     $getRoot().updateFromJSON(json.root);
      for (const child of json.root.children) {
        $getRoot().append($parseSerializedNode(child));
      }
