@@ -782,6 +782,11 @@ class UndoHistory {
   }
 
   private readonly onDestroy = (): void => {
+    // Its owner lets it go when it stops, without a detach (dispose returns
+    // early once disposed): tell the listeners then all the same.
+    if (this.owner !== null) {
+      this.released = true;
+    }
     this.disposed = true;
     this.queued = null;
     this.releaseNow();

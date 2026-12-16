@@ -825,4 +825,43 @@ describe('YCollabExtension', () => {
     expect(later.length).toBe(1);
     expect(() => later[0]()).toThrow('subscriber');
   });
+
+  test("a createYBinding binding's history view tells its subscribers when the document is destroyed first", () => {
+    const doc = createYDoc(seeded(['one']));
+    const editor = createEditor({
+      namespace: 'undo-handoff-collab-destroy',
+      nodes: NODES,
+      onError: e => {
+        throw e;
+      },
+    });
+    const collab = createYBinding(editor, {
+      doc,
+      history: {captureTimeout: 0},
+      onStatus: () => {},
+      schemaVersion: 1,
+      synced: true,
+    });
+    const history = collab.history!;
+    let notified = 0;
+    const seen: unknown[] = [];
+    history.subscribe(() => {
+      notified++;
+      seen.push([history.canUndo, collab.history === null]);
+    });
+    editor.update(() => void $selectIn([0], 0, 3).formatText('bold'), {
+      discrete: true,
+    });
+    expect(history.canUndo).toBe(true);
+    notified = 0;
+    seen.length = 0;
+    doc.destroy();
+    collab.dispose();
+    expect([history.canUndo, notified, seen, collab.history]).toEqual([
+      false,
+      1,
+      [[false, true]],
+      null,
+    ]);
+  });
 });
