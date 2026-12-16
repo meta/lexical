@@ -787,6 +787,23 @@ export type LexicalParseJSON<S extends SerializedLexicalNode> = Pick<
   ]?: unknown;
 };
 
+/**
+ * @internal
+ *
+ * A parent's cached text as a balanced tree of its children's shares (each
+ * child's text and the double line break after it), by position: `texts`
+ * holds the leaves at `[leaves, leaves + size)` and each inner node `i` is
+ * `texts[2i] + texts[2i + 1]`, so `texts[1]` is the parent's text and a
+ * change to one child makes O(log size) concatenations, which the engine
+ * keeps as ropes (no copy of the whole text).
+ */
+export interface ChildTextIndex {
+  positions: Map<NodeKey, number>;
+  size: number;
+  leaves: number;
+  texts: string[];
+}
+
 /** @internal */
 export interface LexicalPrivateDOM {
   __lexicalTextContent?: string | undefined | null;
@@ -808,6 +825,14 @@ export interface LexicalPrivateDOM {
    * carries the canonical first text descendant.
    */
   __lexicalFirstTextKey?: NodeKey | null | undefined;
+  /**
+   * `__lexicalTextContent` by child, for a parent of many children: kept by
+   * `$reconcileChildren` so that a change to children anywhere (not only at
+   * the end) puts their text into the parent's without stepping over the
+   * other children. Valid only for the `__lexicalTextContent` written with
+   * it; any other write clears it.
+   */
+  __lexicalChildTextIndex?: ChildTextIndex | undefined;
   __lexicalLineBreak?: HTMLBRElement | HTMLImageElement | undefined | null;
   /**
    * Kind of last child recorded for this element during the previous
