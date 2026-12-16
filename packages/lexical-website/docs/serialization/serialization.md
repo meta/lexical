@@ -666,8 +666,9 @@ nodes changed or in which order their transforms ran. Updates applied with
 the normalization itself. Where it is registered, the link's and
 list item's own transforms leave lifting blocks to it, the link's and the
 list's leave merging to it, and core's shadow root transform leaves wrapping
-inline content in a paragraph to it (it wraps the root's on every update, as
-that transform does). Classes that declare
+inline content in a paragraph to it (it keeps the root's wrapped after every
+update, as that transform does, checking only the root's written children
+when the previous state is known to be normalized). Classes that declare
 nothing keep whatever they hold, and `isInline()` stays per instance for
 classes that compute it. The `OverflowNode` the character limit wraps around
 overflowing text is allowed anywhere, so it stays in its paragraph although

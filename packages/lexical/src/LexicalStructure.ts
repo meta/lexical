@@ -40,6 +40,7 @@ import {
   iterStaticNodeConfigChain,
 } from '.';
 import {$insertSibling} from './caret/LexicalCaretTree';
+import {FULL_RECONCILE} from './LexicalConstants';
 import {$removeNode} from './LexicalNode';
 import {StateConfig} from './LexicalNodeState';
 import {internalGetActiveEditor} from './LexicalUpdates';
@@ -538,9 +539,11 @@ class Normalization {
    */
   explicit = false;
   /**
-   * The roots and shadow roots whose inline children are all wrapped, as
-   * core's own shadow root transform wraps them every time it runs (on the
-   * root in every update, on a shadow root when it is written).
+   * The roots and shadow roots whose inline children are all checked and
+   * wrapped, as core's own shadow root transform wraps them every time it
+   * runs: the root in a full pass or when the committed state is not known
+   * to be normalized (otherwise only its written children are checked, the
+   * others being allowed already), a shadow root when it is written.
    */
   readonly wrapsAll = new Set<NodeKey>();
   /** Add `node`, under its current parent, to the nodes visited. */
@@ -1335,7 +1338,8 @@ function $applyRules(
   ctx: Normalization,
 ): ElementNode[] | null {
   if (rule === 'block' && checksAll && !$holdsInline(holder)) {
-    // The common case (the root in every update): one walk, no array.
+    // The common case (the root in a full pass or after a state not known to
+    // be normalized, a written shadow root): one walk, no array.
     return null;
   }
   const holderKey = holder.getKey();
@@ -1530,17 +1534,25 @@ function $normalizeDirty(
   committedNormalized: boolean,
 ): void {
   const root = $getRoot();
-  if (dirty.length === 0 && !full && !$holdsInline(root)) {
+  // Core's shadow root transform, which the extension turns off, wraps the
+  // inline children of the root in every update (Lexical runs the root's
+  // transforms whenever anything changed) and those of a shadow root that
+  // was written: so does this. When the committed state was normalized, its
+  // root holds no inline child to wrap (the pass that made it checked them
+  // all, and whether a child is allowed depends on the child alone), so only
+  // the root's children written since, which are in the path, are checked:
+  // a walk of every top-level block in every update made the cost of a
+  // typed character grow with the document.
+  const wrapsRoot = full || !committedNormalized;
+  if (dirty.length === 0 && !full && !(wrapsRoot && $holdsInline(root))) {
     return;
   }
   const ctx = new Normalization();
   ctx.full = full;
   const rootKey = root.getKey();
-  // Core's shadow root transform, which the extension turns off, wraps the
-  // inline children of the root in every update (Lexical runs the root's
-  // transforms whenever anything changed) and those of a shadow root that
-  // was written: so does this, whether or not they were written.
-  ctx.wrapsAll.add(rootKey);
+  if (wrapsRoot) {
+    ctx.wrapsAll.add(rootKey);
+  }
   ctx.path.add(rootKey);
   const committed = committedNormalized
     ? $getEditor().getEditorState()._nodeMap
@@ -1577,7 +1589,7 @@ function $normalizeDirty(
     }
   }
   dirty.length = 0;
-  if (ctx.path.size > 1 || full || $holdsInline(root)) {
+  if (ctx.path.size > 1 || full || (wrapsRoot && $holdsInline(root))) {
     $normalize(ctx, () => {
       $normalizeElement(root, ctx);
     });
@@ -1710,8 +1722,10 @@ let structureRegistrations:
  *
  * An update applied with `skipTransforms` runs no transform, so it is not
  * normalized, and a later update repairs only what it changes itself, apart
- * from the root's inline children, which every update wraps, as core's own
- * shadow root transform does. Code that applies updates that way calls
+ * from the root's inline children, which the next update checks whole and
+ * wraps, as core's own shadow root transform does (an update on a state
+ * known to be normalized checks only the root's written children). Code
+ * that applies updates that way calls
  * {@link INTERNAL_$normalizeNodeStructure} on what it changed.
  *
  * @returns A function that disposes this registration
@@ -1731,44 +1745,95 @@ export function INTERNAL_registerNodeStructure(
       dirty.push(key);
       collected.add(key);
     };
-    // Committed states that may not be normalized: the one before this
-    // registration, and any that an update applied without transforms
-    // (`skipTransforms`) changed.
-    const unnormalized = new WeakSet<EditorState>([editor.getEditorState()]);
+    // Committed states known to be normalized: those this registration's
+    // update listener saw made by an update that ran the pass, collected
+    // every node it wrote and left no written root child to wrap, and those
+    // that only moved the selection from one of them. Any other state is not
+    // known to be: the one before this registration, one an update applied
+    // without transforms (`skipTransforms`) changed, one committed through a
+    // reset (`setRootElement`) or whose node map an update replaced without
+    // marking it (`$restoreEditorState`), and one an update was made from
+    // before this listener saw it (a discrete update in a mutation
+    // listener, which runs before the update listeners).
+    const normalized = new WeakSet<EditorState>();
+    // The pending state the last pass ran on: a state that reaches the
+    // listener without one ran no transforms, however few nodes it reports
+    // dirty (a reset clears what was marked).
+    let passedOn: EditorState | null = null;
     // The first pass after registering normalizes the whole document.
     let full = true;
     const $normalizeTransform: Transform<LexicalNode> = () => {
       const all = full;
       full = false;
+      const active = $getEditor();
+      passedOn = active._pendingEditorState;
       $normalizeDirty(
         dirty,
         all,
-        !unnormalized.has($getEditor().getEditorState()),
+        // The update's state was made from the committed one by writing
+        // nodes, which are collected, unless it was set whole
+        // (`setEditorState`, an undo or redo) or every node was marked
+        // dirty: a full reconcile. A state set whole marks only the root and
+        // writes no node, so nothing is collected, and the committed state
+        // says nothing of it.
+        active._dirtyType !== FULL_RECONCILE &&
+          normalized.has(active.getEditorState()),
       );
     };
     const disposeListener = editor.registerUpdateListener(
-      ({editorState, dirtyElements, dirtyLeaves}) => {
+      ({editorState, prevEditorState, dirtyElements, dirtyLeaves}) => {
+        if (dirtyElements.size === 0 && dirtyLeaves.size === 0) {
+          // No node was marked dirty. The nodes are then the previous
+          // state's, and so is its mark, unless the update replaced the node
+          // map itself, as `$restoreEditorState` does: it swaps in a map of
+          // clones and marks nothing, so no transform ran on them. A map of
+          // other nodes holds another root (every node is cloned with it,
+          // the root included), and is not known to be normalized.
+          const nodeMap = editorState._nodeMap;
+          const prevMap = prevEditorState._nodeMap;
+          if (
+            normalized.has(prevEditorState) &&
+            (nodeMap === prevMap || nodeMap.get('root') === prevMap.get('root'))
+          ) {
+            normalized.add(editorState);
+          }
+          collected.clear();
+          passedOn = null;
+          return;
+        }
         const nodeMap = editorState._nodeMap;
-        const skipped = (key: NodeKey) =>
-          !collected.has(key) && nodeMap.has(key);
-        let complete = true;
-        for (const [key, intentional] of dirtyElements) {
-          if (intentional && key !== 'root' && skipped(key)) {
-            complete = false;
-            break;
+        // A written node the transforms did not see, or a written root child
+        // to wrap: one an update queued from a transform moved there, which
+        // runs after the last pass.
+        const unsettled = (key: NodeKey) => {
+          const node = nodeMap.get(key);
+          return (
+            node !== undefined &&
+            (!collected.has(key) ||
+              (node.__parent === 'root' && !allows('block', node)))
+          );
+        };
+        let complete = passedOn === editorState;
+        if (complete) {
+          for (const [key, intentional] of dirtyElements) {
+            if (intentional && key !== 'root' && unsettled(key)) {
+              complete = false;
+              break;
+            }
           }
         }
         if (complete) {
           for (const key of dirtyLeaves) {
-            if (skipped(key)) {
+            if (unsettled(key)) {
               complete = false;
               break;
             }
           }
         }
         collected.clear();
-        if (!complete) {
-          unnormalized.add(editorState);
+        passedOn = null;
+        if (complete) {
+          normalized.add(editorState);
         }
       },
     );
