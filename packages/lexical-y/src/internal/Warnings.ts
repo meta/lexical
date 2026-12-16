@@ -613,7 +613,7 @@ const notes: WarningNote[] = [];
  * binding derives the class first, and it is true of every editor that
  * registers the class. Every binding reports it once, where its editor has
  * the class (see `notesSince`). A warning about a value goes through
- * `noteValue` instead.
+ * `$noteValue` instead.
  */
 export function noteOnce<C extends YKnownWarningCode>(
   code: C,
@@ -726,5 +726,3 @@ export function $noteValue<C extends YKnownWarningCode>(
     noteOnce(code, message, data);
   }
 }
-/** @deprecated renamed to {@link $noteValue} by @lexical/eslint-plugin rules-of-lexical */
-export const noteValue = $noteValue;

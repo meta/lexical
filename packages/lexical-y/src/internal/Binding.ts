@@ -1867,7 +1867,7 @@ export class YBinding {
   private readonly valuesNoted = new Set<string>();
   /**
    * Takes the warnings about values that this binding's own work finds (see
-   * noteValue and guard): queued once per message.
+   * $noteValue and guard): queued once per message.
    */
   private readonly valueNotes: ValueNoteCollector = {
     noteValue: (code, message, data) => {
@@ -2310,7 +2310,7 @@ export class YBinding {
     this.registerRoot();
     // A warning about a value found in an update or read of the editor
     // outside guard (an update this binding queued) is this binding's (see
-    // noteValue).
+    // $noteValue).
     this.disposers.push(
       registerEditorValueNotes(this._editor, this.valueNotes),
     );
@@ -2802,7 +2802,7 @@ export class YBinding {
       });
     // The binding's transforms run in the editor's update, outside guard: a
     // warning about a value one finds (a group's NodeState, compared by
-    // canonicalize) is this binding's too (see noteValue). One wrapper per
+    // canonicalize) is this binding's too (see $noteValue). One wrapper per
     // transform, so that each is still one function to Lexical, whatever
     // classes it is registered for.
     const own =
@@ -4406,7 +4406,7 @@ export class YBinding {
 
   /**
    * Run the binding's own work; queued warnings are passed on after it. A
-   * warning about a value found in it is this binding's (see noteValue).
+   * warning about a value found in it is this binding's (see $noteValue).
    */
   private guard<T>(fn: () => T): T {
     this.busy++;
@@ -4431,7 +4431,7 @@ export class YBinding {
     // Warnings about classes (see noteOnce), found by any binding: each
     // binding reports each once, where its editor has the class. A value's
     // found outside every binding's work is noted the same way (see
-    // noteValue), and reported once with the ones this binding's own work
+    // $noteValue), and reported once with the ones this binding's own work
     // found, which are queued already.
     const [notes, seen] = notesSince(this.notesSeen);
     this.notesSeen = seen;
@@ -4441,7 +4441,7 @@ export class YBinding {
           continue;
         }
       } else if (this.valuesNoted.has(note.message)) {
-        // A value this binding has reported already (see noteValue).
+        // A value this binding has reported already (see $noteValue).
         continue;
       } else {
         this.valuesNoted.add(note.message);
