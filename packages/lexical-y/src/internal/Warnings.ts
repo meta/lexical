@@ -9,7 +9,12 @@
 // The warnings the binding passes to the editor's `onWarn`, as
 // `LexicalWarning`s typed by their code (see YWarning).
 
-import {LexicalWarning} from 'lexical';
+import {
+  $getEditor,
+  INTERNAL_getActiveEditorState,
+  type LexicalEditor,
+  LexicalWarning,
+} from 'lexical';
 
 /**
  * @experimental The document's layout is one this version cannot read or
@@ -645,6 +650,8 @@ export interface ValueNoteCollector {
 }
 
 let valueCollector: ValueNoteCollector | null = null;
+/** The collector of each started binding, by its editor. */
+const editorCollectors = new WeakMap<LexicalEditor, ValueNoteCollector>();
 
 /**
  * Run `fn` with `collector` taking the warnings about values found in it,
@@ -666,20 +673,58 @@ export function withValueNotes<T>(
 }
 
 /**
+ * Make `collector` take the warnings about values found in an update or a
+ * read of `editor` while no collector is active (an update its binding
+ * queued, which Lexical runs once the binding's own work has returned), until
+ * the returned function is called.
+ */
+export function registerEditorValueNotes(
+  editor: LexicalEditor,
+  collector: ValueNoteCollector,
+): () => void {
+  editorCollectors.set(editor, collector);
+  return () => {
+    if (editorCollectors.get(editor) === collector) {
+      editorCollectors.delete(editor);
+    }
+  };
+}
+
+/** The editor of the running Lexical update or read, if there is one. */
+function $activeEditor(): LexicalEditor | null {
+  if (INTERNAL_getActiveEditorState() === null) {
+    return null;
+  }
+  try {
+    return $getEditor();
+  } catch (_e) {
+    // A state read without its editor (`editorState.read(fn)`).
+    return null;
+  }
+}
+
+/**
  * Note a warning about a value (a NodeState value or a property that is not
  * plain JSON): true of one document only, so it goes to the binding whose
- * own work met the value, which reports each message once. Found outside any
- * binding's work, it is noted for the process as a class note is
- * (`noteOnce`), so that it is not lost.
+ * own work met the value, which reports each message once: the active
+ * collector's (see withValueNotes), else that of the binding of the editor
+ * whose update or read is running. Found outside any binding's work, it is
+ * noted for the process as a class note is (`noteOnce`), so that it is not
+ * lost.
  */
-export function noteValue<C extends YKnownWarningCode>(
+export function $noteValue<C extends YKnownWarningCode>(
   code: C,
   message: string,
   data: YEmittedWarningData<C>,
 ): void {
-  if (valueCollector !== null) {
-    valueCollector.noteValue(code, message, data);
+  const editor = valueCollector === null ? $activeEditor() : null;
+  const collector =
+    valueCollector ?? (editor && editorCollectors.get(editor)) ?? null;
+  if (collector !== null) {
+    collector.noteValue(code, message, data);
   } else {
     noteOnce(code, message, data);
   }
 }
+/** @deprecated renamed to {@link $noteValue} by @lexical/eslint-plugin rules-of-lexical */
+export const noteValue = $noteValue;

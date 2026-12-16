@@ -43,13 +43,15 @@ import {
 } from '../../..';
 import {readYState, seedYState} from '../../../headless';
 import {$catalogList} from '../../catalog/nodes';
-import {NODES} from '../../utils/harness';
+import {NODES, WidgetNode} from '../../utils/harness';
 
 const nState = createState('n', {parse: v => v as unknown});
 const mState = createState('m', {parse: v => v as unknown});
 const kState = createState('k', {parse: v => v as unknown});
 const gState = createState('g', {parse: v => v as unknown});
 const dState = createState('d', {parse: v => v as unknown});
+const hState = createState('h', {parse: v => v as unknown});
+const wState = createState('w', {parse: v => v as unknown});
 
 type Seen = [code: string, data: unknown][];
 
@@ -297,4 +299,38 @@ test('of two bindings on one Doc, only the one that wrote the value warns', () =
   expect(b.seen).toEqual([]);
   a.binding.dispose();
   b.binding.dispose();
+});
+
+// The binding's own editor updates that run after its listener has returned
+// (the normalization a stored array hole queues) meet values too: a node
+// stored as its own Y node with an array hole in one value and a value that
+// is not plain JSON in another.
+test('a value met in an update the binding queued is reported once, by its own binding only', () => {
+  const a = bound();
+  const b = bound();
+  a.editor.update(
+    () => {
+      const widget = new WidgetNode();
+      // eslint-disable-next-line no-sparse-arrays
+      $setState(widget, hState, [1, , 3]);
+      $setState(widget, wState, Infinity);
+      $getRoot().append(widget);
+    },
+    {discrete: true},
+  );
+  b.editor.update(() => $getRoot().append($paragraph('b')), {
+    discrete: true,
+  });
+  const c = bound();
+  c.editor.update(() => $getRoot().append($paragraph('c')), {
+    discrete: true,
+  });
+  expect(a.seen).toEqual([
+    [UNSYNCED_VALUE_WARNING, {property: 'NodeState w', reason: 'not-json'}],
+  ]);
+  expect(b.seen).toEqual([]);
+  expect(c.seen).toEqual([]);
+  for (const {binding} of [a, b, c]) {
+    binding.dispose();
+  }
 });

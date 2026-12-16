@@ -211,6 +211,7 @@ import {
   RAW_YJS_WRITE_WARNING,
   RECOVERED_READ_WARNING,
   RECOVERED_WRITE_WARNING,
+  registerEditorValueNotes,
   SELF_CHECK_WARNING,
   STORAGE_MISMATCH_WARNING,
   UNKNOWN_NODE_TYPES_WARNING,
@@ -2307,6 +2308,12 @@ export class YBinding {
     // This binding's root, registered again where it stopped before (see
     // ownsUnderRoot).
     this.registerRoot();
+    // A warning about a value found in an update or read of the editor
+    // outside guard (an update this binding queued) is this binding's (see
+    // noteValue).
+    this.disposers.push(
+      registerEditorValueNotes(this._editor, this.valueNotes),
+    );
     // The copy fix-up and index of paired runs, while this binding runs
     // (see Ident.installIdentity).
     this.disposers.push(installIdentity(this._doc));
