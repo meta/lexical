@@ -55,6 +55,11 @@ jobs:
           head=$(git rev-parse HEAD)
           if [ -n "$INPUT_BASE" ]; then
             base=$(git rev-parse --verify "$INPUT_BASE^{commit}")
+            # The shards install and run the base's code: keep it on main.
+            if ! git merge-base --is-ancestor "$base" "$head"; then
+              echo "::error::base $base is not on main's history"
+              exit 1
+            fi
           else
             base=$(gh run list --workflow y-gate-nightly.yml --branch main --status success \
               --limit 1 --json headSha --jq '.[0].headSha // empty' || true)

@@ -96,8 +96,8 @@ inside `TextNode#selectionTransform` during A's read of C's unrelated edit.
 **Error-path testing.** 30% of recipes arm a one-shot writer exception before
 mutation, through the binding's test fault hooks (`internal/TestFaults.ts`,
 called only in development builds): at the entry of A's k-th `Writer#$run`
-(k = 1, 2 or 3), or at the k-th run's first `Cursor` primitive while its
-transaction is unchanged. The recovery write then runs. About 60% of armed
+(k = 1, 2 or 3), or at the k-th run's first call of `Cursor#insert`,
+`Cursor#insertPlain` or `Cursor#delete` while its transaction is unchanged. The recovery write then runs. About 60% of armed
 faults fire; `run` fails when at least 20 runs armed one and none fired, which
 means the writes no longer reach the hooks. `unit/TestFaults.test.ts` checks
 the same in the unit suite.

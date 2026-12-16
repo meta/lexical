@@ -40,14 +40,17 @@ This file adds to the repository's [AGENTS.md](../../AGENTS.md) for work in
   `pnpm run test-y-gate compare <base-dir> <head-dir>`. A refactor changes no
   run; a fix names every run it changes. A run with a gate class
   (`storage-loss`, `typed-loss`, `divergence`) fails the gate. The full gate
-  runs on main nightly and on a pull request through `y-gate-pr.yml`.
+  runs on main nightly and on a pull request through `y-gate-pr.yml`, which
+  a maintainer starts with the head commit they reviewed; it refuses pull
+  requests from forks, which are run locally.
 - Fault injection goes through the binding's test fault hooks
   (`src/internal/TestFaults.ts`), not by patching prototypes: a hook is
-  called at the entry of `Writer#$run` and of each `Cursor` primitive that
-  changes the document, only in development builds. Keep those calls first
-  in their methods when you change them, and keep every write on those
-  paths: `unit/TestFaults.test.ts` and the gate's fault check fail
-  otherwise.
+  called at the entry of `Writer#$run` and of the `Cursor` primitives
+  `insert`, `insertPlain` and `delete`, only in development builds
+  (`Cursor#format` and `Cursor#deleteLeftOutBefore` have none, as the runs
+  of record had none there). Keep those calls first in their methods when
+  you change them: `unit/TestFaults.test.ts` and the gate's fault check fail
+  when an ordinary write stops reaching them.
 
 ## Before a pull request is ready, and before merging
 

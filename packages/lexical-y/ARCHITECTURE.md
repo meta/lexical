@@ -393,7 +393,9 @@ same" is per test and per history, not a total.
    refactor. It is not part of a default run: a slice of each family runs
    on every pull request, the full gate runs on main every night against
    the previous main, and a maintainer runs it on the pull request
-   (`y-gate-pr.yml`, from the Actions tab) before a step merges; a step is
+   (`y-gate-pr.yml`, from the Actions tab, with the reviewed head commit;
+   it refuses pull requests from forks, which are run locally) before a
+   step merges; a step is
    not merged on gates 1 to 6 alone.
 8. **A guard for a rule that moved.** For a step that moves a rule into
    one owner: a test that fails when another module decides it again,

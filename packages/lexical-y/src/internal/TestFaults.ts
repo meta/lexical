@@ -25,8 +25,9 @@ export interface TestFaultHooks {
    */
   writerRun?: (tr: Transaction, rewriteAll: boolean) => void;
   /**
-   * At the entry of each Cursor primitive that changes the document:
-   * insert, insertPlain and delete, before it changes anything.
+   * At the entry of the Cursor primitives insert, insertPlain and delete,
+   * before they change anything (not Cursor#format or
+   * Cursor#deleteLeftOutBefore).
    */
   cursorPrimitive?: (tr: Transaction) => void;
 }
