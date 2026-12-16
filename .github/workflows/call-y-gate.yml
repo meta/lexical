@@ -81,12 +81,10 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: head/package.json
+      # No dependency cache: these jobs run a pull request's code, which
+      # must not write a cache that runs on the default branch.
       - uses: actions/setup-node@v6
         with:
-          cache: 'pnpm'
-          cache-dependency-path: |
-            head/pnpm-lock.yaml
-            base/pnpm-lock.yaml
           node-version: 24.x
       - name: Install both trees
         run: |
