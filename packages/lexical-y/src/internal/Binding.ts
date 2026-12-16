@@ -219,6 +219,8 @@ import {
   UNSUPPORTED_LAYOUT_WARNING,
   UNSUPPORTED_SCHEMA_WARNING,
   UNSUPPORTED_SLOTS_WARNING,
+  type ValueNoteCollector,
+  withValueNotes,
   type YEmittedWarningData,
   type YKnownWarningCode,
   type YOtherWarningData,
@@ -1858,8 +1860,22 @@ export class YBinding {
   private schemaSeenIn: Transaction | null = null;
   /** A status change not reported to `onStatus` yet (see flushWarnings). */
   private pendingStatus: YBindingStatus | null = null;
-  /** How many of the class and value notes this binding has reported. */
+  /** How many of the class notes this binding has reported (see noteOnce). */
   private notesSeen = 0;
+  /** The messages of the value notes this binding has reported. */
+  private readonly valuesNoted = new Set<string>();
+  /**
+   * Takes the warnings about values that this binding's own work finds (see
+   * noteValue and guard): queued once per message.
+   */
+  private readonly valueNotes: ValueNoteCollector = {
+    noteValue: (code, message, data) => {
+      if (!this.valuesNoted.has(message)) {
+        this.valuesNoted.add(message);
+        this.pendingWarnings.push(new LexicalWarning(code, message, data));
+      }
+    },
+  };
   /** Counts remote transactions (a local write's self-check is skipped when one landed during it). */
   private remoteSeq = 0;
   /** Origin of read-only scans (no changes). */
@@ -4363,11 +4379,14 @@ export class YBinding {
     }
   }
 
-  /** Run the binding's own work; queued warnings are passed on after it. */
+  /**
+   * Run the binding's own work; queued warnings are passed on after it. A
+   * warning about a value found in it is this binding's (see noteValue).
+   */
   private guard<T>(fn: () => T): T {
     this.busy++;
     try {
-      return fn();
+      return withValueNotes(this.valueNotes, fn);
     } finally {
       this.busy--;
       this.flushWarnings();
@@ -4384,9 +4403,10 @@ export class YBinding {
    * development), never into Yjs or a provider.
    */
   private flushWarnings(): void {
-    // Warnings about classes and values (see noteOnce), found by any
-    // binding: each binding reports each once, a class's only where its
-    // editor has the class.
+    // Warnings about classes (see noteOnce), found by any binding: each
+    // binding reports each once, where its editor has the class. A value's
+    // found outside every binding's work is noted the same way (see
+    // noteValue); one found in this binding's work is queued already.
     const [notes, seen] = notesSince(this.notesSeen);
     this.notesSeen = seen;
     for (const note of notes) {

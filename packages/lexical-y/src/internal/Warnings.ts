@@ -44,13 +44,16 @@ export const RECOVERED_READ_WARNING = '@lexical/y/recovered-read';
 export const RECOVERED_WRITE_WARNING = '@lexical/y/recovered-write';
 /**
  * @experimental A class whose declarations make it a line, a format or a
- * group is stored as a nested node. Once per class and reason. `data`:
+ * group is stored as a nested node. Reported by every binding whose editor
+ * has the class, once per binding, class and reason. `data`:
  * YNestedFallbackData.
  */
 export const NESTED_FALLBACK_WARNING = '@lexical/y/nested-fallback';
 /**
  * @experimental A node property or NodeState value is not plain JSON, so it
- * is not synchronized. Once per property. `data`: YUnsyncedValueData.
+ * is not synchronized. Reported only by the binding (or headless call) whose
+ * own read or write met the value, once per binding and property. `data`:
+ * YUnsyncedValueData.
  */
 export const UNSYNCED_VALUE_WARNING = '@lexical/y/unsynced-value';
 /**
@@ -600,9 +603,12 @@ const noted = new Set<string>();
 const notes: WarningNote[] = [];
 
 /**
- * Note a warning about a class or a value, once per message in the process
- * (what is found about a class is cached with it, so it is found once): every
- * binding reports it once (see `notesSince`).
+ * Note a warning about a class, once per message in the process: what is
+ * found about a class is cached with it, so it is found once, by whichever
+ * binding derives the class first, and it is true of every editor that
+ * registers the class. Every binding reports it once, where its editor has
+ * the class (see `notesSince`). A warning about a value goes through
+ * `noteValue` instead.
  */
 export function noteOnce<C extends YKnownWarningCode>(
   code: C,
@@ -618,10 +624,62 @@ export function noteOnce<C extends YKnownWarningCode>(
 /**
  * The notes made since a binding last took them (`seen` of them, oldest
  * first), and the new count. The list only grows by distinct messages, so it
- * stays as small as the set of classes and properties warned about.
+ * stays as small as the set of classes warned about.
  */
 export function notesSince(
   seen: number,
 ): [notes: readonly WarningNote[], seen: number] {
   return [notes.slice(seen), notes.length];
+}
+
+/**
+ * Who reports a warning about a value: the binding (a headless call's
+ * included) whose own read, write or seed is running (see `withValueNotes`).
+ */
+export interface ValueNoteCollector {
+  noteValue<C extends YKnownWarningCode>(
+    code: C,
+    message: string,
+    data: YEmittedWarningData<C>,
+  ): void;
+}
+
+let valueCollector: ValueNoteCollector | null = null;
+
+/**
+ * Run `fn` with `collector` taking the warnings about values found in it,
+ * then put back the collector that was active before (another binding's,
+ * when one binding's work runs inside another's: a transaction on a shared
+ * document, an update of another editor; or the same one, re-entered).
+ */
+export function withValueNotes<T>(
+  collector: ValueNoteCollector,
+  fn: () => T,
+): T {
+  const prev = valueCollector;
+  valueCollector = collector;
+  try {
+    return fn();
+  } finally {
+    valueCollector = prev;
+  }
+}
+
+/**
+ * Note a warning about a value (a NodeState value or a property that is not
+ * plain JSON): true of one document only, so it goes to the binding whose
+ * own work met the value, which reports each message once. Found outside any
+ * binding's work, it is noted for the process as a class note is
+ * (`noteOnce`), so that it is not lost.
+ */
+export function noteValue<C extends YKnownWarningCode>(
+  code: C,
+  message: string,
+  data: YEmittedWarningData<C>,
+): void {
+  if (valueCollector !== null) {
+    valueCollector.noteValue(code, message, data);
+  } else {
+    noteOnce(code, message, data);
+  }
 }

@@ -30,6 +30,7 @@ import {
 import {
   NESTED_FALLBACK_WARNING,
   noteOnce,
+  noteValue,
   UNSYNCED_VALUE_WARNING,
   type YNestedFallbackData,
 } from './Warnings';
@@ -1283,7 +1284,8 @@ function putValue(attrs: Attrs, key: string, value: unknown, what: string) {
   }
   const plain = toPlainJSON(value);
   if (plain === undefined) {
-    noteOnce(UNSYNCED_VALUE_WARNING, `${what} is not plain JSON`, {
+    // True of this document only: reported by the binding writing it.
+    noteValue(UNSYNCED_VALUE_WARNING, `${what} is not plain JSON`, {
       property: what,
       reason: 'not-json',
     });

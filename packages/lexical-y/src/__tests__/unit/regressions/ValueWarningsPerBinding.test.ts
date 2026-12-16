@@ -1,0 +1,230 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+// @vitest-environment node
+
+// A warning about a value (UNSYNCED_VALUE_WARNING: a NodeState value or a
+// node property that is not plain JSON) is true of one document only, so it
+// goes only to the binding, or headless call, whose own read or write met
+// the value, once per binding and property. A warning about a class
+// (NESTED_FALLBACK_WARNING) is true of every editor that registers the class,
+// so every such binding still reports it once.
+//
+// Before: both were noted once per message in the process and replayed to
+// every binding, so once any document in the process wrote a value that is
+// not plain JSON, every later seed, read or edit in the process, of any
+// document, reported that value's warning as its own (a downstream app's
+// report, reproduced in its four steps by the first test, which runs first
+// so that nothing earlier in this file has noted the value).
+
+import {LinkNode} from '@lexical/link';
+import {
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
+  $setState,
+  createEditor,
+  createState,
+  type LexicalEditor,
+  type LexicalWarning,
+} from 'lexical';
+import {expect, test} from 'vitest';
+
+import {
+  createYDoc,
+  NESTED_FALLBACK_WARNING,
+  UNSYNCED_VALUE_WARNING,
+  YBinding,
+} from '../../..';
+import {readYState, seedYState} from '../../../headless';
+import {NODES} from '../../utils/harness';
+
+const nState = createState('n', {parse: v => v as unknown});
+const mState = createState('m', {parse: v => v as unknown});
+const kState = createState('k', {parse: v => v as unknown});
+
+type Seen = [code: string, data: unknown][];
+
+function collector(): [Seen, (warning: LexicalWarning) => void] {
+  const seen: Seen = [];
+  return [
+    seen,
+    warning => {
+      seen.push([warning.code, warning.data]);
+    },
+  ];
+}
+
+function $paragraph(text: string) {
+  return $createParagraphNode().append($createTextNode(text));
+}
+
+test("a downstream app's report: one document's value is not every later headless call's warning", () => {
+  const seed = ($build: () => void): [Uint8Array, Seen] => {
+    const [seen, onWarn] = collector();
+    const state = seedYState({nodes: NODES, onWarn, schemaVersion: 1}, $build);
+    return [state, seen];
+  };
+  // 1. A plain document.
+  const [plain, first] = seed(() => {
+    $getRoot().append($paragraph('plain'));
+  });
+  expect.soft(first).toEqual([]);
+  // 2. A document with NodeState n = Infinity.
+  const [, second] = seed(() => {
+    const p = $paragraph('infinite');
+    $setState(p, nState, Infinity);
+    $getRoot().append(p);
+  });
+  expect
+    .soft(second)
+    .toEqual([
+      [UNSYNCED_VALUE_WARNING, {property: 'NodeState n', reason: 'not-json'}],
+    ]);
+  // 3. A plain document again.
+  const [, third] = seed(() => {
+    $getRoot().append($paragraph('plain again'));
+  });
+  expect.soft(third).toEqual([]);
+  // 4. A read of the state of step 1.
+  const [fourth, onWarn] = collector();
+  expect(
+    readYState(plain, {nodes: NODES, onWarn, schemaVersion: 1}, () =>
+      $getRoot().getTextContent(),
+    ),
+  ).toBe('plain');
+  expect.soft(fourth).toEqual([]);
+});
+
+function bound(nodes = NODES): {
+  binding: YBinding;
+  editor: LexicalEditor;
+  seen: Seen;
+} {
+  const [seen, onWarn] = collector();
+  const editor = createEditor({
+    namespace: 'value-warnings',
+    nodes,
+    onError: error => {
+      throw error;
+    },
+    onWarn: warning => onWarn(warning as LexicalWarning),
+  });
+  const binding = new YBinding(editor, createYDoc(), {
+    onStatus: null,
+    schemaVersion: 1,
+  });
+  binding.start();
+  editor.update(() => $getRoot().clear().append($paragraph('start')), {
+    discrete: true,
+  });
+  binding.initialize();
+  return {binding, editor, seen};
+}
+
+test('of two live bindings in one process, only the one that wrote the value warns', () => {
+  const a = bound();
+  const b = bound();
+  a.editor.update(
+    () => {
+      const p = $paragraph('a');
+      $setState(p, mState, Infinity);
+      $getRoot().append(p);
+    },
+    {discrete: true},
+  );
+  // b's own work goes on after a's write: it reports nothing of a's value.
+  b.editor.update(() => $getRoot().append($paragraph('b')), {
+    discrete: true,
+  });
+  expect(a.seen).toEqual([
+    [UNSYNCED_VALUE_WARNING, {property: 'NodeState m', reason: 'not-json'}],
+  ]);
+  expect(b.seen).toEqual([]);
+  // A binding made after a's write does not report it either.
+  const c = bound();
+  c.editor.update(() => $getRoot().append($paragraph('c')), {
+    discrete: true,
+  });
+  expect(c.seen).toEqual([]);
+  // b writing a value of its own reports that one, once.
+  b.editor.update(
+    () => {
+      const p = $paragraph('b2');
+      $setState(p, mState, Infinity);
+      $getRoot().append(p);
+    },
+    {discrete: true},
+  );
+  expect(b.seen).toEqual([
+    [UNSYNCED_VALUE_WARNING, {property: 'NodeState m', reason: 'not-json'}],
+  ]);
+  expect(c.seen).toEqual([]);
+  for (const {binding} of [a, b, c]) {
+    binding.dispose();
+  }
+});
+
+test('a binding that meets the same value twice warns once', () => {
+  const a = bound();
+  for (const text of ['one', 'two']) {
+    a.editor.update(
+      () => {
+        const p = $paragraph(text);
+        $setState(p, kState, Infinity);
+        $getRoot().append(p);
+      },
+      {discrete: true},
+    );
+  }
+  expect(a.seen).toEqual([
+    [UNSYNCED_VALUE_WARNING, {property: 'NodeState k', reason: 'not-json'}],
+  ]);
+  a.binding.dispose();
+});
+
+class OwnMergeLinkPerBinding extends LinkNode {
+  static getType() {
+    return 'test_own_merge_link_per_binding';
+  }
+  static clone(node: OwnMergeLinkPerBinding) {
+    return new OwnMergeLinkPerBinding(node.__url, {}, node.__key);
+  }
+  shouldMergeAdjacentLink() {
+    return false;
+  }
+}
+
+test('a class note still reaches every binding whose editor has the class', () => {
+  const withClass = [
+    bound([...NODES, OwnMergeLinkPerBinding]),
+    bound([...NODES, OwnMergeLinkPerBinding]),
+  ];
+  const without = bound();
+  const later = bound([...NODES, OwnMergeLinkPerBinding]);
+  for (const {editor} of [...withClass, without, later]) {
+    editor.update(() => $getRoot().append($paragraph('more')), {
+      discrete: true,
+    });
+  }
+  const note = [
+    NESTED_FALLBACK_WARNING,
+    {
+      method: 'shouldMergeAdjacentLink',
+      reason: 'merge-override',
+      type: 'test_own_merge_link_per_binding',
+    },
+  ];
+  for (const {seen} of [...withClass, later]) {
+    expect(seen).toEqual([note]);
+  }
+  expect(without.seen).toEqual([]);
+  for (const {binding} of [...withClass, without, later]) {
+    binding.dispose();
+  }
+});
