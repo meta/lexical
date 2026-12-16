@@ -674,9 +674,9 @@ export function withValueNotes<T>(
 
 /**
  * Make `collector` take the warnings about values found in an update or a
- * read of `editor` while no collector is active (an update its binding
- * queued, which Lexical runs once the binding's own work has returned), until
- * the returned function is called.
+ * read of `editor` (its binding's transforms, an update its binding queued,
+ * which Lexical runs once the binding's own work has returned, even inside
+ * another binding's work), until the returned function is called.
  */
 export function registerEditorValueNotes(
   editor: LexicalEditor,
@@ -706,20 +706,22 @@ function $activeEditor(): LexicalEditor | null {
 /**
  * Note a warning about a value (a NodeState value or a property that is not
  * plain JSON): true of one document only, so it goes to the binding whose
- * own work met the value, which reports each message once: the active
- * collector's (see withValueNotes), else that of the binding of the editor
- * whose update or read is running. Found outside any binding's work, it is
- * noted for the process as a class note is (`noteOnce`), so that it is not
- * lost.
+ * own work met the value, which reports each message once. That is the
+ * binding of the editor whose update or read is running (the value is read
+ * from that editor's state, so it is that binding's document, whichever
+ * binding's work the update runs inside), else the active collector's (a
+ * binding's Yjs work, which runs without an active editor; see
+ * withValueNotes). Found outside any binding's work, it is noted for the
+ * process as a class note is (`noteOnce`), so that it is not lost.
  */
 export function $noteValue<C extends YKnownWarningCode>(
   code: C,
   message: string,
   data: YEmittedWarningData<C>,
 ): void {
-  const editor = valueCollector === null ? $activeEditor() : null;
+  const editor = $activeEditor();
   const collector =
-    valueCollector ?? (editor && editorCollectors.get(editor)) ?? null;
+    (editor && editorCollectors.get(editor)) ?? valueCollector ?? null;
   if (collector !== null) {
     collector.noteValue(code, message, data);
   } else {

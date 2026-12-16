@@ -2309,8 +2309,8 @@ export class YBinding {
     // ownsUnderRoot).
     this.registerRoot();
     // A warning about a value found in an update or read of the editor
-    // outside guard (an update this binding queued) is this binding's (see
-    // $noteValue).
+    // (this binding's transforms, an update it queued) is this binding's
+    // (see $noteValue).
     this.disposers.push(
       registerEditorValueNotes(this._editor, this.valueNotes),
     );
@@ -2800,41 +2800,23 @@ export class YBinding {
           }
         }
       });
-    // The binding's transforms run in the editor's update, outside guard: a
-    // warning about a value one finds (a group's NodeState, compared by
-    // canonicalize) is this binding's too (see $noteValue). One wrapper per
-    // transform, so that each is still one function to Lexical, whatever
-    // classes it is registered for.
-    const own =
-      <T extends LexicalNode>(transform: Transform<T>): Transform<T> =>
-      node =>
-        withValueNotes(this.valueNotes, () => transform(node));
-    const ownNoteTransformed = own(noteTransformed);
-    const ownSettleTextFields = own(settleTextFields);
-    const ownWrapSlotShadowRootInline = own($wrapSlotShadowRootInline);
-    const ownCanonicalize = own(canonicalize);
-    const ownMarkGroupOfItem = own(markGroupOfItem);
-    const ownSplitLineBreaks = own($splitLineBreaks);
     for (const {klass} of this._editor._nodes.values()) {
       if (klass.prototype instanceof ElementNode) {
         this.disposers.push(
-          this._editor.registerNodeTransform(klass, ownNoteTransformed),
-          this._editor.registerNodeTransform(klass, ownSettleTextFields),
+          this._editor.registerNodeTransform(klass, noteTransformed),
+          this._editor.registerNodeTransform(klass, settleTextFields),
           // The node structure normalization never reaches a named slot.
-          this._editor.registerNodeTransform(
-            klass,
-            ownWrapSlotShadowRootInline,
-          ),
+          this._editor.registerNodeTransform(klass, $wrapSlotShadowRootInline),
         );
       }
       const spec = getGroupSpec(klass);
       if (spec !== null && spec.klass === klass) {
         this.disposers.push(
-          this._editor.registerNodeTransform(klass, ownCanonicalize),
+          this._editor.registerNodeTransform(klass, canonicalize),
         );
         for (const item of spec.items) {
           this.disposers.push(
-            this._editor.registerNodeTransform(item, ownMarkGroupOfItem),
+            this._editor.registerNodeTransform(item, markGroupOfItem),
           );
         }
       }
@@ -2848,7 +2830,7 @@ export class YBinding {
         this.disposers.push(
           this._editor.registerNodeTransform(
             klass as Klass<TextNode>,
-            ownSplitLineBreaks,
+            $splitLineBreaks,
           ),
         );
       }
@@ -9531,9 +9513,7 @@ export class YBinding {
           editor._updateTags.size === 0
         ) {
           this.pending.delete('normalize');
-          // Queued, so it may run inside another binding's work: a value it
-          // meets is still this binding's (see $noteValue).
-          withValueNotes(this.valueNotes, () => this.$normalize());
+          this.$normalize();
         }
       },
       {discrete: true},
@@ -9542,10 +9522,7 @@ export class YBinding {
 
   /** The author's normalization, once the editor is idle (see runPending). */
   private normalizeUntransformed(): void {
-    this._editor.update(
-      () => withValueNotes(this.valueNotes, () => this.$normalize()),
-      {discrete: true},
-    );
+    this._editor.update(() => this.$normalize(), {discrete: true});
   }
 
   /**

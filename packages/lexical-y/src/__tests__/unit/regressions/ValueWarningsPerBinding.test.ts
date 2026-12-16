@@ -55,6 +55,7 @@ const hState = createState('h', {parse: v => v as unknown});
 const wState = createState('w', {parse: v => v as unknown});
 const qState = createState('q', {parse: v => v as unknown});
 const rState = createState('r', {parse: v => v as unknown});
+const tState = createState('t', {parse: v => v as unknown});
 
 type Seen = [code: string, data: unknown][];
 
@@ -385,6 +386,56 @@ test("a binding's queued update run inside another binding's work is still its o
   expect(edited).toBe(true);
   expect(x.seen).toEqual([
     [UNSYNCED_VALUE_WARNING, {property: 'NodeState r', reason: 'not-json'}],
+  ]);
+  expect(seenY).toEqual([]);
+  x.binding.dispose();
+  bindingY.dispose();
+});
+
+// The same nesting with a group: x's transforms compare its two lists inside
+// y's work.
+test("a binding's transforms run inside another binding's work are still its own", () => {
+  const x = bound();
+  const stored = seedYState(
+    {nodes: NODES, onWarn: null, schemaVersion: 1},
+    () => {
+      $getRoot().append($paragraph('stored'));
+    },
+  );
+  const [seenY, onWarnY] = collector();
+  const editorY = createEditor({
+    namespace: 'value-warnings-y-group',
+    nodes: NODES,
+    onError: error => {
+      throw error;
+    },
+    onWarn: warning => onWarnY(warning as LexicalWarning),
+  });
+  let edited = false;
+  editorY.registerUpdateListener(() => {
+    if (!edited) {
+      edited = true;
+      x.editor.update(
+        () => {
+          const first = $catalogList('bullet');
+          $setState(first, tState, Infinity);
+          $getRoot().append(first, $catalogList('bullet', 4));
+        },
+        {discrete: true},
+      );
+    }
+  });
+  const docY = createYDoc();
+  const bindingY = new YBinding(editorY, docY, {
+    onStatus: null,
+    schemaVersion: 1,
+  });
+  bindingY.start();
+  Y.applyUpdate(docY, stored);
+  bindingY.initialize();
+  expect(edited).toBe(true);
+  expect(x.seen).toEqual([
+    [UNSYNCED_VALUE_WARNING, {property: 'NodeState t', reason: 'not-json'}],
   ]);
   expect(seenY).toEqual([]);
   x.binding.dispose();
