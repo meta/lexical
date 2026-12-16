@@ -146,6 +146,26 @@ export class State {
    * until a write finds they no longer hold any.
    */
   readonly holders = new Set<NodeKey>();
+  /**
+   * Per stored container (by key, the root's included): the elements an
+   * editor update changed (cloned) in it, and the nodes whose units a read
+   * set in it, since a structural write of it last described it (see
+   * Writer#$structureWindow): only there may its stored units differ from
+   * what the writer would write for the editor's nodes. Kept per container,
+   * so that a write reads and settles only its own.
+   */
+  readonly unsettled = new Map<NodeKey, Set<NodeKey>>();
+  /**
+   * Stored containers (by key, the root's included) whose next structural
+   * write writes all of them (see Writer#$structureWindow): those a commit
+   * the binding did not write changed (SKIP_COLLAB_TAG, or a local change
+   * kept while it does not write), and every container after BlockIdExtension
+   * is turned on or off. Why: such a change leaves stored units that differ
+   * from the editor's nodes where nothing written marks them (a line write
+   * settles a line by its own fields, not its place), so only the whole
+   * write, which compares every child, is sure to write it.
+   */
+  readonly wholeNext = new Set<NodeKey>();
   /** Stored nodes (b: and i:) by Lexical key, and back. */
   readonly yByKey = new Map<NodeKey, YNode>();
   keyByY = new WeakMap<YNode, NodeKey>();
@@ -277,8 +297,21 @@ export class State {
     this.inlineRunStart.delete(key);
     const cs = this.containers.get(y);
     if (cs !== undefined) {
-      if (cs.key !== key && this.csByKey.get(cs.key) === cs) {
-        this.csByKey.delete(cs.key);
+      if (cs.key !== key) {
+        if (this.csByKey.get(cs.key) === cs) {
+          this.csByKey.delete(cs.key);
+        }
+        if (this.wholeNext.delete(cs.key)) {
+          this.wholeNext.add(key);
+        }
+        // Its unsettled nodes go with it, under its new key.
+        const unsettled = this.unsettled.get(cs.key);
+        if (unsettled !== undefined) {
+          this.unsettled.delete(cs.key);
+          for (const k of unsettled) {
+            this.noteUnsettled(key, k);
+          }
+        }
       }
       cs.key = key;
       this.csByKey.set(key, cs);
@@ -322,6 +355,8 @@ export class State {
       this.containers.delete(y);
       if (this.csByKey.get(key) === cs) {
         this.csByKey.delete(key);
+        this.unsettled.delete(key);
+        this.wholeNext.delete(key);
       }
       for (const u of cs.units) {
         this.dropUnit(u);
@@ -352,6 +387,10 @@ export class State {
     const unitByEnd = new Map(this.unitByEnd);
     const unitByKey = new Map(this.unitByKey);
     const holders = new Set(this.holders);
+    const unsettled = new Map(
+      [...this.unsettled].map(([k, keys]) => [k, new Set(keys)] as const),
+    );
+    const wholeNext = new Set(this.wholeNext);
     const segments = new Map(this.segments);
     const refresh = new Set(this.refresh);
     const inlineRunStart = new Map(this.inlineRunStart);
@@ -378,6 +417,9 @@ export class State {
       refill(this.unitByEnd, unitByEnd);
       refill(this.unitByKey, unitByKey);
       refillSet(this.holders, holders);
+      this.unsettled.clear();
+      unsettled.forEach((keys, k) => this.unsettled.set(k, new Set(keys)));
+      refillSet(this.wholeNext, wholeNext);
       refill(this.segments, segments);
       refillSet(this.refresh, refresh);
       refill(this.inlineRunStart, inlineRunStart);
@@ -392,6 +434,37 @@ export class State {
       }
       ids();
     };
+  }
+
+  /** Note node `key` unsettled in the container keyed `container`. */
+  noteUnsettled(container: NodeKey, key: NodeKey): void {
+    let keys = this.unsettled.get(container);
+    if (keys === undefined) {
+      keys = new Set();
+      this.unsettled.set(container, keys);
+    }
+    keys.add(key);
+  }
+
+  /**
+   * The key of the stored container (or the root) that holds node `key` in
+   * `nodeMap`, or null: the container whose structural write settles it.
+   */
+  containerKeyIn(
+    nodeMap: ReadonlyMap<NodeKey, LexicalNode>,
+    key: NodeKey,
+  ): NodeKey | null {
+    for (let n = nodeMap.get(key); n !== undefined;) {
+      const parent = n.__parent;
+      if (parent === null) {
+        return null;
+      }
+      if (parent === 'root' || this.csByKey.has(parent)) {
+        return parent;
+      }
+      n = nodeMap.get(parent);
+    }
+    return null;
   }
 
   newCS(y: YNode, key: NodeKey, kind: Kind): CS {
@@ -414,6 +487,8 @@ export class State {
     this.unitByEnd.clear();
     this.unitByKey.clear();
     this.holders.clear();
+    this.unsettled.clear();
+    this.wholeNext.clear();
     this.yByKey.clear();
     this.segments.clear();
     this.refresh.clear();
