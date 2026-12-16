@@ -496,11 +496,8 @@ describe('root NodeState: written by another client, then edited', () => {
       });
       for (const peer of t.peers) {
         expect(peer.binding.status).toBe('active');
-        // (Notes of values that are not plain JSON are made once per
-        // process and reach every binding: another test makes them.)
-        expect(
-          peer.warnings.filter(w => !w.includes('is not plain JSON')),
-        ).toEqual([]);
+        // (A value note another test makes stays with its binding, D143.)
+        expect(peer.warnings).toEqual([]);
       }
       await expectConverged(t.peers);
     });
