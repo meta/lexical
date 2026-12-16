@@ -2793,23 +2793,41 @@ export class YBinding {
           }
         }
       });
+    // The binding's transforms run in the editor's update, outside guard: a
+    // warning about a value one finds (a group's NodeState, compared by
+    // canonicalize) is this binding's too (see noteValue). One wrapper per
+    // transform, so that each is still one function to Lexical, whatever
+    // classes it is registered for.
+    const own =
+      <T extends LexicalNode>(transform: Transform<T>): Transform<T> =>
+      node =>
+        withValueNotes(this.valueNotes, () => transform(node));
+    const ownNoteTransformed = own(noteTransformed);
+    const ownSettleTextFields = own(settleTextFields);
+    const ownWrapSlotShadowRootInline = own($wrapSlotShadowRootInline);
+    const ownCanonicalize = own(canonicalize);
+    const ownMarkGroupOfItem = own(markGroupOfItem);
+    const ownSplitLineBreaks = own($splitLineBreaks);
     for (const {klass} of this._editor._nodes.values()) {
       if (klass.prototype instanceof ElementNode) {
         this.disposers.push(
-          this._editor.registerNodeTransform(klass, noteTransformed),
-          this._editor.registerNodeTransform(klass, settleTextFields),
+          this._editor.registerNodeTransform(klass, ownNoteTransformed),
+          this._editor.registerNodeTransform(klass, ownSettleTextFields),
           // The node structure normalization never reaches a named slot.
-          this._editor.registerNodeTransform(klass, $wrapSlotShadowRootInline),
+          this._editor.registerNodeTransform(
+            klass,
+            ownWrapSlotShadowRootInline,
+          ),
         );
       }
       const spec = getGroupSpec(klass);
       if (spec !== null && spec.klass === klass) {
         this.disposers.push(
-          this._editor.registerNodeTransform(klass, canonicalize),
+          this._editor.registerNodeTransform(klass, ownCanonicalize),
         );
         for (const item of spec.items) {
           this.disposers.push(
-            this._editor.registerNodeTransform(item, markGroupOfItem),
+            this._editor.registerNodeTransform(item, ownMarkGroupOfItem),
           );
         }
       }
@@ -2823,7 +2841,7 @@ export class YBinding {
         this.disposers.push(
           this._editor.registerNodeTransform(
             klass as Klass<TextNode>,
-            $splitLineBreaks,
+            ownSplitLineBreaks,
           ),
         );
       }
@@ -4406,18 +4424,24 @@ export class YBinding {
     // Warnings about classes (see noteOnce), found by any binding: each
     // binding reports each once, where its editor has the class. A value's
     // found outside every binding's work is noted the same way (see
-    // noteValue); one found in this binding's work is queued already.
+    // noteValue), and reported once with the ones this binding's own work
+    // found, which are queued already.
     const [notes, seen] = notesSince(this.notesSeen);
     this.notesSeen = seen;
     for (const note of notes) {
-      if (
-        note.code !== NESTED_FALLBACK_WARNING ||
-        this._editor._nodes.has(note.data.type)
-      ) {
-        this.pendingWarnings.push(
-          new LexicalWarning(note.code, note.message, note.data),
-        );
+      if (note.code === NESTED_FALLBACK_WARNING) {
+        if (!this._editor._nodes.has(note.data.type)) {
+          continue;
+        }
+      } else if (this.valuesNoted.has(note.message)) {
+        // A value this binding has reported already (see noteValue).
+        continue;
+      } else {
+        this.valuesNoted.add(note.message);
       }
+      this.pendingWarnings.push(
+        new LexicalWarning(note.code, note.message, note.data),
+      );
     }
     const doc = this._doc;
     if (

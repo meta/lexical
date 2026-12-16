@@ -42,11 +42,14 @@ import {
   YBinding,
 } from '../../..';
 import {readYState, seedYState} from '../../../headless';
+import {$catalogList} from '../../catalog/nodes';
 import {NODES} from '../../utils/harness';
 
 const nState = createState('n', {parse: v => v as unknown});
 const mState = createState('m', {parse: v => v as unknown});
 const kState = createState('k', {parse: v => v as unknown});
+const gState = createState('g', {parse: v => v as unknown});
+const dState = createState('d', {parse: v => v as unknown});
 
 type Seen = [code: string, data: unknown][];
 
@@ -101,7 +104,11 @@ test("a downstream app's report: one document's value is not every later headles
   expect.soft(fourth).toEqual([]);
 });
 
-function bound(nodes = NODES): {
+function bound(
+  nodes = NODES,
+  doc = createYDoc(),
+  root?: string,
+): {
   binding: YBinding;
   editor: LexicalEditor;
   seen: Seen;
@@ -115,8 +122,9 @@ function bound(nodes = NODES): {
     },
     onWarn: warning => onWarn(warning as LexicalWarning),
   });
-  const binding = new YBinding(editor, createYDoc(), {
+  const binding = new YBinding(editor, doc, {
     onStatus: null,
+    root: root === undefined ? undefined : doc.get(root),
     schemaVersion: 1,
   });
   binding.start();
@@ -227,4 +235,66 @@ test('a class note still reaches every binding whose editor has the class', () =
   for (const {binding} of [...withClass, without, later]) {
     binding.dispose();
   }
+});
+
+// A group's value is also met by the binding's transforms, in the editor's
+// own update (canonicalize compares a group with the group next to it), not
+// only by its writes: two adjacent lists of each type, the first with the
+// value.
+test("a value on a group, which the binding's transforms compare, is reported once, by its own binding or call only", () => {
+  for (const type of ['bullet', 'number', 'check'] as const) {
+    const $lists = () => {
+      const first = $catalogList(type);
+      $setState(first, gState, Infinity);
+      $getRoot().append(first, $catalogList(type, 4));
+    };
+    const [seeded, onWarn] = collector();
+    seedYState({nodes: NODES, onWarn, schemaVersion: 1}, $lists);
+    expect(seeded).toEqual([
+      [UNSYNCED_VALUE_WARNING, {property: 'NodeState g', reason: 'not-json'}],
+    ]);
+    const [plain, onPlainWarn] = collector();
+    seedYState({nodes: NODES, onWarn: onPlainWarn, schemaVersion: 1}, () => {
+      $getRoot().append($catalogList(type));
+    });
+    expect(plain).toEqual([]);
+
+    const a = bound();
+    const b = bound();
+    a.editor.update($lists, {discrete: true});
+    b.editor.update(() => $getRoot().append($catalogList(type)), {
+      discrete: true,
+    });
+    expect(a.seen).toEqual([
+      [UNSYNCED_VALUE_WARNING, {property: 'NodeState g', reason: 'not-json'}],
+    ]);
+    expect(b.seen).toEqual([]);
+    a.binding.dispose();
+    b.binding.dispose();
+  }
+});
+
+// Two bindings on one Doc, under two roots: a's write is a transaction on
+// the Doc, which runs b's work (its afterTransaction) inside a's.
+test('of two bindings on one Doc, only the one that wrote the value warns', () => {
+  const doc = createYDoc();
+  const a = bound(NODES, doc, 'root-a');
+  const b = bound(NODES, doc, 'root-b');
+  a.editor.update(
+    () => {
+      const p = $paragraph('a');
+      $setState(p, dState, Infinity);
+      $getRoot().append(p);
+    },
+    {discrete: true},
+  );
+  b.editor.update(() => $getRoot().append($paragraph('b')), {
+    discrete: true,
+  });
+  expect(a.seen).toEqual([
+    [UNSYNCED_VALUE_WARNING, {property: 'NodeState d', reason: 'not-json'}],
+  ]);
+  expect(b.seen).toEqual([]);
+  a.binding.dispose();
+  b.binding.dispose();
 });
