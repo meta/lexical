@@ -46,7 +46,7 @@
 // place, off the text, or only to another node, and keystrokes that did not
 // land at the caret. A peer left with Yjs structs waiting for others after a
 // full sync fails as its own class, labeled `pending structs after a full sync
-// (yjs#824)` (a Yjs 14 rc.29 effect, fixed by the unmerged yjs#827); a
+// (yjs#824)` (a Yjs 14 rc.29 to rc.31 effect, fixed by the unmerged yjs#827); a
 // paragraph's text format or style derived from A's DOM selection, when it is
 // all that differs, is counted, not failed (it depends on the editor's
 // reconcile history, on main too).
@@ -690,9 +690,9 @@ async function session(
 
   /**
    * Peers left with Yjs structs that wait for others after a full sync: a
-   * Yjs 14 rc.29 class (yjs#824, fixed by yjs#827) in which that peer lacks
-   * updates it has received. Labeled, so that it is not taken for the
-   * binding's.
+   * Yjs 14 rc.29 to rc.31 class (yjs#824, fixed by yjs#827) in which that
+   * peer lacks updates it has received. Labeled, so that it is not taken
+   * for the binding's.
    */
   const checkPending = (step: number) => {
     const waiting = t.peers.filter(

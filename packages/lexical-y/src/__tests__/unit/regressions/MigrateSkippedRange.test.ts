@@ -9,7 +9,7 @@
 // @vitest-environment node
 
 // A relay whose stored state holds a skipped range still migrates (found
-// by the migration project's protocol lane as MG-proto-1). Yjs 14 (rc.29)
+// by the migration project's protocol lane as MG-proto-1). Yjs 14 (rc.29 to rc.31)
 // integrates an item whose own client's earlier clocks are missing when its
 // origins are known, recording a skip; a provider that sends a local update
 // before its sync step 2 (y-websocket's order) gives a relay exactly that
