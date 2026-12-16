@@ -869,8 +869,11 @@ and
 ## What changes when you turn on collaboration
 
 Because a paragraph, heading or list item is stored as text followed by a
-marker, it can only hold inline content: text, line breaks, links and inline
-decorators. Stock Lexical does not stop a block from ending up inside one, so
+marker, it holds inline content: text, line breaks, links and inline
+decorators. A list item also keeps a block element it holds (a table, a code
+block, a quote, a heading), stored as a node inside the item's line, as a
+plain Lexical load and `@lexical/yjs` keep it. Stock Lexical does not stop
+other blocks from ending up inside one, so
 `YCollabExtension` adds
 [`NodeStructureExtension`](/docs/serialization/#node-structure), which
 rewrites such shapes into ones the binding can store. The client whose edit
@@ -880,7 +883,7 @@ nothing is deleted. In the diagrams below, a box holds the boxes under it.
 
 **A block inside a paragraph is split around**, so the block keeps its type.
 The same holds for a heading, code block, nested quote or table inside a
-quote or list item.
+quote. A list item keeps such a block where it is: the list is not split.
 
 ```mermaid
 block-beta
@@ -1935,7 +1938,7 @@ not merge as a user might expect:
   paragraph that holds text into a list inside a container that is neither
   a shadow root nor declared `children: 'block'` (Lexical replaces the
   whole container with the list, so its content moves into the list; if the
-  container also holds a block a list item cannot hold, such as a quote,
+  container also holds a block that is not a list item's own content, such as a quote,
   the block holding the selected text becomes a list in place, inside the
   container, instead), indenting list items that hold blocks, merging table
   cells (the content of the cells merged away moves into the first one), and
@@ -2184,6 +2187,22 @@ not merge as a user might expect:
     commands, its paste and `NodeStructureExtension`, which every
     `@lexical/y` editor runs, give a nested list an item of its own; only
     writers without that normalization store this shape.
+  - An Enter in a heading or quote that a list item keeps (stored in the
+    item's line as a node of its own) writes the text after the caret
+    again, as new text: what a collaborator types in that text at the same
+    moment lands at the end of the part before the caret. Nothing is lost.
+    A code block takes an Enter as a line break and is not split.
+  - A block a list item keeps (a table, a code block, a quote, a heading)
+    is lifted out of its list by a client on a release before list items
+    kept them: such a client shows it nested, and its first edit of the
+    document, anywhere in it, normalizes the whole document and writes the
+    lifted shape (the block deleted from the item and a copy written after
+    the list, with a new block id), which every client then shows. What a
+    collaborator types in that block at the same moment is lost. An app
+    that cannot upgrade every client of a room at once raises its
+    `schemaVersion` with the release that keeps these blocks, which opens
+    every room an upgraded client has written to read only on clients that
+    do not have it yet.
   - A remote change read while the editor's DOM holds a text edit in one of
     its text nodes (a spellcheck or autocorrect replacement, an input
     method), made in the same task, is transformed in that editor: Lexical

@@ -988,10 +988,29 @@ function liftsFromStructure(
 }
 
 /**
+ * The holder's hook for a block its declared `children` do not allow that it
+ * keeps all the same, where it stays in the holder's content: a list item
+ * keeps a table, a code block or a quote it holds (see `ListItemNode`).
+ * Asked after a plain paragraph is joined, so a holder that keeps blocks
+ * still makes such a paragraph a line of its own content.
+ */
+function keepsInStructure(
+  holder: ElementNode,
+): null | ((this: ElementNode, child: LexicalNode) => boolean) {
+  const hook = (
+    holder as unknown as {
+      INTERNAL_$keepsInStructure?: (child: LexicalNode) => boolean;
+    }
+  ).INTERNAL_$keepsInStructure;
+  return typeof hook === 'function' ? hook : null;
+}
+
+/**
  * What a holder of inline content does with each child: keeps it, joins it
  * (a plain paragraph, not in an inline element), or lifts it out (any other
- * block, or an allowed child the holder's hook lifts). Disallowed inline
- * content with nowhere to go (a misdeclared class) is kept, never dropped.
+ * block, unless the holder's hook keeps it, or an allowed child the holder's
+ * hook lifts). Disallowed inline content with nowhere to go (a misdeclared
+ * class) is kept, never dropped.
  */
 function inlineRuleKinds(
   holder: ElementNode,
@@ -1001,6 +1020,7 @@ function inlineRuleKinds(
 ): ('keep' | 'join' | 'lift')[] {
   const inlineHolder = holder.isInline();
   const lifts = liftsFromStructure(holder);
+  const keeps = keepsInStructure(holder);
   return children.map(c =>
     allows(rule, c)
       ? lifts !== null && lifts.call(holder, c, explicit)
@@ -1008,7 +1028,7 @@ function inlineRuleKinds(
         : 'keep'
       : !inlineHolder && isJoinableParagraph(rule, c)
         ? 'join'
-        : isInlineChild(c)
+        : isInlineChild(c) || (keeps !== null && keeps.call(holder, c))
           ? 'keep'
           : 'lift',
   );

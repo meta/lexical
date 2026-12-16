@@ -560,6 +560,22 @@ describe('C10: split and join of every line type ‖ typing in the moved text', 
   }
 });
 
+/**
+ * Whether the node at `index` of `children` sits in a list item's line: the
+ * next line marker after it is a list item's. A list item keeps a heading, a
+ * code block or a quote it holds (`ListItemNode`'s
+ * `INTERNAL_$keepsInStructure`), stored as a node of its own in its line.
+ */
+function inListItemLine(children: readonly unknown[], index: number): boolean {
+  for (let i = index + 1; i < children.length; i++) {
+    const c = children[i];
+    if (c instanceof Y.Node && c.name === '\u00b6') {
+      return c.getAttrs().t === 'listitem';
+    }
+  }
+  return false;
+}
+
 describe('C10: no line class is stored as a node of its own in a sequence', () => {
   for (const shape of NODE_SHAPES) {
     const open = shape.name === 'quote/shadow-root';
@@ -572,13 +588,19 @@ describe('C10: no line class is stored as a node of its own in a sequence', () =
       const kinds = describeStorage(a.editor, a.yBinding!);
       const found: string[] = [];
       const walk = (node: Y.Node, where: string) => {
-        for (const child of node.toArray()) {
+        const children = node.toArray();
+        for (let i = 0; i < children.length; i++) {
+          const child = children[i];
           if (!(child instanceof Y.Node)) {
             continue;
           }
           const name = child.name ?? '';
           const m = /^[bi]:(.*)$/.exec(name);
-          if (m !== null && kinds[m[1]] === 'line') {
+          if (
+            m !== null &&
+            kinds[m[1]] === 'line' &&
+            !(name.startsWith('i:') && inListItemLine(children, i))
+          ) {
             found.push(`${where} > ${name}`);
           }
           walk(child, `${where} > ${name}`);

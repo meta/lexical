@@ -116,16 +116,27 @@ export function $isBlockLevelNode(node: LexicalNode): boolean {
 
 /**
  * Whether a paragraph boundary is written after `last` (the last node
- * imported into an inline container, a quote or a list item): always after
- * inline content. After a nested block only when the editor does not enforce
- * declared node structure; when it does (`NodeStructureExtension`), the block
- * is lifted out of the container and a break there would be left at the
- * start of the rest as an empty line.
+ * imported into `holder`, an inline container: a quote or a list item):
+ * always after inline content. After a nested block only when the editor
+ * does not enforce declared node structure, or the holder keeps the block
+ * all the same (a list item keeps a table, a code block or a quote, see
+ * `ListItemNode`'s `INTERNAL_$keepsInStructure`); otherwise
+ * (`NodeStructureExtension`) the block is lifted out of the container and a
+ * break there would be left at the start of the rest as an empty line.
  */
-function $breakAfter(last: LexicalNode): boolean {
-  return (
-    !$isBlockLevelNode(last) || !INTERNAL_isNodeStructureEnforced($getEditor())
-  );
+function $breakAfter(holder: ElementNode, last: LexicalNode): boolean {
+  if (
+    !$isBlockLevelNode(last) ||
+    !INTERNAL_isNodeStructureEnforced($getEditor())
+  ) {
+    return true;
+  }
+  const keeps = (
+    holder as unknown as {
+      INTERNAL_$keepsInStructure?: (child: LexicalNode) => boolean;
+    }
+  ).INTERNAL_$keepsInStructure;
+  return typeof keeps === 'function' && keeps.call(holder, last) === true;
 }
 
 /** A `LineBreakNode` marking a paragraph boundary inside a container. */
@@ -202,7 +213,10 @@ export const $importBlockquote: MdastImportHandler<Blockquote> = (
   const children: LexicalNode[] = [];
   for (const child of node.children) {
     if (child.type === 'paragraph') {
-      if (children.length > 0 && $breakAfter(children[children.length - 1])) {
+      if (
+        children.length > 0 &&
+        $breakAfter(quote, children[children.length - 1])
+      ) {
         children.push($createParagraphBreakNode());
       }
       children.push(...ctx.importChildren(child));
@@ -348,7 +362,7 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
       extraItems.push($append($createListItemNode(), ctx.importNode(child)));
     } else if (child.type === 'paragraph') {
       const last = item.getLastChild();
-      if (last !== null && $breakAfter(last)) {
+      if (last !== null && $breakAfter(item, last)) {
         $append(item, [$createParagraphBreakNode()]);
       }
       $append(item, ctx.importChildren(child));

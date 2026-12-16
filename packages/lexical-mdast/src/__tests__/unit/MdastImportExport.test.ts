@@ -387,6 +387,31 @@ describe('@lexical/mdast import/export', () => {
     expect(shapes('> a\n>\n> b')).toEqual([['quote', 'a', 'linebreak', 'b']]);
   });
 
+  it('with NodeStructureExtension, a block a list item keeps imports as without it', () => {
+    const shapes = (markdown: string, enforced: boolean) => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: enforced
+            ? [MdastCommonMarkExtension, NodeStructureExtension]
+            : [MdastCommonMarkExtension],
+          name: '[root]',
+        }),
+      );
+      editor.update(() => $convertFromMarkdownString(markdown), {
+        discrete: true,
+      });
+      return JSON.stringify(editor.getEditorState().toJSON());
+    };
+    for (const markdown of [
+      '- item\n\n  > quote\n\n  after',
+      '- item\n\n  ```\n  code\n  ```\n\n  after',
+    ]) {
+      // The block stays in the item, and the paragraph after it keeps its
+      // break.
+      expect(shapes(markdown, true)).toBe(shapes(markdown, false));
+    }
+  });
+
   it('round-trips an ordered list with a custom start', () => {
     expect(importExport('5. five\n6. six')).toBe('5. five\n6. six');
   });

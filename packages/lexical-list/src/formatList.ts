@@ -225,10 +225,13 @@ export function $insertList(listType: ListType): void {
 }
 
 /**
- * Whether a list item can hold `node` where NodeStructureExtension enforces
- * declared structure: inline content as the normalization counts it, a
- * list, or a plain paragraph (which becomes a line of the item). Anything
- * else is lifted out of the item.
+ * Whether a list item holds `node` as its own content where
+ * NodeStructureExtension enforces declared structure: inline content as the
+ * normalization counts it, a list, or a plain paragraph (which becomes a
+ * line of the item). A block decorator is lifted out of the item; a block
+ * element (a quote, a box) is kept in it (`ListItemNode`'s
+ * `INTERNAL_$keepsInStructure`), but `$insertList` still keeps a container
+ * holding one where it is rather than turning it into an item around it.
  */
 function $isListItemContent(node: LexicalNode): boolean {
   return (
@@ -273,10 +276,12 @@ function $keptTops(nodes: LexicalNode[]): Map<NodeKey, boolean> {
  * none.
  *
  * Usually `top` itself. But where NodeStructureExtension enforces declared
- * structure and `top` also holds a block a list item cannot hold (a quote, a
- * box), as decided in `kept` (see {@link $keptTops}), turning `top` into a
- * list item would not work: the normalization lifts that block back out of
- * the item, with the selected text, and drops the empty list. So `top` stays
+ * structure and `top` also holds a block that is not a list item's own
+ * content (a quote, a box), as decided in `kept` (see {@link $keptTops}),
+ * turning `top` into a list item would not work: the normalization lifts a
+ * block decorator back out of the item, with the selected text, and drops
+ * the empty list, and a block element would end up inside the item rather
+ * than next to the list. So `top` stays
  * where it is, and the block holding the selected text (a paragraph, a
  * heading, a quote) becomes the list instead, in place, inside `top`.
  */
