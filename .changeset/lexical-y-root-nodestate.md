@@ -15,8 +15,10 @@ exception: a client of an older release that gets a seed's root NodeState
 before the seed itself (from a relay that splits updates by client) and then
 initializes writes its initial content again, so the content shows twice.
 
-Detect: `$setState($getRoot(), …)` in an app whose editor is bound with
-`@lexical/y` (`YCollabExtension` or `YBinding`).
+Detect: NodeState on the root node in an app whose editor is bound with
+`@lexical/y` (`YCollabExtension` or `YBinding`): `$setState` on `$getRoot()`,
+`updateFromJSON` on the root, or a serialized editor state whose `root` has
+`$` (`setEditorState`, or the initial content a seed writes).
 
 Migration: root NodeState now syncs through the document. Remove any
 channel of your own that mirrors it to other clients rather than keeping it

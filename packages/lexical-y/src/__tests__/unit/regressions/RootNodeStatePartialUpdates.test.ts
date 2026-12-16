@@ -59,7 +59,9 @@ for (const gc of [false, true]) {
       // is empty but not pristine from a partial update lacking an earlier
       // delete (one change's update event) takes another id than its
       // author, as on main for any deleted item (the control below). A
-      // state-vector delta carries the delete, and the ids match.
+      // state-vector delta carries the delete, and the ids match. Recorded
+      // with #10087; no fix is planned (the update holds nothing that tells
+      // the missing delete apart, as for main's control).
       (delivery === 'event' ? test.fails : test)(
         `a deleted root attribute cannot duplicate the seed with ${delivery}, client ${writerId}, gc ${gc}`,
         () => {

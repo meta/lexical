@@ -512,7 +512,9 @@ set-valued state or one key per entry.
   the stored values again. A seed (`initialize`, `seedYState`) writes the
   root NodeState right after the content, in the seed's own transaction
   (one update, admitted once), on the same document the seed is written on
-  (an empty one for a pristine root), in name order with each value in
+  (an empty one for a pristine root), or on a copy of the document as it is
+  where the root already holds items under those names or its NodeState
+  changed before the write was admitted, in name order with each value in
   canonical form (object keys sorted, `-0` as `0`), under a client id
   hashed from those bytes (names, values, origins). The seed's bytes do not
   depend on it (they are the bytes a seed without root NodeState stores),
