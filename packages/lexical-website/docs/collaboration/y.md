@@ -1441,7 +1441,7 @@ import {
 } from '@lexical/y/offline';
 
 // The rollout stage, from your feature flag: 'off', 'persist' or 'replay'.
-const stage: YOfflineStage = 'replay';
+const stage: YOfflineStage = offlineStageFlag();
 const key = documentId;
 
 const opened = await openYOfflineStore({
@@ -2064,10 +2064,10 @@ not merge as a user might expect:
   name another state with a set's key followed by U+001F (`'tags\u001fx'`
   next to a set `'tags'`): that is the name the binding stores the set's
   member `x` under, so it refuses such a state, even one without a value,
-  whenever it writes it or the set. Storing members this way is layout 2:
-  the first member a client stores in a room records it, and from then on
-  clients of an earlier `@lexical/y` (layout 1 only) open that room read
-  only (see [Changing the layout](#changing-the-layout-and-migrating)).
+  whenever it writes it or the set. Member entries are part of layout 4,
+  the only layout this release writes, so a room records nothing more when
+  its first member is stored (see
+  [Changing the layout](#changing-the-layout-and-migrating)).
 - **Removed set members.** Removing a member from text that stores its set
   per member (resolving a comment with `$removeMarkID`) leaves one small
   live format item after that text (about 30 bytes with a short comment id),
@@ -2802,9 +2802,19 @@ flowchart LR
 
    ```ts
    import {readYState, seedYState} from '@lexical/y/headless';
-   import {$getEditor, $getRoot, $parseSerializedNode} from 'lexical';
+   import {
+     $getEditor,
+     $getRoot,
+     $parseSerializedNode,
+     type LexicalWarning,
+   } from 'lexical';
 
-   const config = {extensions: [AppNodesExtension], schemaVersion: 1};
+   const config = {
+     extensions: [AppNodesExtension],
+     // Required: seedYState and readYState report warnings nowhere else.
+     onWarn: (warning: LexicalWarning) => log.warn(warning),
+     schemaVersion: 1,
+   };
 
    // 1. The content as Lexical JSON (here read from an @lexical/y room).
    const json = readYState(oldState, config, () =>
