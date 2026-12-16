@@ -36,9 +36,11 @@ export interface ListConfig {
    * Markdown list item). Any other block in a list item is lifted out of the
    * list, as before.
    *
-   * - A block item always has an item before it: one left first in its list
-   *   (its item deleted, or turned into a paragraph by Enter or Backspace)
-   *   leaves the list with it.
+   * - A block item always has an item before it. When its item goes (deleted,
+   *   or turned into a paragraph by Enter or Backspace), a block item left
+   *   first in its list leaves the list with it; one that follows something
+   *   else in the list (a nested list) stays in place, owned by a new empty
+   *   item, so the order is kept.
    * - Content after the block in the same item (a paragraph indented under
    *   it in Markdown) starts a new item, numbered after it.
    * - `@lexical/mdast` writes a block item indented under the item before it
