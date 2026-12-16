@@ -54,7 +54,9 @@ the standalone repros (`unit/regressions/GeneratedHistoryRepros.test.ts`,
 part of the unit suite). For a refactor, every comparison shows zero changed
 runs. CI runs a slice of each family on every pull request, the full gate on
 main every night against the previous main (`y-gate-nightly.yml`), and the
-full gate on a pull request when a maintainer starts `y-gate-pr.yml`.
+full gate on a pull request when a maintainer starts `y-gate-pr.yml` with
+the head commit they reviewed (it refuses pull requests from forks, whose
+code it would run in a run of the default branch: run those locally).
 
 **Other options of `run`:** `--no-shrink` (no reductions), `--detail` (full
 records for every run, in `detail-part<N>.jsonl`), `--config '<name>'` (one

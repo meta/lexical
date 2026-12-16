@@ -12,11 +12,25 @@
 // primitive of the k-th run while that run's transaction is still unchanged.
 // The binding's recovery write then runs.
 
+import type {TestFaultHooks} from '../../internal/TestFaults';
 import type {FaultPoint} from './recipe';
 import type {Transaction} from '@y/y';
 
-import {setTestFaultHooks} from '../../internal/TestFaults';
 import {INJECTED_FAULT} from './oracle';
+
+// The hooks are loaded only where the tree has them. On a base from before
+// they existed (the gate copied over an older tree to compare with it), no
+// fault fires, and the run's summary says so (see faultsRan in report.ts),
+// instead of every worker failing to load.
+type HookModule = {
+  setTestFaultHooks: (hooks: TestFaultHooks | null) => void;
+};
+const hookModules = import.meta.glob<HookModule>(
+  '../../internal/TestFaults.ts',
+  {eager: true},
+);
+const setTestFaultHooks: HookModule['setTestFaultHooks'] =
+  Object.values(hookModules)[0]?.setTestFaultHooks ?? (() => {});
 
 export type FaultRecord = {phase: string; run: number; point: FaultPoint};
 

@@ -239,7 +239,7 @@ async function run(values: Record<string, unknown>) {
       JSON.stringify(s, null, 1),
     );
     text = formatNoHoldSummary(s);
-    failed ||= s.crashes > 0 || s.nonConverged > 0 || s.editorErrors > 0;
+    failed ||= noHoldFailed(s);
   } else {
     const s = summarize(out);
     fs.writeFileSync(
@@ -260,10 +260,15 @@ async function run(values: Record<string, unknown>) {
   process.exit(failedParts.length ? 3 : failed ? 1 : 0);
 }
 
+/** The no-hold family's own verdict: a crash, a history whose peers differ, or an editor error. */
+const noHoldFailed = (s: ReturnType<typeof summarizeNoHold>) =>
+  s.crashes > 0 || s.nonConverged > 0 || s.editorErrors > 0;
+
 function summary(dir: string) {
   if (isNoHoldRun(dir)) {
-    print(formatNoHoldSummary(summarizeNoHold(dir)));
-    return;
+    const s = summarizeNoHold(dir);
+    print(formatNoHoldSummary(s));
+    process.exit(noHoldFailed(s) ? 1 : 0);
   }
   const s = summarize(dir);
   print(formatSummary(s));

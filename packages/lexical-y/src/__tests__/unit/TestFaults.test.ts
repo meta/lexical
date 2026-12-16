@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  *
  */
+// @vitest-environment node
 
 // The binding's test fault hooks (internal/TestFaults.ts), which the
 // generated-history gate arms for its error-path testing: an ordinary edit
