@@ -61,6 +61,7 @@ import {
   $removeSlot,
   $setCompositionKey,
   $setSelection,
+  type BaseSelection,
   COLLABORATION_TAG,
   COMMAND_PRIORITY_BEFORE_CRITICAL,
   COMPOSITION_START_TAG,
@@ -112,6 +113,7 @@ import {
   IdentityLayoutOrigin,
   installIdentity,
   isEndValue,
+  itemAtId,
   noteBoundRoot,
   protectRecordAfter,
   pruneEnds,
@@ -2136,14 +2138,9 @@ export class YBinding {
    * The selection before the local change being written (see onUpdate), for
    * the undo step it starts (see stack-item-added in startInner).
    */
-  private writeCursor: YCursor | null = null;
+  private writeSelection: StepSelection | null = null;
   /** The selection before the last undo or redo (see stack-item-added). */
-  private undoneCursor: YCursor | null = null;
-  /**
-   * While an undo or redo runs: the selection from before the step it
-   * reverts, which the read restores (null: map the current one).
-   */
-  private stepCursor: YCursor | null = null;
+  private undoneSelection: StepSelection | null = null;
   /** The node classes' own transforms (see $refreshGroups), per class. */
   private readonly classTransforms = new Map<
     Klass<LexicalNode>,
@@ -2621,10 +2618,17 @@ export class YBinding {
       // edit, and the step an undo or redo pushes to the other stack the
       // selection from when it was undone or redone.
       um.on('stack-item-added', ({stackItem, origin}) => {
-        stackItem.meta.set(
-          this,
-          origin === um ? this.undoneCursor : this.writeCursor,
-        );
+        let selection =
+          origin === um ? this.undoneSelection : this.writeSelection;
+        if (selection !== null && 'kind' in selection) {
+          const fallback = this._editor.read('latest', () =>
+            $showsCaret() ? this.$cursorBeforeRead() : null,
+          );
+          if (fallback !== null) {
+            selection = {...selection, fallback};
+          }
+        }
+        stackItem.meta.set(this, selection);
       });
       this.disposers.push(() => um.destroy());
     }
@@ -5149,11 +5153,14 @@ export class YBinding {
       this.noteChange(tr);
     }
     const committed = this._editor.getEditorState();
-    let cursor: YCursor | null = null;
+    let selection: StepSelection | null = null;
     // An undo puts back the selection of its step (a range, after typing
     // over one); any other read keeps the user's caret a caret.
-    const undoing =
-      tr.origin === this._undoManager && this._undoManager !== null;
+    const um = this._undoManager;
+    const undoing = um !== null && tr.origin === um;
+    // Yjs can skip an insertion a peer already deleted. Only the step it
+    // actually reverted owns the selection to restore (see gatedStep).
+    const step = undoing ? um.currStackItem : null;
     let rebuilt: ReadonlySet<CS> = new Set();
     let naming = false;
     this.guardedRead({
@@ -5165,7 +5172,7 @@ export class YBinding {
           state,
           childItems,
           attrKeys,
-          cursor,
+          selection,
           !undoing,
           r => {
             rebuilt = r;
@@ -5208,11 +5215,14 @@ export class YBinding {
         // The read sees the document as it is: this change, and those
         // applied since, which are read after it (see Reader).
         this.startReading();
-        cursor = this.pendingCursor;
+        selection = this.pendingCursor;
         this.pendingCursor = null;
         if (undoing) {
-          this.undoneCursor = cursor;
-          cursor = this.stepCursor ?? cursor;
+          this.undoneSelection = selection ?? this.undoneSelection;
+          if (step !== null) {
+            const saved = step.meta.get(this) as StepSelection | undefined;
+            selection = saved ?? selection;
+          }
         }
         // A re-read of a naming update's change is tagged as that update
         // (see rereadRefused).
@@ -5234,7 +5244,7 @@ export class YBinding {
     state: State,
     childItems: Map<YNode, Item[]>,
     attrKeys: Map<YNode, Set<string>>,
-    cursor: YCursor | null,
+    selection: StepSelection | null,
     keepCaret: boolean,
     setRebuilt: (rebuilt: ReadonlySet<CS>) => void,
     tr: Transaction,
@@ -5242,6 +5252,11 @@ export class YBinding {
     // Whether the editor shows a caret, before the read changes the nodes
     // the selection is in (see $restoreSelection).
     const caret = keepCaret && $showsCaret();
+    // Between undo and redo a peer can insert cells into the selection.
+    // The endpoints alone would silently extend the next undo over them.
+    const cells = keepCaret ? $currentTableCells() : null;
+    const cursor =
+      selection !== null && 'anchor' in selection ? selection : null;
     // The composition's node, text and caret before the read (see below).
     const composed = this.$composedCaret();
     const composing = this._editor._compositionKey;
@@ -5308,6 +5323,11 @@ export class YBinding {
           now.offset === composed.offset
         );
       })();
+    // An undo may no longer have a live target. Never leave the previous
+    // step's image or cells selected for the next Delete.
+    if (!keepCaret && !keepComposed && !$isRangeSelection($getSelection())) {
+      $setSelection(null);
+    }
     if (cursor !== null && !keepComposed) {
       // A caret whose line the transaction replaced keeps its offset in the
       // line that replaced it (see $replacedLineCaret); any other selection
@@ -5334,7 +5354,20 @@ export class YBinding {
         this.$restoreSelection(held, caret);
       }
     }
-    $clampSelection();
+    if (selection !== null && 'kind' in selection && !keepComposed) {
+      try {
+        $restoreSelectionState(state, selection);
+      } catch (_e) {
+        // As in $restoreSelection, a stale selection must not abort a read.
+        // In particular, a concurrent change may leave a ragged table.
+      }
+      // If no target survived, avoid moving the next Delete to the first
+      // block just because the previous step had selected some cells.
+      if ($getSelection() === null && selection.fallback !== undefined) {
+        this.$restoreSelection(selection.fallback, true);
+      }
+    }
+    $clampSelection(cells);
     this.$caretOnText();
     this.$quietSelection();
     // A hold this read started holds the node composed in before it (see
@@ -7458,16 +7491,12 @@ export class YBinding {
     const seq = this.remoteSeq;
     // The selection before this change, for the undo step it may start
     // (as relative positions on the content before it is written).
-    this.writeCursor =
+    this.writeSelection =
       origin === this && this._undoManager !== null
         ? this.splitWhileUnread(() =>
-            this._editor.read(prevEditorState, () => {
-              try {
-                return this.$captureCursor();
-              } catch (_e) {
-                return null;
-              }
-            }),
+            this._editor.read(prevEditorState, () =>
+              this.$captureStepSelection(),
+            ),
           )
         : null;
     // The last undo step before the write (see releaseStep).
@@ -7517,7 +7546,7 @@ export class YBinding {
     }
     if (written === 'held') {
       // Refused before it changed anything (see Writer#$endangersHeld).
-      this.writeCursor = null;
+      this.writeSelection = null;
       this.$refuseHeld(
         dirtyElements,
         dirtyLeaves,
@@ -7530,7 +7559,7 @@ export class YBinding {
       // The layout record changed inside the write's own transaction: the
       // change is refused as on a read-only binding (read again once it can
       // be), and the record is read once the commit is done (see onUpdate).
-      this.writeCursor = null;
+      this.writeSelection = null;
       this.refusals++;
       if (commit.userEdit) {
         this.warnRefusedAtWrite(written.record);
@@ -9868,9 +9897,6 @@ export class YBinding {
     const stack = undo ? um.undoStack : um.redoStack;
     this.undoCache = new WeakMap();
     this.scanStackItem(stack);
-    const top = stack[stack.length - 1];
-    this.stepCursor =
-      top === undefined ? null : ((top.meta.get(this) as YCursor) ?? null);
     try {
       // Queued undos run later: admitted then, as any write (see
       // recordAdmits); the UndoManager checks the same (BindingUndoManager).
@@ -9879,6 +9905,13 @@ export class YBinding {
       }
       const opposite = () => (undo ? um.redoStack : um.undoStack);
       const base = opposite().length;
+      // Capture non-range selections before Yjs deletes their items. Ranges
+      // are mapped by the normal read path, including pending local edits.
+      this.undoneSelection = this._editor.read('latest', () =>
+        $isRangeSelection($getSelection())
+          ? null
+          : this.$captureStepSelection(),
+      );
       const popped = undo ? um.undo() : um.redo();
       if (popped !== null) {
         // Read inside the running update (see undoOrRedo): what the
@@ -9900,7 +9933,7 @@ export class YBinding {
     } finally {
       this.restoring = null;
       this.removing = null;
-      this.stepCursor = null;
+      this.undoneSelection = null;
     }
   }
 
@@ -10155,6 +10188,46 @@ export class YBinding {
       }
     }
     return out;
+  }
+
+  /** Undo can recreate a node under a new key. Keep its Yjs identity. */
+  private $captureStepSelection(): StepSelection | null {
+    try {
+      const selection = $getSelection();
+      if ($isNodeSelection(selection)) {
+        // Only a decorator's identity names the whole selection. A text
+        // node can merge with a peer's text and a container can grow.
+        const items = this.$selectedAnchors(
+          this.state,
+          selection
+            .getNodes()
+            .filter($isDecoratorNode)
+            .map(node => node.getKey()),
+        );
+        return items.length > 0 ? {items, kind: 'node'} : null;
+      }
+      if (selection !== null && $isTableLike(selection)) {
+        const points = selection.getStartEndPoints();
+        if (points === null) {
+          return null;
+        }
+        const keys = [
+          selection.tableKey,
+          points[0].key,
+          points[1].key,
+          ...$selectedCells(selection, selection.tableKey),
+        ];
+        const items = this.$selectedAnchors(this.state, keys);
+        return keys.length > 3 &&
+          items.length === keys.length &&
+          items.every(item => item.up === 0 && !('position' in item))
+          ? {items, kind: 'table', table: selection.clone()}
+          : null;
+      }
+      return this.$captureCursor();
+    } catch (_e) {
+      return null;
+    }
   }
 
   /**
@@ -11040,7 +11113,7 @@ function $isShownPoint(point: {key: NodeKey} | null): boolean {
  * Why: Lexical keeps such a selection as it is, and every reader of it (a
  * table's own selection handler) would throw.
  */
-function $clampSelection(): void {
+function $clampSelection(cells: NodeKey[] | null = null): void {
   const selection = $getSelection();
   if (selection === null) {
     return;
@@ -11057,6 +11130,11 @@ function $clampSelection(): void {
           const node = $getNodeByKey(point.key);
           lost = lost || node === null || !node.isAttached();
         }
+      }
+      if (cells !== null && $isTableLike(selection)) {
+        // The table may have changed during this read.
+        selection.setCachedNodes(null);
+        lost = lost || !$sameCells(selection, selection.tableKey, cells);
       }
       lost = lost || selection.getNodes().some(node => !node.isAttached());
     } catch (_error) {
@@ -11551,11 +11629,65 @@ function isNonEmptyContainer(
  */
 type SelectionState =
   | {kind: 'range'; format: number; style: string}
-  | {
-      kind: 'node';
-      keys: NodeKey[];
-      items: SelectedAnchor[];
-    };
+  | {kind: 'node'; keys: NodeKey[]; items: SelectedAnchor[]};
+
+type StepSelection = YCursor | (SelectedItems & {fallback?: YCursor});
+
+type SelectedItems =
+  | {kind: 'node'; items: SelectedAnchor[]}
+  | {kind: 'table'; items: SelectedAnchor[]; table: BaseSelection};
+
+/** TableSelection supplies these without a dependency on @lexical/table. */
+function $isTableLike(selection: BaseSelection): selection is BaseSelection & {
+  tableKey: NodeKey;
+  set(tableKey: NodeKey, anchor: NodeKey, focus: NodeKey): void;
+} {
+  return (
+    'tableKey' in selection &&
+    typeof selection.tableKey === 'string' &&
+    'set' in selection &&
+    typeof selection.set === 'function'
+  );
+}
+
+/** Only direct cells of this table, excluding cells of a nested table. */
+function $belongsToTable(node: LexicalNode | null, table: NodeKey): boolean {
+  const row = node !== null ? node.getParent() : null;
+  const parent = row !== null ? row.getParent() : null;
+  return parent !== null && parent.getKey() === table;
+}
+
+function $selectedCells(selection: BaseSelection, table: NodeKey): NodeKey[] {
+  return selection
+    .getNodes()
+    .filter(node => $belongsToTable(node, table))
+    .map(node => node.getKey());
+}
+
+function $currentTableCells(): NodeKey[] | null {
+  const selection = $getSelection();
+  if (selection !== null && $isTableLike(selection)) {
+    try {
+      return $selectedCells(selection.clone(), selection.tableKey);
+    } catch (_error) {
+      // A previously ragged table: its selected cells are unknown.
+      return [];
+    }
+  }
+  return null;
+}
+
+function $sameCells(
+  selection: BaseSelection,
+  table: NodeKey,
+  cells: NodeKey[],
+): boolean {
+  const current = $selectedCells(selection, table);
+  return (
+    current.length === cells.length &&
+    current.every((key, i) => key === cells[i])
+  );
+}
 
 /**
  * A selected node, by the Yjs identity it is stored or shown by (see
@@ -11608,8 +11740,8 @@ function $firstLeaf(node: LexicalNode | null): LexicalNode | null {
  */
 function $restoreSelectionState(
   state: State,
-  kept: SelectionState,
-  resolve: (
+  kept: SelectionState | SelectedItems,
+  resolve?: (
     json: unknown,
   ) => {key: NodeKey; offset: number; type: 'text' | 'element'} | null,
 ): void {
@@ -11621,13 +11753,15 @@ function $restoreSelectionState(
     }
     return;
   }
-  const store = state.doc.store;
-  const selection = $createNodeSelection();
+  const keys: NodeKey[] = [];
   for (const anchor of kept.items) {
     if ('position' in anchor) {
       // The text node that starts at its first character: the point before
       // that character can be the end of the text before it (the same
       // place), or name its position in its parent.
+      if (resolve === undefined) {
+        continue;
+      }
       const point = resolve(anchor.position);
       let node: LexicalNode | null =
         point === null ? null : $getNodeByKey(point.key);
@@ -11657,16 +11791,20 @@ function $restoreSelectionState(
         node.isAttached() &&
         node.getType() === anchor.type
       ) {
-        selection.add(node.getKey());
+        keys.push(node.getKey());
       }
       continue;
     }
     const {client, clock, type, up} = anchor;
-    if (store.getClock(client) <= clock) {
+    let item = itemAtId(state.doc, client, clock);
+    if (item === null || item.id.clock !== clock) {
       continue;
     }
-    const item = store.getItem(createID(client, clock));
-    if (!(item instanceof Item) || item.deleted || item.id.clock !== clock) {
+    // A restored node is a new item. Follow the original to its live copy.
+    while (item !== null && item.deleted && item.redone !== null) {
+      item = itemAtId(state.doc, item.redone.client, item.redone.clock);
+    }
+    if (item === null || item.deleted) {
       continue;
     }
     const unit = state.unitByEnd.get(item);
@@ -11682,10 +11820,31 @@ function $restoreSelectionState(
       node = node.getParent();
     }
     if (node !== null && node.isAttached() && node.getType() === type) {
-      selection.add(node.getKey());
+      keys.push(node.getKey());
     }
   }
-  if (selection.getNodes().length > 0) {
+  if (kept.kind === 'table') {
+    // Preserve direction, even when both points name the same cell. Never
+    // extend a selection over rows that appeared between its endpoints.
+    if (keys.length === kept.items.length) {
+      const [table, anchor, focus, ...cells] = keys;
+      const selection = kept.table.clone();
+      if (
+        $isTableLike(selection) &&
+        $belongsToTable($getNodeByKey(anchor), table) &&
+        $belongsToTable($getNodeByKey(focus), table)
+      ) {
+        selection.set(table, anchor, focus);
+        if ($sameCells(selection, table, cells)) {
+          $setSelection(selection);
+        }
+      }
+    }
+  } else if (keys.length > 0) {
+    const selection = $createNodeSelection();
+    for (const key of keys) {
+      selection.add(key);
+    }
     $setSelection(selection);
   }
 }
