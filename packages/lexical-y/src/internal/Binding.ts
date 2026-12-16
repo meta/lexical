@@ -211,6 +211,7 @@ import {
   RAW_YJS_WRITE_WARNING,
   RECOVERED_READ_WARNING,
   RECOVERED_WRITE_WARNING,
+  registerEditorValueNotes,
   SELF_CHECK_WARNING,
   STORAGE_MISMATCH_WARNING,
   UNKNOWN_NODE_TYPES_WARNING,
@@ -219,6 +220,8 @@ import {
   UNSUPPORTED_LAYOUT_WARNING,
   UNSUPPORTED_SCHEMA_WARNING,
   UNSUPPORTED_SLOTS_WARNING,
+  type ValueNoteCollector,
+  withValueNotes,
   type YEmittedWarningData,
   type YKnownWarningCode,
   type YOtherWarningData,
@@ -1858,8 +1861,22 @@ export class YBinding {
   private schemaSeenIn: Transaction | null = null;
   /** A status change not reported to `onStatus` yet (see flushWarnings). */
   private pendingStatus: YBindingStatus | null = null;
-  /** How many of the class and value notes this binding has reported. */
+  /** How many of the class notes this binding has reported (see noteOnce). */
   private notesSeen = 0;
+  /** The messages of the value notes this binding has reported. */
+  private readonly valuesNoted = new Set<string>();
+  /**
+   * Takes the warnings about values that this binding's own work finds (see
+   * $noteValue and guard): queued once per message.
+   */
+  private readonly valueNotes: ValueNoteCollector = {
+    noteValue: (code, message, data) => {
+      if (!this.valuesNoted.has(message)) {
+        this.valuesNoted.add(message);
+        this.pendingWarnings.push(new LexicalWarning(code, message, data));
+      }
+    },
+  };
   /** Counts remote transactions (a local write's self-check is skipped when one landed during it). */
   private remoteSeq = 0;
   /** Origin of read-only scans (no changes). */
@@ -2291,6 +2308,12 @@ export class YBinding {
     // This binding's root, registered again where it stopped before (see
     // ownsUnderRoot).
     this.registerRoot();
+    // A warning about a value found in an update or read of the editor
+    // (this binding's transforms, an update it queued) is this binding's
+    // (see $noteValue).
+    this.disposers.push(
+      registerEditorValueNotes(this._editor, this.valueNotes),
+    );
     // The copy fix-up and index of paired runs, while this binding runs
     // (see Ident.installIdentity).
     this.disposers.push(installIdentity(this._doc));
@@ -4363,11 +4386,14 @@ export class YBinding {
     }
   }
 
-  /** Run the binding's own work; queued warnings are passed on after it. */
+  /**
+   * Run the binding's own work; queued warnings are passed on after it. A
+   * warning about a value found in it is this binding's (see $noteValue).
+   */
   private guard<T>(fn: () => T): T {
     this.busy++;
     try {
-      return fn();
+      return withValueNotes(this.valueNotes, fn);
     } finally {
       this.busy--;
       this.flushWarnings();
@@ -4384,20 +4410,27 @@ export class YBinding {
    * development), never into Yjs or a provider.
    */
   private flushWarnings(): void {
-    // Warnings about classes and values (see noteOnce), found by any
-    // binding: each binding reports each once, a class's only where its
-    // editor has the class.
+    // Warnings about classes (see noteOnce), found by any binding: each
+    // binding reports each once, where its editor has the class. A value's
+    // found outside every binding's work is noted the same way (see
+    // $noteValue), and reported once with the ones this binding's own work
+    // found, which are queued already.
     const [notes, seen] = notesSince(this.notesSeen);
     this.notesSeen = seen;
     for (const note of notes) {
-      if (
-        note.code !== NESTED_FALLBACK_WARNING ||
-        this._editor._nodes.has(note.data.type)
-      ) {
-        this.pendingWarnings.push(
-          new LexicalWarning(note.code, note.message, note.data),
-        );
+      if (note.code === NESTED_FALLBACK_WARNING) {
+        if (!this._editor._nodes.has(note.data.type)) {
+          continue;
+        }
+      } else if (this.valuesNoted.has(note.message)) {
+        // A value this binding has reported already (see $noteValue).
+        continue;
+      } else {
+        this.valuesNoted.add(note.message);
       }
+      this.pendingWarnings.push(
+        new LexicalWarning(note.code, note.message, note.data),
+      );
     }
     const doc = this._doc;
     if (

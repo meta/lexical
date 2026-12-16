@@ -28,6 +28,7 @@ import {
 } from 'lexical';
 
 import {
+  $noteValue,
   NESTED_FALLBACK_WARNING,
   noteOnce,
   UNSYNCED_VALUE_WARNING,
@@ -1277,13 +1278,14 @@ function encodeFormats(attrs: Attrs): Attrs {
   return attrs;
 }
 
-function putValue(attrs: Attrs, key: string, value: unknown, what: string) {
+function $putValue(attrs: Attrs, key: string, value: unknown, what: string) {
   if (value === undefined) {
     return;
   }
   const plain = toPlainJSON(value);
   if (plain === undefined) {
-    noteOnce(UNSYNCED_VALUE_WARNING, `${what} is not plain JSON`, {
+    // True of this document only: reported by the binding writing it.
+    $noteValue(UNSYNCED_VALUE_WARNING, `${what} is not plain JSON`, {
       property: what,
       reason: 'not-json',
     });
@@ -1331,7 +1333,7 @@ export function $stateAttrs(
   }
   for (const [k, v] of Object.entries(unknown)) {
     if (!knownKeys.has(k)) {
-      putValue(out, prefix + STATE_PREFIX + k, v, `NodeState ${k}`);
+      $putValue(out, prefix + STATE_PREFIX + k, v, `NodeState ${k}`);
     }
   }
   for (const [config, v] of known) {
@@ -1339,7 +1341,7 @@ export function $stateAttrs(
     if (config.isEqual(v, config.defaultValue)) {
       continue;
     }
-    putValue(
+    $putValue(
       out,
       prefix + STATE_PREFIX + config.key,
       config.unparse(v),
@@ -1417,7 +1419,7 @@ export function $nodeAttrs(
   const attrs: Attrs = {};
   for (const key in json) {
     if (!STRUCTURAL_JSON_KEYS.has(key)) {
-      putValue(
+      $putValue(
         attrs,
         FIELD_PREFIX + key,
         json[key],
@@ -1432,7 +1434,7 @@ export function $nodeAttrs(
   if (state) {
     const stored = $splitSetMembers(latest, state, strict);
     for (const k in stored) {
-      putValue(attrs, STATE_PREFIX + k, stored[k], `NodeState ${k}`);
+      $putValue(attrs, STATE_PREFIX + k, stored[k], `NodeState ${k}`);
       if (holes !== null && hasArrayHole(stored[k])) {
         holes.push(STATE_PREFIX + k);
       }
@@ -1565,9 +1567,9 @@ export function $textAttrs(
   for (const key in json) {
     if (key !== 'text' && key !== 'format' && !STRUCTURAL_JSON_KEYS.has(key)) {
       if (foreign !== null && foreign.has(key)) {
-        putValue(attrs, STATE_PREFIX + key, json[key], `NodeState ${key}`);
+        $putValue(attrs, STATE_PREFIX + key, json[key], `NodeState ${key}`);
       } else {
-        putValue(attrs, FIELD_PREFIX + key, json[key], `text.${key}`);
+        $putValue(attrs, FIELD_PREFIX + key, json[key], `text.${key}`);
       }
     }
   }
@@ -1575,7 +1577,7 @@ export function $textAttrs(
   if (state) {
     const stored = $splitSetMembers(latest, state, strict);
     for (const k in stored) {
-      putValue(attrs, STATE_PREFIX + k, stored[k], `NodeState ${k}`);
+      $putValue(attrs, STATE_PREFIX + k, stored[k], `NodeState ${k}`);
     }
   }
   if (segment !== null) {
@@ -1997,7 +1999,7 @@ export function $wrapperAttrs(
   const own: Attrs = {};
   const json = $schemaJSON(node.getLatest());
   for (const f of spec.fields) {
-    putValue(own, f, json[f], `${node.getType()}.${f}`);
+    $putValue(own, f, json[f], `${node.getType()}.${f}`);
   }
   $stateAttrs(node.getLatest(), own);
   // Only when Lexical serializes them (`shouldSerializeTextStyles`: the
@@ -2129,7 +2131,7 @@ export function $lineAttrs(
   const json = $schemaJSON(latest);
   for (const f of spec.fields) {
     if (derived === null || !derived.has(f)) {
-      putValue(attrs, FIELD_PREFIX + f, json[f], `${latest.getType()}.${f}`);
+      $putValue(attrs, FIELD_PREFIX + f, json[f], `${latest.getType()}.${f}`);
     }
   }
   // Lexical serializes an element's textFormat/textStyle only while it has
