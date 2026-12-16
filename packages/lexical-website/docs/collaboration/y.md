@@ -148,7 +148,7 @@ fails earlier, when the app is built or loaded, because it lacks the
 "node_modules/@y/y/src/index.js" for import "Node"` (other bundlers word it
 their own way), and native ES modules throw `SyntaxError: The requested module
 '@y/y' does not provide an export named 'Node'`. One that provides
-everything the binding uses passes the check (`14.0.0-rc.25` to `rc.28`
+everything the binding uses passes the check (`14.0.0-rc.25` to `rc.29`
 do), and so would a later one that kept the same shape with different
 behaviour, which is why the peer dependency names one version.
 
@@ -1233,7 +1233,7 @@ with `createYDoc()` from `@lexical/y/server` (or set
 
 ```bash
 npm i --save-exact @y/y@14.0.0-rc.31 @y/protocols@1.0.6-rc.1 \
-  lib0@1.0.0-rc.36 ws @lexical/y@nightly
+  lib0@1.0.0-rc.37 ws @lexical/y@nightly
 ```
 
 To persist a room, load its stored state with `createYDoc(stored)` before
@@ -2370,7 +2370,7 @@ not merge as a user might expect:
 - **Yjs versions the run-time check cannot tell apart.** `@y/y` exposes no
   version at run time, so `@lexical/y` refuses a `@y/y` that lacks an
   export, member or event it uses (see [Install](#install)), but one with
-  the same ones passes (`14.0.0-rc.25` to `rc.28` do), even if its
+  the same ones passes (`14.0.0-rc.25` to `rc.29` do), even if its
   functions behave differently, and so does a provider that bundles its own
   copy of Yjs and applies updates to your document after the binding
   started. The exact version is the peer dependency's to enforce: install

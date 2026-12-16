@@ -14,8 +14,9 @@
 // of the gaps integrated the block over them. The update it emitted could
 // not be decoded and its own encodeStateAsUpdate threw from then on, so a
 // provider could no longer sync or store it. A long @lexical/y soak session
-// hit it once. With 14.0.0-rc.29 both reads below throw
-// ("readAnyLookupTable[...] is not a function").
+// hit it once. With 14.0.0-rc.29 the emitted update cannot be decoded
+// ("readAnyLookupTable[...] is not a function") with gc off, and a delete
+// set stays pending after the update with gc on.
 
 import * as Y from '@y/y';
 import {describe, expect, test} from 'vitest';
