@@ -50,6 +50,7 @@ import {
   type YUndoHandle,
 } from '../..';
 import {readYState, seedYState} from '../../headless';
+import {boundBindingsForTests} from '../../internal/Binding';
 import {migrateYDoc, MIGRATION_ORIGIN} from '../../internal/Runner';
 import {$selectIn, NODES} from '../utils/harness';
 import {STAMP} from '../utils/migrateSteps';
@@ -486,8 +487,10 @@ describe('the handle', () => {
     expect(() =>
       bind(doc, {captureTimeout: null, undo: {adopt: handle}}),
     ).toThrow(/needs undo on/);
-    // None of those took it.
+    // None of those took it, and none stays registered on the root.
     expect(handle.state).toBe('detached');
+    expect(boundBindingsForTests(doc, doc.get('lexical-y'))).toBe(0);
+    expect(boundBindingsForTests(doc, doc.get('other'))).toBe(0);
     handle.dispose();
     expect(handle.state).toBe('disposed');
     expect(() => bind(doc, {undo: {adopt: handle}})).toThrow(
@@ -496,6 +499,7 @@ describe('the handle', () => {
     expect(() =>
       bind(doc, {undo: {adopt: {} as unknown as YUndoHandle}}),
     ).toThrow(/takes a handle/);
+    expect(boundBindingsForTests(doc, doc.get('lexical-y'))).toBe(0);
   });
 
   // D102 while detached: a migration replaced items the stacks name.

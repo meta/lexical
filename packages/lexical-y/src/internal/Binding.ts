@@ -1483,6 +1483,15 @@ function boundRootsOf(doc: Doc): Map<YNode, Set<object>> {
   return roots;
 }
 
+/**
+ * @internal Test-only: how many bindings are registered on `root`. Not
+ * exported by the package.
+ */
+export function boundBindingsForTests(doc: Doc, root: YNode): number {
+  const on = boundRootsOf(doc).get(root);
+  return on === undefined ? 0 : on.size;
+}
+
 /** Register `binding` as running on `root`; returns its removal (once). */
 function registerBoundRoot(doc: Doc, root: YNode, binding: object): () => void {
   const roots = boundRootsOf(doc);
@@ -2648,21 +2657,25 @@ export class YBinding {
     this._doc = doc;
     this.options = options;
     this._root = options.root || doc.get(DEFAULT_ROOT_NAME);
-    this.registerRoot();
-    noteBoundRoot(this._root);
-    assertOwnYjsDoc(doc, this._root);
-    this.state = new State(editor, doc, this._root);
     if (options.undo !== undefined) {
       invariant(
         options.captureTimeout !== null,
         '@lexical/y: undo.adopt needs undo on: leave captureTimeout out or set a number, not null',
       );
+    }
+    assertOwnYjsDoc(doc, this._root);
+    // Claimed before the root is registered: a refused adoption (the app
+    // retries with the same handle) leaves no binding registered on it.
+    if (options.undo !== undefined) {
       this.adoptedHistory = YUndoHandle.claim(
         options.undo.adopt,
         doc,
         this._root,
       );
     }
+    this.registerRoot();
+    noteBoundRoot(this._root);
+    this.state = new State(editor, doc, this._root);
     if (__DEV__) {
       registerBindingOrigins([
         this,
