@@ -23,6 +23,7 @@
 // so that nothing earlier in this file has noted the value).
 
 import {LinkNode} from '@lexical/link';
+import * as Y from '@y/y';
 import {
   $createParagraphNode,
   $createTextNode,
@@ -52,6 +53,8 @@ const gState = createState('g', {parse: v => v as unknown});
 const dState = createState('d', {parse: v => v as unknown});
 const hState = createState('h', {parse: v => v as unknown});
 const wState = createState('w', {parse: v => v as unknown});
+const qState = createState('q', {parse: v => v as unknown});
+const rState = createState('r', {parse: v => v as unknown});
 
 type Seen = [code: string, data: unknown][];
 
@@ -333,4 +336,57 @@ test('a value met in an update the binding queued is reported once, by its own b
   for (const {binding} of [a, b, c]) {
     binding.dispose();
   }
+});
+
+// The same queued update, run inside another binding's work: an app's update
+// listener on editor y edits bound editor x during y's opening read. The
+// normalization x queues runs while y's binding is working, and is x's.
+test("a binding's queued update run inside another binding's work is still its own", () => {
+  const x = bound();
+  const stored = seedYState(
+    {nodes: NODES, onWarn: null, schemaVersion: 1},
+    () => {
+      $getRoot().append($paragraph('stored'));
+    },
+  );
+  const [seenY, onWarnY] = collector();
+  const editorY = createEditor({
+    namespace: 'value-warnings-y',
+    nodes: NODES,
+    onError: error => {
+      throw error;
+    },
+    onWarn: warning => onWarnY(warning as LexicalWarning),
+  });
+  let edited = false;
+  editorY.registerUpdateListener(() => {
+    if (!edited) {
+      edited = true;
+      x.editor.update(
+        () => {
+          const widget = new WidgetNode();
+          // eslint-disable-next-line no-sparse-arrays
+          $setState(widget, qState, [1, , 3]);
+          $setState(widget, rState, Infinity);
+          $getRoot().append(widget);
+        },
+        {discrete: true},
+      );
+    }
+  });
+  const docY = createYDoc();
+  const bindingY = new YBinding(editorY, docY, {
+    onStatus: null,
+    schemaVersion: 1,
+  });
+  bindingY.start();
+  Y.applyUpdate(docY, stored);
+  bindingY.initialize();
+  expect(edited).toBe(true);
+  expect(x.seen).toEqual([
+    [UNSYNCED_VALUE_WARNING, {property: 'NodeState r', reason: 'not-json'}],
+  ]);
+  expect(seenY).toEqual([]);
+  x.binding.dispose();
+  bindingY.dispose();
 });

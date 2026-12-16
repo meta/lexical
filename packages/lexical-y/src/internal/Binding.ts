@@ -9531,7 +9531,9 @@ export class YBinding {
           editor._updateTags.size === 0
         ) {
           this.pending.delete('normalize');
-          this.$normalize();
+          // Queued, so it may run inside another binding's work: a value it
+          // meets is still this binding's (see $noteValue).
+          withValueNotes(this.valueNotes, () => this.$normalize());
         }
       },
       {discrete: true},
@@ -9540,7 +9542,10 @@ export class YBinding {
 
   /** The author's normalization, once the editor is idle (see runPending). */
   private normalizeUntransformed(): void {
-    this._editor.update(() => this.$normalize(), {discrete: true});
+    this._editor.update(
+      () => withValueNotes(this.valueNotes, () => this.$normalize()),
+      {discrete: true},
+    );
   }
 
   /**
