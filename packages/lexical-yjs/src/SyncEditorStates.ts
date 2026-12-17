@@ -523,8 +523,9 @@ export function syncYjsChangesToLexicalV2__EXPERIMENTAL(
   // Outside a transaction (as during observer calls), each YTextEvent.delta read opens
   // its own transaction, and Yjs cleans those up recursively: thousands of events
   // overflow the stack. Only YTextEvent.delta opens a transaction, so only wrap when
-  // a text event is present; wrapping an XmlElement-only batch would emit an extra
-  // empty update ahead of the binding's own write-back.
+  // a text event is present; wrapping an XmlElement-only batch would add an
+  // origin-null update that re-sends the binding's own write-back (the
+  // yjs-v2 cases of packages/lexical-y's C6Tables matrix catch it).
   if (events.some(event => event instanceof YTextEvent)) {
     binding.doc.transact(() => events.forEach(event => event.delta));
   } else {
