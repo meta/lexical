@@ -62,7 +62,9 @@ what differs from that commit. A session's pnpm uses the store the base was
 installed from and runs `pnpm run` without checking or reinstalling the
 packages (offline, a reinstall would remove them). On macOS a clone of the whole repository takes
 seconds and no disk space; a repo run folder still holds many files, so delete
-it when you are done with it.
+it when you are done with it. Elsewhere each workspace is a full copy, about
+2 GB with its packages: the packages are removed once a run is graded, but
+several sessions at a time still need that much free disk each.
 
 ## A session
 
@@ -197,7 +199,8 @@ regression test of a reverted fix or a downstream app that calls the API, and
 can run the session's own tests with its change outside `__tests__` undone
 (its tests and their helpers stay): a regression test that still passes then
 does not guard the fix. Test counts come from Vitest's JSON report, which also
-tells a test that failed from a test file that failed to load.
+tells a test that failed from a test file that failed outside its tests (it
+failed to load, or a `beforeAll` or `afterAll` threw).
 
 ## Reading a report
 

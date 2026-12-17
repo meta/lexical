@@ -141,7 +141,8 @@ export async function applyPatch(patch, workspace, label) {
 
 /**
  * Every file a session added, changed or removed since the start commit,
- * committed or not.
+ * committed or not. A moved file is both: its old path and its new one
+ * (`--no-renames`), so undoing a change restores the old file too.
  * @param {string} workspace
  * @returns {Promise<string[]>}
  */
@@ -149,14 +150,17 @@ export async function repoChanges(workspace) {
   await must(['git', 'add', '-A'], workspace);
   const start = await git(['rev-list', '--max-parents=0', 'HEAD'], workspace);
   const names = await git(
-    ['diff', '--cached', '--name-only', start],
+    ['diff', '--cached', '--no-renames', '--name-only', start],
     workspace,
   );
   return names.split('\n').filter(Boolean).sort();
 }
 
 /**
- * The text of the change a session left, from the start commit.
+ * The text of the change a session left, from the start commit. A moved file
+ * shows as a rename, not as its whole text removed and added again, which for
+ * a large file runs past what the command runner keeps of an output and leaves
+ * only the end of the diff.
  * @param {string} workspace
  */
 export async function repoDiff(workspace) {
@@ -212,19 +216,18 @@ export function pnpmStore(base) {
 /**
  * Gives a graded workspace the base's installed packages, whatever the
  * session did to its own: each of its node_modules folders is moved into
- * `aside` and the base's is cloned in its place.
+ * `aside` and the base's is cloned in its place. Only the folders of
+ * moduleTargets are touched, so nothing is written through a link the session
+ * made.
  * @param {string} base
  * @param {string} workspace
  * @param {string} aside
  */
 export async function freshModules(base, workspace, aside) {
   let moved = 0;
-  for (const folder of moduleFolders(base)) {
+  for (const folder of moduleTargets(base, workspace)) {
     const modules = path.join(base, folder, 'node_modules');
     const target = path.join(workspace, folder, 'node_modules');
-    if (!fs.existsSync(path.dirname(target))) {
-      continue;
-    }
     if (fs.lstatSync(target, {throwIfNoEntry: false}) !== undefined) {
       fs.mkdirSync(aside, {recursive: true});
       fs.renameSync(target, path.join(aside, String(moved++)));
@@ -232,6 +235,52 @@ export async function freshModules(base, workspace, aside) {
     await copyTree(modules, target);
   }
   movePnpmState(base, workspace);
+}
+
+/**
+ * Removes a graded repo workspace's installed packages, and the session's set
+ * aside beside them, to free the disk where they are copies, not clones. Only
+ * the folders of moduleTargets are touched, so nothing is removed through a
+ * link the session made.
+ * @param {string} base
+ * @param {string} workspace
+ * @param {string} gradeDir where grading set the session's packages aside
+ */
+export function dropModules(base, workspace, gradeDir) {
+  for (const folder of moduleTargets(base, workspace)) {
+    fs.rmSync(path.join(workspace, folder, 'node_modules'), {
+      force: true,
+      recursive: true,
+    });
+  }
+  fs.rmSync(path.join(gradeDir, 'session-node_modules'), {
+    force: true,
+    recursive: true,
+  });
+}
+
+/**
+ * The folders of a workspace whose node_modules grading replaces or removes:
+ * the base's, which the harness made, each kept only where every folder on
+ * its way in the workspace is a real folder. A folder the session made a link,
+ * replaced with a file or removed is left alone, so a link into the base or
+ * anywhere else is never followed.
+ * @param {string} base
+ * @param {string} workspace
+ * @returns {string[]}
+ */
+export function moduleTargets(base, workspace) {
+  return moduleFolders(base).filter(folder => {
+    let at = workspace;
+    for (const part of folder.split(path.sep).filter(name => name !== '.')) {
+      at = path.join(at, part);
+      const stat = fs.lstatSync(at, {throwIfNoEntry: false});
+      if (stat === undefined || !stat.isDirectory()) {
+        return false;
+      }
+    }
+    return true;
+  });
 }
 
 /**
