@@ -229,83 +229,117 @@ test.describe('Collaboration', () => {
     });
   });
 
-  test('Remove dangling text from YJS when there is no preceding text node', async ({
-    page,
-    isCollab,
-  }) => {
-    // Left collaborator types two paragraphs of text
-    await focusEditor(page);
-    // The undo below expects to revert the whole "This is a test. " burst as a
-    // unit, so drop the Yjs UndoManager's wall-clock capture window — a CI
-    // stall between two keystrokes must not split the burst across stack items
-    // and leave a partial revert behind. See the helper's doc.
-    await freezeCollabUndoGrouping(page);
-    await page.keyboard.type('Line 1');
-    await page.keyboard.press('Enter');
-    await advanceHistoryClock(page);
-    await page.keyboard.type('This is a test. ');
-
-    // Right collaborator types at the end of paragraph 2. Click into that
-    // paragraph to place the caret — a real remote user positions the cursor
-    // with a click — then move to the line end. Relying on a default caret
-    // position + ArrowDown is fragile: once content has synced in, the idle
-    // frame's selection is not guaranteed to start at the top of the document.
-    const rightFrame = page.frameLocator('iframe[name="right"]');
-    await expect(
-      rightFrame.locator('[data-lexical-editor="true"]'),
-    ).toContainText('This is a test.');
-    await rightFrame.locator('p').nth(1).click();
-    await moveToLineEnd(page);
-    await page.keyboard.type('Word');
-
-    await assertHTML(
+  for (const newParagraph of [false, true]) {
+    test(`Preserve remote text when undo removes its preceding text (new paragraph: ${newParagraph})`, async ({
       page,
-      html`
+    }) => {
+      // Left collaborator types two paragraphs of text
+      await focusEditor(page);
+      // The undo below expects to revert the whole "This is a test. " burst as a
+      // unit, so drop the Yjs UndoManager's wall-clock capture window — a CI
+      // stall between two keystrokes must not split the burst across stack items
+      // and leave a partial revert behind. See the helper's doc.
+      await freezeCollabUndoGrouping(page);
+      await page.keyboard.type('Line 1');
+      if (newParagraph) await advanceHistoryClock(page);
+      await page.keyboard.press('Enter');
+      if (!newParagraph) await advanceHistoryClock(page);
+      await page.keyboard.type('This is a');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type('a test. ');
+
+      // Right collaborator types at the end of paragraph 2. Click into that
+      // paragraph to place the caret — a real remote user positions the cursor
+      // with a click — then move to the line end. Relying on a default caret
+      // position + ArrowDown is fragile: once content has synced in, the idle
+      // frame's selection is not guaranteed to start at the top of the document.
+      const rightFrame = page.frameLocator('iframe[name="right"]');
+      await expect(
+        rightFrame.locator('[data-lexical-editor="true"]'),
+      ).toContainText('This is a test.');
+      await rightFrame.locator('p').nth(1).click();
+      await moveToLineEnd(page);
+      await page.keyboard.type('Word');
+
+      await assertHTML(
+        page,
+        html`
+          <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+            <span data-lexical-text="true">Line 1</span>
+          </p>
+          <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+            <span data-lexical-text="true">This is a test. Word</span>
+          </p>
+        `,
+      );
+
+      // Left collaborator undoes their text in the second paragraph.
+      const undoButton = page
+        .frameLocator('iframe[name="left"]')
+        .getByLabel('Undo');
+      await expect(undoButton).toBeEnabled();
+      await undoButton.click();
+
+      // Removing the local insertion must preserve the remote writer's text.
+      await assertHTML(
+        page,
+        html`
+          <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+            <span data-lexical-text="true">Line 1</span>
+          </p>
+          <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+            <span data-lexical-text="true">Word</span>
+          </p>
+        `,
+      );
+
+      // Redo restores local text exactly once, including after the other client reloads.
+      await page.frameLocator('iframe[name="left"]').getByLabel('Redo').click();
+      const restoredHTML = html`
         <p class="PlaygroundEditorTheme__paragraph" dir="auto">
           <span data-lexical-text="true">Line 1</span>
         </p>
         <p class="PlaygroundEditorTheme__paragraph" dir="auto">
           <span data-lexical-text="true">This is a test. Word</span>
         </p>
-      `,
-    );
+      `;
+      await assertHTML(page, restoredHTML);
+      await reloadCollabFrame(page, 'right');
+      await assertHTML(page, restoredHTML);
+      await undoButton.click();
 
-    // Left collaborator undoes their text in the second paragraph.
-    const undoButton = page
-      .frameLocator('iframe[name="left"]')
-      .getByLabel('Undo');
-    await expect(undoButton).toBeEnabled();
-    await undoButton.click();
+      // Left collaborator refreshes their page
+      await reloadCollabFrame(page, 'left');
 
-    // Collab v1/v2: the undo also removed the text node from YJS, and with it
-    // the dangling text from the right user. Collab Y: an undo only removes
-    // what its own client wrote, so the right user's text stays.
-    const afterUndo =
-      isCollab === 'y'
-        ? html`
-            <p class="PlaygroundEditorTheme__paragraph" dir="auto">
-              <span data-lexical-text="true">Line 1</span>
-            </p>
-            <p class="PlaygroundEditorTheme__paragraph" dir="auto">
-              <span data-lexical-text="true">Word</span>
-            </p>
-          `
-        : html`
-            <p class="PlaygroundEditorTheme__paragraph" dir="auto">
-              <span data-lexical-text="true">Line 1</span>
-            </p>
-            <p class="PlaygroundEditorTheme__paragraph" dir="auto">
-              <br data-lexical-managed-linebreak="true" />
-            </p>
-          `;
-    await assertHTML(page, afterUndo);
-
-    // Left collaborator refreshes their page
-    await reloadCollabFrame(page, 'left');
-
-    // Page content should be the same as before the refresh
-    await assertHTML(page, afterUndo);
-  });
+      // Page content should be the same as before the refresh
+      await assertHTML(
+        page,
+        html`
+          <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+            <span data-lexical-text="true">Line 1</span>
+          </p>
+          <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+            <span data-lexical-text="true">Word</span>
+          </p>
+        `,
+      );
+      // A native edit after reload must still synchronize the preserved content.
+      await rightFrame.locator('p').nth(1).click();
+      await moveToLineEnd(page);
+      await page.keyboard.type(' next');
+      await assertHTML(
+        page,
+        html`
+          <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+            <span data-lexical-text="true">Line 1</span>
+          </p>
+          <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+            <span data-lexical-text="true">Word next</span>
+          </p>
+        `,
+      );
+    });
+  }
 
   test('Merge dangling text into preceding text node', async ({page}) => {
     // Left collaborator types two pieces of text in the same paragraph, but with different styling.
