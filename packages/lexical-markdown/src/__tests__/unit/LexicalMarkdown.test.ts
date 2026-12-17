@@ -3092,6 +3092,7 @@ describe('inline code with backticks (CommonMark code spans)', () => {
     ['`  ab  `', ' a', code, 'b ', code],
     ['**` ab`**', ' ', code | bold, 'ab', code | bold],
     ['**`ab `**', 'ab', code | bold, ' ', code | bold],
+    ['**` `**`ab`', ' ', code | bold, 'ab', code],
     ['`ab`**`cd`**', 'ab', code, 'cd', code | bold],
   ])(
     'exports adjacent inline code as %s',
