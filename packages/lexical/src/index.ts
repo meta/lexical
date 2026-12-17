@@ -379,6 +379,7 @@ export {
   $fullReconcile,
   $parseSerializedNode,
   INTERNAL_getActiveEditorState,
+  INTERNAL_getTransformPass,
   isCurrentlyReadOnlyMode,
   isDispatchingCommitListeners,
 } from './LexicalUpdates';
