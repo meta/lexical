@@ -1,0 +1,143 @@
+diff --git a/PR_DESCRIPTION.md b/PR_DESCRIPTION.md
+new file mode 100644
+index 000000000..29911988c
+--- /dev/null
++++ b/PR_DESCRIPTION.md
+@@ -0,0 +1,35 @@
++[lexical-html] Bug Fix: Keep the formats of a <span> around another <span> in $generateNodesFromDOM
++
++## Description
++
++Word for the web writes every run as a styled `<span>` around another `<span>` that holds the text, for example `<span style="font-weight: bold"><span>b</span></span>`. `$createNodesFromDOM` keeps the `forChild` conversions of the enclosing elements in a map keyed by tag name, so the inner `<span>`'s conversion replaced the outer one's, and the pasted text lost its bold, italic, underline or strikethrough.
++
++A nested element with the same tag now composes its `forChild` with the enclosing one, outermost first, so the inner span adds its formats to the outer span's. A sibling span still does not take them.
++
++## Changeset
++
++None needed: this is a bug fix covered by a regression test.
++
++## Test plan
++
++### Before
++
++```
++$ pnpm exec vitest run --project unit packages/lexical-html/src/__tests__/unit/NestedSpanFormats.test.ts
++     × keeps font-weight: bold of the outer span
++     × keeps font-style: italic of the outer span
++     × keeps text-decoration: underline of the outer span
++     × keeps text-decoration: line-through of the outer span
++     × combines the formats of both spans
++     × does not give the format to the next span
++AssertionError: expected [ [ 'a b c', false ] ] to deeply equal [ Array(3) ]
++      Tests  6 failed (6)
++```
++
++### After
++
++```
++$ pnpm exec vitest run --project unit packages/lexical-html/src/__tests__/unit/NestedSpanFormats.test.ts
++ Test Files  1 passed (1)
++      Tests  6 passed (6)
++```
+diff --git a/packages/lexical-html/src/__tests__/unit/NestedSpanFormats.test.ts b/packages/lexical-html/src/__tests__/unit/NestedSpanFormats.test.ts
+new file mode 100644
+index 000000000..a917050bc
+--- /dev/null
++++ b/packages/lexical-html/src/__tests__/unit/NestedSpanFormats.test.ts
+@@ -0,0 +1,70 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {$insertGeneratedNodes} from '@lexical/clipboard';
++import {createHeadlessEditor} from '@lexical/headless';
++import {$generateNodesFromDOM} from '@lexical/html';
++import {$getRoot, type LexicalEditor, type TextFormatType} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++function importHTML(html: string): LexicalEditor {
++  const editor = createHeadlessEditor();
++  const dom = new DOMParser().parseFromString(html, 'text/html');
++  editor.update(
++    () => {
++      const nodes = $generateNodesFromDOM(editor, dom);
++      $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
++    },
++    {discrete: true},
++  );
++  return editor;
++}
++
++function formats(editor: LexicalEditor, format: TextFormatType) {
++  return editor.read(() =>
++    $getRoot()
++      .getAllTextNodes()
++      .map(node => [node.getTextContent(), node.hasFormat(format)]),
++  );
++}
++
++describe('$generateNodesFromDOM with a <span> around another <span>', () => {
++  test.each([
++    ['font-weight: bold', 'bold'],
++    ['font-style: italic', 'italic'],
++    ['text-decoration: underline', 'underline'],
++    ['text-decoration: line-through', 'strikethrough'],
++  ] as const)('keeps %s of the outer span', (style, format) => {
++    const editor = importHTML(
++      `<p>a <span style="${style}"><span class="run">b</span></span> c</p>`,
++    );
++    expect(formats(editor, format)).toEqual([
++      ['a ', false],
++      ['b', true],
++      [' c', false],
++    ]);
++  });
++
++  test('combines the formats of both spans', () => {
++    const editor = importHTML(
++      '<p><span style="font-style: italic"><span style="font-weight: bold">b</span></span></p>',
++    );
++    expect(formats(editor, 'italic')).toEqual([['b', true]]);
++    expect(formats(editor, 'bold')).toEqual([['b', true]]);
++  });
++
++  test('does not give the format to the next span', () => {
++    const editor = importHTML(
++      '<p><span style="font-weight: bold"><span>a</span></span><span><span>b</span></span></p>',
++    );
++    expect(formats(editor, 'bold')).toEqual([
++      ['a', true],
++      ['b', false],
++    ]);
++  });
++});
+diff --git a/packages/lexical-html/src/index.ts b/packages/lexical-html/src/index.ts
+index c2f0a87f3..e9b07f499 100644
+--- a/packages/lexical-html/src/index.ts
++++ b/packages/lexical-html/src/index.ts
+@@ -533,7 +533,20 @@ function $createNodesFromDOM(
+     }
+ 
+     if (transformOutput.forChild != null) {
+-      forChildMap.set(node.nodeName, transformOutput.forChild);
++      // Keep the conversions of every enclosing element. Keyed by tag name,
++      // a <span> inside a <span> would otherwise replace its parent's, and
++      // the text would lose the formats the outer span set.
++      const forChild = transformOutput.forChild;
++      const enclosingForChild = forChildMap.get(node.nodeName);
++      forChildMap.set(
++        node.nodeName,
++        enclosingForChild
++          ? (lexicalNode, parentNode) => {
++              const result = enclosingForChild(lexicalNode, parentNode);
++              return result ? forChild(result, parentNode) : result;
++            }
++          : forChild,
++      );
+     }
+   }
+ 

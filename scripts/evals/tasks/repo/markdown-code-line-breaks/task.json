@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "markdown-code-line-breaks",
+  "harness": "repo",
+  "title": "Import Markdown code blocks with line break and tab nodes, at any size",
+  "records": "Spreading a document-sized list into a call's arguments (`node.append(...nodes)`), which throws a RangeError once a block holds more nodes than a call takes arguments.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9911",
+    "https://github.com/meta/lexical/pull/9957",
+    "https://github.com/meta/lexical/pull/9880"
+  ],
+  "prompt": "When `$convertFromMarkdownString` (`@lexical/markdown`) imports a fenced code block, the CodeNode holds a single TextNode with `\\n` and `\\t` characters in its text. A code block typed or pasted in the editor holds a TextNode per run of text, a LineBreakNode per line feed and a TabNode per tab instead, and some of our code relies on that shape.\n\nPlease make the Markdown import build code blocks the same way, and leave the change ready for review.",
+  "check": "repo",
+  "mistakeFails": "a code block past the argument limit imports"
+}
