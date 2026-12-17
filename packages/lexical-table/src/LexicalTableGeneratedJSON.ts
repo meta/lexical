@@ -52,6 +52,20 @@ function numC(
   return n >= min && n <= max && (!integer || Number.isInteger(n)) ? n : d;
 }
 
+function numK(
+  v: unknown,
+  d: number,
+  min: number,
+  max: number,
+  integer: boolean,
+): number {
+  const n = num(v, NaN);
+  if (!Number.isFinite(n) || (integer && !Number.isInteger(n))) {
+    return d;
+  }
+  return n < min ? min : n > max ? max : n;
+}
+
 /**
  * TableNode's schema-declared fields, for a clone. Generated from that
  * schema; do not edit by hand.
@@ -472,9 +486,9 @@ export const GENERATED_TABLECELL: GeneratedJSONFactory = fields => {
       typeof backgroundColor === 'string' && backgroundColor !== ''
         ? backgroundColor
         : null;
-    node.__colSpan = numC(json.colSpan, 1, 1, Infinity, true);
+    node.__colSpan = numK(json.colSpan, 1, 1, 1000, true);
     node.setHeaderStyles(num(json.headerState, 0));
-    node.__rowSpan = numC(json.rowSpan, 1, 1, Infinity, true);
+    node.__rowSpan = numK(json.rowSpan, 1, 1, 65534, true);
     const verticalAlign = json.verticalAlign;
     node.__verticalAlign =
       verticalAlign === 'middle' || verticalAlign === 'bottom'

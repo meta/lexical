@@ -35,6 +35,8 @@ import {PIXEL_VALUE_REG_EXP} from './constants';
 import {
   $createTableCellNode,
   $isTableCellNode,
+  MAX_COL_SPAN,
+  MAX_ROW_SPAN,
   TableCellHeaderStates,
 } from './LexicalTableCellNode';
 import {$createTableNode} from './LexicalTableNode';
@@ -215,8 +217,13 @@ const TableCellRule = defineImportRule({
         }
       }
     }
-    const cell = $createTableCellNode(headerState, el.colSpan, width);
-    cell.__rowSpan = el.rowSpan;
+    // Browsers already clamp these; a DOM such as happy-dom may not.
+    const cell = $createTableCellNode(
+      headerState,
+      Math.min(el.colSpan, MAX_COL_SPAN),
+      width,
+    );
+    cell.__rowSpan = Math.min(el.rowSpan, MAX_ROW_SPAN);
     const backgroundColor = el.style.backgroundColor;
     if (backgroundColor !== '') {
       cell.__backgroundColor = backgroundColor;
