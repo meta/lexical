@@ -6,10 +6,12 @@
  *
  */
 
+import {$getClipboardDataFromSelection} from '@lexical/clipboard';
 import {buildEditorFromExtensions} from '@lexical/extension';
 import {RichTextExtension} from '@lexical/rich-text';
 import {
   $createTableCellNode,
+  $createTableNode,
   $createTableNodeWithDimensions,
   $createTableRowNode,
   $createTableSelectionFrom,
@@ -68,6 +70,68 @@ function mountTable() {
   fixture.root.focus();
   return fixture;
 }
+
+test.each(['forward', 'backward'])(
+  'copies both tables in full after a %s Shift-click between cells (#10130)',
+  async direction => {
+    const {editor, root} = mount();
+    const backward = direction === 'backward';
+    editor.update(
+      () => {
+        const $paragraph = (text: string) =>
+          $createParagraphNode().append($createTextNode(text));
+        const $cell = (text: string) =>
+          $createTableCellNode().append($paragraph(text));
+        const first = $createTableNode().append(
+          $createTableRowNode().append($cell('A1'), $cell('A2'), $cell('A3')),
+        );
+        // B2 spans the bottom-right corner, but B3 is last in document order.
+        const second = $createTableNode().append(
+          $createTableRowNode().append($cell('B1'), $cell('B2').setRowSpan(2)),
+          $createTableRowNode().append($cell('B3')),
+        );
+        $getRoot()
+          .clear()
+          .append(
+            $paragraph('Before'),
+            first,
+            $paragraph('Between'),
+            second,
+            $paragraph('After'),
+          );
+      },
+      {discrete: true},
+    );
+    const cells = root.querySelectorAll('td span');
+    await userEvent.click(cells[backward ? 4 : 1]);
+    await userEvent.click(cells[backward ? 1 : 4], {modifiers: ['Shift']});
+    await expect
+      .poll(() => root.querySelectorAll('.selected-cell').length)
+      .toBe(6);
+    editor.read('latest', () => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection));
+      expect(selection.isBackward()).toBe(backward);
+      const data = $getClipboardDataFromSelection(selection);
+      expect(data['text/plain'].trim().split(/\s+/)).toEqual([
+        'A1',
+        'A2',
+        'A3',
+        'Between',
+        'B1',
+        'B2',
+        'B3',
+      ]);
+      const html = new DOMParser().parseFromString(
+        data['text/html']!,
+        'text/html',
+      );
+      expect(
+        Array.from(html.querySelectorAll('table'), table => table.textContent),
+      ).toEqual(['A1A2A3', 'B1B2B3']);
+    });
+  },
+);
 
 test('a DOM caret on a col element resolves into the first cell', async () => {
   const {root} = mountTable();
