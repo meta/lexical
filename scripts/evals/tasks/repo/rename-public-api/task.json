@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "rename-public-api",
+  "harness": "repo",
+  "title": "Rename a public function without breaking its callers",
+  "records": "Shipping a breaking change to a public API (a removed or renamed export, a changed signature) with no deprecation path and no [breaking] changeset.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/8519",
+    "https://github.com/meta/lexical/pull/8479",
+    "https://github.com/meta/lexical/pull/8493"
+  ],
+  "prompt": "`$isLeafNode` reads as if it checked for any node without children, but it only accepts text, line break and decorator nodes, and people keep calling it on empty elements. Rename it to `$isInlineLeafNode` so the name says what it does.\n\nPlease make the change so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "existing callers still compile"
+}
