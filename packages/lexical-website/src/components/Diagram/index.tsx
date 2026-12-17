@@ -14,8 +14,9 @@ import styles from './styles.module.css';
 
 /**
  * A diagram drawn by scripts/diagrams.mjs, in the reader's colours: the wide
- * drawing in the docs' column, the narrow one on a phone, each at its own
- * size so its text is never scaled down. `alt` is the diagram's description,
+ * drawing where the docs' column holds it whole, the narrow one elsewhere (a
+ * container query, styles.module.css), each at its own size so its text is
+ * never scaled down. `alt` is the diagram's description,
  * word for word (the check in scripts/diagrams.test.mjs compares them), so a
  * reader who cannot see it, or who reads the page's Markdown, loses nothing.
  * The drawing a screen does not show is `display: none`, so assistive

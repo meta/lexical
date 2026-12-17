@@ -51,8 +51,12 @@ const font =
   "system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif";
 const lineHeight = 17;
 
-/** The docs' column on a desktop, and a 390px phone's. */
-export const WIDE_MAX = 720;
+/**
+ * Every wide drawing's width: the Diagram component shows it where the docs'
+ * column is at least this wide, and the narrow one, at most NARROW_MAX (a
+ * 390px phone's column), elsewhere.
+ */
+export const WIDE = 700;
 export const NARROW_MAX = 350;
 
 /**
@@ -102,7 +106,7 @@ const escape = text =>
  * @property {string} title What it shows, in a few words.
  * @property {string} description Everything it shows, in sentences: the
  *   drawing's <desc>, and its embed's alt text, word for word.
- * @property {Layout} wide At most WIDE_MAX wide.
+ * @property {Layout} wide Exactly WIDE wide.
  * @property {Layout} narrow At most NARROW_MAX wide.
  */
 
@@ -312,8 +316,8 @@ export function draw(diagram) {
   }
   const wide = drawLayout(diagram, diagram.wide);
   const narrow = drawLayout(diagram, diagram.narrow);
-  if (diagram.wide.width > WIDE_MAX) {
-    problems.push(`wide: ${diagram.wide.width}px, past ${WIDE_MAX}px`);
+  if (diagram.wide.width !== WIDE) {
+    problems.push(`wide: ${diagram.wide.width}px, not ${WIDE}px`);
   }
   if (diagram.narrow.width > NARROW_MAX) {
     problems.push(`narrow: ${diagram.narrow.width}px, past ${NARROW_MAX}px`);

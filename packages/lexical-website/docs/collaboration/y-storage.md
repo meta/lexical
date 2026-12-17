@@ -65,10 +65,12 @@ await store.save(roomId, Y.encodeStateAsUpdate(doc));
   kept; only the server that stores the room may remove the empty ones, with
   `compactYEmptyRuns` (see
   [Compacting empty format runs](./y-server.md#compacting-empty-format-runs)).
-- **Store the room's incarnation and generation with it.** The incarnation is
-  a token you create with the room and replace whenever the room is
-  recreated, restored or rebuilt; the generation (`getYGeneration`) adds
-  the epochs of its migrations. Clients present the generation their copy
+- **Store the room's incarnation, generation and seed contract with it.**
+  The incarnation is a token you create with the room and replace whenever
+  the room is recreated, restored or rebuilt; the generation
+  (`getYGeneration`) adds the epochs of its migrations; the seed contract is
+  the `SEED_LAYOUT` the incarnation was issued under, which `describeYRoom`
+  takes. Clients present the generation their copy
   was made against, and the server's answer to that handshake is what keeps
   a stale copy out (see
   [Generations and the handshake](./y-server.md#generations-and-the-handshake)).
@@ -108,8 +110,9 @@ Every character, line marker and node in a Yjs document is an item with an
 id, the client that wrote it and that client's clock. Lexical JSON keeps the
 content and drops the ids. Seeding a room from it (`seedYState`) writes the
 content anew, under the seed's own client id, derived from the content: the
-same JSON seeds the same bytes on any server, but none of them are the
-items the room holds, once anyone has edited it since its own seed.
+same JSON seeds the same bytes on any server, but once anyone has edited the
+room since its own seed, none of the content's items are the ones the room
+holds. (Root NodeState is the exception: equal values seed the same items.)
 
 <Diagram name="y-rebuild-from-json" alt="An offline tab holds a copy of a room and an edit the room never received. If the room is loaded from its stored Yjs state, it holds the same items with the same ids, and when the tab syncs it sends only what the room lacks: its own edit, which merges. If the room is rebuilt from a JSON snapshot instead, seedYState writes the same text as new items, under the seed's own client id. The tab's copy then holds items the room lacks, every one of them: with no fence, its sync sends them all, and the content shows twice. With a new incarnation, the server's handshake answers the tab as stale; it hands its edits off instead of syncing, and the offline layer replays them by block id." />
 
@@ -133,9 +136,9 @@ So a room rebuilt from JSON is a new document:
   (`leftovers`). Without block ids, every block the user added or changed
   goes in as a leftover.
 
-The test `StoragePage.test.ts` in `@lexical/y` pins each of these: the
-merge from a stored state, the duplicated content after a rebuild, and the
-stale verdict for a new incarnation.
+The test `StoragePage.test.ts` in `@lexical/y` pins the merge from a stored
+state, the second copy of the content after a rebuild, the root NodeState a
+rebuild keeps, and the stale verdict for a new incarnation.
 
 ## When a room must be rebuilt
 
@@ -151,13 +154,18 @@ document imported from elsewhere, or a state that cannot be loaded. Then:
 2. **Keep its final Yjs state** as the old incarnation's immutable base:
    edits that reached the room but were never stored elsewhere live only
    there.
-3. **Seed the new room** from JSON with the same extensions as the clients
-   (see [Reseeding a room](./y.md#reseeding-a-room)), under a new
-   incarnation.
-4. **Fence the old copies.** Every client sends its handshake before it
-   syncs; one that holds material from the old generation gets `stale` and
-   hands it off (or, with the offline layer, captures it and replays it),
-   and one with nothing unsent bootstraps from the new room.
+3. **Seed the new room** from the JSON with the same extensions as the
+   clients, the root's own JSON included (its NodeState), as
+   [Reseeding a room](./y.md#reseeding-a-room) does. Store it under a new
+   room name, with a new incarnation, and point upgraded clients at it.
+4. **Fence the old copies.** Keep serving the old name under a replaced
+   incarnation. A client that still holds the old room sends its handshake
+   before it syncs, gets `stale` and hands its material off to the old
+   name's quarantine (with the offline layer, it captures it and replays it
+   into the new room); a client of a release before the fence, or of
+   `@lexical/yjs`, sends no handshake and is captured there instead (see
+   [Quarantine, capture and the handoff](./y-server.md#quarantine-capture-and-the-handoff)).
+   Only a client with nothing unsent may drop its old copy.
 
 ## In a real app
 

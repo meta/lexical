@@ -820,7 +820,7 @@ attributes, so documents need no migration, but the app does:
 
    ```ts
    import {createYWriter, editYState} from '@lexical/y/headless';
-   import {$getRoot, $setState, createState} from 'lexical';
+   import {$getRoot, $getState, $setState, createState} from 'lexical';
 
    const titleState = createState('title', {
      parse: value => (typeof value === 'string' ? value : ''),
@@ -831,7 +831,10 @@ attributes, so documents need no migration, but the app does:
      stored,
      config,
      () => {
-       $setState($getRoot(), titleState, titleFromYourChannel);
+       // Only where the document has none: a title set since then stays.
+       if ($getState($getRoot(), titleState) === '') {
+         $setState($getRoot(), titleState, titleFromYourChannel);
+       }
      },
      {writer},
    );
