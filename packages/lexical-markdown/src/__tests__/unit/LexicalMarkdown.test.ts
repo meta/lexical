@@ -3083,6 +3083,69 @@ describe('inline code with backticks (CommonMark code spans)', () => {
     expect(exportCodeSpan('`x')).toBe('`` `x ``');
   });
 
+  const {bold, code, underline} = TEXT_TYPE_TO_FORMAT;
+  it.each<[string, string, number, string, number]>([
+    ['`abcd`', 'ab', code, 'cd', code],
+    ['**`abcd`**', 'ab', code | bold, 'cd', code | bold | underline],
+    ['`` a`bcd ``', 'a`b', code, 'cd', code],
+    ['**``` a``b ```**', 'a`', code | bold, '`b', code | bold],
+    ['`  ab  `', ' a', code, 'b ', code],
+    ['**` ab`**', ' ', code | bold, 'ab', code | bold],
+    ['**`ab `**', 'ab', code | bold, ' ', code | bold],
+    ['`ab`**`cd`**', 'ab', code, 'cd', code | bold],
+  ])(
+    'exports adjacent inline code as %s',
+    (expected, left, leftFormat, right, rightFormat) => {
+      const editor = createTestEditor();
+      editor.update(
+        () => {
+          $getRoot().append(
+            $createParagraphNode().append(
+              $createTextNode(left).setFormat(leftFormat),
+              $createTextNode(right)
+                .setFormat(rightFormat)
+                .setStyle('color: red'),
+            ),
+          );
+        },
+        {discrete: true},
+      );
+      const markdown = editor.read('latest', () =>
+        $convertToMarkdownString(TRANSFORMERS),
+      );
+      expect(markdown).toBe(expected);
+      editor.update(() => $convertFromMarkdownString(markdown, TRANSFORMERS), {
+        discrete: true,
+      });
+      editor.read('latest', () => {
+        expect($getRoot().getTextContent()).toBe(left + right);
+        for (const node of $getRoot().getAllTextNodes()) {
+          expect(node.hasFormat('code')).toBe(true);
+        }
+      });
+    },
+  );
+
+  it('fences only the selected parts of adjacent inline code', () => {
+    const editor = createTestEditor();
+    editor.update(
+      () => {
+        const first = $createTextNode('``a').setFormat(code);
+        const last = $createTextNode('b``')
+          .setFormat(code)
+          .setStyle('color: red');
+        $getRoot().append($createParagraphNode().append(first, last));
+        first.select(2, 2).focus.set(last.getKey(), 1, 'text');
+      },
+      {discrete: true},
+    );
+    expect(
+      editor.read('latest', () =>
+        $convertSelectionToMarkdownString(TRANSFORMERS, $getSelection()),
+      ),
+    ).toBe('`ab`');
+  });
+
   it('does not pad a code span made only of spaces', () => {
     // CommonMark strips one space from each end only when the content is not
     // all spaces, so padding such a span would add two spaces on import.
