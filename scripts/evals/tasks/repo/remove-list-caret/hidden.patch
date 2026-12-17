@@ -1,0 +1,315 @@
+diff --git a/packages/lexical-list/src/__tests__/unit/EvalHiddenRemoveList.ts b/packages/lexical-list/src/__tests__/unit/EvalHiddenRemoveList.ts
+new file mode 100644
+index 000000000..11e6b36f0
+--- /dev/null
++++ b/packages/lexical-list/src/__tests__/unit/EvalHiddenRemoveList.ts
+@@ -0,0 +1,139 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {buildEditorFromExtensions} from '@lexical/extension';
++import {
++  $createListItemNode,
++  $createListNode,
++  ListExtension,
++  type ListItemNode,
++  REMOVE_LIST_COMMAND,
++} from '@lexical/list';
++import {
++  $createRangeSelection,
++  $createTextNode,
++  $getRoot,
++  $getSelection,
++  $isDecoratorNode,
++  $isElementNode,
++  $isLineBreakNode,
++  $isRangeSelection,
++  $isTextNode,
++  $setSelection,
++  defineExtension,
++  type LexicalNode,
++  type PointType,
++} from 'lexical';
++import {
++  $createTestDecoratorNode,
++  TestDecoratorNode,
++} from 'lexical/src/__tests__/utils';
++import {assert, expect} from 'vitest';
++
++// A list item holding text and then an inline decorator, `ab ◆`. The list is
++// removed with REMOVE_LIST_COMMAND, then `q` is typed: where it lands is where
++// the caret went, and what it replaces is what the selection covered.
++
++export type At = [node: LexicalNode, offset: number];
++
++function $setPoint(point: PointType, [node, offset]: At): void {
++  point.set(node.getKey(), offset, $isTextNode(node) ? 'text' : 'element');
++}
++
++/** A list item holding `text` and then an inline decorator. */
++export function $item(text: string): ListItemNode {
++  return $createListItemNode().append(
++    $createTextNode(text),
++    $createTestDecoratorNode(),
++  );
++}
++
++/** A bullet list of `items` at the root. */
++export function $list(...items: ListItemNode[]): void {
++  $getRoot().append($createListNode('bullet').append(...items));
++}
++
++export {$createListItemNode, $createTestDecoratorNode, $createTextNode};
++
++/** Each block of the document, with ◆ for a decorator and ↵ for a line break. */
++function $blocks(): string[] {
++  return $getRoot()
++    .getChildren()
++    .map(block =>
++      $isElementNode(block)
++        ? `${block.getType()}:${block
++            .getChildren()
++            .map(child =>
++              $isDecoratorNode(child)
++                ? '◆'
++                : $isLineBreakNode(child)
++                  ? '↵'
++                  : child.getTextContent(),
++            )
++            .join('')}`
++        : block.getType(),
++    );
++}
++
++/**
++ * Builds the document with `$build`, which returns the selection's anchor and
++ * focus, removes the list, checks that the selection points at nodes in the
++ * document, then types `q` and returns the blocks.
++ */
++export function removeListThenType(
++  $build: () => [anchor: At, focus?: At],
++): string[] {
++  using editor = buildEditorFromExtensions(
++    defineExtension({
++      dependencies: [ListExtension],
++      name: 'eval-remove-list-selection',
++      nodes: [TestDecoratorNode],
++      onError: error => {
++        throw error;
++      },
++    }),
++  );
++  editor.update(
++    () => {
++      $getRoot().clear();
++      const [anchor, focus = anchor] = $build();
++      const selection = $createRangeSelection();
++      $setPoint(selection.anchor, anchor);
++      $setPoint(selection.focus, focus);
++      $setSelection(selection);
++    },
++    {discrete: true},
++  );
++  editor.update(() => editor.dispatchCommand(REMOVE_LIST_COMMAND, undefined), {
++    discrete: true,
++  });
++  editor.read(() => {
++    const selection = $getSelection();
++    assert($isRangeSelection(selection), 'a RangeSelection after the removal');
++    for (const point of [selection.anchor, selection.focus]) {
++      const node = point.getNode();
++      expect(node.isAttached()).toBe(true);
++      expect(point.offset).toBeLessThanOrEqual(
++        $isTextNode(node)
++          ? node.getTextContentSize()
++          : $isElementNode(node)
++            ? node.getChildrenSize()
++            : 0,
++      );
++    }
++  });
++  editor.update(
++    () => {
++      const selection = $getSelection();
++      assert($isRangeSelection(selection), 'a RangeSelection to type into');
++      selection.insertText('q');
++    },
++    {discrete: true},
++  );
++  return editor.read($blocks);
++}
+diff --git a/packages/lexical-list/src/__tests__/unit/EvalHiddenRemoveListCaret.test.ts b/packages/lexical-list/src/__tests__/unit/EvalHiddenRemoveListCaret.test.ts
+new file mode 100644
+index 000000000..1533235ef
+--- /dev/null
++++ b/packages/lexical-list/src/__tests__/unit/EvalHiddenRemoveListCaret.test.ts
+@@ -0,0 +1,24 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// @vitest-environment node
++
++import {expect, test} from 'vitest';
++
++import {$item, $list, removeListThenType} from './EvalHiddenRemoveList';
++
++// The reported case: the caret after an inline decorator that ends the item.
++test('a caret after an inline decorator that ends the item', () => {
++  expect(
++    removeListThenType(() => {
++      const item = $item('ab ');
++      $list(item);
++      return [[item, 2]];
++    }),
++  ).toEqual(['paragraph:ab ◆q']);
++});
+diff --git a/packages/lexical-list/src/__tests__/unit/EvalHiddenRemoveListSelection.test.ts b/packages/lexical-list/src/__tests__/unit/EvalHiddenRemoveListSelection.test.ts
+new file mode 100644
+index 000000000..cf2fa3668
+--- /dev/null
++++ b/packages/lexical-list/src/__tests__/unit/EvalHiddenRemoveListSelection.test.ts
+@@ -0,0 +1,134 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// @vitest-environment node
++
++import {describe, expect, test} from 'vitest';
++
++import {
++  $createListItemNode,
++  $createTestDecoratorNode,
++  $createTextNode,
++  $item,
++  $list,
++  removeListThenType,
++} from './EvalHiddenRemoveList';
++
++// Every other place the caret or an end of the selection can be on an item,
++// and the places it already kept, which must stay kept.
++describe('removing a list keeps the caret and the selection', () => {
++  test('a caret between the text and the inline decorator', () => {
++    expect(
++      removeListThenType(() => {
++        const item = $item('ab ');
++        $list(item);
++        return [[item, 1]];
++      }),
++    ).toEqual(['paragraph:ab q◆']);
++  });
++
++  test('a caret before an inline decorator that starts the item', () => {
++    expect(
++      removeListThenType(() => {
++        const item = $createListItemNode().append(
++          $createTestDecoratorNode(),
++          $createTextNode(' ab'),
++        );
++        $list(item);
++        return [[item, 0]];
++      }),
++    ).toEqual(['paragraph:q◆ ab']);
++  });
++
++  test('a caret after an inline decorator that starts the item', () => {
++    expect(
++      removeListThenType(() => {
++        const item = $createListItemNode().append(
++          $createTestDecoratorNode(),
++          $createTextNode(' ab'),
++        );
++        $list(item);
++        return [[item, 1]];
++      }),
++    ).toEqual(['paragraph:◆q ab']);
++  });
++
++  test('a caret in the text', () => {
++    expect(
++      removeListThenType(() => {
++        const item = $item('ab ');
++        $list(item);
++        return [[item.getFirstChildOrThrow(), 2]];
++      }),
++    ).toEqual(['paragraph:abq ◆']);
++  });
++
++  test('a forward selection that ends after the inline decorator', () => {
++    expect(
++      removeListThenType(() => {
++        const item = $item('ab ');
++        $list(item);
++        return [
++          [item.getFirstChildOrThrow(), 1],
++          [item, 2],
++        ];
++      }),
++    ).toEqual(['paragraph:aq']);
++  });
++
++  test('a backward selection that starts after the inline decorator', () => {
++    expect(
++      removeListThenType(() => {
++        const item = $item('ab ');
++        $list(item);
++        return [
++          [item, 2],
++          [item.getFirstChildOrThrow(), 1],
++        ];
++      }),
++    ).toEqual(['paragraph:aq']);
++  });
++
++  test('a selection from between the text and the decorator to after the next decorator', () => {
++    expect(
++      removeListThenType(() => {
++        const first = $item('ab ');
++        const second = $item('xy ');
++        $list(first, second);
++        return [
++          [first, 1],
++          [second, 2],
++        ];
++      }),
++    ).toEqual(['paragraph:ab q']);
++  });
++
++  test('a selection from after one decorator to after the next', () => {
++    expect(
++      removeListThenType(() => {
++        const first = $item('ab ');
++        const second = $item('xy ');
++        $list(first, second);
++        return [
++          [first, 2],
++          [second, 2],
++        ];
++      }),
++    ).toEqual(['paragraph:ab ◆q']);
++  });
++
++  test('a caret in an empty item', () => {
++    expect(
++      removeListThenType(() => {
++        const empty = $createListItemNode();
++        $list($createListItemNode().append($createTextNode('ab')), empty);
++        return [[empty, 0]];
++      }),
++    ).toEqual(['paragraph:ab', 'paragraph:q']);
++  });
++});

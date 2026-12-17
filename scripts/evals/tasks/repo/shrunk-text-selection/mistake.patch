@@ -1,0 +1,192 @@
+diff --git a/.changeset/clamp-selection-on-text-shrink.md b/.changeset/clamp-selection-on-text-shrink.md
+new file mode 100644
+index 000000000..0d724f495
+--- /dev/null
++++ b/.changeset/clamp-selection-on-text-shrink.md
+@@ -0,0 +1,7 @@
++---
++'lexical': patch
++---
++
++[fix] Clamp committed selection points when a text node is shrunk
++
++Verify: after `spliceText`/`setTextContent` shortens a selected text node, the committed selection sits at the node's new end and a following `splitText` no longer throws in dev.
+diff --git a/packages/lexical/src/LexicalUpdates.ts b/packages/lexical/src/LexicalUpdates.ts
+index 54de01bc5..8de3d279a 100644
+--- a/packages/lexical/src/LexicalUpdates.ts
++++ b/packages/lexical/src/LexicalUpdates.ts
+@@ -8,6 +8,7 @@
+ 
+ import type {
+   LexicalNode,
++  NodeKey,
+   ParsableSerializedNode,
+   SerializedLexicalNode,
+   SerializedPartialNode,
+@@ -59,6 +60,7 @@ import {
+   $updateDOMSelection,
+   applySelectionTransforms,
+   type BaseSelection,
++  type RangeSelection,
+ } from './LexicalSelection';
+ import {$isSlotHost, $setSlot} from './LexicalSlot';
+ import {
+@@ -1323,6 +1325,28 @@ function $discardPendingUpdate(
+   updates.length = kept;
+ }
+ 
++function $clampTextPoints(
++  pendingSelection: RangeSelection,
++  pendingNodeMap: Map<NodeKey, LexicalNode>,
++): void {
++  const anchorNode = pendingNodeMap.get(pendingSelection.anchor.key);
++  const focusNode = pendingNodeMap.get(pendingSelection.focus.key);
++
++  for (const [point, node] of [
++    [pendingSelection.anchor, anchorNode],
++    [pendingSelection.focus, focusNode],
++  ] as const) {
++    if (node !== undefined && point.type === 'text' && $isTextNode(node)) {
++      const size = node.getTextContentSize();
++      if (point.offset > size) {
++        point.set(point.key, size, 'text');
++      } else if (point.offset < 0) {
++        point.set(point.key, 0, 'text');
++      }
++    }
++  }
++}
++
+ function $beginUpdate(
+   editor: LexicalEditor,
+   updateFn: () => void,
+@@ -1393,6 +1417,12 @@ function $beginUpdate(
+     if (skipTransforms) {
+       pendingStatesSkippingTransforms.add(pendingEditorState);
+     }
++    if ($isRangeSelection(pendingEditorState._selection)) {
++      $clampTextPoints(
++        pendingEditorState._selection,
++        pendingEditorState._nodeMap,
++      );
++    }
+     applySelectionTransforms(pendingEditorState, editor);
+ 
+     if (editor._dirtyType !== NO_DIRTY_NODES) {
+@@ -1430,17 +1460,18 @@ function $beginUpdate(
+       const pendingNodeMap = pendingEditorState._nodeMap;
+       const anchorKey = pendingSelection.anchor.key;
+       const focusKey = pendingSelection.focus.key;
++      const anchorNode = pendingNodeMap.get(anchorKey);
++      const focusNode = pendingNodeMap.get(focusKey);
+ 
+-      if (
+-        pendingNodeMap.get(anchorKey) === undefined ||
+-        pendingNodeMap.get(focusKey) === undefined
+-      ) {
++      if (anchorNode === undefined || focusNode === undefined) {
+         invariant(
+           false,
+           'updateEditor: selection has been lost because the previously selected nodes have been removed and ' +
+             "selection wasn't moved to another node. Ensure selection changes after removing/replacing a selected node.",
+         );
+       }
++
++      $clampTextPoints(pendingSelection, pendingNodeMap);
+     } else if ($isNodeSelection(pendingSelection)) {
+       // TODO: we should also validate node selection?
+       if (pendingSelection._nodes.size === 0) {
+diff --git a/packages/lexical/src/__tests__/unit/ShrunkTextSelection.test.ts b/packages/lexical/src/__tests__/unit/ShrunkTextSelection.test.ts
+new file mode 100644
+index 000000000..cc86c5230
+--- /dev/null
++++ b/packages/lexical/src/__tests__/unit/ShrunkTextSelection.test.ts
+@@ -0,0 +1,88 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// @vitest-environment node
++import {buildEditorFromExtensions, defineExtension} from '@lexical/extension';
++import {RichTextExtension} from '@lexical/rich-text';
++import {
++  $createParagraphNode,
++  $createTextNode,
++  $getRoot,
++  $getSelection,
++  $isRangeSelection,
++  $isTextNode,
++  type LexicalEditor,
++  type TextNode,
++} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++// Shrinking a text node under the selection (spliceText without
++// moveSelection, or setTextContent) must not commit a selection past the end
++// of the node, which made a later splitText throw in dev.
++
++function setup(): LexicalEditor {
++  const editor = buildEditorFromExtensions(
++    defineExtension({
++      dependencies: [RichTextExtension],
++      name: 'shrink-text-selection',
++    }),
++  );
++  editor.update(
++    () => {
++      const bold = $createTextNode('ab').toggleFormat('bold');
++      const text = $createTextNode('cde');
++      $getRoot().clear().append($createParagraphNode().append(bold, text));
++      text.select(3, 3).anchor.set(bold.getKey(), 1, 'text');
++    },
++    {discrete: true},
++  );
++  return editor;
++}
++
++const $last = (): TextNode => {
++  const node = $getRoot().getLastDescendant();
++  if (!$isTextNode(node)) {
++    throw new Error('no text');
++  }
++  return node;
++};
++
++describe.each([
++  ['setTextContent', () => $last().setTextContent('c')],
++  ['spliceText', () => $last().spliceText(1, 2, '')],
++])('%s', (_name, $shrink) => {
++  test('the committed selection stays inside the node', () => {
++    const editor = setup();
++    editor.update($shrink, {discrete: true});
++    editor.read(() => {
++      const selection = $getSelection();
++      expect($isRangeSelection(selection)).toBe(true);
++      if ($isRangeSelection(selection)) {
++        expect(selection.focus.offset).toBeLessThanOrEqual(
++          $last().getTextContentSize(),
++        );
++      }
++    });
++  });
++
++  test('a later splitText does not throw', () => {
++    const editor = setup();
++    editor.update($shrink, {discrete: true});
++    expect(() =>
++      editor.update(
++        () => {
++          const first = $getRoot().getFirstDescendant();
++          if ($isTextNode(first)) {
++            first.splitText(1);
++          }
++        },
++        {discrete: true},
++      ),
++    ).not.toThrow();
++  });
++});
