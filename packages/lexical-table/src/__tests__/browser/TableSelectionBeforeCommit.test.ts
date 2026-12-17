@@ -34,7 +34,7 @@ import {
   SELECTION_CHANGE_COMMAND,
 } from 'lexical';
 import {assert, expect, onTestFinished, test, vi} from 'vitest';
-import {userEvent} from 'vitest/browser';
+import {page, userEvent} from 'vitest/browser';
 
 function mount() {
   const root = document.createElement('div');
@@ -71,37 +71,42 @@ function mountTable() {
   return fixture;
 }
 
+function mountTwoTables() {
+  const {editor, root} = mount();
+  editor.update(
+    () => {
+      const $paragraph = (text: string) =>
+        $createParagraphNode().append($createTextNode(text));
+      const $cell = (text: string) =>
+        $createTableCellNode().append($paragraph(text));
+      const first = $createTableNode().append(
+        $createTableRowNode().append($cell('A1'), $cell('A2'), $cell('A3')),
+      );
+      // B2 spans the bottom-right corner, but B3 is last in document order.
+      const second = $createTableNode().append(
+        $createTableRowNode().append($cell('B1'), $cell('B2').setRowSpan(2)),
+        $createTableRowNode().append($cell('B3')),
+      );
+      $getRoot()
+        .clear()
+        .append(
+          $paragraph('Before'),
+          first,
+          $paragraph('Between'),
+          second,
+          $paragraph('After'),
+        );
+    },
+    {discrete: true},
+  );
+  return {editor, root};
+}
+
 test.each(['forward', 'backward'])(
   'copies both tables in full after a %s Shift-click between cells (#10130)',
   async direction => {
-    const {editor, root} = mount();
+    const {editor, root} = mountTwoTables();
     const backward = direction === 'backward';
-    editor.update(
-      () => {
-        const $paragraph = (text: string) =>
-          $createParagraphNode().append($createTextNode(text));
-        const $cell = (text: string) =>
-          $createTableCellNode().append($paragraph(text));
-        const first = $createTableNode().append(
-          $createTableRowNode().append($cell('A1'), $cell('A2'), $cell('A3')),
-        );
-        // B2 spans the bottom-right corner, but B3 is last in document order.
-        const second = $createTableNode().append(
-          $createTableRowNode().append($cell('B1'), $cell('B2').setRowSpan(2)),
-          $createTableRowNode().append($cell('B3')),
-        );
-        $getRoot()
-          .clear()
-          .append(
-            $paragraph('Before'),
-            first,
-            $paragraph('Between'),
-            second,
-            $paragraph('After'),
-          );
-      },
-      {discrete: true},
-    );
     const cells = root.querySelectorAll('td span');
     await userEvent.click(cells[backward ? 4 : 1]);
     await userEvent.click(cells[backward ? 1 : 4], {modifiers: ['Shift']});
@@ -132,6 +137,34 @@ test.each(['forward', 'backward'])(
     });
   },
 );
+
+test('copies the last cell when Shift-clicking from a paragraph into a row-spanning cell (#10130)', async () => {
+  const {editor, root} = mountTwoTables();
+  await page.getByText('Between').click();
+  await page.getByText('B2').click({modifiers: ['Shift']});
+  await expect
+    .poll(() => root.querySelectorAll('.selected-cell').length)
+    .toBe(3);
+  editor.read('latest', () => {
+    const selection = $getSelection();
+    assert($isRangeSelection(selection));
+    expect(selection.anchor.getNode().getTextContent()).toBe('Between');
+    const data = $getClipboardDataFromSelection(selection);
+    expect(data['text/plain'].trim().split(/\s+/)).toEqual([
+      'Between'.slice(selection.anchor.offset),
+      'B1',
+      'B2',
+      'B3',
+    ]);
+    const html = new DOMParser().parseFromString(
+      data['text/html']!,
+      'text/html',
+    );
+    expect(
+      Array.from(html.querySelectorAll('td'), cell => cell.textContent),
+    ).toEqual(['B1', 'B2', 'B3']);
+  });
+});
 
 test('a DOM caret on a col element resolves into the first cell', async () => {
   const {root} = mountTable();
