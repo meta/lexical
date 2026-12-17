@@ -1037,7 +1037,7 @@ export function applyTableHandlers(
   const doc = rootElement.ownerDocument;
   tableObserver.listenersToRemove.add(
     registerEventListener(doc, 'paste', (event: ClipboardEvent) => {
-      if (event.defaultPrevented) {
+      if (event.defaultPrevented || !editor.isEditable()) {
         return;
       }
       const shouldIntercept = editor.read('latest', () => {
