@@ -6,6 +6,7 @@
  *
  */
 
+import {JSDOM} from 'jsdom';
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -35,6 +36,7 @@ import {
   vitestCounts,
   withoutSourceChanges,
 } from '../../evals/lib/grade-repo.mjs';
+import {installBrowserGlobals} from '../../evals/lib/jsdom-globals.mjs';
 import {summarise, wilson} from '../../evals/lib/report.mjs';
 import {closure} from '../../evals/lib/stage-app.mjs';
 import {LEFT_OUT, scrubMentions} from '../../evals/lib/stage-repo.mjs';
@@ -693,6 +695,48 @@ describe('run', () => {
     );
     expect(isInside('/a/b', '/a')).toBe(true);
     expect(isInside('/ab', '/a')).toBe(false);
+  });
+});
+
+describe('jsdom globals', () => {
+  it('gives a node check the browser globals an app reads, and puts them back', () => {
+    const {window} = new JSDOM('<!doctype html><body></body>', {
+      pretendToBeVisual: true,
+    });
+    const NodeAbortController = globalThis.AbortController;
+    const restore = installBrowserGlobals(window);
+    try {
+      // jsdom rejects the signal of Node's own AbortController.
+      expect(globalThis.AbortController).toBe(window.AbortController);
+      const element = window.document.createElement('div');
+      let clicks = 0;
+      const controller = new AbortController();
+      element.addEventListener('click', () => clicks++, {
+        signal: controller.signal,
+      });
+      element.dispatchEvent(new window.MouseEvent('click'));
+      controller.abort();
+      element.dispatchEvent(new window.MouseEvent('click'));
+      expect(clicks).toBe(1);
+
+      expect(getComputedStyle(element)).toBeDefined();
+      expect(globalThis.HTMLInputElement).toBe(window.HTMLInputElement);
+      const clipboardData = {getData: () => 'text'};
+      expect(
+        new ClipboardEvent('paste', {
+          clipboardData: clipboardData as unknown as DataTransfer,
+        }).clipboardData,
+      ).toBe(clipboardData);
+      expect(new DragEvent('drop')).toBeInstanceOf(window.MouseEvent);
+      expect(window.document.createRange().getBoundingClientRect().width).toBe(
+        0,
+      );
+    } finally {
+      restore();
+    }
+    expect(globalThis.AbortController).toBe(NodeAbortController);
+    expect('HTMLInputElement' in globalThis).toBe(false);
+    expect('IS_REACT_ACT_ENVIRONMENT' in globalThis).toBe(false);
   });
 });
 
