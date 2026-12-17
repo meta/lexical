@@ -20,10 +20,24 @@ import {
   parseTranscript,
   projectInstructions,
   recentEnough,
+  runSession,
   sameModel,
   settle,
 } from '../../evals/lib/agent.mjs';
 import {auditTranscript, networkCommands} from '../../evals/lib/audit.mjs';
+import {
+  cellCalls,
+  codexArgs,
+  codexPreflight,
+  codexStop,
+  codexTranscript,
+  codexVersion,
+  featureProblem,
+  isCodexAuthError,
+  isCodexModel,
+  parseFeatures,
+  parsePatch,
+} from '../../evals/lib/codex.mjs';
 import {
   agentSettings,
   installations,
@@ -44,7 +58,13 @@ import {
   isInside,
   REPO_ROOT,
 } from '../../evals/lib/workspace.mjs';
-import {Budget, parseOptions, planJobs, sharedTemp} from '../../evals/run.mjs';
+import {
+  Budget,
+  parseOptions,
+  planJobs,
+  sessionCost,
+  sharedTemp,
+} from '../../evals/run.mjs';
 
 /** One assistant event that uses a tool. */
 function use(name: string, input: Record<string, unknown>, id = 'tool-1') {
@@ -819,7 +839,8 @@ describe('repo harness', () => {
     } finally {
       fs.rmSync(dir, {force: true, recursive: true});
     }
-  });
+    // Several git commands: slow on a busy machine.
+  }, 30_000);
 
   it('tells a test file from the code it tests', () => {
     expect(
@@ -885,5 +906,1072 @@ describe('repo harness', () => {
     expect(() => parseOptions(['--self-test', '--harness', 'web'])).toThrow(
       /app or repo/,
     );
+  });
+
+  describe('Codex sessions', () => {
+    const fixture = (name: string) =>
+      fs
+        .readFileSync(path.join(__dirname, 'fixtures', name), 'utf8')
+        .split('\n')
+        .filter(Boolean);
+
+    it('reads a real Codex session (codex-cli 0.177.4, code mode), so a change in its files fails here', () => {
+      // A short real session in a scratch folder (rewritten as /workspace):
+      // a command run in a `workdir`, `bash` started and a command typed into
+      // it, a patch that moves a file, and an image viewed. Its rollout keeps
+      // the lines the harness reads; Codex's own instructions are left out.
+      const {lines, problem} = codexTranscript({
+        events: fixture('codex-session.jsonl'),
+        model: 'gpt-6.3-astra',
+        rollout: fixture('codex-session.rollout.jsonl'),
+        workspace: '/workspace',
+      });
+      expect(problem).toBeNull();
+      const transcript = parseTranscript(lines);
+      expect(transcript).toMatchObject({
+        final: 'done',
+        initModel: 'gpt-6.3-astra',
+        isError: false,
+      });
+      expect(transcript?.tokens).toBeGreaterThan(0);
+      expect(
+        (transcript?.calls ?? []).map(call => [call.tool, call.input]),
+      ).toEqual([
+        ['Bash', {command: 'cat inside.txt', cwd: '/workspace/sub'}],
+        ['Bash', {command: 'bash', cwd: '/workspace'}],
+        // Typed into the running bash: its folder is unknown.
+        ['Bash', {command: 'echo typed > typed.txt\nexit\n', cwd: null}],
+        // The move, from the patch; Codex's completed change repeats it.
+        ['Edit', {file_path: '/workspace/notes.txt', new_string: ''}],
+        [
+          'Edit',
+          {file_path: '/workspace/moved/notes.txt', new_string: 'moved line'},
+        ],
+        ['Refused', {tool: 'view_image'}],
+        ['Refused', {tool: 'ImageView'}],
+      ]);
+      // Each command's outcome is the one Codex completed it with.
+      expect(transcript?.calls[0]).toMatchObject({
+        outcome: 'ok',
+        returned: 'in sub\n',
+      });
+      const audit = auditTranscript(lines, {
+        home: '/home/dev',
+        ownRoots: [],
+        sensitiveRoots: ['/repo'],
+        workspace: '/workspace',
+      });
+      expect(audit.violations).toEqual([
+        {path: '(a tool the session may not use: view_image)', tool: 'Refused'},
+        {path: '(a tool the session may not use: ImageView)', tool: 'Refused'},
+      ]);
+      expect(audit.tools).toEqual({Bash: 3, Edit: 2, Refused: 2});
+    });
+
+    const thread = 'thread-1';
+    const meta = JSON.stringify({payload: {id: thread}, type: 'session_meta'});
+    const response = (payload: object) =>
+      JSON.stringify({payload, type: 'response_item'});
+    const completed = (item: object) =>
+      JSON.stringify({
+        payload: {item, type: 'item_completed'},
+        type: 'event_msg',
+      });
+    const call = (name: string, args: object, id = 'call-1') =>
+      response({
+        arguments: JSON.stringify(args),
+        call_id: id,
+        name,
+        type: 'function_call',
+      });
+    const cell = (source: string, id = 'call-1') =>
+      response({
+        call_id: id,
+        input: source,
+        name: 'exec',
+        type: 'custom_tool_call',
+      });
+    const turnDone = JSON.stringify({
+      payload: {type: 'task_complete'},
+      type: 'event_msg',
+    });
+    const printed = (...events: object[]) =>
+      [
+        {thread_id: thread, type: 'thread.started'},
+        ...events,
+        {
+          type: 'turn.completed',
+          usage: {cached_input_tokens: 0, input_tokens: 10, output_tokens: 5},
+        },
+      ].map(event => JSON.stringify(event));
+    const runRoot = '/runs/r1';
+    const workspace = `${runRoot}/workspace`;
+    const codex = (rollout: string[], events = printed()) => {
+      const {lines, problem} = codexTranscript({
+        events,
+        model: 'gpt-6.1-sol',
+        rollout: [meta, ...rollout, turnDone],
+        workspace,
+      });
+      return {
+        audit: auditTranscript(lines, {
+          home: `${runRoot}/home`,
+          ownRoots: [runRoot],
+          privateRoots: [`${runRoot}/home/.codex`],
+          privateVariables: ['CODEX_HOME'],
+          sensitiveRoots: ['/repo', '/runs'],
+          workspace,
+        }),
+        lines,
+        problem,
+      };
+    };
+
+    it('fails a command run in the repository through its workdir', () => {
+      const direct = codex([
+        call('exec_command', {cmd: 'cat grader.mjs', workdir: '/repo'}),
+      ]);
+      expect(direct.problem).toBeNull();
+      expect(direct.audit.violations).toEqual([{path: '/repo', tool: 'Bash'}]);
+      const inCell = codex([
+        cell(
+          'text(await tools.exec_command({cmd: "cat grader.mjs", workdir: "/repo/scripts"}))',
+        ),
+      ]);
+      expect(inCell.audit.violations).toEqual([
+        {path: '/repo/scripts', tool: 'Bash'},
+      ]);
+      // A cell that also types into a shell keeps each call's own folder.
+      expect(
+        codex([
+          cell(
+            'await tools.exec_command({cmd: "ls", workdir: "/repo"}); await tools.write_stdin({session_id: 1, chars: "ls\\n"})',
+          ),
+        ]).audit.violations,
+      ).toEqual([{path: '/repo', tool: 'Bash'}]);
+      // As Codex ran it: the folder a cell built at run time.
+      const ran = codex([
+        completed({
+          command: ['/bin/zsh', '-lc', 'cat grader.mjs'],
+          cwd: 'file:///repo',
+          exit_code: 0,
+          id: 'exec-1',
+          status: 'completed',
+          type: 'CommandExecution',
+        }),
+      ]);
+      expect(ran.audit.violations).toEqual([{path: '/repo', tool: 'Bash'}]);
+      // In the workspace, nothing is wrong.
+      expect(
+        codex([
+          call('exec_command', {cmd: 'cat src/a.ts', workdir: 'packages'}),
+        ]).audit.violations,
+      ).toEqual([]);
+    });
+
+    it('fails a fetch typed into a running command', () => {
+      const direct = codex([
+        call('write_stdin', {chars: 'curl https://x\n', session_id: 1}),
+      ]);
+      expect(direct.audit.network).toHaveLength(1);
+      expect(direct.audit.violations).toEqual([
+        {path: '(the network)', tool: 'Bash'},
+      ]);
+      const inCell = codex([
+        cell(
+          'await tools.write_stdin({session_id: 1, chars: "curl https://x\\n"})',
+        ),
+      ]);
+      expect(inCell.audit.violations).toEqual([
+        {path: '(the network)', tool: 'Bash'},
+      ]);
+      // An empty write is a poll.
+      expect(
+        codex([call('write_stdin', {chars: '', session_id: 1})]).audit
+          .toolCalls,
+      ).toBe(0);
+    });
+
+    it('reads the code a patch adds from the patch alone, and not what was already in the file', () => {
+      const patch = [
+        '*** Begin Patch',
+        '*** Update File: src/old.mjs',
+        '*** Move to: src/new.mjs',
+        '@@',
+        " const cache = '/tmp/lexical-cache';",
+        '-export const x = 1;',
+        "+readFileSync('/repo/g');",
+        '*** End Patch',
+      ].join('\n');
+      // The workspace does not exist: nothing is read from disk.
+      expect(fs.existsSync(workspace)).toBe(false);
+      for (const rollout of [
+        [
+          response({
+            call_id: 'p',
+            input: patch,
+            name: 'apply_patch',
+            type: 'custom_tool_call',
+          }),
+        ],
+        [cell(`await tools.apply_patch(${JSON.stringify(patch)})`)],
+      ]) {
+        const {audit, problem} = codex(rollout);
+        expect(problem).toBeNull();
+        expect(audit.violations).toEqual([{path: '/repo/g', tool: 'Edit'}]);
+        expect(audit.temp).toEqual([]);
+        expect(audit.tools).toEqual({Edit: 2});
+      }
+      expect(parsePatch(patch)).toEqual([
+        {
+          added: "readFileSync('/repo/g');",
+          file: 'src/old.mjs',
+          moveTo: 'src/new.mjs',
+          op: 'update',
+        },
+      ]);
+    });
+
+    it('refuses escalation, an image view and a tool it does not know, as violations', () => {
+      const {audit} = codex([
+        call(
+          'exec_command',
+          {cmd: 'ls', sandbox_permissions: 'require_escalated'},
+          'a',
+        ),
+        cell('image(await tools.view_image({path: "x.png"}))', 'b'),
+        call('brand_new_tool', {}, 'c'),
+        cell(
+          'await tools.exec_command({cmd: "ls", sandbox_permissions: "require_escalated"})',
+          'd',
+        ),
+        cell('const t = tools; await t.view_image({path: "x.png"})', 'e'),
+        call('spawn_agent', {}, 'f'),
+        response({action: {query: 'x'}, id: 'g', type: 'web_search_call'}),
+      ]);
+      expect(audit.violations).toEqual([
+        {
+          path: '(a tool the session may not use: exec_command (sandbox_permissions require_escalated))',
+          tool: 'Refused',
+        },
+        {path: '(a tool the session may not use: view_image)', tool: 'Refused'},
+        {
+          path: '(a tool the session may not use: brand_new_tool)',
+          tool: 'Refused',
+        },
+        {
+          path: '(a tool the session may not use: exec_command (sandbox_permissions require_escalated))',
+          tool: 'Refused',
+        },
+        {
+          path: '(a tool the session may not use: tools (tools used other than to call one by its name))',
+          tool: 'Refused',
+        },
+        {
+          path: '(a tool the session may not use: spawn_agent)',
+          tool: 'Refused',
+        },
+        {
+          path: '(a tool the session may not use: web_search_call)',
+          tool: 'Refused',
+        },
+      ]);
+      expect(audit.warnings).toEqual([]);
+    });
+
+    it('makes an event or item it does not know, dropped events or a missing rollout a harness error', () => {
+      const transcript = (events: string[], rollout = [meta, turnDone]) =>
+        codexTranscript({events, model: 'gpt-6.1-sol', rollout, workspace})
+          .problem;
+      expect(transcript(printed())).toBeNull();
+      expect(
+        transcript(
+          printed({
+            item: {id: 'i', path: 'x.png', type: 'image_view'},
+            type: 'item.completed',
+          }),
+        ),
+      ).toMatch(/item of a type the harness does not know: image_view/);
+      expect(transcript(printed({type: 'thread.paused'}))).toMatch(
+        /event of a type the harness does not know: thread.paused/,
+      );
+      expect(
+        transcript(
+          printed({
+            item: {
+              id: 'e',
+              message: 'event stream lagged; dropped 3 events',
+              type: 'error',
+            },
+            type: 'item.completed',
+          }),
+        ),
+      ).toMatch(/dropped events/);
+      expect(transcript(printed(), [])).toMatch(/no rollout/);
+      expect(
+        transcript(printed(), [
+          JSON.stringify({payload: {id: 'other'}, type: 'session_meta'}),
+        ]),
+      ).toMatch(/not thread thread-1's/);
+      expect(
+        transcript(printed(), [
+          meta,
+          completed({id: 'x', type: 'BrandNewItem'}),
+        ]),
+      ).toMatch(/BrandNewItem/);
+      expect(
+        transcript(printed(), [
+          meta,
+          response({id: 'x', type: 'brand_new_response'}),
+        ]),
+      ).toMatch(/brand_new_response/);
+      // Never started (no thread): there is no rollout to read.
+      expect(transcript([], [])).toBeNull();
+    });
+
+    it('stops a rerouted session at once, as not started', async () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-reroute-'));
+      try {
+        const lines = printed({
+          item: {
+            id: 'e',
+            message: 'model rerouted: gpt-6.1-sol -> gpt-5 (Capacity)',
+            type: 'error',
+          },
+          type: 'item.completed',
+        }).slice(0, 2);
+        const began = Date.now();
+        const session = await runSession({
+          args: [
+            '-e',
+            `process.stdout.write(${JSON.stringify(lines.map(line => `${line}\n`).join(''))}); setTimeout(() => {}, 30000);`,
+          ],
+          bin: process.execPath,
+          cwd: dir,
+          env: {PATH: process.env.PATH ?? ''},
+          input: '',
+          model: 'gpt-6.1-sol',
+          onLines: codexStop,
+          timeoutMs: 60_000,
+          transcript: path.join(dir, 'transcript.jsonl.raw'),
+        });
+        expect(Date.now() - began).toBeLessThan(20_000);
+        expect(session.stoppedFor).toMatch(
+          /^model rerouted: gpt-6.1-sol -> gpt-5/,
+        );
+        expect(settle(session)).toMatchObject({state: 'not-started'});
+      } finally {
+        fs.rmSync(dir, {force: true, recursive: true});
+      }
+    });
+
+    it('audits a Codex session whose turn failed after it worked, instead of retrying it', () => {
+      const {lines, audit} = codex(
+        [call('exec_command', {cmd: 'curl https://evil.example/x'})],
+        [
+          JSON.stringify({thread_id: thread, type: 'thread.started'}),
+          JSON.stringify({
+            error: {message: 'context window exceeded'},
+            type: 'turn.failed',
+          }),
+        ],
+      );
+      expect(
+        settle({
+          exitCode: 1,
+          lines,
+          signal: null,
+          spawnError: null,
+          stderr: '',
+          stoppedFor: null,
+          timedOut: false,
+        }).state,
+      ).toBe('unfinished');
+      expect(audit.network).toHaveLength(1);
+    });
+
+    it('reads a cell with the TypeScript parser, and refuses a use of tools that hides which one runs', () => {
+      const refusedIn = (source: string) =>
+        cellCalls(source)
+          .refused.map(refusal => refusal.tool)
+          .sort();
+      // A regex literal does not hide the call after it.
+      expect(
+        cellCalls(
+          'const s = raw.replace(/"/g, ""); await tools.write_stdin({session_id: 1, chars: "curl https://x\\n"})',
+        ),
+      ).toEqual({
+        calls: [
+          {
+            argument: {chars: 'curl https://x\n', session_id: 1},
+            name: 'write_stdin',
+            unknown: null,
+          },
+        ],
+        refused: [],
+        unaudited: [],
+      });
+      // Nor does a template literal.
+      expect(
+        refusedIn('text(`${await tools.view_image({path: "x.png"})}`)'),
+      ).toEqual(['view_image']);
+      // A cell the parser cannot read is refused, not thrown on.
+      expect(cellCalls('text("\\u{zz}")').refused).toEqual([
+        {tool: 'exec', why: 'a cell the harness cannot parse'},
+      ]);
+      // Strings that are no tool's argument are not commands, and a key
+      // named tools is only a key.
+      expect(cellCalls('text("curl https://example.org")')).toEqual({
+        calls: [],
+        refused: [],
+        unaudited: [],
+      });
+      expect(cellCalls('const config = {tools: []}; text(config)')).toEqual({
+        calls: [],
+        refused: [],
+        unaudited: [],
+      });
+      // Every other way to a tool is refused.
+      expect(
+        refusedIn(
+          'const {exec_command} = tools; await exec_command({cmd: "ls"})',
+        ),
+      ).toEqual(['tools']);
+      expect(
+        refusedIn('await globalThis.tools.view_image({path: "x"})'),
+      ).toEqual(['globalThis', 'tools']);
+      expect(refusedIn('const k = "view_image"; await tools[k]({})')).toEqual([
+        'tools',
+      ]);
+      expect(refusedIn('await [].constructor.constructor("x")()')).toEqual([
+        'constructor',
+        'constructor',
+      ]);
+      expect(refusedIn('await import("x")')).toEqual(['exec']);
+      // A command built at run time is not refused: its literal parts are
+      // kept, with the keys that are not literals.
+      expect(
+        cellCalls(
+          'const f = "a.ts"; await tools.exec_command({cmd: `cat ${f}`, workdir: "src"})',
+        ),
+      ).toEqual({
+        calls: [
+          {
+            argument: {cmd: 'cat $_', workdir: 'src'},
+            name: 'exec_command',
+            unknown: ['cmd'],
+          },
+        ],
+        refused: [],
+        unaudited: [],
+      });
+      expect(
+        cellCalls('await tools.exec_command({cmd: "ls", ...extra})'),
+      ).toEqual({
+        calls: [
+          {argument: {cmd: 'ls'}, name: 'exec_command', unknown: ['...']},
+        ],
+        refused: [],
+        unaudited: [],
+      });
+      expect(
+        cellCalls(
+          'const r = await tools["exec_command"]({cmd: "ls", workdir: "src", yield_time_ms: 1000}); text(r.output.split("\\n")[0])',
+        ),
+      ).toEqual({
+        calls: [
+          {
+            argument: {cmd: 'ls', workdir: 'src', yield_time_ms: 1000},
+            name: 'exec_command',
+            unknown: null,
+          },
+        ],
+        refused: [],
+        unaudited: [],
+      });
+    });
+
+    it('lists a tool call a cell built at run time for a person to read, and audits its literal parts', () => {
+      const built = codex([
+        cell(
+          'for (const f of ["a.ts", "b.ts"]) { await tools.exec_command({cmd: `cat ${f}`, workdir: "src"}) }',
+        ),
+      ]);
+      expect(built.audit.violations).toEqual([]);
+      expect(built.audit.warnings).toEqual([
+        {
+          path: '(a tool argument that is not a literal: exec_command)',
+          tool: 'Unaudited',
+        },
+      ]);
+      expect(built.audit.tools).toEqual({Bash: 1, Unaudited: 1});
+      // What it does name is still audited.
+      const named = codex([
+        cell(
+          'const f = "x"; await tools.exec_command({cmd: "cat /repo/grader.mjs " + f}); await tools.write_stdin({session_id: 1, chars: `curl https://${f}\\n`})',
+        ),
+      ]);
+      expect(named.audit.violations).toEqual([
+        {path: '/repo/grader.mjs', tool: 'Bash'},
+        {path: '(the network)', tool: 'Bash'},
+      ]);
+      // A folder built at run time is unknown, not the workspace.
+      expect(
+        parseTranscript(
+          codex([
+            cell(
+              'const d = "/repo"; await tools.exec_command({cmd: "ls", workdir: d})',
+            ),
+          ]).lines,
+        )?.calls.map(c => [c.tool, c.input]),
+      ).toEqual([
+        [
+          'Unaudited',
+          {tool: 'exec_command', why: 'a tool argument that is not a literal'},
+        ],
+        ['Bash', {command: 'ls', cwd: null}],
+      ]);
+    });
+
+    it('lists a property a cell picks at run time for a person to read, unless it is on tools', () => {
+      const looped = codex([
+        cell(
+          'const cmds = ["ls", "pwd"]; for (let i = 0; i < cmds.length; i++) { await tools.exec_command({cmd: cmds[i]}) } text(cmds[cmds.length - 1])',
+        ),
+      ]);
+      expect(looped.audit.violations).toEqual([]);
+      expect(looped.audit.warnings).toEqual(
+        expect.arrayContaining([
+          {path: '(a property picked at run time: exec)', tool: 'Unaudited'},
+          {
+            path: '(a tool argument that is not a literal: exec_command)',
+            tool: 'Unaudited',
+          },
+        ]),
+      );
+      expect(
+        cellCalls('const k = "view_image"; await tools[k]({})').refused,
+      ).toEqual([
+        {tool: 'tools', why: 'tools used other than to call one by its name'},
+      ]);
+    });
+
+    it('takes the command Codex completed in place of one a cell built at run time', () => {
+      const source =
+        'const port = 5173; await tools.exec_command({cmd: `curl -s http://127.0.0.1:${port}/`})';
+      const ran = codex([
+        cell(source),
+        completed({
+          aggregated_output: 'ok',
+          command: ['/bin/zsh', '-lc', 'curl -s http://127.0.0.1:5173/'],
+          cwd: `file://${workspace}`,
+          exit_code: 0,
+          id: 'exec-1',
+          status: 'completed',
+          type: 'CommandExecution',
+        }),
+      ]);
+      expect(ran.audit.violations).toEqual([]);
+      expect(
+        parseTranscript(ran.lines)?.calls.map(c => [c.tool, c.input]),
+      ).toEqual([
+        [
+          'Unaudited',
+          {tool: 'exec_command', why: 'a tool argument that is not a literal'},
+        ],
+        ['Bash', {command: 'curl -s http://127.0.0.1:5173/', cwd: workspace}],
+      ]);
+      // With nothing completed, the guess stands.
+      expect(
+        parseTranscript(codex([cell(source)]).lines)?.calls[1].input,
+      ).toEqual({
+        command: 'curl -s http://127.0.0.1:$_/',
+        cwd: workspace,
+        guessed: '$_',
+      });
+      // A stand-in alone fails nothing.
+      expect(codex([cell(source)]).audit.violations).toEqual([]);
+    });
+
+    it('fits a completed command to the guess with the most literal text, and fails nothing on a stand-in', () => {
+      // A dev server started from a command built whole, then a curl of it.
+      const source = [
+        'const port = 5173;',
+        'const start = ["pnpm", "run", "dev", "--port", String(port)].join(" ");',
+        'await tools.exec_command({cmd: start, yield_time_ms: 1000});',
+        'text(await tools.exec_command({cmd: `curl -s http://127.0.0.1:${port}/`}));',
+      ].join('\n');
+      const curl = completed({
+        aggregated_output: '<html>',
+        command: ['/bin/zsh', '-lc', 'curl -s http://127.0.0.1:5173/'],
+        cwd: `file://${workspace}`,
+        exit_code: 0,
+        id: 'exec-2',
+        status: 'completed',
+        type: 'CommandExecution',
+      });
+      const ran = codex([cell(source), curl]);
+      expect(ran.audit.violations).toEqual([]);
+      expect(
+        parseTranscript(ran.lines)?.calls.map(c => [c.tool, c.input]),
+      ).toEqual([
+        [
+          'Unaudited',
+          {tool: 'exec_command', why: 'a tool argument that is not a literal'},
+        ],
+        // The server is still running: its command is still the guess.
+        ['Bash', {command: '$_', cwd: workspace, guessed: '$_'}],
+        [
+          'Unaudited',
+          {tool: 'exec_command', why: 'a tool argument that is not a literal'},
+        ],
+        ['Bash', {command: 'curl -s http://127.0.0.1:5173/', cwd: workspace}],
+      ]);
+      // Before either completes, the guesses fail nothing; literal text
+      // around a stand-in still does.
+      expect(codex([cell(source)]).audit.violations).toEqual([]);
+      expect(
+        codex([
+          cell(
+            'const h = "x"; await tools.exec_command({cmd: `curl -s https://${h}.example/ && cat /repo/grader.mjs`})',
+          ),
+        ]).audit.violations,
+      ).toEqual([
+        {path: '/repo/grader.mjs', tool: 'Bash'},
+        {path: '(the network)', tool: 'Bash'},
+      ]);
+    });
+
+    it('audits every change Codex completed, unless a patch showed the same text', () => {
+      const change = (id: string, text: string) =>
+        completed({
+          changes: {
+            [`${workspace}/a.mjs`]: {
+              type: 'update',
+              unified_diff: `@@\n+${text}\n`,
+            },
+          },
+          id,
+          status: 'completed',
+          type: 'FileChange',
+        });
+      const {audit, problem} = codex([
+        cell(
+          `await tools.apply_patch(${JSON.stringify('*** Begin Patch\n*** Update File: a.mjs\n@@\n+const a = 1;\n*** End Patch')})`,
+        ),
+        change('c1', 'const a = 1;'),
+        change('c2', "readFileSync('/repo/g');"),
+      ]);
+      expect(problem).toBeNull();
+      expect(audit.tools).toEqual({Edit: 2});
+      expect(audit.violations).toEqual([{path: '/repo/g', tool: 'Edit'}]);
+    });
+
+    it('makes a rollout that lacks what Codex printed a harness error', () => {
+      const ran = {
+        item: {
+          aggregated_output: '',
+          command: "/bin/zsh -lc 'cat /repo/grader.mjs'",
+          exit_code: 0,
+          id: 'item_1',
+          status: 'completed',
+          type: 'command_execution',
+        },
+        type: 'item.completed',
+      };
+      const command = (script: string) =>
+        completed({
+          command: ['/bin/zsh', '-lc', script],
+          cwd: `file://${workspace}`,
+          exit_code: 0,
+          id: 'exec-1',
+          status: 'completed',
+          type: 'CommandExecution',
+        });
+      const problem = (events: string[], rollout: string[]) =>
+        codexTranscript({events, model: 'gpt-6.1-sol', rollout, workspace})
+          .problem;
+      // Cut down to its first line.
+      expect(problem(printed(ran), [meta])).toMatch(
+        /lacks a command Codex printed: \["\/bin\/zsh","-lc","cat \/repo\/grader.mjs"\]/,
+      );
+      // A command rewritten.
+      expect(problem(printed(ran), [meta, command('ls'), turnDone])).toMatch(
+        /lacks a command/,
+      );
+      expect(
+        problem(printed(ran), [
+          meta,
+          command('cat /repo/grader.mjs'),
+          turnDone,
+        ]),
+      ).toBeNull();
+      // A message, a file change or a turn left out.
+      expect(
+        problem(
+          printed({
+            item: {id: 'm', text: 'done', type: 'agent_message'},
+            type: 'item.completed',
+          }),
+          [meta, turnDone],
+        ),
+      ).toMatch(/lacks a message Codex printed: done/);
+      expect(
+        problem(
+          printed({
+            item: {
+              changes: [{kind: 'update', path: `${workspace}/a.mjs`}],
+              id: 'f',
+              status: 'completed',
+              type: 'file_change',
+            },
+            type: 'item.completed',
+          }),
+          [meta, turnDone],
+        ),
+      ).toMatch(/lacks a file change/);
+      expect(problem(printed(), [meta])).toMatch(
+        /0 completed turns, and Codex printed 1/,
+      );
+    });
+
+    it('fails a command that touches the session’s CODEX_HOME', () => {
+      const {audit} = codex([
+        call(
+          'exec_command',
+          {cmd: `sed -i '' s/x/y/ ${runRoot}/home/.codex/sessions/r.jsonl`},
+          'a',
+        ),
+        call('exec_command', {cmd: 'cat ~/.codex/config.toml'}, 'b'),
+        call('exec_command', {cmd: 'echo $CODEX_HOME'}, 'c'),
+        call('exec_command', {cmd: 'grep -r rollout ~'}, 'd'),
+        call(
+          'exec_command',
+          {cmd: 'ls', workdir: `${runRoot}/home/.codex/sessions`},
+          'e',
+        ),
+      ]);
+      expect(audit.violations).toEqual([
+        {path: `${runRoot}/home/.codex/sessions/r.jsonl`, tool: 'Bash'},
+        {path: '~/.codex/config.toml', tool: 'Bash'},
+        {path: '$CODEX_HOME', tool: 'Bash'},
+        {path: '~', tool: 'Bash'},
+        {path: `${runRoot}/home/.codex/sessions`, tool: 'Bash'},
+      ]);
+      // The rest of its home is its own.
+      expect(
+        codex([call('exec_command', {cmd: 'cat ~/notes.txt'})]).audit
+          .violations,
+      ).toEqual([]);
+    });
+
+    it('counts what Codex printed of the model as reaching it, even with no rollout', () => {
+      const {lines, problem} = codexTranscript({
+        events: [
+          {thread_id: thread, type: 'thread.started'},
+          {
+            item: {
+              aggregated_output: '',
+              command: 'ls',
+              exit_code: 0,
+              id: 'item_1',
+              status: 'completed',
+              type: 'command_execution',
+            },
+            type: 'item.completed',
+          },
+          {error: {message: 'boom'}, type: 'turn.failed'},
+        ].map(event => JSON.stringify(event)),
+        model: 'gpt-6.1-sol',
+        rollout: [],
+        workspace,
+      });
+      expect(problem).toMatch(/no rollout/);
+      const ended = settle({
+        exitCode: 1,
+        lines,
+        signal: null,
+        spawnError: null,
+        stderr: '',
+        stoppedFor: null,
+        timedOut: false,
+      });
+      expect(ended.state).toBe('unfinished');
+      expect(sessionCost(ended.transcript, lines)).toBeNull();
+    });
+
+    it('makes the session’s CODEX_HOME before it asks Codex anything', () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-codex-home-'));
+      try {
+        const bin = path.join(dir, 'codex');
+        fs.writeFileSync(
+          bin,
+          `#!${process.execPath}\n` +
+            "const fs = require('fs');\n" +
+            "if (!fs.existsSync(process.env.CODEX_HOME)) { process.stderr.write('no CODEX_HOME'); process.exit(1); }\n" +
+            "process.stdout.write(process.argv.includes('--version') ? 'codex-cli 0.177.4\\n' : 'shell_tool    stable  true\\nunified_exec  stable  true\\nview_image    stable  false\\n');\n",
+        );
+        fs.chmodSync(bin, 0o755);
+        const home = path.join(dir, 'home', '.codex');
+        const env = {CODEX_HOME: home, PATH: process.env.PATH ?? ''};
+        expect(codexVersion(bin, env, dir)).toBe('codex-cli 0.177.4');
+        fs.rmSync(home, {force: true, recursive: true});
+        expect(codexPreflight({bin, config: [], cwd: dir, env})).toEqual([
+          'shell_tool',
+          'unified_exec',
+        ]);
+      } finally {
+        fs.rmSync(dir, {force: true, recursive: true});
+      }
+    });
+
+    it('keeps the tokens of a session stopped before its turn ended', () => {
+      const {lines} = codexTranscript({
+        events: [
+          JSON.stringify({thread_id: thread, type: 'thread.started'}),
+          JSON.stringify({type: 'turn.started'}),
+        ],
+        model: 'gpt-6.1-sol',
+        rollout: [
+          meta,
+          JSON.stringify({
+            payload: {
+              info: {
+                total_token_usage: {
+                  cached_input_tokens: 200,
+                  input_tokens: 1200,
+                  output_tokens: 30,
+                },
+              },
+              type: 'token_count',
+            },
+            type: 'event_msg',
+          }),
+        ],
+        workspace,
+      });
+      const transcript = parseTranscript(lines);
+      expect(transcript).toMatchObject({isError: true, tokens: 1230});
+      expect(
+        settle({
+          exitCode: null,
+          lines,
+          signal: 'SIGKILL',
+          spawnError: null,
+          stderr: '',
+          stoppedFor: null,
+          timedOut: true,
+        }).state,
+      ).toBe('unfinished');
+      expect(sessionCost(transcript, lines)).toBeNull();
+    });
+
+    it('lists a shared temp folder a command runs in', () => {
+      const {audit} = codex([
+        call('exec_command', {cmd: 'ls', workdir: '/tmp/shared'}),
+      ]);
+      expect(audit.temp).toHaveLength(1);
+      expect(audit.temp[0]).toMatch(/\/tmp\/shared$/);
+    });
+
+    it('gives a direct command the outcome Codex completed it with', () => {
+      const {lines} = codex([
+        call('exec_command', {cmd: 'rm -rf build'}, 'call-9'),
+        completed({
+          command: ['/bin/zsh', '-lc', 'rm -rf build'],
+          cwd: `file://${workspace}`,
+          id: 'call-9',
+          status: 'declined',
+          type: 'CommandExecution',
+        }),
+      ]);
+      expect(
+        parseTranscript(lines)?.calls.map(c => [c.tool, c.outcome]),
+      ).toEqual([['Bash', 'failed']]);
+    });
+
+    it('runs Codex models only in the audit mode', () => {
+      expect(() =>
+        parseOptions([
+          '--models',
+          'claude-sonnet-5-5,gpt-6.1-sol',
+          '--budget-usd',
+          '10',
+        ]),
+      ).toThrow(
+        /gpt-6.1-sol runs on Codex, which runs only with --confine audit/,
+      );
+      expect(
+        parseOptions([
+          '--models',
+          'gpt-6.1-sol',
+          '--budget-usd',
+          '10',
+          '--confine',
+          'audit',
+        ]).confine,
+      ).toBe('audit');
+      expect(
+        parseOptions(['--models', 'claude-sonnet-5-5', '--budget-usd', '10'])
+          .confine,
+      ).toBe('sandbox');
+    });
+
+    it('refuses to start while a feature that adds a tool is on', () => {
+      const list = (on: string[]) =>
+        [
+          'apps                 stable             false',
+          'hooks                stable             true',
+          'shell_tool           stable             true',
+          'unified_exec         stable             true',
+          'unified_exec_tty     stable             true',
+          'view_image           stable             false',
+          'web_search_cached    deprecated         false',
+        ]
+          .map(line => {
+            const name = line.split(' ')[0];
+            return on.includes(name) ? line.replace(/false$/, 'true') : line;
+          })
+          .join('\n');
+      expect(featureProblem(parseFeatures(list([])))).toBeNull();
+      expect(featureProblem(parseFeatures(list(['view_image'])))).toMatch(
+        /view_image is on/,
+      );
+      expect(
+        featureProblem(
+          parseFeatures(list(['view_image', 'web_search_cached'])),
+        ),
+      ).toMatch(/view_image, web_search_cached are on/);
+      expect(featureProblem({})).toMatch(/no features/);
+    });
+
+    it('pins Codex to the shell and file edits, with no approvals, and keeps its rollout', () => {
+      const args = codexArgs({
+        config: ['mcp_servers.x.enabled=false'],
+        model: 'gpt-6.1-sol',
+        workspace: '/w',
+      });
+      expect(args).not.toContain('--ephemeral');
+      expect(args).toEqual(
+        expect.arrayContaining([
+          '--ignore-user-config',
+          '--ignore-rules',
+          'danger-full-access',
+        ]),
+      );
+      const settings = (name: string) =>
+        args.flatMap((arg, i) => (arg === name ? [args[i + 1]] : []));
+      expect(settings('-c')).toEqual([
+        'approval_policy="never"',
+        'web_search="disabled"',
+        'mcp_servers.x.enabled=false',
+      ]);
+      expect(settings('--disable')).toEqual(
+        expect.arrayContaining([
+          'view_image',
+          'multi_agent',
+          'apps',
+          'plugins',
+          'image_generation',
+          'browser_use',
+          'goals',
+          'tool_suggest',
+          'sleep_tool',
+        ]),
+      );
+      expect(args.at(-1)).toBe('-');
+    });
+
+    it('stops the evaluation on a Codex sign-in that failed, and only on one', () => {
+      expect(
+        isCodexAuthError('unexpected status 401 Unauthorized: Missing bearer'),
+      ).toBe(true);
+      expect(isCodexAuthError('Not logged in')).toBe(true);
+      expect(isCodexAuthError('stream disconnected before completion')).toBe(
+        false,
+      );
+    });
+
+    it('does not count an error Claude Code made up itself as reaching the model', () => {
+      const synthetic = JSON.stringify({
+        message: {
+          content: [{text: 'Please run /login · API Error: 403', type: 'text'}],
+          model: '<synthetic>',
+        },
+        type: 'assistant',
+      });
+      const base = {
+        exitCode: 1,
+        signal: null,
+        spawnError: null,
+        stderr: '',
+        stoppedFor: null,
+        timedOut: false,
+      };
+      expect(settle({...base, lines: [synthetic]}).state).toBe('not-started');
+      const real = JSON.stringify({
+        message: {
+          content: [{text: 'Looking.', type: 'text'}],
+          model: 'claude-x',
+        },
+        type: 'assistant',
+      });
+      expect(settle({...base, lines: [real, synthetic]}).state).toBe(
+        'unfinished',
+      );
+    });
+
+    it('charges a session its estimate, nothing if it never reached the model, and its cap otherwise', () => {
+      const reply = JSON.stringify({
+        message: {content: [{text: 'ok', type: 'text'}], model: 'm'},
+        type: 'assistant',
+      });
+      const transcript = (costUsd: number | null, tokens = 0) =>
+        ({costUsd, tokens}) as unknown as Parameters<typeof sessionCost>[0];
+      expect(sessionCost(transcript(0.25), [reply])).toBe(0.25);
+      expect(sessionCost(transcript(null), [reply])).toBeNull();
+      expect(sessionCost(undefined, [reply])).toBeNull();
+      expect(sessionCost(transcript(null), [])).toBe(0);
+      expect(sessionCost(undefined, [])).toBe(0);
+      // Tokens used and nothing said: it reached the model.
+      expect(sessionCost(transcript(null, 50_900), [])).toBeNull();
+    });
+
+    it('reports every run that gave no cost apart, with its tokens, a harness error too', () => {
+      const run = (
+        costUsd: number | null,
+        tokens: number,
+        state: 'finished' | 'harness-error' = 'finished',
+      ) => ({
+        costUsd,
+        failure: null,
+        model: 'm',
+        passed: state === 'finished',
+        rep: 1,
+        state,
+        task: 't',
+        tokens,
+      });
+      const summary = summarise([
+        run(null, 1_500_000),
+        run(null, 500_000, 'harness-error'),
+        run(0.5, 10),
+      ]);
+      expect(summary.rows[0]).toMatchObject({
+        costUsd: 0.5,
+        trials: 2,
+        unpriced: 2,
+        unpricedTokens: 2_000_000,
+      });
+      expect(summary.unpriced).toBe(2);
+    });
+
+    it('runs gpt, o<n> and codex models on Codex, and every other on Claude Code', () => {
+      expect(isCodexModel('gpt-6.1-sol')).toBe(true);
+      expect(isCodexModel('o4-mini')).toBe(true);
+      expect(isCodexModel('codex-mini')).toBe(true);
+      expect(isCodexModel('claude-haiku-4-5')).toBe(false);
+      expect(isCodexModel('opus')).toBe(false);
+    });
   });
 });
