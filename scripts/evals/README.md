@@ -314,6 +314,9 @@ overlap, and 3 of 10 against 7 of 10 does not (p = 0.18).
 A task is the record of a real mistake. None is written in advance: add one when
 agents made the mistake in this repository's pull requests or issues, and remove
 one that every model passes, since it no longer tells changes apart.
+`mistakes.md` lists the recurring mistakes found in a year of pull requests
+and issues, each with its public evidence and the task that records it, if
+any: the most frequent ones without a task are the next to consider.
 
 ```
 tasks/app/<id>/
