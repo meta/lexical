@@ -293,9 +293,18 @@ describe('list item bodies in @lexical/markdown', () => {
     );
     // At the margin, the sublist after it would read as an indented code
     // block.
-    expect(editor.read(() => $convertToMarkdownString(TRANSFORMERS))).toBe(
-      '- a\n\n  ## H\n\n    - b\n- c',
-    );
+    const markdown = editor.read(() => $convertToMarkdownString(TRANSFORMERS));
+    expect(markdown).toBe('- a\n\n  ## H\n\n    - b\n- c');
+    // The line-based import reads the indented body back as text, but none
+    // of the text is lost.
+    using reader = createEditor();
+    reader.update(() => $convertFromMarkdownString(markdown, TRANSFORMERS), {
+      discrete: true,
+    });
+    const text = reader.read(() => $getRoot().getTextContent());
+    for (const part of ['a', 'H', 'b', 'c']) {
+      expect(text).toContain(part);
+    }
   });
 
   it('reads a code block under a nested item into that item', () => {

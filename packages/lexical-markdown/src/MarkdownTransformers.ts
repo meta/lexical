@@ -814,7 +814,8 @@ function $retypeNestedList(
  * indented under that one, would read as an indented code block), so the
  * Markdown stays right for other readers, while this import reads it back as
  * text of its own. So is the body of a top-level item that its own sublist
- * follows, for the same reason. `nested` says which. `@lexical/mdast` writes and reads every body under its item.
+ * follows, for the same reason. `nested` says which. `@lexical/mdast`
+ * writes and reads every body under its item.
  * Null when there is nothing to write.
  */
 function $exportListItemBodies(

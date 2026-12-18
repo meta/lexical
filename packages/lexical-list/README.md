@@ -50,10 +50,14 @@ In a check list the body is inside the item's `<li role="checkbox">`, whose
 children assistive technology treats as presentational, so a table there is
 not announced as a table (in bullet and number lists it is).
 
-To keep the old document shape (an editor that reads documents written
-without this node must not be given one with it), build the list feature
-without the body: register `ListNode` and `ListItemNode` and call
-`registerList(editor)`, instead of depending on `ListExtension`.
+Every editor that reads a document with a body needs this node, a
+collaborator on `@lexical/yjs` included. To keep the old document shape while
+those readers upgrade, build the list feature without the body instead of
+depending on `ListExtension` (which `CheckListExtension` depends on): register
+`ListNode` and `ListItemNode`, call `registerList(editor)` (with
+`registerListStrictIndentTransform(editor)` for strict indent and
+`registerCheckList(editor)` for check lists), and for HTML import add
+`configExtension(DOMImportExtension, {rules: ListImportRules})`.
 
 ## Commands
 
