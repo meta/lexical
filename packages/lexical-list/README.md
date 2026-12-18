@@ -43,8 +43,17 @@ class `list.listitemBody`.
 
 Enter at the end of an item's text adds an item after it (its body stays with
 it), and Enter in the empty last paragraph of a body leaves it for a new item.
-Backspace at the start of the body's first paragraph joins it to the item's
-text.
+Backspace at the start of the body's first paragraph, or Delete at the end of
+the item's text, joins that paragraph to the item's text.
+
+In a check list the body is inside the item's `<li role="checkbox">`, whose
+children assistive technology treats as presentational, so a table there is
+not announced as a table (in bullet and number lists it is).
+
+To keep the old document shape (an editor that reads documents written
+without this node must not be given one with it), build the list feature
+without the body: register `ListNode` and `ListItemNode` and call
+`registerList(editor)`, instead of depending on `ListExtension`.
 
 ## Commands
 

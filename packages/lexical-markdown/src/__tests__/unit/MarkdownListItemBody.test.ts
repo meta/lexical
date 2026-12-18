@@ -266,6 +266,38 @@ describe('list item bodies in @lexical/markdown', () => {
     );
   });
 
+  it("writes a top-level item's heading body under the item when its sublist follows", () => {
+    using editor = createEditor();
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $createListItemNode().append(
+                $createTextNode('a'),
+                $createListItemBodyNode().append(
+                  $createHeadingNode('h2').append($createTextNode('H')),
+                ),
+              ),
+              $createListItemNode().append(
+                $createListNode('bullet').append(
+                  $createListItemNode().append($createTextNode('b')),
+                ),
+              ),
+              $createListItemNode().append($createTextNode('c')),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    // At the margin, the sublist after it would read as an indented code
+    // block.
+    expect(editor.read(() => $convertToMarkdownString(TRANSFORMERS))).toBe(
+      '- a\n\n  ## H\n\n    - b\n- c',
+    );
+  });
+
   it('reads a code block under a nested item into that item', () => {
     using editor = createEditor();
     const markdown = [

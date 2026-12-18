@@ -813,7 +813,8 @@ function $retypeNestedList(
  * it, as at the margin it would end the outer item (and an item after it,
  * indented under that one, would read as an indented code block), so the
  * Markdown stays right for other readers, while this import reads it back as
- * text of its own. `@lexical/mdast` writes and reads every body under its item.
+ * text of its own. So is the body of a top-level item that its own sublist
+ * follows, for the same reason. `nested` says which. `@lexical/mdast` writes and reads every body under its item.
  * Null when there is nothing to write.
  */
 function $exportListItemBodies(
@@ -863,6 +864,11 @@ function $exportListItemBodies(
     }
   }
   return output.length > 0 ? output.join('\n') : null;
+}
+
+/** Whether `node` is the item that wraps a sublist of the item before it. */
+function $holdsOnlyList(node: LexicalNode | null): boolean {
+  return $isListItemNode(node) && $isListNode(node.getFirstChild());
 }
 
 /**
@@ -1037,7 +1043,7 @@ const $listExport = (
       const bodies = $exportListItemBodies(
         listItemNode,
         indent.length + $contentPrefixLength(listNode, index),
-        indent.length > 0,
+        indent.length > 0 || $holdsOnlyList(listItemNode.getNextSibling()),
         exportBlocks,
         selection,
       );
