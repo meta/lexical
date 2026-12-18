@@ -385,6 +385,72 @@ describe('MS Word paste — preprocess-installed overlay', () => {
       expect($getRoot().getChildren().some($isListNode)).toBe(false);
     });
   });
+
+  // `match` matches by class token (`classAny`), and `isWordListParagraph`
+  // now tests the same tokens with `classList.contains`. A `MsoListParagraph*`
+  // element that carries an extra class or stray whitespace used to satisfy the
+  // selector but fail the old anchored-`className` regex, leaving the collected
+  // item list empty and crashing `$buildWordListTree` on `items[0].marker`.
+  test('imports a MsoListParagraph item with an extra class as a list item', () => {
+    using editor = buildWordPasteEditor();
+    const html = `<!doctype html>
+<html><head>
+  <meta name="Generator" content="Microsoft Word 15">
+</head><body>
+  <p class="MsoListParagraphCxSpFirst someExtraClass" style="mso-list:l0 level1 lfo1">
+    <span><span style="mso-list:Ignore">1.</span></span>Item text<o:p></o:p>
+  </p>
+</body></html>`;
+    expect(() => importHTMLDocument(editor, html)).not.toThrow();
+    editor.read(() => {
+      const lists = $getRoot().getChildren().filter($isListNode);
+      expect(lists).toHaveLength(1);
+      // The marker span is stripped, so no stray "1." is left behind.
+      expect($items(lists[0])[0].getTextContent().trim()).toBe('Item text');
+    });
+  });
+
+  test('imports a bare MsoListParagraph with leading whitespace in its class', () => {
+    using editor = buildWordPasteEditor();
+    const html = `<!doctype html>
+<html><head>
+  <meta name="Generator" content="Microsoft Word 15">
+</head><body>
+  <p class=" MsoListParagraph" style="mso-list:l0 level1 lfo1">
+    <span><span style="mso-list:Ignore">1.</span></span>Only item<o:p></o:p>
+  </p>
+</body></html>`;
+    expect(() => importHTMLDocument(editor, html)).not.toThrow();
+    editor.read(() => {
+      const lists = $getRoot().getChildren().filter($isListNode);
+      expect(lists).toHaveLength(1);
+      expect($items(lists[0])[0].getTextContent().trim()).toBe('Only item');
+    });
+  });
+
+  test('keeps a CxSpLast item that has an extra class in the same run', () => {
+    using editor = buildWordPasteEditor();
+    const html = `<!doctype html>
+<html><head>
+  <meta name="Generator" content="Microsoft Word 15">
+</head><body>
+  <p class="MsoListParagraphCxSpFirst" style="mso-list:l0 level1 lfo1">
+    <span><span style="mso-list:Ignore">1.</span></span>First<o:p></o:p>
+  </p>
+  <p class="MsoListParagraphCxSpLast someExtraClass" style="mso-list:l0 level1 lfo1">
+    <span><span style="mso-list:Ignore">2.</span></span>Second<o:p></o:p>
+  </p>
+</body></html>`;
+    importHTMLDocument(editor, html);
+    editor.read(() => {
+      const lists = $getRoot().getChildren().filter($isListNode);
+      expect(lists).toHaveLength(1);
+      expect($items(lists[0]).map(li => li.getTextContent().trim())).toEqual([
+        'First',
+        'Second',
+      ]);
+    });
+  });
 });
 
 describe('ListItemNode block flattening', () => {
