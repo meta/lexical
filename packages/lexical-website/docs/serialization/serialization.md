@@ -628,7 +628,9 @@ class MentionNode extends ElementNode {
   item, and an ordered list's second part starts at the next number. The
   same holds for inserting a block at a caret in such a holder's text
   (`$insertNodeToNearestRoot`): it goes into the body, and the text after the
-  caret into a paragraph after it. A list item that
+  caret into a paragraph after it; at the start of the holder's text, or in
+  an empty holder, where a body would have no text before it, the holder is
+  split around the block as before. A list item that
   holds a nested list holds nothing else, as indent and HTML import build it:
   next to other content (left by a paste into a nested list item), the
   nested list is lifted out the same way and wrapped in an item of its own,
