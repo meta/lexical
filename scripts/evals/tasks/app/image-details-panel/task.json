@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "image-details-panel",
+  "harness": "app",
+  "title": "A side panel to edit an image's alt text and caption",
+  "records": "Keeping a LexicalNode (in React state, a closure or a listener) and using it in a later update, after the node may have been removed or replaced, which throws instead of re-resolving its key with $getNodeByKey and a type guard.",
+  "evidence": [
+    "https://github.com/meta/lexical/issues/9111",
+    "https://github.com/meta/lexical/issues/9760"
+  ],
+  "prompt": "In our blog editor (src/), clicking an image should open a side panel, an `<aside aria-label=\"Image details\">`, where the author edits that image's alt text and caption: an \"Alt text\" field, a \"Caption\" field and a \"Save\" button. The fields start with the image's current values, and Save writes them back to the image. The panel doesn't block the editor: the author can keep editing the post while it's open.",
+  "check": "browser",
+  "mistakeFails": "Save after the image is gone changes nothing"
+}

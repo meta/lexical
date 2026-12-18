@@ -224,9 +224,10 @@ export function recentEnough(version) {
 /**
  * Runs one session and records what it printed. A session that starts on
  * another model than the one asked for is stopped at once: it can never count.
- * @param {{bin: string, args: string[], input: string, cwd: string, env: Record<string, string>, timeoutMs: number, model: string, transcript: string}} given
+ * @param {{bin: string, args: string[], input: string, cwd: string, env: Record<string, string>, timeoutMs: number, model: string, transcript: string, onLines?: (lines: string[]) => string | null}} given
  * `input` is the prompt, given on standard input; `transcript` is the file that
- * receives every line.
+ * receives every line. `onLines` sees each batch of lines as it arrives, and
+ * stops the session at once when it returns why (see codexStop).
  * @returns {Promise<Session>}
  */
 export function runSession({
@@ -238,6 +239,7 @@ export function runSession({
   timeoutMs,
   model,
   transcript,
+  onLines,
 }) {
   fs.mkdirSync(path.dirname(transcript), {recursive: true});
   return new Promise(resolve => {
@@ -271,8 +273,12 @@ export function runSession({
       buffered = parts.pop() ?? '';
       const fresh = parts.filter(Boolean);
       lines.push(...fresh);
+      const stop = onLines === undefined ? null : onLines(fresh);
       const started = initModel(fresh);
-      if (started !== null && !sameModel(started, model)) {
+      if (stoppedFor === null && stop !== null) {
+        stoppedFor = stop;
+        killGroup(child);
+      } else if (started !== null && !sameModel(started, model)) {
         stoppedFor = `started on ${started}, not ${model}`;
         killGroup(child);
       }
@@ -498,7 +504,13 @@ export function sandboxRefused(lines) {
 export function reachedModel(lines) {
   return lines.some(line => {
     const event = parseLine(line);
-    return event !== null && event.type === 'assistant';
+    // Claude Code prints an error it made up itself (a failed sign-in, a
+    // server error) as an assistant message from the model `<synthetic>`.
+    return (
+      event !== null &&
+      event.type === 'assistant' &&
+      !(event.message && event.message.model === '<synthetic>')
+    );
   });
 }
 
@@ -567,7 +579,9 @@ export function settle(session) {
       why: `printed no result (exit ${String(session.exitCode)})${said ? `: ${said}` : ''}`,
     };
   }
-  if (transcript.tokens === 0) {
+  // No tokens and no reply or tool call: the model never answered. Tokens
+  // alone count as reaching it (a Codex turn can use them and say nothing).
+  if (transcript.tokens === 0 && !reachedModel(session.lines)) {
     return {
       state: 'not-started',
       transcript,
