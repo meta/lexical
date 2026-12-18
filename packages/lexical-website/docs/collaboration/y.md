@@ -442,6 +442,40 @@ step it undoes (as `HistoryExtension` does), and a redo the one from when it
 was undone. Called while the editor
 is updating (from a command handler, an update or its `$onUpdate`), it runs
 right after that update commits, in an update of its own.
+
+An app that unmounts an editor while its document stays live (switching
+tabs) and binds a new editor to the same document and root can hand the undo
+history over, detaching it right before `binding.dispose()` and adopting it
+in the new binding:
+
+```ts
+// Null when there is no history to hand over (no undo, not started, or
+// already detached or disposed).
+const handle = binding.detachUndo();
+binding.dispose();
+const next = new YBinding(editor, doc, {
+  ...options,
+  undo: handle === null ? undefined : {adopt: handle},
+});
+```
+
+The new binding goes on with the same undo and redo stacks (and the same
+`UndoManager` object), and the format items their steps read stay kept from
+garbage collection in between, so a collaborator's change that deletes them
+while no editor is mounted does not change what an undo does. Each step keeps
+its selection across the handoff: an undo puts back the one from before its
+step, and a redo the one from when it was undone. Until a binding adopts it,
+the history captures and undoes nothing, also a write with an origin or in a
+scope the app added to the `UndoManager`. `detachUndo()` tells the binding's
+editor it has nothing to undo or redo (`CAN_UNDO_COMMAND`,
+`CAN_REDO_COMMAND`), so call it outside a read. A handle is adopted once, by
+one binding on the same document and root (anything else throws);
+`handle.dispose()` releases what it keeps when nothing will adopt it, and
+destroying the document releases it too. Listeners, origins and scope an app
+added to the `UndoManager` stay on it: remove them with the editor. Only
+`new YBinding` takes a handle (`undo.adopt`): `YCollabExtension`, `yCollab`
+and `createYBinding` do not yet, though their bindings can `detachUndo()`.
+
 `binding.getCursor()` and `binding.$resolveCursor()` convert the selection
 to and from Yjs relative positions for an awareness-based cursor UI; the
 binding does not render remote cursors itself.
@@ -2100,7 +2134,9 @@ not merge as a user might expect:
   it reloads (about 100 to 180 bytes for a small table); one deleted after
   the binding stops is collected, when the undo history was cleared before
   it stopped (see the next item), unless an undo or redo restored content
-  in it and that kept it (see the item after). When the binding stops it lets them go,
+  in it and that kept it (see the item after). A history detached with
+  `binding.detachUndo()` keeps them until a binding adopts it and stops, or
+  the handle is disposed. When the binding stops it lets them go,
   also where another undo manager on the document still relies on them,
   which then finds them unkept, as after a clear of a Yjs `UndoManager`.
 - **An undo manager destroyed without a clear.** When the binding stops

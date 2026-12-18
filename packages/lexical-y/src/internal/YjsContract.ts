@@ -274,6 +274,8 @@ export function yjsMembers() {
       origin: (tr: Transaction) => isSet(tr.origin),
     },
     UndoManager: {
+      // A history handed to another binding (UndoHistory#attach, detach).
+      addTrackedOrigin: (u: UndoManager) => isFunction(u.addTrackedOrigin),
       canRedo: (u: UndoManager) => isFunction(u.canRedo),
       canUndo: (u: UndoManager) => isFunction(u.canUndo),
       captureTimeout: (u: UndoManager) => typeof u.captureTimeout === 'number',
@@ -288,6 +290,8 @@ export function yjsMembers() {
       redo: (u: UndoManager) => isFunction(u.redo),
       redoStack: (u: UndoManager) => Array.isArray(u.redoStack),
       redoing: (u: UndoManager) => u.redoing === false,
+      removeTrackedOrigin: (u: UndoManager) =>
+        isFunction(u.removeTrackedOrigin),
       stopCapturing: (u: UndoManager) => isFunction(u.stopCapturing),
       undo: (u: UndoManager) => isFunction(u.undo),
       undoStack: (u: UndoManager) => Array.isArray(u.undoStack),
