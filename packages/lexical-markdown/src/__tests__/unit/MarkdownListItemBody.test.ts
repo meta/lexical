@@ -1,0 +1,279 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+// @vitest-environment node
+
+import {$createCodeNode, CodeExtension} from '@lexical/code-core';
+import {
+  buildEditorFromExtensions,
+  NodeStructureExtension,
+} from '@lexical/extension';
+import {
+  $createListItemBodyNode,
+  $createListItemNode,
+  $createListNode,
+  $isListItemBodyNode,
+  $isListItemNode,
+  $isListNode,
+  ListExtension,
+} from '@lexical/list';
+import {
+  $convertFromMarkdownString,
+  $convertToMarkdownString,
+  TRANSFORMERS,
+} from '@lexical/markdown';
+import {$createHeadingNode, RichTextExtension} from '@lexical/rich-text';
+import {
+  $createLineBreakNode,
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
+  $isElementNode,
+  defineExtension,
+  type LexicalNode,
+} from 'lexical';
+import {describe, expect, it} from 'vitest';
+
+/*
+ * A list item's body (`ListItemBodyNode`) in @lexical/markdown: a body of
+ * code blocks is written under its item, indented to the item's content, and
+ * read back into the item's body; any other body is written at the margin
+ * after its item, where the line-based import reads its blocks as blocks of
+ * their own (nothing is lost). Ported from the block item tests of
+ * meta/lexical#10090.
+ */
+
+function createEditor() {
+  return buildEditorFromExtensions(
+    defineExtension({
+      dependencies: [
+        RichTextExtension,
+        ListExtension,
+        CodeExtension,
+        NodeStructureExtension,
+      ],
+      name: 'markdown-list-item-body',
+    }),
+  );
+}
+
+function $shape(node: LexicalNode): unknown {
+  if ($isListNode(node)) {
+    return {[node.getListType()]: node.getChildren().map($shape)};
+  }
+  if ($isListItemNode(node)) {
+    return node.getChildren().map($shape);
+  }
+  if ($isListItemBodyNode(node)) {
+    return {body: node.getChildren().map($shape)};
+  }
+  if ($isElementNode(node) && !node.isInline()) {
+    return node.getType();
+  }
+  return node.getTextContent();
+}
+
+const $root = () => $getRoot().getChildren().map($shape);
+
+describe('list item bodies in @lexical/markdown', () => {
+  it('writes a body of code under its item, and reads it back into the body', () => {
+    using editor = createEditor();
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('number').append(
+              $createListItemNode().append(
+                $createTextNode('one'),
+                $createListItemBodyNode().append(
+                  $createCodeNode('js').append($createTextNode('x = 1')),
+                ),
+              ),
+              $createListItemNode().append($createTextNode('two')),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    const markdown = editor.read(() => $convertToMarkdownString(TRANSFORMERS));
+    expect(markdown).toBe('1. one\n   ```js\n   x = 1\n   ```\n2. two');
+    using reader = createEditor();
+    reader.update(() => $convertFromMarkdownString(markdown, TRANSFORMERS), {
+      discrete: true,
+    });
+    expect(reader.read($root)).toEqual([
+      {number: [['one', {body: ['code']}], ['two']]},
+    ]);
+    expect(reader.read($root)).toEqual(editor.read($root));
+  });
+
+  it('writes and reads back a body of two code blocks, the second with a blank line in it', () => {
+    using editor = createEditor();
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('number').append(
+              $createListItemNode().append(
+                $createTextNode('one'),
+                $createListItemBodyNode().append(
+                  $createCodeNode('sh').append($createTextNode('npm i')),
+                  $createCodeNode().append(
+                    $createTextNode('added 1'),
+                    $createLineBreakNode(),
+                    $createLineBreakNode(),
+                    $createTextNode('done'),
+                  ),
+                ),
+              ),
+              $createListItemNode().append($createTextNode('two')),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    const markdown = editor.read(() => $convertToMarkdownString(TRANSFORMERS));
+    expect(markdown).toBe(
+      '1. one\n   ```sh\n   npm i\n   ```\n   ```\n   added 1\n\n   done\n   ```\n2. two',
+    );
+    for (const shouldPreserveNewLines of [false, true]) {
+      using reader = createEditor();
+      reader.update(
+        () =>
+          $convertFromMarkdownString(
+            markdown,
+            TRANSFORMERS,
+            undefined,
+            shouldPreserveNewLines,
+          ),
+        {discrete: true},
+      );
+      expect(reader.read($root)).toEqual([
+        {number: [['one', {body: ['code', 'code']}], ['two']]},
+      ]);
+      expect(reader.read(() => $convertToMarkdownString(TRANSFORMERS))).toBe(
+        markdown,
+      );
+    }
+  });
+
+  it("keeps a code block's fence info read into a body", () => {
+    using editor = createEditor();
+    const markdown = '1. one\n   ```js title="x"\n   x = 1\n   ```';
+    editor.update(() => $convertFromMarkdownString(markdown, TRANSFORMERS), {
+      discrete: true,
+    });
+    expect(editor.read($root)).toEqual([{number: [['one', {body: ['code']}]]}]);
+    expect(editor.read(() => $convertToMarkdownString(TRANSFORMERS))).toBe(
+      markdown,
+    );
+  });
+
+  it('reads a code block under a nested item into that item', () => {
+    using editor = createEditor();
+    const markdown = [
+      '- a',
+      '    - b',
+      '      ```',
+      '      x',
+      '      ```',
+      '- c',
+    ].join('\n');
+    editor.update(() => $convertFromMarkdownString(markdown, TRANSFORMERS), {
+      discrete: true,
+    });
+    expect(editor.read($root)).toEqual([
+      {
+        bullet: [['a'], [{bullet: [['b', {body: ['code']}]]}], ['c']],
+      },
+    ]);
+  });
+
+  it('a code block at the margin after a list stays a block of its own', () => {
+    using editor = createEditor();
+    const markdown = ['- a', '```', 'x', '```'].join('\n');
+    editor.update(() => $convertFromMarkdownString(markdown, TRANSFORMERS), {
+      discrete: true,
+    });
+    expect(editor.read($root)).toEqual([{bullet: [['a']]}, 'code']);
+  });
+
+  it('writes any other body at the margin after its item; nothing is lost', () => {
+    using editor = createEditor();
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $createListItemNode().append(
+                $createTextNode('one'),
+                $createListItemBodyNode().append(
+                  $createHeadingNode('h2').append($createTextNode('Title')),
+                  $createParagraphNode().append($createTextNode('note')),
+                ),
+              ),
+              $createListItemNode().append($createTextNode('two')),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    const markdown = editor.read(() => $convertToMarkdownString(TRANSFORMERS));
+    expect(markdown).toBe('- one\n\n## Title\n\nnote\n\n- two');
+    using reader = createEditor();
+    reader.update(() => $convertFromMarkdownString(markdown, TRANSFORMERS), {
+      discrete: true,
+    });
+    expect(reader.read($root)).toEqual([
+      {bullet: [['one']]},
+      'heading',
+      'paragraph',
+      {bullet: [['two']]},
+    ]);
+  });
+
+  it("the item's text does not include its body's text", () => {
+    using editor = createEditor();
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $createListItemNode().append(
+                $createTextNode('one'),
+                $createListItemBodyNode().append(
+                  $createCodeNode().append($createTextNode('code')),
+                ),
+              ),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    const markdown = editor.read(() => $convertToMarkdownString(TRANSFORMERS));
+    expect(markdown.split('\n')[0]).toBe('- one');
+  });
+
+  it('a line after an item that ends with a body is not put after the body in the item', () => {
+    using editor = createEditor();
+    const markdown = ['- one', '  ```', '  x', '  ```', 'more'].join('\n');
+    editor.update(() => $convertFromMarkdownString(markdown, TRANSFORMERS), {
+      discrete: true,
+    });
+    // The body ends with a code block, which a lazy line does not continue:
+    // the line is a paragraph of its own.
+    expect(editor.read($root)).toEqual([
+      {bullet: [['one', {body: ['code']}]]},
+      'paragraph',
+    ]);
+  });
+});

@@ -13,17 +13,21 @@ import {
   HorizontalRuleExtension,
   NodeStructureExtension,
 } from '@lexical/extension';
-import {DOMImportExtension} from '@lexical/html';
+import {CoreImportExtension, DOMImportExtension} from '@lexical/html';
 import {$isLinkNode, LinkExtension} from '@lexical/link';
 import {
+  $isListItemBodyNode,
   $isListItemNode,
   $isListNode,
   ListExtension,
+  ListImportRules,
   ListItemNode,
   ListNode,
+  registerList,
   WordListImportExtension,
 } from '@lexical/list';
 import {RichTextExtension} from '@lexical/rich-text';
+import {TableExtension} from '@lexical/table';
 import {JSDOM} from 'jsdom';
 import {
   $createParagraphNode,
@@ -32,6 +36,7 @@ import {
   $getRoot,
   $getSelection,
   $isElementNode,
+  configExtension,
   defineExtension,
   type LexicalEditor,
   type LexicalNode,
@@ -52,6 +57,22 @@ class CustomListNode extends ListNode {
     return new CustomListItemNode();
   }
 }
+
+/**
+ * The list nodes and import rules without `ListItemBodyNode`, as an editor
+ * that registers `ListNode` and `ListItemNode` itself has them: blocks in an
+ * item are flattened into its text, or lifted out where the structure is
+ * enforced, as before list item bodies.
+ */
+const ListWithoutBodyExtension = defineExtension({
+  dependencies: [
+    CoreImportExtension,
+    configExtension(DOMImportExtension, {rules: ListImportRules}),
+  ],
+  name: 'list-without-body',
+  nodes: [ListNode, ListItemNode],
+  register: editor => registerList(editor),
+});
 
 function buildEditor() {
   return buildEditorFromExtensions(
@@ -411,10 +432,10 @@ describe('ListItemNode block flattening', () => {
     });
   });
 
-  test('treats a non-paragraph block (<hr>) as a boundary, not inline content', () => {
+  test('without a body class, treats a non-paragraph block (<hr>) as a boundary, not inline content', () => {
     using editor = buildEditorFromExtensions(
       defineExtension({
-        dependencies: [HorizontalRuleExtension, ListExtension],
+        dependencies: [HorizontalRuleExtension, ListWithoutBodyExtension],
         name: 'list-hr-host',
       }),
     );
@@ -432,14 +453,79 @@ describe('ListItemNode block flattening', () => {
     });
   });
 
-  test('with NodeStructureExtension, no line break is left next to a block decorator', () => {
+  test('with a body class, a non-paragraph block (<hr>) and what follows it go into the body', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [HorizontalRuleExtension, ListExtension],
+        name: 'list-hr-body-host',
+      }),
+    );
+    importInto(editor, '<ul><li>x<hr />y</li></ul>');
+    editor.read(() => {
+      // The rule's text is empty; the body's blocks are separated by a newline.
+      expect($liChildTypes()).toEqual(['text:x', 'listitem-body:\ny']);
+      const list = $getRoot().getFirstChild();
+      assert($isListNode(list), 'expected a ListNode');
+      const li = list.getFirstChild();
+      assert($isListItemNode(li), 'expected a ListItemNode');
+      const body = li.getLastChild();
+      assert($isListItemBodyNode(body), 'expected a body');
+      expect(body.getChildren().map(c => c.getType())).toEqual([
+        'horizontalrule',
+        'paragraph',
+      ]);
+    });
+  });
+
+  test('without a body class, a table in an <li> is kept whole, not flattened into its rows', () => {
+    const tableHost = (structure: boolean) =>
+      buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            TableExtension,
+            ListWithoutBodyExtension,
+            ...(structure ? [NodeStructureExtension] : []),
+          ],
+          name: 'list-table-host',
+        }),
+      );
+    {
+      using editor = tableHost(false);
+      importInto(
+        editor,
+        '<ul><li>x<table><tr><td>c</td></tr></table></li></ul>',
+      );
+      editor.read(() => {
+        // As the legacy importDOM keeps it: the table in the item.
+        expect($liChildTypes()).toEqual(['text:x', 'table:c']);
+      });
+    }
+    {
+      using editor = tableHost(true);
+      importInto(
+        editor,
+        '<ul><li>x<table><tr><td>c</td></tr></table></li></ul>',
+      );
+      // The normalization lifts it out of the list, with its cell's text.
+      expect(
+        editor.read(() =>
+          $getRoot()
+            .getChildren()
+            .map(n => n.getType()),
+        ),
+      ).toEqual(['list', 'table']);
+      expect(editor.read(() => $getRoot().getTextContent())).toContain('c');
+    }
+  });
+
+  test('without a body class, with NodeStructureExtension, no line break is left next to a block decorator', () => {
     // The normalization splits the list around the rule; a line break next
     // to it would be left at the edge of each half as an empty line.
     using editor = buildEditorFromExtensions(
       defineExtension({
         dependencies: [
           HorizontalRuleExtension,
-          ListExtension,
+          ListWithoutBodyExtension,
           NodeStructureExtension,
         ],
         name: 'list-hr-structure-host',

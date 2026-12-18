@@ -1,0 +1,1054 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import {
+  buildEditorFromExtensions,
+  getExtensionDependencyFromEditor,
+  HorizontalRuleExtension,
+  NodeStructureExtension,
+} from '@lexical/extension';
+import {$generateHtmlFromNodes, DOMImportExtension} from '@lexical/html';
+import {
+  $createListItemBodyNode,
+  $createListItemNode,
+  $createListNode,
+  $isListItemBodyNode,
+  $isListItemNode,
+  $removeList,
+  CheckListExtension,
+  ListExtension,
+  ListItemBodyNode,
+  ListItemNode,
+  ListNode,
+  registerList,
+} from '@lexical/list';
+import {
+  $createHeadingNode,
+  $createQuoteNode,
+  RichTextExtension,
+} from '@lexical/rich-text';
+import {$setBlocksType} from '@lexical/selection';
+import {
+  $createTableNodeWithDimensions,
+  INSERT_TABLE_COMMAND,
+  TableExtension,
+} from '@lexical/table';
+import {$insertNodeToNearestRoot} from '@lexical/utils';
+import {
+  $createParagraphNode,
+  $createTextNode,
+  $getNodeByKey,
+  $getRoot,
+  $getSelection,
+  $isElementNode,
+  $isRangeSelection,
+  $isTextNode,
+  configExtension,
+  defineExtension,
+  ElementNode,
+  getDeclaredNodeStructure,
+  INDENT_CONTENT_COMMAND,
+  INSERT_PARAGRAPH_COMMAND,
+  type LexicalEditor,
+  type LexicalNode,
+  OUTDENT_CONTENT_COMMAND,
+  type SerializedEditorState,
+} from 'lexical';
+import {assert, describe, expect, test} from 'vitest';
+
+/** An element as `[type, ...children]`, text as its content. */
+function shape(node: LexicalNode): unknown {
+  if (node instanceof ElementNode) {
+    return [node.getType(), ...node.getChildren().map(shape)];
+  }
+  return $isTextNode(node) ? node.getTextContent() : node.getType();
+}
+
+function rootShape(editor: LexicalEditor): unknown[] {
+  return editor.read(() => $getRoot().getChildren().map(shape));
+}
+
+function build(
+  options: {structure?: boolean; check?: boolean} = {},
+): LexicalEditor & Disposable {
+  return buildEditorFromExtensions(
+    defineExtension({
+      dependencies: [
+        RichTextExtension,
+        options.check ? CheckListExtension : ListExtension,
+        configExtension(TableExtension, {hasHorizontalScroll: false}),
+        HorizontalRuleExtension,
+        ...(options.structure ? [NodeStructureExtension] : []),
+      ],
+      name: 'list-item-body',
+      onError: e => {
+        throw e;
+      },
+    }),
+  );
+}
+
+/** The editor without the body class: a block in an item is lifted out. */
+function buildWithoutBody(): LexicalEditor & Disposable {
+  return buildEditorFromExtensions(
+    defineExtension({
+      dependencies: [
+        RichTextExtension,
+        configExtension(TableExtension, {hasHorizontalScroll: false}),
+        NodeStructureExtension,
+      ],
+      name: 'list-without-body',
+      nodes: () => [ListNode, ListItemNode],
+      onError: e => {
+        throw e;
+      },
+      register: editor => registerList(editor),
+    }),
+  );
+}
+
+const update = (editor: LexicalEditor, fn: () => void) =>
+  editor.update(fn, {discrete: true});
+
+const $t = (text: string) => $createTextNode(text);
+const $p = (text: string) => $createParagraphNode().append($t(text));
+// Children put in as they are: ListItemNode.append unwraps a paragraph and
+// merges a list item into the item.
+const $item = (...children: LexicalNode[]) =>
+  $createListItemNode().splice(0, 0, children);
+const $body = (...children: LexicalNode[]) =>
+  $createListItemBodyNode().append(...children);
+
+/** `- install`, then a body with a 1x1 table, then `- run`. */
+function $installRun(): void {
+  $getRoot()
+    .clear()
+    .append(
+      $createListNode('bullet').append(
+        $item(
+          $t('install'),
+          $body($createTableNodeWithDimensions(1, 1, false)),
+        ),
+        $item($t('run')),
+      ),
+    );
+}
+
+const TABLE_1X1 = [
+  'table',
+  ['tablerow', ['tablecell', ['paragraph']]],
+] as const;
+
+describe('ListItemBodyNode', () => {
+  test('declares that it holds blocks and is always a shadow root', () => {
+    expect(getDeclaredNodeStructure(ListItemBodyNode).children).toBe('block');
+    expect(getDeclaredNodeStructure(ListItemNode).children).toEqual([
+      'inline',
+      ListNode,
+      ListItemBodyNode,
+    ]);
+    using editor = build();
+    update(editor, () => {
+      const body = $createListItemBodyNode();
+      expect(body.isShadowRoot()).toBe(true);
+      expect(body.isInline()).toBe(false);
+      expect(body.getType()).toBe('listitem-body');
+    });
+  });
+
+  test('ListExtension registers it', () => {
+    using editor = build();
+    expect(editor.hasNode(ListItemBodyNode)).toBe(true);
+  });
+
+  test('its JSON round-trips', () => {
+    using editor = build();
+    update(editor, $installRun);
+    const json: SerializedEditorState = editor.getEditorState().toJSON();
+    const item = (
+      json.root.children[0] as unknown as {
+        children: {children: {type: string}[]}[];
+      }
+    ).children[0];
+    expect(item.children.map(c => c.type)).toEqual(['text', 'listitem-body']);
+    using other = build();
+    other.setEditorState(other.parseEditorState(json));
+    expect(rootShape(other)).toEqual(rootShape(editor));
+  });
+
+  test('renders a div inside the li, with the theme class', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [RichTextExtension, ListExtension, TableExtension],
+        name: 'list-item-body-dom',
+        theme: {list: {listitem: 'li', listitemBody: 'li-body'}},
+      }),
+    );
+    const root = document.createElement('div');
+    editor.setRootElement(root);
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('a'), $body($p('b')))),
+        );
+    });
+    const li = root.querySelector('li');
+    assert(li !== null, 'expected an li');
+    const div = li.querySelector(':scope > div');
+    assert(div !== null, 'expected the body in the li');
+    expect(div.className).toBe('li-body');
+    expect(div.querySelector('p')!.textContent).toBe('b');
+    // One list, one item: the body adds no item of its own.
+    expect(root.querySelectorAll('ul').length).toBe(1);
+    expect(root.querySelectorAll('li').length).toBe(1);
+    editor.setRootElement(null);
+  });
+
+  test('outside a list item it unwraps itself', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append($body($p('a'), $p('b')));
+    });
+    expect(rootShape(editor)).toEqual([
+      ['paragraph', 'a'],
+      ['paragraph', 'b'],
+    ]);
+  });
+
+  test('an empty body is removed', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('a'), $body($p('b')))),
+        );
+    });
+    update(editor, () => {
+      const body = $getRoot()
+        .getAllTextNodes()[1]
+        .getParentOrThrow()
+        .getParentOrThrow();
+      assert($isListItemBodyNode(body), 'expected the body');
+      body.getFirstChildOrThrow().remove();
+    });
+    expect(rootShape(editor)).toEqual([['list', ['listitem', 'a']]]);
+  });
+});
+
+describe('the normalization keeps a block in its list item, in a body', () => {
+  test('a table after the item text goes into a new body; the list is not split', () => {
+    using editor = build({structure: true});
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('number').append(
+            $item($t('install'), $createTableNodeWithDimensions(1, 1, false)),
+            $item($t('run')),
+          ),
+        );
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'install', ['listitem-body', TABLE_1X1]],
+        ['listitem', 'run'],
+      ],
+    ]);
+  });
+
+  test('without the body class, the table is lifted out as before', () => {
+    using editor = buildWithoutBody();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('number').append(
+            $item($t('install'), $createTableNodeWithDimensions(1, 1, false)),
+            $item($t('run')),
+          ),
+        );
+    });
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', 'install']],
+      TABLE_1X1,
+      ['list', ['listitem', 'run']],
+    ]);
+  });
+
+  test('a plain paragraph before any block is still joined as a line of the item', () => {
+    using editor = build({structure: true});
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('a'), $p('b'), $p('c'))),
+        );
+    });
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', 'a', 'linebreak', 'b', 'linebreak', 'c']],
+    ]);
+  });
+
+  test('a paragraph after a block goes into the body after it', () => {
+    using editor = build({structure: true});
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item(
+              $t('a'),
+              $createHeadingNode('h2').append($t('h')),
+              $p('after'),
+            ),
+          ),
+        );
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'a',
+          ['listitem-body', ['heading', 'h'], ['paragraph', 'after']],
+        ],
+      ],
+    ]);
+  });
+
+  test('a block next to an existing body goes into it, which keeps its key', () => {
+    using editor = build({structure: true});
+    let bodyKey = '';
+    update(editor, () => {
+      const body = $body($p('kept'));
+      bodyKey = body.getKey();
+      $getRoot()
+        .clear()
+        .append($createListNode('bullet').append($item($t('a'), body)));
+    });
+    update(editor, () => {
+      const body = $getNodeByKey(bodyKey);
+      assert($isListItemBodyNode(body), 'expected the body');
+      body.insertBefore($createQuoteNode().append($t('q')));
+      body.insertAfter($createHeadingNode('h3').append($t('h')));
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'a',
+          [
+            'listitem-body',
+            ['quote', 'q'],
+            ['paragraph', 'kept'],
+            ['heading', 'h'],
+          ],
+        ],
+      ],
+    ]);
+    expect(editor.read(() => $isListItemBodyNode($getNodeByKey(bodyKey)))).toBe(
+      true,
+    );
+  });
+
+  test('text after a body stays in the item, after it', () => {
+    using editor = build({structure: true});
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('a'), $body($p('b')), $t('c')),
+          ),
+        );
+    });
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', 'a', ['listitem-body', ['paragraph', 'b']], 'c']],
+    ]);
+  });
+
+  test('a list item in a list item is lifted out as without the body (its parent must be a list)', () => {
+    const $build = () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('a'), $item($t('b')))),
+        );
+    };
+    using editor = build({structure: true});
+    update(editor, $build);
+    using without = buildWithoutBody();
+    update(without, $build);
+    expect(rootShape(editor)).toEqual(rootShape(without));
+    expect(JSON.stringify(rootShape(editor))).not.toContain('listitem-body');
+  });
+
+  test('a nested list next to text still gets an item of its own (D31)', () => {
+    using editor = build({structure: true});
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('a'), $createListNode('bullet').append($item($t('b')))),
+          ),
+        );
+    });
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', 'a'], ['listitem', ['list', ['listitem', 'b']]]],
+    ]);
+  });
+});
+
+/** Puts the caret at `offset` in the text node holding `text`. */
+function $caretIn(text: string, offset: number): void {
+  const node = $getRoot()
+    .getAllTextNodes()
+    .find(n => n.getTextContent() === text);
+  assert(node !== undefined, `no text "${text}"`);
+  node.select(offset, offset);
+}
+
+describe('inserting a table into a list item', () => {
+  test('at the end of the item text: into a new body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('a')), $item($t('b'))),
+        );
+      $caretIn('a', 1);
+    });
+    editor.dispatchCommand(INSERT_TABLE_COMMAND, {columns: '1', rows: '1'});
+    // An empty paragraph follows the table, as at the end of the root, for
+    // the caret to go to below it.
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'a', ['listitem-body', TABLE_1X1, ['paragraph']]],
+        ['listitem', 'b'],
+      ],
+    ]);
+    // The caret is in the table's first cell.
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      expect(selection.anchor.getNode().getType()).toBe('paragraph');
+      expect(selection.anchor.getNode().getParentOrThrow().getType()).toBe(
+        'tablecell',
+      );
+    });
+  });
+
+  test('in the middle of the item text: the text after the caret follows the table in the body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append($createListNode('bullet').append($item($t('abcd'))));
+      $caretIn('abcd', 2);
+    });
+    update(editor, () => {
+      $insertNodeToNearestRoot($createTableNodeWithDimensions(1, 1, false));
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'ab', ['listitem-body', TABLE_1X1, ['paragraph', 'cd']]],
+      ],
+    ]);
+  });
+
+  test('before an existing body: at the start of that body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('a'), $body($p('note')))),
+        );
+      $caretIn('a', 1);
+    });
+    update(editor, () => {
+      $insertNodeToNearestRoot($createTableNodeWithDimensions(1, 1, false));
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'a', ['listitem-body', TABLE_1X1, ['paragraph', 'note']]],
+      ],
+    ]);
+  });
+
+  test('in the body: the table stays in the body, as in any shadow root', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('a'), $body($p('note')))),
+        );
+      $caretIn('note', 4);
+    });
+    update(editor, () => {
+      $insertNodeToNearestRoot($createTableNodeWithDimensions(1, 1, false));
+    });
+    // As at the end of any shadow root, a paragraph follows the table for
+    // the caret to go to.
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'a',
+          ['listitem-body', ['paragraph', 'note'], TABLE_1X1, ['paragraph']],
+        ],
+      ],
+    ]);
+  });
+
+  test('without the body class the list is split, as before', () => {
+    using editor = buildWithoutBody();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('a')), $item($t('b'))),
+        );
+      $caretIn('a', 1);
+    });
+    editor.dispatchCommand(INSERT_TABLE_COMMAND, {columns: '1', rows: '1'});
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', 'a']],
+      TABLE_1X1,
+      ['list', ['listitem', 'b']],
+    ]);
+  });
+});
+
+/** Backspace at the caret, as the rich text handler runs it. */
+function $backspace(editor: LexicalEditor): void {
+  // Deleting a character reads the DOM selection's window.
+  const root = document.createElement('div');
+  root.contentEditable = 'true';
+  document.body.append(root);
+  editor.setRootElement(root);
+  try {
+    update(editor, () => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      selection.deleteCharacter(true);
+    });
+  } finally {
+    editor.setRootElement(null);
+    root.remove();
+  }
+}
+
+describe('editing around a list item body', () => {
+  test('Enter at the end of the item text: a new item after the item, which keeps its body', () => {
+    using editor = build();
+    update(editor, () => {
+      $installRun();
+      $caretIn('install', 7);
+    });
+    editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
+    // The caret is in the new item: typing gives it text.
+    update(editor, () => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      selection.insertText('then');
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'install', ['listitem-body', TABLE_1X1]],
+        ['listitem', 'then'],
+        ['listitem', 'run'],
+      ],
+    ]);
+  });
+
+  test('Enter in the middle of the item text: the new item takes the rest of the text and the body', () => {
+    using editor = build();
+    update(editor, () => {
+      $installRun();
+      $caretIn('install', 3);
+    });
+    editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'ins'],
+        ['listitem', 'tall', ['listitem-body', TABLE_1X1]],
+        ['listitem', 'run'],
+      ],
+    ]);
+  });
+
+  test('Enter in an item that holds only a body: a new item after it', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append($createListNode('bullet').append($item($body($p('note')))));
+      const item = (
+        $getRoot().getFirstChildOrThrow() as ListNode
+      ).getFirstChildOrThrow() as ListItemNode;
+      item.select(0, 0);
+    });
+    editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', ['listitem-body', ['paragraph', 'note']]],
+        ['listitem'],
+      ],
+    ]);
+  });
+
+  test('Enter in the empty last paragraph of a body: a new item after the item', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('number').append(
+            $item($t('a'), $body($p('note'), $createParagraphNode())),
+            $item($t('b')),
+          ),
+        );
+      const body = $getRoot()
+        .getAllTextNodes()[1]
+        .getParentOrThrow()
+        .getParentOrThrow();
+      assert($isElementNode(body), 'expected the body');
+      (body.getLastChildOrThrow() as ElementNode).select(0, 0);
+    });
+    editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'a', ['listitem-body', ['paragraph', 'note']]],
+        ['listitem'],
+        ['listitem', 'b'],
+      ],
+    ]);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      expect($isListItemNode(selection.anchor.getNode())).toBe(true);
+      expect(selection.anchor.getNode().getIndexWithinParent()).toBe(1);
+    });
+  });
+
+  test('Enter in an empty paragraph that is not the last of the body splits it, as in any shadow root', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('a'), $body($createParagraphNode(), $p('note'))),
+          ),
+        );
+      const body = $getRoot()
+        .getAllTextNodes()[1]
+        .getParentOrThrow()
+        .getParentOrThrow();
+      assert($isElementNode(body), 'expected the body');
+      (body.getFirstChildOrThrow() as ElementNode).select(0, 0);
+    });
+    editor.dispatchCommand(INSERT_PARAGRAPH_COMMAND, undefined);
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'a',
+          [
+            'listitem-body',
+            ['paragraph'],
+            ['paragraph'],
+            ['paragraph', 'note'],
+          ],
+        ],
+      ],
+    ]);
+  });
+
+  test('Backspace at the start of the body joins its first paragraph to the item text', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item(
+              $t('a'),
+              $body($p('note'), $createTableNodeWithDimensions(1, 1, false)),
+            ),
+          ),
+        );
+      $caretIn('note', 0);
+    });
+    $backspace(editor);
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', 'anote', ['listitem-body', TABLE_1X1]]],
+    ]);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      expect(selection.anchor.getNode().getTextContent()).toBe('anote');
+      expect(selection.anchor.offset).toBe(1);
+    });
+  });
+
+  test('Backspace at the start of the only paragraph of a body removes the body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('a'), $body($p('b')))),
+        );
+      $caretIn('b', 0);
+    });
+    $backspace(editor);
+    expect(rootShape(editor)).toEqual([['list', ['listitem', 'ab']]]);
+  });
+
+  test('Backspace at the start of the item text: the item becomes a paragraph, and its blocks follow it', () => {
+    using editor = build();
+    update(editor, () => {
+      $installRun();
+      $caretIn('install', 0);
+    });
+    $backspace(editor);
+    expect(rootShape(editor)).toEqual([
+      ['paragraph', 'install'],
+      TABLE_1X1,
+      ['list', ['listitem', 'run']],
+    ]);
+  });
+
+  test('Tab and Shift+Tab move the item with its body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('first')),
+            $item($t('install'), $body($p('note'))),
+          ),
+        );
+      $caretIn('install', 2);
+    });
+    editor.dispatchCommand(INDENT_CONTENT_COMMAND, undefined);
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'first'],
+        [
+          'listitem',
+          [
+            'list',
+            ['listitem', 'install', ['listitem-body', ['paragraph', 'note']]],
+          ],
+        ],
+      ],
+    ]);
+    editor.dispatchCommand(OUTDENT_CONTENT_COMMAND, undefined);
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'first'],
+        ['listitem', 'install', ['listitem-body', ['paragraph', 'note']]],
+      ],
+    ]);
+  });
+
+  test('Tab with the caret in the body indents the block it is in, as in any shadow root', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('first')),
+            $item($t('install'), $body($p('note'))),
+          ),
+        );
+      $caretIn('note', 2);
+    });
+    editor.dispatchCommand(INDENT_CONTENT_COMMAND, undefined);
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'first'],
+        ['listitem', 'install', ['listitem-body', ['paragraph', 'note']]],
+      ],
+    ]);
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .find(n => n.getTextContent() === 'note')!
+          .getParentOrThrow()
+          .getIndent(),
+      ),
+    ).toBe(1);
+  });
+
+  test('removing the list: each item a paragraph, its blocks after it', () => {
+    using editor = build();
+    update(editor, () => {
+      $installRun();
+      $caretIn('install', 1);
+      $removeList();
+    });
+    expect(rootShape(editor)).toEqual([
+      ['paragraph', 'install'],
+      TABLE_1X1,
+      ['paragraph', 'run'],
+    ]);
+  });
+
+  test('turning the item into a heading: the heading takes its text, its blocks follow', () => {
+    using editor = build();
+    update(editor, () => {
+      $installRun();
+      $caretIn('install', 1);
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      $setBlocksType(selection, () => $createHeadingNode('h2'));
+    });
+    expect(rootShape(editor)).toEqual([
+      ['heading', 'install'],
+      TABLE_1X1,
+      ['list', ['listitem', 'run']],
+    ]);
+  });
+
+  test('removing the list with the caret in the body: the caret stays in its block', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('install'), $body($p('note'))),
+          ),
+        );
+      $caretIn('note', 2);
+      $removeList();
+    });
+    expect(rootShape(editor)).toEqual([
+      ['paragraph', 'install'],
+      ['paragraph', 'note'],
+    ]);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      expect(selection.anchor.getNode().getTextContent()).toBe('note');
+      expect(selection.anchor.offset).toBe(2);
+    });
+  });
+
+  test('a heading over a range that ends in the body: the range keeps its end', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('install'), $body($p('note'))),
+          ),
+        );
+      const [install, note] = $getRoot().getAllTextNodes();
+      const selection = install.select(1, 1);
+      selection.focus.set(note.getKey(), 2, 'text');
+      $setBlocksType(selection, () => $createHeadingNode('h2'));
+    });
+    expect(rootShape(editor)).toEqual([
+      ['heading', 'install'],
+      ['heading', 'note'],
+    ]);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      expect(selection.focus.getNode().getTextContent()).toBe('note');
+      expect(selection.focus.offset).toBe(2);
+    });
+  });
+
+  test.each([false, true])(
+    'pasting paragraphs into the item text (structure %s): the body goes after them, not into a paragraph',
+    structure => {
+      using editor = build({structure});
+      update(editor, () => {
+        $installRun();
+        $caretIn('install', 7);
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'expected a range selection');
+        selection.insertNodes([$p('X'), $p('Y')]);
+      });
+      expect(rootShape(editor)).toEqual([
+        ['list', ['listitem', 'installX']],
+        ['paragraph', 'Y'],
+        TABLE_1X1,
+        ['list', ['listitem', 'run']],
+      ]);
+    },
+  );
+
+  test('a body put straight into a list: its content goes into an item', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('a')), $body($p('note'))),
+        );
+    });
+    // The list's own normalization makes an item of it.
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', 'a'], ['listitem', 'note']],
+    ]);
+  });
+
+  test('a check list item with a body keeps its checkbox and the body', () => {
+    using editor = build({check: true});
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('check').append(
+            $createListItemNode(true).append($t('done'), $body($p('note'))),
+          ),
+        );
+    });
+    editor.read(() => {
+      const item = (
+        $getRoot().getFirstChildOrThrow() as ListNode
+      ).getFirstChildOrThrow() as ListItemNode;
+      expect(item.getChecked()).toBe(true);
+      expect($isListItemBodyNode(item.getLastChild())).toBe(true);
+    });
+  });
+});
+
+function importWith(editor: LexicalEditor, html: string): unknown[] {
+  update(editor, () => {
+    const dep = getExtensionDependencyFromEditor(editor, DOMImportExtension);
+    const dom = new DOMParser().parseFromString(html, 'text/html');
+    $getRoot()
+      .clear()
+      .append(...dep.output.$generateNodesFromDOM(dom));
+  });
+  return rootShape(editor);
+}
+
+describe('HTML import and export of a list item body', () => {
+  test('<li><p>text</p></li> is still plain item text', () => {
+    using editor = build();
+    expect(importWith(editor, '<ul><li><p>text</p></li></ul>')).toEqual([
+      ['list', ['listitem', 'text']],
+    ]);
+  });
+
+  test('<li> with paragraphs only is still joined into the item text', () => {
+    using editor = build();
+    expect(importWith(editor, '<ul><li><p>a</p><p>b</p></li></ul>')).toEqual([
+      ['list', ['listitem', 'a', 'linebreak', 'b']],
+    ]);
+  });
+
+  test('<li><h2>Title</h2></li>: a sole leading block is still the item text', () => {
+    using editor = build();
+    expect(importWith(editor, '<ol><li><h2>Title</h2></li></ol>')).toEqual([
+      ['list', ['listitem', 'Title']],
+    ]);
+  });
+
+  test('<li>text<table>: the table goes into the body', () => {
+    using editor = build();
+    expect(
+      importWith(
+        editor,
+        '<ol><li>install<table><tr><td>x</td></tr></table></li><li>run</li></ol>',
+      ),
+    ).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'install',
+          [
+            'listitem-body',
+            ['table', ['tablerow', ['tablecell', ['paragraph', 'x']]]],
+          ],
+        ],
+        ['listitem', 'run'],
+      ],
+    ]);
+  });
+
+  test('<li> with a paragraph, a heading and a paragraph: text, then the rest in the body', () => {
+    using editor = build();
+    expect(
+      importWith(editor, '<ul><li><p>a</p><h2>b</h2><p>c</p>d</li></ul>'),
+    ).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'a',
+          [
+            'listitem-body',
+            ['heading', 'b'],
+            ['paragraph', 'c'],
+            ['paragraph', 'd'],
+          ],
+        ],
+      ],
+    ]);
+  });
+
+  test('<li> with a block and a nested list: the body, and the nested list in an item of its own', () => {
+    using editor = build({structure: true});
+    expect(
+      importWith(editor, '<ul><li>a<h3>h</h3><ul><li>b</li></ul></li></ul>'),
+    ).toEqual([
+      [
+        'list',
+        ['listitem', 'a', ['listitem-body', ['heading', 'h']]],
+        ['listitem', ['list', ['listitem', 'b']]],
+      ],
+    ]);
+  });
+
+  test('export unwraps the body: <li>text<table>…</table></li>', () => {
+    using editor = build();
+    update(editor, $installRun);
+    const html = editor.read(() => $generateHtmlFromNodes(editor));
+    expect(html).toMatch(/<li[^>]*><span[^>]*>install<\/span><table/);
+    expect(html).not.toContain('<div');
+    // Round trip: the import puts the table back in the item's body.
+    using other = build();
+    expect(importWith(other, html)).toEqual(rootShape(editor));
+  });
+});

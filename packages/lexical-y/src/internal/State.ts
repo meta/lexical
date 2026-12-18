@@ -19,6 +19,7 @@ import {
   $isTextNode,
   type ElementNode,
   getDeclaredNodeStructure,
+  INTERNAL_isBlockShadowRootClass,
   type LexicalEditor,
   type LexicalNode,
   type NodeKey,
@@ -532,13 +533,19 @@ export class Roles {
       return 'container';
     }
     const p = this.$role(parent);
-    if (p === 'line' && !parent.isShadowRoot() && this.$isNestedLine(node)) {
+    if (
+      p === 'line' &&
+      !parent.isShadowRoot() &&
+      !this.$keepsInBody(parent as ElementNode) &&
+      this.$isNestedLine(node)
+    ) {
       // A line written inside a line (an update without the normalization,
       // which then lifts it out) is stored as lines of the container, the
       // way the normalization leaves it (see Writer#$pushLine). Invariant:
-      // never as a node of its own inside the line. Why: its single sequence
-      // could only hold one line, and every later split of it would copy its
-      // text.
+      // never as a node of its own inside the line, except in a line that
+      // keeps its blocks in a body (a list item, see $keepsInBody). Why: its
+      // single sequence could only hold one line, and every later split of
+      // it would copy its text.
       return 'line';
     }
     const blocksAllowed =
@@ -582,6 +589,31 @@ export class Roles {
       }
     }
     return true;
+  }
+
+  /**
+   * Whether `line` keeps a block written into it in a body: its class lists
+   * a class that always holds blocks as a shadow root (a list item's body),
+   * which this editor registers (see `INTERNAL_$getBlockHolderClass`). The
+   * normalization then moves such a block into the line's body, in the same
+   * update, so the block is stored where that leaves it: as a node inside
+   * the line (`i:<type>`), until the normalization's write puts it in the
+   * body. Stored as lines of the container instead, the write that moves it
+   * would join those lines to the line, which rewrites the line's marker: a
+   * block a collaborator inserts after that marker at the same time would
+   * then separate the line's text from its marker (D145).
+   */
+  private $keepsInBody(line: ElementNode): boolean {
+    const children = getDeclaredNodeStructure(klassOf(line)).children;
+    return (
+      Array.isArray(children) &&
+      children.some(
+        e =>
+          e !== 'inline' &&
+          INTERNAL_isBlockShadowRootClass(e) &&
+          this.state.editor._nodes.has(e.getType()),
+      )
+    );
   }
 
   /** Whether a container holds blocks ('b') or only inline content ('i'). */

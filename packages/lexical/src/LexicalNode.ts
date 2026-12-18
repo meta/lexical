@@ -277,7 +277,11 @@ export interface StaticNodeConfigValue<
    *   items), a child the first listed class can hold is wrapped in one (a
    *   run of inline content in one), a plain paragraph becomes one holding
    *   its content, and any other block is lifted out. Otherwise blocks are
-   *   handled as for `'inline'`.
+   *   handled as for `'inline'`, except where the list names a class that
+   *   declares `'block'` and is always a shadow root (a list item's body)
+   *   and the editor registers it: a block, and a plain paragraph after
+   *   one, then goes into a node of that class next to it (or a new one)
+   *   instead of being lifted out.
    *
    * A block lifted out of a node goes on up until it reaches a node that may
    * hold it, or one whose class declares nothing. A root or shadow root

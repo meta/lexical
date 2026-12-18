@@ -6,7 +6,12 @@
  *
  */
 
-import {$isListItemNode, $isListNode, type ListItemNode} from '@lexical/list';
+import {
+  $isListItemBodyNode,
+  $isListItemNode,
+  $isListNode,
+  type ListItemNode,
+} from '@lexical/list';
 import {$isQuoteContainerNode, $isQuoteNode} from '@lexical/rich-text';
 import {
   $createParagraphNode,
@@ -270,6 +275,13 @@ function $importBlocks(
           targetNode = null;
         } else {
           targetNode = $findMatchingParent(lastDescendant, $isListItemNode);
+          const body = targetNode && targetNode.getLastChild();
+          if ($isListItemBodyNode(body)) {
+            // An item that ends with blocks (its body): a line that
+            // continues the item continues the body's last paragraph.
+            const lastBlock = body.getLastChild();
+            targetNode = $isParagraphNode(lastBlock) ? lastBlock : null;
+          }
         }
       }
 

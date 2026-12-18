@@ -368,7 +368,9 @@ export type {DeclaredNodeStructure} from './LexicalStructure';
 export {
   $isBlockContainer,
   getDeclaredNodeStructure,
+  INTERNAL_$getBlockHolderClass,
   INTERNAL_$normalizeNodeStructure,
+  INTERNAL_isBlockShadowRootClass,
   INTERNAL_isInlineContent,
   INTERNAL_isNodeStructureEnforced,
   INTERNAL_registerNodeStructure,

@@ -27,6 +27,7 @@ import {
 import {
   $createListItemNode,
   $createListNode,
+  $isListItemBodyNode,
   ListExtension,
   ListItemNode,
   type ListType,
@@ -695,13 +696,16 @@ interface Leaf {
 /**
  * The block a text node is a line of: its nearest ancestor that is neither
  * inline nor a plain paragraph (which has no kind of its own and becomes
- * lines of the block around it). Its kind must survive the repairs; only a
- * list's stray inline content gains one (it is wrapped in a list item).
+ * lines of the block around it) nor a list item's body (whose blocks are
+ * the item's: a paragraph after a block in an item goes into it). Its kind
+ * must survive the repairs; only a list's stray inline content gains one (it
+ * is wrapped in a list item).
  */
 function blockKindOf(node: LexicalNode): string {
   for (const p of node.getParents()) {
     if (
       p.getType() === 'paragraph' ||
+      $isListItemBodyNode(p) ||
       p instanceof OverflowNode ||
       p.isInline()
     ) {

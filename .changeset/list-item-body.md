@@ -1,0 +1,17 @@
+---
+'lexical': patch
+'@lexical/list': patch
+'@lexical/markdown': patch
+'@lexical/mdast': patch
+'@lexical/y': patch
+---
+
+[feature] A list item can hold blocks (a table, a code block, a quote, a heading, more paragraphs) in a body after its text, `ListItemBodyNode`, which `ListExtension` registers
+
+The body is a shadow root that declares `children: 'block'`, so blocks still sit only under a root or a shadow root. Where the editor registers it: `NodeStructureExtension` (and so every `@lexical/y` editor) puts a block it finds in a list item into the item's body instead of splitting the list around it; inserting a table or another block at a caret in a list item's text puts it in the body; the HTML importer wraps an `<li>`'s blocks after its text in a body (`<li><p>text</p></li>` is still plain item text), and the export writes them back into the `<li>` without a wrapper (`<li>text<table>…</table></li>`); `@lexical/mdast` reads and writes an item's blocks under the item, and `@lexical/markdown` does for code blocks (other blocks are written after the item). Enter at the end of an item's text adds an item after it (its body stays with it), Enter in the empty last paragraph of a body leaves it for a new item, and Backspace at the start of the body joins its first paragraph to the item's text. An editor that registers `ListNode` and `ListItemNode` itself, without `ListExtension`, behaves as before.
+
+The core rule is generic: any holder of inline content whose class lists a class that declares `children: 'block'` and is always a shadow root keeps blocks in a node of that class.
+
+In `@lexical/y` a list item is still stored as a line, and its body as a container of blocks inside that line: Tab, Enter and a change of the list's type are marker writes, and concurrent typing in the body is kept. No layout changes. A client without `ListItemBodyNode` opens a document that holds one read only, so ship it with a `schemaVersion` bump.
+
+Verify: a table, code block or quote inside a list item stays in the item (in an editor with `NodeStructureExtension`, after a `@lexical/y` seed or edit, after HTML or Markdown import, and after inserting a table with the caret in an item), and the list is no longer split around it. Inserting a horizontal rule or a table into a list item no longer splits the list in an editor built with `ListExtension`. `$getTopListNode` stops at a shadow root, so a list inside a table cell or a list item's body is a list of its own. Without the body class, `DOMImportExtension` keeps a table in an `<li>` whole instead of flattening it into its rows.

@@ -19,6 +19,7 @@ import {
   getDeclaredNodeStructure,
   getDeclaredSlots,
   getStaticNodeConfig,
+  INTERNAL_isBlockShadowRootClass,
   type Klass,
   type LexicalEditor,
   type LexicalNode,
@@ -257,7 +258,8 @@ function hasUndeclaredFields(
 // (`inline`, `children`, `mergeAdjacent`, `derived`), with one fixed rule,
 // first match wins:
 //
-// - block + `children: 'inline'` -> line;
+// - block + `children: 'inline'` -> line (or a list of `'inline'`, its own
+//   groups and classes that always hold blocks as a shadow root);
 // - inline + `mergeAdjacent` -> format;
 // - block + `children: [classes]` whose classes all derive as lines, +
 //   `mergeAdjacent` -> group ("a line holding its own group", a list item
@@ -313,7 +315,12 @@ function isGroupShape(klass: Klass<LexicalNode>): boolean {
 const subclassOf = (k: Klass<LexicalNode>, base: Klass<LexicalNode>) =>
   k === base || k.prototype instanceof base;
 
-/** Children that make a block a line: inline content, plus its own groups. */
+/**
+ * Children that make a block a line: inline content, plus its own groups,
+ * plus classes that always hold blocks as a shadow root (a list item's
+ * body), which the line stores inside it as nodes of their own (`i:<type>`,
+ * holding blocks, `c: 'b'`) as it stores any other child that is not text.
+ */
 function lineChildren(klass: Klass<LexicalNode>): boolean {
   const children = getDeclaredNodeStructure(klass).children;
   if (children === 'inline') {
@@ -325,6 +332,7 @@ function lineChildren(klass: Klass<LexicalNode>): boolean {
   return children.every(
     e =>
       e === 'inline' ||
+      INTERNAL_isBlockShadowRootClass(e as Klass<LexicalNode>) ||
       (isGroupShape(e as Klass<LexicalNode>) &&
         (
           getDeclaredNodeStructure(e as Klass<LexicalNode>)

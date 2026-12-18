@@ -82,6 +82,16 @@ declare export class ListItemNode extends ElementNode {
       | SerializedPartial<SerializedListItemNode>,
   ): ListItemNode;
 }
+declare export class ListItemBodyNode extends ElementNode {
+  isShadowRoot(): true;
+  collapseAtStart(): boolean;
+  canBeEmpty(): false;
+}
+declare export function $createListItemBodyNode(): ListItemBodyNode;
+declare export function $isListItemBodyNode(
+  node: ?LexicalNode,
+): node is ListItemBodyNode;
+export type SerializedListItemBodyNode = SerializedElementNode;
 declare export class ListNode extends ElementNode {
   __tag: ListNodeTagType;
   __start: number;

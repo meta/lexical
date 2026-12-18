@@ -33,6 +33,7 @@ import {
   type LexicalNode,
   type NodeKey,
   type ParagraphNode,
+  type RangeSelection,
 } from 'lexical';
 
 import {
@@ -45,6 +46,10 @@ import {
   ListItemNode,
   type ListNode,
 } from './';
+import {
+  $isListItemBodyNode,
+  $takeListItemBodies,
+} from './LexicalListItemBodyNode';
 import {
   $getAllListItems,
   $getNewListStart,
@@ -475,7 +480,7 @@ export function $removeList(): void {
       if ($getSlotHost(listNode) !== null) {
         continue;
       }
-      let insertionPoint: ListNode | ParagraphNode = listNode;
+      let insertionPoint: LexicalNode = listNode;
 
       const listItems = $getAllListItems(listNode);
 
@@ -495,10 +500,19 @@ export function $removeList(): void {
           .setDirection(listItemNode.getDirection())
           .setStyle(listItemNode.getStyle());
 
-        append(paragraph, listItemNode.getChildren());
+        // The paragraph takes the item's text; the blocks of its body, which
+        // a paragraph cannot hold, follow it.
+        const {blocks, content} = $takeListItemBodies(
+          listItemNode.getChildren(),
+        );
+        append(paragraph, content);
 
         insertionPoint.insertAfter(paragraph);
         insertionPoint = paragraph;
+        for (const block of blocks) {
+          insertionPoint.insertAfter(block, false);
+          insertionPoint = block;
+        }
 
         // Points in the item's children move with them. A point on the item
         // itself (an empty item, or a caret beside an inline decorator) moves
@@ -773,6 +787,80 @@ function $outdentFromItemWithContent(
  * @returns true if a ParagraphNode was inserted successfully, false if there is no selection
  * or the selection does not contain a ListItemNode or the node already holds text.
  */
+/**
+ * Enter in the empty last paragraph of a list item's body leaves the body, as
+ * Enter in an empty item leaves the list: the paragraph is removed (and the
+ * body with it, if it held nothing else), and a new item follows the item,
+ * with the caret in it. Anywhere else in a body, Enter is the shadow root's
+ * own (it splits the block the caret is in). Returns whether it acted.
+ */
+function $exitListItemBody(selection: RangeSelection): boolean {
+  const anchor = selection.anchor.getNode();
+  const paragraph = $isElementNode(anchor) ? anchor : anchor.getParent();
+  if (
+    !$isParagraphNode(paragraph) ||
+    paragraph.getNextSibling() !== null ||
+    paragraph.getTextContent().trim() !== '' ||
+    !paragraph.getChildren().every($isTextNode)
+  ) {
+    return false;
+  }
+  const body = paragraph.getParent();
+  const item = body && body.getParent();
+  if (!$isListItemBodyNode(body) || !$isListItemNode(item)) {
+    return false;
+  }
+  if (paragraph.getPreviousSibling() === null) {
+    body.remove();
+  } else {
+    paragraph.remove();
+  }
+  const next = item.insertNewAfter(selection, false);
+  next.setTextStyle(selection.style).setTextFormat(selection.format).select();
+  return true;
+}
+
+/**
+ * Enter at the end of a list item's text, where only its body follows: a new
+ * item after the item, its body staying with the text it follows, and the
+ * caret in the new item. Splitting the item there would leave the new item
+ * no text before the body, and so no line for the caret. Returns whether it
+ * acted.
+ */
+function $enterBeforeListItemBody(selection: RangeSelection): boolean {
+  const {anchor} = selection;
+  const item = $findMatchingParent(anchor.getNode(), $isListItemNode);
+  if (item === null) {
+    return false;
+  }
+  const children = item.getChildren();
+  const first = children.findIndex($isListItemBodyNode);
+  if (first === -1 || !children.slice(first).every($isListItemBodyNode)) {
+    return false;
+  }
+  let atEnd = false;
+  if (anchor.type === 'element' && anchor.key === item.getKey()) {
+    atEnd = anchor.offset === first;
+  } else if (first > 0) {
+    const last = children[first - 1];
+    const leaf = $isElementNode(last) ? last.getLastDescendant() : last;
+    atEnd =
+      leaf !== null &&
+      (anchor.type === 'text'
+        ? anchor.key === leaf.getKey() &&
+          anchor.offset === leaf.getTextContentSize()
+        : anchor.key === leaf.getKey() &&
+          anchor.offset ===
+            ($isElementNode(leaf) ? leaf.getChildrenSize() : 1));
+  }
+  if (!atEnd) {
+    return false;
+  }
+  const next = item.insertNewAfter(selection, false);
+  next.setTextStyle(selection.style).setTextFormat(selection.format).select();
+  return true;
+}
+
 export function $handleListInsertParagraph(
   restoreNumbering: boolean = false,
 ): boolean {
@@ -780,6 +868,9 @@ export function $handleListInsertParagraph(
 
   if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
     return false;
+  }
+  if ($exitListItemBody(selection) || $enterBeforeListItemBody(selection)) {
+    return true;
   }
   // Only run this code on empty list items (including whitespace-only)
   const anchor = selection.anchor.getNode();

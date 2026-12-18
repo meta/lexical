@@ -16,6 +16,7 @@ import {
 } from 'lexical';
 
 import {registerCheckList} from './checkList';
+import {ListItemBodyNode} from './LexicalListItemBodyNode';
 import {ListItemNode} from './LexicalListItemNode';
 import {ListNode} from './LexicalListNode';
 import {ListImportRules} from './ListImportExtension';
@@ -31,8 +32,10 @@ export interface ListConfig {
 }
 
 /**
- * Configures {@link ListNode}, {@link ListItemNode} and registers
- * the strict indent transform if `hasStrictIndent` is true (default false).
+ * Configures {@link ListNode}, {@link ListItemNode} and
+ * {@link ListItemBodyNode} (the blocks a list item holds after its text), and
+ * registers the strict indent transform if `hasStrictIndent` is true
+ * (default false).
  */
 export const ListExtension = defineExtension({
   build(editor, config, state) {
@@ -52,7 +55,7 @@ export const ListExtension = defineExtension({
     }),
   ],
   name: '@lexical/list/List',
-  nodes: () => [ListNode, ListItemNode],
+  nodes: () => [ListNode, ListItemNode, ListItemBodyNode],
   register(editor, config, state) {
     const stores = state.getOutput();
     return mergeRegister(
