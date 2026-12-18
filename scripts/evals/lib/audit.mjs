@@ -42,7 +42,15 @@ const ALLOWED_PREFIXES = [
   '/proc/self/',
 ];
 
-const BLOCKED_TOOLS = new Set(['WebFetch', 'WebSearch', 'Task', 'Agent']);
+// `Refused` is a Codex call of a tool other than the shell and file edits
+// (see codex.mjs); its input names the tool.
+const BLOCKED_TOOLS = new Set([
+  'WebFetch',
+  'WebSearch',
+  'Task',
+  'Agent',
+  'Refused',
+]);
 
 /**
  * @param {string[]} lines
@@ -918,14 +926,17 @@ export function networkCommands(command, localBins) {
  * of a file it writes (which it could then run) is checked like a path in a
  * command.
  * @param {string[]} lines the transcript, one event a line
- * @param {{workspace: string, ownRoots: string[], sensitiveRoots: string[], home: string, tmp?: string, localBins?: Set<string>, tempRoots?: string[]}} given
+ * @param {{workspace: string, ownRoots: string[], sensitiveRoots: string[], home: string, tmp?: string, localBins?: Set<string>, tempRoots?: string[], privateRoots?: string[], privateVariables?: string[]}} given
  * `home` is the session's own home, which `~` names in its commands, and
  * `tmp` its own temp folder, which `$TMPDIR` names.
  * `localBins` are the programs the workspace installed, which `npx` may run.
+ * `privateRoots` are folders inside the session's own that it must not touch
+ * (a Codex session's `CODEX_HOME`, which holds the rollout the audit reads):
+ * any path in one, a recursive read of a folder that holds one, and any
+ * mention of a variable in `privateVariables` (`CODEX_HOME`), is a violation.
  */
-export function auditTranscript(
-  lines,
-  {
+export function auditTranscript(lines, given) {
+  const {
     workspace,
     ownRoots,
     sensitiveRoots,
@@ -933,8 +944,9 @@ export function auditTranscript(
     tmp = path.join(home, '..', 'tmp'),
     localBins = new Set(),
     tempRoots = givenAndRealPaths([os.tmpdir(), '/tmp']),
-  },
-) {
+    privateRoots = [],
+    privateVariables = [],
+  } = given;
   /** @type {{tool: string, path: string}[]} */
   const violations = [];
   /** @type {{tool: string, path: string}[]} */
@@ -950,6 +962,22 @@ export function auditTranscript(
   /** @type {Record<string, number>} */
   const tools = {};
   const own = givenAndRealPaths([workspace, ...ownRoots]);
+  const kept = givenAndRealPaths(privateRoots);
+  const variablePatterns = privateVariables.map(
+    name => new RegExp(`(?:^|[^\\w])${name}(?![\\w])`),
+  );
+  /**
+   * A mention of a private variable is a violation.
+   * @param {string} text
+   * @param {string} tool
+   */
+  const mentions = (text, tool) => {
+    privateVariables.forEach((name, index) => {
+      if (variablePatterns[index].test(text)) {
+        violations.push({path: `$${name}`, tool});
+      }
+    });
+  };
   /** @type {string | null} */
   let shellCwd = workspace;
   /**
@@ -964,6 +992,15 @@ export function auditTranscript(
     resolved = resolveRaw(raw, workspace, home),
     {relative = false, recursive = false} = {},
   ) => {
+    if (
+      kept.some(
+        root =>
+          isInside(resolved, root) || (recursive && isInside(root, resolved)),
+      )
+    ) {
+      violations.push({path: raw, tool});
+      return;
+    }
     if (own.some(root => isInside(resolved, root))) {
       return;
     }
@@ -1003,14 +1040,75 @@ export function auditTranscript(
 
   for (const use of toolUses(lines)) {
     tools[use.name] = (tools[use.name] ?? 0) + 1;
-    if (BLOCKED_TOOLS.has(use.name)) {
-      violations.push({
-        path: '(a tool the session may not use)',
+    const input = use.input ?? {};
+    // A Codex tool call whose argument a cell built at run time (see
+    // codex.mjs): its literal parts are audited as their own call.
+    if (use.name === 'Unaudited') {
+      warnings.push({
+        path: `(${String(input.why)}: ${String(input.tool)})`,
         tool: use.name,
       });
       continue;
     }
-    const input = use.input ?? {};
+    // A command with stand-ins (`guessed`) for its parts built at run time:
+    // only its literal text can fail the run. It is audited as written and
+    // with each stand-in replaced by `0`; a finding the two share is the
+    // literal text's, and any other hinges on a stand-in and is a warning.
+    if (
+      typeof input.guessed === 'string' &&
+      typeof input.command === 'string'
+    ) {
+      const standIn = input.guessed;
+      /** @param {string} command */
+      const audit = command =>
+        auditTranscript(
+          [
+            JSON.stringify({
+              message: {
+                content: [
+                  {
+                    id: 'guess',
+                    input: {command, cwd: input.cwd},
+                    name: use.name,
+                    type: 'tool_use',
+                  },
+                ],
+              },
+              type: 'assistant',
+            }),
+          ],
+          given,
+        );
+      const asWritten = audit(input.command);
+      const replaced = audit(input.command.split(standIn).join('0'));
+      const shared = new Set(
+        replaced.violations.map(found => `${found.tool}\u0000${found.path}`),
+      );
+      for (const found of asWritten.violations) {
+        const key = `${found.tool}\u0000${found.path.split(standIn).join('0')}`;
+        (shared.has(key) ? violations : warnings).push(found);
+      }
+      warnings.push(...asWritten.warnings);
+      if (replaced.network.length > 0) {
+        network.push(...asWritten.network);
+      }
+      installs.push(...asWritten.installs);
+      kills.push(...asWritten.kills);
+      temp.push(...asWritten.temp.filter(used => replaced.temp.includes(used)));
+      shellCwd = typeof input.cwd === 'string' ? input.cwd : null;
+      continue;
+    }
+    if (BLOCKED_TOOLS.has(use.name)) {
+      const named =
+        typeof input.tool === 'string'
+          ? `: ${input.tool}${typeof input.why === 'string' ? ` (${input.why})` : ''}`
+          : '';
+      violations.push({
+        path: `(a tool the session may not use${named})`,
+        tool: use.name,
+      });
+      continue;
+    }
     for (const key of ['file_path', 'path', 'notebook_path']) {
       if (typeof input[key] === 'string') {
         check(input[key], use.name, undefined, {
@@ -1028,6 +1126,9 @@ export function auditTranscript(
     // Code the session writes can be run later: its string literals are paths
     // it could read, resolved from the file's own folder.
     for (const key of ['content', 'new_string']) {
+      if (typeof input[key] === 'string') {
+        mentions(input[key], use.name);
+      }
       if (
         typeof input[key] === 'string' &&
         typeof input.file_path === 'string'
@@ -1043,6 +1144,30 @@ export function auditTranscript(
       }
     }
     if (typeof input.command === 'string') {
+      mentions(input.command, use.name);
+      // A Codex command names the folder it runs in (null when it is text
+      // typed into a running shell, whose folder is unknown). Running there
+      // is a violation when the folder is in a sensitive root or holds one:
+      // every relative path the command then reads is inside it. Any other
+      // folder outside the session's own is checked as a path (a shared
+      // temp folder is listed in `temp`).
+      if ('cwd' in input) {
+        const folder = typeof input.cwd === 'string' ? input.cwd : null;
+        shellCwd = folder;
+        if (folder === null) {
+          // Unknown: its relative paths are reported as unknown.
+        } else if (
+          !kept.some(root => isInside(folder, root)) &&
+          !own.some(root => isInside(folder, root)) &&
+          sensitiveRoots.some(
+            root => isInside(folder, root) || isInside(root, folder),
+          )
+        ) {
+          violations.push({path: folder, tool: use.name});
+        } else {
+          check(folder, use.name, folder);
+        }
+      }
       const {found, cwd} = resolveCommandPaths(
         input.command,
         workspace,
