@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "ctrl-enter-new-paragraph",
+  "harness": "app",
+  "title": "Ctrl+Enter starts a new paragraph after the current one",
+  "records": "Wrapping a command handler's work in editor.update() (or editor.read()), though the handler already runs inside an update: the nested update is queued until the handler returns, so the handler returns before its work is done, decides wrongly whether it handled the command, and lets the default run too.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9785",
+    "https://github.com/meta/lexical/pull/8826",
+    "https://github.com/meta/lexical/pull/9106"
+  ],
+  "prompt": "In our notes app (src/editor.ts), make Ctrl+Enter (Cmd+Enter on a Mac) start a new, empty paragraph right after the paragraph the caret is in, wherever the caret is in that paragraph, and move the caret there. Enter on its own keeps working as it does now.",
+  "check": "browser",
+  "mistakeFails": "Cmd+Enter on a Mac starts a paragraph after the one the caret is in"
+}
