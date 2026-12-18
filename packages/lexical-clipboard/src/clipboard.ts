@@ -31,6 +31,7 @@ import {
   $getSelectionSlotFrame,
   $getSiblingCaret,
   $getSlot,
+  $getSlotFrame,
   $getSlotNames,
   $getTextPointCaret,
   $isChildCaret,
@@ -831,12 +832,24 @@ function $copyToClipboardEvent(
     const points = getDOMSelectionPoints(domSelection, editor.getRootElement());
     const anchorDOM = points.anchorNode;
     const focusDOM = points.focusNode;
-    if (
-      anchorDOM !== null &&
-      focusDOM !== null &&
-      !isSelectionWithinEditor(editor, anchorDOM, focusDOM)
-    ) {
-      return false;
+    if (anchorDOM !== null && focusDOM !== null) {
+      if (!isSelectionWithinEditor(editor, anchorDOM, focusDOM)) {
+        return false;
+      }
+      // In a read-only editor the browser can select across a slot boundary.
+      // Lexical clamps the range to the anchor's frame, so let the browser
+      // copy the full DOM selection instead of replacing it with a fragment.
+      if (
+        editor._slotsUsed &&
+        !editor.isEditable() &&
+        $isRangeSelection(selection)
+      ) {
+        const anchor = $getNearestNodeFromDOMNode(anchorDOM);
+        const focus = $getNearestNodeFromDOMNode(focusDOM);
+        if (anchor && focus && $getSlotFrame(anchor) !== $getSlotFrame(focus)) {
+          return false;
+        }
+      }
     }
 
     data = $getClipboardDataFromSelection(selection);
