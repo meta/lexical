@@ -1,0 +1,108 @@
+diff --git a/packages/lexical-list/src/__tests__/unit/EvalHiddenWordListExtraClass.test.ts b/packages/lexical-list/src/__tests__/unit/EvalHiddenWordListExtraClass.test.ts
+new file mode 100644
+index 000000000..37b4b322b
+--- /dev/null
++++ b/packages/lexical-list/src/__tests__/unit/EvalHiddenWordListExtraClass.test.ts
+@@ -0,0 +1,102 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {
++  buildEditorFromExtensions,
++  getExtensionDependencyFromEditor,
++} from '@lexical/extension';
++import {DOMImportExtension} from '@lexical/html';
++import {
++  $isListItemNode,
++  $isListNode,
++  type ListItemNode,
++  type ListNode,
++  WordListImportExtension,
++} from '@lexical/list';
++import {JSDOM} from 'jsdom';
++import {$getRoot, defineExtension, type LexicalEditor} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++function $items(list: ListNode): ListItemNode[] {
++  return list.getChildren().filter($isListItemNode);
++}
++
++function buildWordPasteEditor() {
++  return buildEditorFromExtensions(
++    defineExtension({
++      dependencies: [WordListImportExtension],
++      name: 'eval-hidden-word-paste-host',
++    }),
++  );
++}
++
++function importHTMLDocument(editor: LexicalEditor, html: string): void {
++  editor.update(
++    () => {
++      const dep = getExtensionDependencyFromEditor(editor, DOMImportExtension);
++      // Word list imports need CSSOM rules; jsdom's DOMParser omits styleSheets.
++      const dom = new JSDOM(html);
++      const nodes = dep.output.$generateNodesFromDOM(dom.window.document);
++      $getRoot().clear().splice(0, 0, nodes);
++    },
++    {discrete: true},
++  );
++}
++
++function wordDocument(body: string): string {
++  return `<!doctype html>
++<html><head>
++  <meta name="Generator" content="Microsoft Word 15">
++</head><body>
++${body}
++</body></html>`;
++}
++
++function listTexts(editor: LexicalEditor): string[][] {
++  return editor.read(() =>
++    $getRoot()
++      .getChildren()
++      .filter($isListNode)
++      .map(list => $items(list).map(item => item.getTextContent().trim())),
++  );
++}
++
++describe('Word list paragraphs with another class', () => {
++  test('a first item with an extra class imports as a list item', () => {
++    using editor = buildWordPasteEditor();
++    const html = wordDocument(`
++  <p class="MsoListParagraphCxSpFirst someExtraClass" style="mso-list:l0 level1 lfo1">
++    <span><span style="mso-list:Ignore">1.</span></span>Item text<o:p></o:p>
++  </p>`);
++    expect(() => importHTMLDocument(editor, html)).not.toThrow();
++    expect(listTexts(editor)).toEqual([['Item text']]);
++  });
++
++  test('a bare MsoListParagraph with leading whitespace in its class imports as a list item', () => {
++    using editor = buildWordPasteEditor();
++    const html = wordDocument(`
++  <p class=" MsoListParagraph" style="mso-list:l0 level1 lfo1">
++    <span><span style="mso-list:Ignore">1.</span></span>Only item<o:p></o:p>
++  </p>`);
++    expect(() => importHTMLDocument(editor, html)).not.toThrow();
++    expect(listTexts(editor)).toEqual([['Only item']]);
++  });
++
++  test('a last item with an extra class stays in the same list', () => {
++    using editor = buildWordPasteEditor();
++    const html = wordDocument(`
++  <p class="MsoListParagraphCxSpFirst" style="mso-list:l0 level1 lfo1">
++    <span><span style="mso-list:Ignore">1.</span></span>First<o:p></o:p>
++  </p>
++  <p class="MsoListParagraphCxSpLast someExtraClass" style="mso-list:l0 level1 lfo1">
++    <span><span style="mso-list:Ignore">2.</span></span>Second<o:p></o:p>
++  </p>`);
++    expect(() => importHTMLDocument(editor, html)).not.toThrow();
++    expect(listTexts(editor)).toEqual([['First', 'Second']]);
++  });
++});

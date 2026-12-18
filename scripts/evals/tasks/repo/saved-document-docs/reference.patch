@@ -1,0 +1,61 @@
+diff --git a/packages/lexical-website/docs/react/faq.md b/packages/lexical-website/docs/react/faq.md
+index 90779e4f6..0f576d3a5 100644
+--- a/packages/lexical-website/docs/react/faq.md
++++ b/packages/lexical-website/docs/react/faq.md
+@@ -61,6 +61,56 @@ The most common root causes of this issue are:
+   why one copy is required, how to confirm you have more than one, and why a
+   library should declare Lexical in `peerDependencies`.
+ 
++## How do I open the editor with a document I saved earlier?
++
++Save the document as a JSON string, with
++`JSON.stringify(editor.getEditorState())`. To open an editor with it, pass
++that string as the `$initialEditorState` of the editor's extension. The
++editor reads it once, when it is created, and it must register the same nodes
++(through the same extensions) as the editor that saved it:
++
++```tsx
++import {ContentEditable} from '@lexical/react/LexicalContentEditable';
++import {LexicalExtensionComposer} from '@lexical/react/LexicalExtensionComposer';
++import {RichTextExtension} from '@lexical/rich-text';
++import {defineExtension} from 'lexical';
++import {useMemo} from 'react';
++
++// Created once, at module scope: LexicalExtensionComposer creates the editor
++// again when its extension or its contentEditable changes, and a new element
++// on every render would lose what the user typed.
++const contentEditable = (
++  <ContentEditable
++    aria-placeholder="Start writing..."
++    placeholder={<div className="editor-placeholder">Start writing...</div>}
++  />
++);
++
++export function SavedDocumentEditor({savedJSON}: {savedJSON: string}) {
++  // The editor is created again whenever the extension changes, so keep it
++  // stable: here it changes only when another document is opened.
++  const extension = useMemo(
++    () =>
++      defineExtension({
++        $initialEditorState: savedJSON,
++        dependencies: [RichTextExtension],
++        name: '@my-app/SavedDocumentEditor',
++        namespace: 'SavedDocumentEditor',
++      }),
++    [savedJSON],
++  );
++  return (
++    <LexicalExtensionComposer
++      extension={extension}
++      contentEditable={contentEditable}
++    />
++  );
++}
++```
++
++The placeholder is shown while the document is empty; `aria-placeholder`
++gives screen readers the same text.
++
+ ## Hot Module Replacement (HMR)
+ 
+ During development, HMR re-executes modules on every code change. Because Lexical uses object identity for node class registration, command dispatch, and extension deduplication, a naive HMR cycle destroys the editor state and resets the document.
