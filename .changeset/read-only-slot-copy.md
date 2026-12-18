@@ -1,7 +1,10 @@
 ---
+'lexical': patch
 '@lexical/clipboard': patch
 ---
 
-[fix] Let the browser copy the full selection when it crosses a slot boundary in a read-only editor
+[fix] Copy the full selection across slots in read-only editors and keep selections at the edges of wrapped slots valid
 
-Verify: Select text from the body into a footnote slot in either direction and copy it. The browser should copy both parts. Copying within either region should still include Lexical data.
+When a read-only selection crosses a slot boundary, the browser copies the rendered content. These copies omit `application/x-lexical-editor` and bypass `GetClipboardDataExtension` and `exportDOM` overrides.
+
+Verify: Drag from the body across the footnotes heading into a note in a read-only editor. Copy and paste in both directions. The pasted text should include both regions. Copying within either region should still include Lexical data.

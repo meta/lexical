@@ -53,6 +53,7 @@ import {
   findAllLexicalElementsDeep,
   getDOMSelection,
   getDOMSelectionPoints,
+  getDOMSelectionRange,
   getEditorPropertyFromDOMNode,
   INTERNAL_$withExportMemo,
   isHTMLElement,
@@ -812,6 +813,42 @@ export async function copyToClipboard(
   });
 }
 
+function $crossesSlotBoundary(
+  editor: LexicalEditor,
+  domSelection: Selection,
+  anchorDOM: Node,
+  focusDOM: Node,
+): boolean {
+  const anchor = $getNearestNodeFromDOMNode(anchorDOM);
+  const focus = $getNearestNodeFromDOMNode(focusDOM);
+  if (anchor && focus && $getSlotFrame(anchor) !== $getSlotFrame(focus)) {
+    return true;
+  }
+  // A range ending on the root can enclose an entire slot even when
+  // neither endpoint is inside it. Ignore hidden, unmounted slots.
+  const root = $getRoot();
+  if (!root.is(anchor) && !root.is(focus)) {
+    return false;
+  }
+  const range = getDOMSelectionRange(domSelection, editor.getRootElement());
+  if (!range) {
+    return false;
+  }
+  for (const name of $getSlotNames(root)) {
+    const slot = $getSlot(root, name);
+    const dom = slot && editor.getElementByKey(slot.getKey());
+    const container = dom && dom.parentElement;
+    if (
+      container &&
+      container.style.display !== 'none' &&
+      range.intersectsNode(container)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // TODO shouldn't pass editor (pass namespace directly)
 function $copyToClipboardEvent(
   editor: LexicalEditor,
@@ -837,18 +874,15 @@ function $copyToClipboardEvent(
         return false;
       }
       // In a read-only editor the browser can select across a slot boundary.
-      // Lexical clamps the range to the anchor's frame, so let the browser
-      // copy the full DOM selection instead of replacing it with a fragment.
+      // Lexical can only serialize one frame, so let the browser copy the
+      // full DOM selection instead of replacing it with a fragment.
       if (
         editor._slotsUsed &&
         !editor.isEditable() &&
-        $isRangeSelection(selection)
+        $isRangeSelection(selection) &&
+        $crossesSlotBoundary(editor, domSelection, anchorDOM, focusDOM)
       ) {
-        const anchor = $getNearestNodeFromDOMNode(anchorDOM);
-        const focus = $getNearestNodeFromDOMNode(focusDOM);
-        if (anchor && focus && $getSlotFrame(anchor) !== $getSlotFrame(focus)) {
-          return false;
-        }
+        return false;
       }
     }
 

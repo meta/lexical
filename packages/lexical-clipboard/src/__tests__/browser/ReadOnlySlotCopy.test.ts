@@ -6,47 +6,33 @@
  *
  */
 
-import {copyToClipboard} from '@lexical/clipboard';
-import {
-  buildEditorFromExtensions,
-  configExtension,
-  defineExtension,
-} from '@lexical/extension';
-import {domOverride, DOMRenderExtension} from '@lexical/html';
+import {buildEditorFromExtensions} from '@lexical/extension';
+import {RichTextExtension} from '@lexical/rich-text';
 import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
   $setSlot,
+  mountSlotContainer,
 } from 'lexical';
 import {assert, describe, expect, onTestFinished, test} from 'vitest';
 
-async function copyRange(from: 'body' | 'note', to: 'body' | 'note') {
+function setupEditor(mountNote = true) {
   const root = document.createElement('div');
   document.body.append(root);
   const keys = {body: '', note: ''};
-  const editor = buildEditorFromExtensions(
-    defineExtension({
-      $initialEditorState: () => {
-        const body = $createTextNode('Body');
-        const note = $createTextNode('Note');
-        keys.body = body.getKey();
-        keys.note = note.getKey();
-        $getRoot().clear().append($createParagraphNode().append(body));
-        $setSlot($getRoot(), 'note', $createParagraphNode().append(note));
-      },
-      dependencies: [
-        configExtension(DOMRenderExtension, {
-          overrides: [
-            domOverride('*', {
-              $getSlotTargetElement: (_node, _name, hostDOM) => hostDOM,
-            }),
-          ],
-        }),
-      ],
-      name: '[read-only-slot-copy]',
-    }),
-  );
+  const editor = buildEditorFromExtensions({
+    $initialEditorState: () => {
+      const body = $createTextNode('Body');
+      const note = $createTextNode('Note');
+      keys.body = body.getKey();
+      keys.note = note.getKey();
+      $getRoot().clear().append($createParagraphNode().append(body));
+      $setSlot($getRoot(), 'note', $createParagraphNode().append(note));
+    },
+    dependencies: [RichTextExtension],
+    name: '[read-only-slot-copy]',
+  });
   editor.setEditable(false);
   editor.setRootElement(root);
   onTestFinished(() => {
@@ -54,32 +40,63 @@ async function copyRange(from: 'body' | 'note', to: 'body' | 'note') {
     editor.dispose();
     root.remove();
   });
-  const anchor = editor.getElementByKey(keys[from])?.firstChild;
-  const focus = editor.getElementByKey(keys[to])?.firstChild;
+  if (mountNote) {
+    mountSlotContainer(editor, 'root', 'note', root);
+  }
   const selection = window.getSelection();
-  assert(anchor && focus && selection);
-  selection.setBaseAndExtent(anchor, from === to ? 0 : 2, focus, 2);
-  document.dispatchEvent(new Event('selectionchange'));
+  const body = editor.getElementByKey(keys.body)?.firstChild;
+  const note = editor.getElementByKey(keys.note)?.firstChild;
+  assert(selection && body && note);
 
-  const event = new ClipboardEvent('copy', {
-    cancelable: true,
-    clipboardData: new DataTransfer(),
-  });
-  await copyToClipboard(editor, event);
-  const data = event.clipboardData;
-  assert(data);
-  return {data, event, selection};
+  function copy() {
+    document.dispatchEvent(new Event('selectionchange'));
+    const event = new ClipboardEvent('copy', {
+      cancelable: true,
+      clipboardData: new DataTransfer(),
+    });
+    root.dispatchEvent(event);
+    const data = event.clipboardData;
+    assert(data);
+    return {data, event};
+  }
+
+  return {body, copy, note, root, selection};
 }
 
 describe('copy in a read-only editor with a root slot', () => {
+  test('leaves a whole-root selection including a mounted slot to the browser', () => {
+    const {copy, root, selection} = setupEditor();
+    selection.selectAllChildren(root);
+    expect(selection.toString().replace(/\s/g, '')).toBe('NoteBody');
+    expect(copy().event.defaultPrevented).toBe(false);
+  });
+
+  test('keeps Lexical data when the slot is hidden', () => {
+    const {copy, root, selection} = setupEditor(false);
+    selection.selectAllChildren(root);
+    const {data, event} = copy();
+    expect(event.defaultPrevented).toBe(true);
+    expect(data.getData('text/plain')).toBe('Body');
+    expect(data.types).toContain('application/x-lexical-editor');
+  });
+
+  test('keeps Lexical data when a range ends on the root but excludes the slot', () => {
+    const {body, copy, root, selection} = setupEditor();
+    selection.setBaseAndExtent(body, 2, root, root.childNodes.length);
+    const {data, event} = copy();
+    expect(event.defaultPrevented).toBe(true);
+    expect(data.getData('text/plain')).toBe('dy');
+    expect(data.types).toContain('application/x-lexical-editor');
+  });
+
   test.each(['body', 'note'] as const)(
     'leaves a selection from the %s across the slot boundary to the browser',
-    async start => {
-      const {data, event, selection} = await copyRange(
-        start,
-        start === 'body' ? 'note' : 'body',
-      );
-      expect(selection.toString().replace(/\s/g, '')).toBe('teBo');
+    start => {
+      const editor = setupEditor();
+      const end = start === 'body' ? 'note' : 'body';
+      editor.selection.setBaseAndExtent(editor[start], 2, editor[end], 2);
+      expect(editor.selection.toString().replace(/\s/g, '')).toBe('teBo');
+      const {data, event} = editor.copy();
       expect(event.defaultPrevented).toBe(false);
       expect(data.types).toHaveLength(0);
     },
@@ -87,8 +104,11 @@ describe('copy in a read-only editor with a root slot', () => {
 
   test.each(['body', 'note'] as const)(
     'still writes Lexical data for a selection inside the %s',
-    async target => {
-      const {data, event} = await copyRange(target, target);
+    target => {
+      const editor = setupEditor();
+      const text = editor[target];
+      editor.selection.setBaseAndExtent(text, 0, text, 2);
+      const {data, event} = editor.copy();
       expect(event.defaultPrevented).toBe(true);
       expect(data.getData('text/plain')).toBe(target === 'body' ? 'Bo' : 'No');
       expect(data.types).toContain('application/x-lexical-editor');

@@ -2429,6 +2429,30 @@ describe('named-slots: core foundation', () => {
     });
   });
 
+  test('a point outside a wrapped slot value stays at its own edge', () => {
+    using editor = createSlotEditor();
+    editor.update(
+      () => {
+        const note = $create(WrappedSlotHostNode).append(
+          $createParagraphNode(),
+          $createParagraphNode(),
+        );
+        $setSlot($getRoot(), 'note', note);
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const note = $getSlot($getRoot(), 'note');
+      assert($isElementNode(note));
+      const dom = editor.getElementByKey(note.getKey())!;
+      const slot = $getDOMSlot(note, dom, editor);
+      expect(slot.element).not.toBe(dom);
+      expect(slot.resolveChildIndex(note, dom, dom, 0)).toEqual([note, 0]);
+      expect(slot.resolveChildIndex(note, dom, dom, 1)).toEqual([note, 2]);
+    });
+  });
+
   test('child DOM index skips prepended slots in a coexistence host', () => {
     using editor = createSlotEditor();
     let hostKey = '';
