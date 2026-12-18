@@ -18,8 +18,10 @@ import {
 import {
   $createListItemNode,
   $createListNode,
+  $getTaskListItemChecked,
   $isListItemNode,
   $isListNode,
+  $setTaskListItemChecked,
 } from '@lexical/list';
 import {
   $createHeadingNode,
@@ -297,8 +299,8 @@ const CHECKBOX_REGEX = /^\[([ xX])\]\s$/;
  * Handles a checkbox marker typed at the start of a line. micromark only
  * recognizes a task-list item once it already has a list-item prefix, so by
  * the time the user types `[ ] ` the paragraph is usually already a bullet
- * list item (from the earlier `- ` shortcut). This promotes that item — or a
- * bare paragraph — to a Lexical check list.
+ * list item (from the earlier `- ` shortcut). A bare paragraph or a bullet list
+ * with no tasks becomes a check list; a mixed bullet list marks only this item.
  */
 function $tryCheckbox(
   anchorNode: TextNode,
@@ -321,8 +323,21 @@ function $tryCheckbox(
       return false;
     }
     $stripLeading(parent, match[0].length);
-    list.setListType('check');
-    parent.setChecked(checked);
+    const hasTaskItems =
+      list.getListType() === 'bullet' &&
+      list
+        .getChildren()
+        .some(
+          item =>
+            $isListItemNode(item) &&
+            $getTaskListItemChecked(item) !== undefined,
+        );
+    if (hasTaskItems) {
+      $setTaskListItemChecked(parent, checked);
+    } else {
+      list.setListType('check');
+      parent.setChecked(checked);
+    }
     return true;
   }
 

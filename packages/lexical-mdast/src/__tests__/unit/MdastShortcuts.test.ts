@@ -191,14 +191,17 @@ describe('@lexical/mdast streaming shortcuts', () => {
   });
 
   describe('a task marker typed in a list that has task items', () => {
-    /** Imports `markdown`, puts the caret at the start or end of the first item. */
-    function importList(markdown: string, at: 'start' | 'end') {
+    /** Imports `markdown`, puts the caret at the start or end of an item. */
+    function importList(markdown: string, at: 'start' | 'end', index = 0) {
       const editor = createEditor();
       editor.update(
         () => {
           $convertFromMarkdownString(markdown);
           const list = $assertNodeType($getRoot().getFirstChild(), $isListNode);
-          const item = $assertNodeType(list.getFirstChild(), $isListItemNode);
+          const item = $assertNodeType(
+            list.getChildAtIndex(index),
+            $isListItemNode,
+          );
           if (at === 'start') {
             item.selectStart();
           } else {
@@ -223,23 +226,33 @@ describe('@lexical/mdast streaming shortcuts', () => {
       );
       type(editor, ['[', 'x', ']', ' ', 'new']);
       expect(editor.read(() => $convertToMarkdownString())).toBe(
-        '- [ ] plain\n- [x] new\n- [x] done',
+        '- plain\n- [x] new\n- [x] done',
       );
     });
 
     it('[ ] at the start of a plain item keeps the ticks of the other task items', () => {
       using editor = importList('- plain\n- [x] done', 'start');
       type(editor, ['[', ' ', ']', ' ']);
-      expect(editor.read(() => $convertToMarkdownString())).toBe(
-        '- [ ] plain\n- [x] done',
-      );
+      editor.read(() => {
+        expect($convertToMarkdownString()).toBe('- [ ] plain\n- [x] done');
+        const list = $assertNodeType($getRoot().getFirstChild(), $isListNode);
+        expect(list.getListType()).toBe('bullet');
+      });
     });
 
     it('[x] at the start of an unchecked task item checks it', () => {
       using editor = importList('- [ ] todo\n- plain', 'start');
       type(editor, ['[', 'x', ']', ' ']);
       expect(editor.read(() => $convertToMarkdownString())).toBe(
-        '- [x] todo\n- [ ] plain',
+        '- [x] todo\n- plain',
+      );
+    });
+
+    it('[ ] on a plain item leaves a plain sibling without a box', () => {
+      using editor = importList('- a\n- b\n- [x] done', 'start', 1);
+      type(editor, ['[', ' ', ']', ' ']);
+      expect(editor.read(() => $convertToMarkdownString())).toBe(
+        '- a\n- [ ] b\n- [x] done',
       );
     });
   });
