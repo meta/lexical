@@ -207,6 +207,23 @@ function getBlockElement(
   return blockElem;
 }
 
+/**
+ * The vertical scale that CSS transforms (`transform: scale()`, `scale`)
+ * between `anchorElem` and the viewport apply to it, leaving out CSS `zoom`,
+ * which `zoomLevel` already covers. `getBoundingClientRect()` reports
+ * on-screen pixels, while a `translate()` set on a child of `anchorElem` is in
+ * the anchor's own pixels, so offsets taken from rects are divided by it.
+ */
+function getTransformScale(anchorElem: HTMLElement, zoomLevel: number) {
+  const {offsetHeight} = anchorElem;
+  if (offsetHeight <= 0 || zoomLevel <= 0) {
+    return 1;
+  }
+  const scale =
+    anchorElem.getBoundingClientRect().height / offsetHeight / zoomLevel;
+  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+}
+
 function setMenuPosition(
   targetElem: HTMLElement | null,
   floatingElem: HTMLElement,
@@ -225,21 +242,24 @@ function setMenuPosition(
     : null;
   const floatingElemRect = floatingElem.getBoundingClientRect();
   const anchorElementRect = anchorElem.getBoundingClientRect();
+  const scale = getTransformScale(anchorElem, zoomLevel);
 
   // top left
+  // The line height is in the target's own pixels; the rects are on-screen.
   let targetCalculateHeight: number = targetStyle
-    ? parseInt(targetStyle.lineHeight, 10)
+    ? parseInt(targetStyle.lineHeight, 10) * scale
     : NaN;
   if (isNaN(targetCalculateHeight)) {
     // middle
     targetCalculateHeight = targetRect.bottom - targetRect.top;
   }
   const top =
-    (targetRect.top +
+    ((targetRect.top +
       (targetCalculateHeight -
         (floatingElemRect.height || targetCalculateHeight)) /
         2 -
-      anchorElementRect.top +
+      anchorElementRect.top) /
+      scale +
       anchorElem.scrollTop) /
     zoomLevel;
 
@@ -275,21 +295,29 @@ function setTargetLine(
     targetBlockElem.getBoundingClientRect();
   const {top: anchorTop, width: anchorWidth} =
     anchorElem.getBoundingClientRect();
+  const scale = getTransformScale(
+    anchorElem,
+    calculateZoomLevel(anchorElem, true),
+  );
   const {marginTop, marginBottom} = getCollapsedMargins(targetBlockElem);
   let lineTop = targetBlockElemTop;
   if (mouseY >= targetBlockElemTop) {
-    lineTop += targetBlockElemHeight + marginBottom / 2;
+    lineTop += targetBlockElemHeight + (marginBottom * scale) / 2;
   } else {
-    lineTop -= marginTop / 2;
+    lineTop -= (marginTop * scale) / 2;
   }
 
+  // The rects are on-screen; the translate and width are in the anchor's own
+  // pixels.
   const top =
-    lineTop - anchorTop - TARGET_LINE_HALF_HEIGHT + anchorElem.scrollTop;
+    (lineTop - anchorTop) / scale -
+    TARGET_LINE_HALF_HEIGHT +
+    anchorElem.scrollTop;
   const left = TEXT_BOX_HORIZONTAL_PADDING - SPACE;
 
   targetLineElem.style.transform = `translate(${left}px, ${top}px)`;
   targetLineElem.style.width = `${
-    anchorWidth - (TEXT_BOX_HORIZONTAL_PADDING - SPACE) * 2
+    anchorWidth / scale - (TEXT_BOX_HORIZONTAL_PADDING - SPACE) * 2
   }px`;
   targetLineElem.style.opacity = '.4';
 }
