@@ -421,6 +421,44 @@ function $caretIn(text: string, offset: number): void {
 }
 
 describe('inserting a table into a list item', () => {
+  test.each([
+    ['at the start of the item text', 'install', 0],
+    ['in an empty item', '', 0],
+  ])('%s: the list is split around it, as before', (_name, text, offset) => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            text === '' ? $createListItemNode() : $item($t(text)),
+          ),
+        );
+      const item = (
+        $getRoot().getFirstChildOrThrow() as ListNode
+      ).getFirstChildOrThrow() as ListItemNode;
+      if (text === '') {
+        item.select(0, 0);
+      } else {
+        $caretIn(text, offset);
+      }
+    });
+    editor.dispatchCommand(INSERT_TABLE_COMMAND, {columns: '1', rows: '1'});
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getChildren()
+          .map(n => n.getType()),
+      ),
+    ).toEqual(['list', 'table', 'list']);
+    editor.read(() => {
+      expect(
+        $getRoot()
+          .getAllTextNodes()
+          .map(n => n.getTextContent()),
+      ).toEqual(text === '' ? [] : [text]);
+    });
+  });
   test('at the end of the item text: into a new body', () => {
     using editor = build();
     update(editor, () => {

@@ -32,7 +32,8 @@ an item of its own, the shape indent builds) or a body. The body declares
 `children: 'block'` and is always a shadow root, so a table in a list item
 stays in the item without breaking the rule that blocks sit only under a root
 or a shadow root. `ListExtension` registers it. With it, inserting a table at
-a caret in a list item's text puts the table in the item's body, the HTML
+a caret in a list item's text puts the table in the item's body (at the start
+of the text, or in an empty item, the list is split around it as before), the HTML
 importer puts an `<li>`'s blocks after its text in a body
 (`<li><p>text</p></li>` is still plain item text), and `NodeStructureExtension`
 puts a block it finds in a list item into the item's body instead of splitting

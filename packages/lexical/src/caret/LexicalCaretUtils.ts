@@ -891,9 +891,10 @@ export function $splitAtPointCaretNext(
  * place. The inline content after the caret goes into a paragraph after
  * `node`, so the content keeps its order; with none, at the end of the body,
  * an empty paragraph follows `node`, as at the end of a root, so the caret
- * has a line after it to go to. A holder that holds a block other
- * than its body (a list item that wraps a nested list) is left to be split.
- * Returns the caret after `node`, or null (nothing changed) anywhere else.
+ * has a line after it to go to. The holder is left to be split at the
+ * start of its text (an empty holder included), where a body would have no
+ * text before it, and where it holds a block other than its body (a list
+ * item that wraps a nested list). Returns the caret after `node`, or null (nothing changed) anywhere else.
  */
 function $insertIntoBody(
   node: LexicalNode,
@@ -924,10 +925,14 @@ function $insertIntoBody(
     return null;
   }
   const before = $isChildCaret(caret) ? null : caret.origin;
+  if (before === null) {
+    // At the start of the holder's text: a body there would have no text
+    // before it, so no line for the holder's own content (an empty list
+    // item would show its marker beside the block). Split as before.
+    return null;
+  }
   const rest: LexicalNode[] = [];
-  let next: LexicalNode | null = $isChildCaret(caret)
-    ? holder.getFirstChild()
-    : caret.origin.getNextSibling();
+  let next: LexicalNode | null = before.getNextSibling();
   for (; next !== null && INTERNAL_isInlineContent(next);) {
     rest.push(next);
     next = next.getNextSibling();
