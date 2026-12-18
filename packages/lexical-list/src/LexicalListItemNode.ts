@@ -422,6 +422,11 @@ export class ListItemNode extends ElementNode {
       // Split the list
       const newList = $copyNode(list);
       let nextSibling = this.getNextSibling();
+      // As in insertAfter, the split-off list continues the numbering from
+      // the first item moving into it instead of restarting (see #7032)
+      if (newList.getListType() === 'number' && $isListItemNode(nextSibling)) {
+        newList.setStart($getNewListStart(list, nextSibling));
+      }
       while (nextSibling) {
         const nodeToAppend = nextSibling;
         nextSibling = nextSibling.getNextSibling();
