@@ -355,10 +355,12 @@ patches are made again.
 
 A `node` check's default export is `async function check(modules, {window}) =>
 [{name, pass, note?}]`, where `modules` holds what `expose` names and `window`
-is jsdom's. A `browser` check's default export is `function steps(page) =>
-[[name, async () => {}]]`, built from `lib/probe-kit.mjs`; the first step that
-throws fails the run. A `repo` check's default export is `async function
-check(kit) => [{name, pass, note?}]`; `kit` (see `RepoKit` in
+is jsdom's; a check that renders the app there sets the browser globals the
+app's code reads with `installBrowserGlobals(window)` from
+`lib/jsdom-globals.mjs`. A `browser` check's default export is `function
+steps(page) => [[name, async () => {}]]`, built from `lib/probe-kit.mjs`; the
+first step that throws fails the run. A `repo` check's default export is
+`async function check(kit) => [{name, pass, note?}]`; `kit` (see `RepoKit` in
 `lib/grade-repo.mjs`) lists the changed files and runs commands, Vitest, and
 the session's tests without its fix.
 
