@@ -49,6 +49,7 @@ import {
 import {
   $isListItemBodyNode,
   $takeListItemBodies,
+  type ListItemBodyNode,
 } from './LexicalListItemBodyNode';
 import {
   $getAllListItems,
@@ -779,15 +780,6 @@ function $outdentFromItemWithContent(
 }
 
 /**
- * Attempts to insert a ParagraphNode at selection and selects the new node. The selection must contain a ListItemNode
- * or a node that does not already contain text. If its grandparent is the root/shadow root, it will get the ListNode
- * (which should be the parent node) and insert the ParagraphNode as a sibling to the ListNode. If the ListNode is
- * nested in a ListItemNode instead, it will add the ParagraphNode after the grandparent ListItemNode.
- * Throws an invariant if the selection is not a child of a ListNode.
- * @returns true if a ParagraphNode was inserted successfully, false if there is no selection
- * or the selection does not contain a ListItemNode or the node already holds text.
- */
-/**
  * Enter in the empty last paragraph of a list item's body leaves the body, as
  * Enter in an empty item leaves the list: the paragraph is removed (and the
  * body with it, if it held nothing else), and a new item follows the item,
@@ -821,6 +813,48 @@ function $exitListItemBody(selection: RangeSelection): boolean {
 }
 
 /**
+ * The body right after a collapsed caret at the end of a list item's text
+ * (the caret after the item's last inline content, or an element point on
+ * the item just before the body), or null anywhere else.
+ */
+function $bodyAfterItemText(
+  selection: RangeSelection,
+): ListItemBodyNode | null {
+  if (!selection.isCollapsed()) {
+    return null;
+  }
+  const {anchor} = selection;
+  const item = $findMatchingParent(anchor.getNode(), $isListItemNode);
+  if (item === null) {
+    return null;
+  }
+  const children = item.getChildren();
+  const first = children.findIndex($isListItemBodyNode);
+  if (first === -1) {
+    return null;
+  }
+  const body = children[first] as ListItemBodyNode;
+  if (anchor.type === 'element' && anchor.key === item.getKey()) {
+    return anchor.offset === first ? body : null;
+  }
+  if (first === 0) {
+    return null;
+  }
+  const last = children[first - 1];
+  const leaf = $isElementNode(last) ? last.getLastDescendant() : last;
+  if (leaf === null || anchor.key !== leaf.getKey()) {
+    return null;
+  }
+  const end =
+    anchor.type === 'text'
+      ? leaf.getTextContentSize()
+      : $isElementNode(leaf)
+        ? leaf.getChildrenSize()
+        : 1;
+  return anchor.offset === end ? body : null;
+}
+
+/**
  * Enter at the end of a list item's text, where only its body follows: a new
  * item after the item, its body staying with the text it follows, and the
  * caret in the new item. Splitting the item there would leave the new item
@@ -828,32 +862,12 @@ function $exitListItemBody(selection: RangeSelection): boolean {
  * acted.
  */
 function $enterBeforeListItemBody(selection: RangeSelection): boolean {
-  const {anchor} = selection;
-  const item = $findMatchingParent(anchor.getNode(), $isListItemNode);
-  if (item === null) {
+  const body = $bodyAfterItemText(selection);
+  if (body === null || !body.getNextSiblings().every($isListItemBodyNode)) {
     return false;
   }
-  const children = item.getChildren();
-  const first = children.findIndex($isListItemBodyNode);
-  if (first === -1 || !children.slice(first).every($isListItemBodyNode)) {
-    return false;
-  }
-  let atEnd = false;
-  if (anchor.type === 'element' && anchor.key === item.getKey()) {
-    atEnd = anchor.offset === first;
-  } else if (first > 0) {
-    const last = children[first - 1];
-    const leaf = $isElementNode(last) ? last.getLastDescendant() : last;
-    atEnd =
-      leaf !== null &&
-      (anchor.type === 'text'
-        ? anchor.key === leaf.getKey() &&
-          anchor.offset === leaf.getTextContentSize()
-        : anchor.key === leaf.getKey() &&
-          anchor.offset ===
-            ($isElementNode(leaf) ? leaf.getChildrenSize() : 1));
-  }
-  if (!atEnd) {
+  const item = body.getParent();
+  if (!$isListItemNode(item)) {
     return false;
   }
   const next = item.insertNewAfter(selection, false);
@@ -861,6 +875,31 @@ function $enterBeforeListItemBody(selection: RangeSelection): boolean {
   return true;
 }
 
+/**
+ * Forward Delete at the end of a list item's text, before its body: the
+ * body's first block joins the item's text, as Backspace at the start of
+ * that block does (see {@link ListItemBodyNode.collapseAtStart}). A table or
+ * other block without a line of its own is not joined. Returns whether it
+ * acted.
+ *
+ * @internal
+ */
+export function $deleteForwardIntoListItemBody(
+  selection: RangeSelection,
+): boolean {
+  const body = $bodyAfterItemText(selection);
+  return body !== null && body.collapseAtStart();
+}
+
+/**
+ * Attempts to insert a ParagraphNode at selection and selects the new node. The selection must contain a ListItemNode
+ * or a node that does not already contain text. If its grandparent is the root/shadow root, it will get the ListNode
+ * (which should be the parent node) and insert the ParagraphNode as a sibling to the ListNode. If the ListNode is
+ * nested in a ListItemNode instead, it will add the ParagraphNode after the grandparent ListItemNode.
+ * Throws an invariant if the selection is not a child of a ListNode.
+ * @returns true if a ParagraphNode was inserted successfully, false if there is no selection
+ * or the selection does not contain a ListItemNode or the node already holds text.
+ */
 export function $handleListInsertParagraph(
   restoreNumbering: boolean = false,
 ): boolean {

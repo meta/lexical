@@ -370,6 +370,7 @@ export {
   getDeclaredNodeStructure,
   INTERNAL_$getBlockHolderClass,
   INTERNAL_$normalizeNodeStructure,
+  INTERNAL_isBlockHolderBody,
   INTERNAL_isBlockShadowRootClass,
   INTERNAL_isInlineContent,
   INTERNAL_isNodeStructureEnforced,

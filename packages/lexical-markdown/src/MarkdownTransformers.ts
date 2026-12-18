@@ -806,15 +806,20 @@ function $retypeNestedList(
  * to `column` (where the item's content starts), as Markdown nests a block in
  * an item, and the import reads it back into the item's body (see
  * {@link $appendToListItemBody}). Any other body (a table, a heading, more
- * paragraphs) is written at the margin, between the items, where the import
- * reads it as blocks of their own: the line-based import cannot read those
- * back from under an item, and a heading or table written there would come
- * back as text. `@lexical/mdast` writes and reads every body under its item.
+ * paragraphs) of a top-level item is written at the margin, between the
+ * items, where the import reads it as blocks of their own: the line-based
+ * import cannot read those back from under an item, and a heading or table
+ * written there would come back as text. A nested item's is written under
+ * it, as at the margin it would end the outer item (and an item after it,
+ * indented under that one, would read as an indented code block), so the
+ * Markdown stays right for other readers, while this import reads it back as
+ * text of its own. `@lexical/mdast` writes and reads every body under its item.
  * Null when there is nothing to write.
  */
 function $exportListItemBodies(
   listItemNode: ListItemNode,
   column: number,
+  nested: boolean,
   exportBlocks: ((node: ElementNode) => string) | undefined,
   selection: BaseSelection | null | undefined,
 ): string | null {
@@ -835,12 +840,23 @@ function $exportListItemBodies(
     if (!text) {
       continue;
     }
+    const pad = ' '.repeat(column);
     if (child.getChildren().every($isCodeNode)) {
-      const pad = ' '.repeat(column);
       output.push(
         joinFencedCodeBlocks(text)
           .map(line => (line === '' ? line : pad + line))
           .join('\n'),
+      );
+    } else if (nested) {
+      // At the margin it would end the outer item, and an item after it
+      // indented under that one would read as an indented code block.
+      output.push(
+        '\n' +
+          text
+            .split('\n')
+            .map(line => (line === '' ? line : pad + line))
+            .join('\n') +
+          '\n',
       );
     } else {
       output.push('\n' + text + '\n');
@@ -1021,6 +1037,7 @@ const $listExport = (
       const bodies = $exportListItemBodies(
         listItemNode,
         indent.length + $contentPrefixLength(listNode, index),
+        indent.length > 0,
         exportBlocks,
         selection,
       );

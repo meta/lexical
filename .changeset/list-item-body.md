@@ -12,6 +12,8 @@ The body is a shadow root that declares `children: 'block'`, so blocks still sit
 
 The core rule is generic: any holder of inline content whose class lists a class that declares `children: 'block'` and is always a shadow root keeps blocks in a node of that class.
 
+A document that holds a body needs `ListItemBodyNode` in every editor that reads it: an editor that registers `ListNode` and `ListItemNode` itself fails to parse its JSON (`listitem-body` not found). Upgrade those readers first: register the node in every headless or server editor that reads these documents before any `ListExtension` editor writes one.
+
 In `@lexical/y` a list item is still stored as a line, and its body as a container of blocks inside that line: Tab, Enter and a change of the list's type are marker writes, and concurrent typing in the body is kept. No layout changes. A client without `ListItemBodyNode` opens a document that holds one read only, so ship it with a `schemaVersion` bump.
 
 Verify: a table, code block or quote inside a list item stays in the item (in an editor with `NodeStructureExtension`, after a `@lexical/y` seed or edit, after HTML or Markdown import, and after inserting a table with the caret in an item), and the list is no longer split around it. Inserting a horizontal rule or a table in the middle or at the end of a list item's text no longer splits the list in an editor built with `ListExtension`. `$getTopListNode` stops at a shadow root, so a list inside a table cell or a list item's body is a list of its own. Without the body class, `DOMImportExtension` keeps a table in an `<li>` whole instead of flattening it into its rows.

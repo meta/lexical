@@ -40,10 +40,15 @@ CommonMark features:
 | --- | --- | --- |
 | `MdastHeadingExtension` | `HeadingNode` | ATX & setext headings |
 | `MdastBlockquoteExtension` | `QuoteNode` | block quotes |
-| `MdastListExtension` | `ListNode`, `ListItemNode` | ordered/unordered lists |
+| `MdastListExtension` | `ListNode`, `ListItemNode`, `ListItemBodyNode` | ordered/unordered lists, an item's blocks after its text |
 | `MdastCodeExtension` | `CodeNode` | fenced & indented code |
 | `MdastLinkExtension` | `LinkNode` | links, `<autolinks>`, reference links |
 | `MdastHorizontalRuleExtension` | `HorizontalRuleNode` | thematic breaks (`---`) |
+
+A list item's blocks after its text (a code block, a table, a heading, more
+paragraphs) are read into its body (`ListItemBodyNode`) and written back under
+the item. An item keeps its text, then its body, then its sublist: a block that
+follows the sublist in the Markdown is read into the body, before the sublist.
 
 GFM features:
 

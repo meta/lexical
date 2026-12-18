@@ -50,6 +50,7 @@ import {
   $isTextNode,
   configExtension,
   defineExtension,
+  DELETE_CHARACTER_COMMAND,
   ElementNode,
   getDeclaredNodeStructure,
   INDENT_CONTENT_COMMAND,
@@ -766,6 +767,38 @@ describe('editing around a list item body', () => {
     });
     $backspace(editor);
     expect(rootShape(editor)).toEqual([['list', ['listitem', 'ab']]]);
+  });
+
+  test('Delete at the end of the item text joins the first paragraph of its body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item(
+              $t('a'),
+              $body($p('note'), $createTableNodeWithDimensions(1, 1, false)),
+            ),
+          ),
+        );
+      $caretIn('a', 1);
+    });
+    editor.dispatchCommand(DELETE_CHARACTER_COMMAND, false);
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', 'anote', ['listitem-body', TABLE_1X1]]],
+    ]);
+  });
+
+  test('Delete at the end of the item text before a table does nothing', () => {
+    using editor = build();
+    update(editor, () => {
+      $installRun();
+      $caretIn('install', 7);
+    });
+    const before = rootShape(editor);
+    editor.dispatchCommand(DELETE_CHARACTER_COMMAND, false);
+    expect(rootShape(editor)).toEqual(before);
   });
 
   test('Backspace at the start of the item text: the item becomes a paragraph, and its blocks follow it', () => {

@@ -18,8 +18,7 @@ import {
   $isTextNode,
   type BaseSelection,
   type ElementNode,
-  INTERNAL_isBlockShadowRootClass,
-  type Klass,
+  INTERNAL_isBlockHolderBody,
   type LexicalNode,
   type LineBreakNode,
   type NodeKey,
@@ -496,15 +495,15 @@ function $exportTopLevelElements(
 }
 
 /**
- * Whether `child`, a child of a node of inline content, is a node that holds
- * blocks of that node (a list item's body), which a line of inline content
- * does not write.
+ * Whether `child` is the body of a holder of inline content (a list item's
+ * `ListItemBodyNode`): a node of the class its parent declares to keep its
+ * blocks in, which a line of inline content does not write (the holder's
+ * own export writes it). Other shadow roots, a table cell among them, are
+ * exported as before.
  */
 function $isBlockHolderChild(child: LexicalNode): boolean {
-  return (
-    $isElementNode(child) &&
-    INTERNAL_isBlockShadowRootClass(child.constructor as Klass<LexicalNode>)
-  );
+  const parent = child.getParent();
+  return parent !== null && INTERNAL_isBlockHolderBody(parent, child);
 }
 
 function $exportChildren(

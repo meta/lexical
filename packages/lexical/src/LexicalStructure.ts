@@ -473,6 +473,35 @@ export function INTERNAL_$getBlockHolderClass(
 }
 
 /**
+ * @internal For Lexical's own code; not public API.
+ *
+ * Whether `child` is a body of `holder`: a node of a class that holds
+ * blocks as a shadow root (see {@link INTERNAL_isBlockShadowRootClass})
+ * which `holder`'s class, a holder of inline content, lists in its declared
+ * `children` (a list item's `ListItemBodyNode`). Unlike
+ * {@link INTERNAL_$getBlockHolderClass} it reads declarations only, so it
+ * needs no active editor (an export in `editorState.read`).
+ */
+export function INTERNAL_isBlockHolderBody(
+  holder: LexicalNode,
+  child: LexicalNode,
+): boolean {
+  const rule = cachedNodeStructure(
+    holder.constructor as Klass<LexicalNode>,
+  ).children;
+  return (
+    Array.isArray(rule) &&
+    rule.includes('inline') &&
+    rule.some(
+      entry =>
+        entry !== 'inline' &&
+        child instanceof entry &&
+        INTERNAL_isBlockShadowRootClass(entry),
+    )
+  );
+}
+
+/**
  * Whether a block that a holder may not hold can go into the holder's body
  * (see {@link INTERNAL_$getBlockHolderClass}) instead: any block but one
  * that needs a parent of its own kind (a list item, a table row), which is

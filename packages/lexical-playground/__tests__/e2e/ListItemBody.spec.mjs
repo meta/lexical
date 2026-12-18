@@ -174,7 +174,7 @@ test.describe('List item body', () => {
     ]);
   });
 
-  test('typing below the table, then Backspace at its start joins it to the item text', async ({
+  test('typing below the table goes into the paragraph after it in the body', async ({
     page,
   }) => {
     await focusEditor(page);

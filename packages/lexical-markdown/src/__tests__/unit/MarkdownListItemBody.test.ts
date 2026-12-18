@@ -28,6 +28,7 @@ import {
   TRANSFORMERS,
 } from '@lexical/markdown';
 import {$createHeadingNode, RichTextExtension} from '@lexical/rich-text';
+import {$createTableNodeWithDimensions, TableExtension} from '@lexical/table';
 import {
   $createLineBreakNode,
   $createParagraphNode,
@@ -35,6 +36,7 @@ import {
   $getRoot,
   $isElementNode,
   defineExtension,
+  type ElementNode,
   type LexicalNode,
 } from 'lexical';
 import {describe, expect, it} from 'vitest';
@@ -173,6 +175,94 @@ describe('list item bodies in @lexical/markdown', () => {
     expect(editor.read($root)).toEqual([{number: [['one', {body: ['code']}]]}]);
     expect(editor.read(() => $convertToMarkdownString(TRANSFORMERS))).toBe(
       markdown,
+    );
+  });
+
+  it('still writes the text of a table and of other shadow roots, which are no list item body', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [RichTextExtension, ListExtension, TableExtension],
+        name: 'markdown-table-cells',
+      }),
+    );
+    editor.update(
+      () => {
+        const table = $createTableNodeWithDimensions(1, 2, false);
+        const [c1, c2] = (table.getFirstChildOrThrow() as ElementNode)
+          .getChildren()
+          .map(cell => (cell as ElementNode).getFirstChildOrThrow());
+        (c1 as ElementNode).append($createTextNode('c1'));
+        (c2 as ElementNode).append($createTextNode('c2'));
+        $getRoot()
+          .clear()
+          .append(
+            $createParagraphNode().append($createTextNode('before')),
+            table,
+            $createParagraphNode().append($createTextNode('after')),
+          );
+      },
+      {discrete: true},
+    );
+    // As before this change: no table transformer, the cells' text in a line.
+    expect(editor.read(() => $convertToMarkdownString(TRANSFORMERS))).toBe(
+      'before\n\nc1c2\n\nafter',
+    );
+  });
+
+  it('exports in an editor state read, with no active editor', () => {
+    using editor = createEditor();
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $createListItemNode().append(
+                $createTextNode('one'),
+                $createListItemBodyNode().append(
+                  $createCodeNode().append($createTextNode('x')),
+                ),
+              ),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    expect(
+      editor
+        .getEditorState()
+        .read(() => $convertToMarkdownString(TRANSFORMERS)),
+    ).toBe('- one\n  ```\n  x\n  ```');
+  });
+
+  it("writes a nested item's heading body under the item, so the items after it stay items", () => {
+    using editor = createEditor();
+    editor.update(
+      () => {
+        const inner = $createListNode('bullet').append(
+          $createListItemNode().append(
+            $createTextNode('b'),
+            $createListItemBodyNode().append(
+              $createHeadingNode('h2').append($createTextNode('H')),
+            ),
+          ),
+          $createListItemNode().append($createTextNode('c')),
+        );
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $createListItemNode().append($createTextNode('a')),
+              $createListItemNode().append(inner),
+              $createListItemNode().append($createTextNode('d')),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    // CommonMark reads `- c` as an item of the nested list, not a code block.
+    expect(editor.read(() => $convertToMarkdownString(TRANSFORMERS))).toBe(
+      '- a\n    - b\n\n      ## H\n\n    - c\n- d',
     );
   });
 
