@@ -12,6 +12,7 @@
 
 import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 import {gradeEnv} from './grade-app.mjs';
@@ -21,8 +22,10 @@ import {listFiles, run} from './workspace.mjs';
 
 /**
  * @typedef {import('./grade-app.mjs').Check} Check
- * @typedef {{code: number | null, passed: number, failed: number, broken: number, output: string}} TestRun
- * `broken` counts the test files that failed to load, whose tests never ran.
+ * @typedef {{code: number | null, passed: number, failed: number, broken: number, failures: string[], output: string}} TestRun
+ * `broken` counts the test files that failed outside their tests (failed to
+ * load, or a `beforeAll` or `afterAll` threw); `failures` names each failing
+ * test, and each failing test file, with its first message.
  */
 
 /**
@@ -65,28 +68,85 @@ export const isTest = (/** @type {string} */ file) =>
   inTests(file) && /\.test\.(ts|tsx|js|mjs)$/.test(file);
 
 /**
+ * A failure message as one string, whatever a test threw: Vitest writes what
+ * was thrown as it was, so a message can be an object or null.
+ * @param {unknown} value
+ * @returns {string}
+ */
+function messageText(value) {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (value === null || value === undefined) {
+    return '';
+  }
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+/**
  * The counts in a Vitest JSON report: tests that passed and failed, and test
- * files that failed to load, so none of their tests ran.
+ * files that failed outside their tests (one that failed to load, or whose
+ * `beforeAll` or `afterAll` threw), so their tests did not decide the result.
+ * The counts come first; the failures are read after them, and nothing in a
+ * message can change a count.
  * @param {string} reportFile
- * @returns {{passed: number, failed: number, broken: number}}
+ * @returns {{passed: number, failed: number, broken: number, failures: string[]}}
  */
 export function vitestCounts(reportFile) {
+  /** @type {{status: string, name?: unknown, message?: unknown, assertionResults?: {status: string, fullName?: unknown, failureMessages?: unknown[]}[]}[]} */
+  let files;
+  /** @type {{passed: number, failed: number, broken: number}} */
+  let counts;
   try {
     const report = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
-    /** @type {{status: string, assertionResults?: unknown[]}[]} */
-    const files = report.testResults ?? [];
-    return {
+    files = Array.isArray(report.testResults) ? report.testResults : [];
+    counts = {
+      // A file that failed with none of its tests failing failed outside
+      // them.
       broken: files.filter(
         file =>
           file.status === 'failed' &&
-          (file.assertionResults ?? []).length === 0,
+          !(file.assertionResults ?? []).some(test => test.status === 'failed'),
       ).length,
       failed: report.numFailedTests ?? 0,
       passed: report.numPassedTests ?? 0,
     };
   } catch {
-    return {broken: 0, failed: 0, passed: 0};
+    return {broken: 0, failed: 0, failures: [], passed: 0};
   }
+  // The first failure, by test and message, for the record: Vitest's own
+  // output says only where it wrote the report.
+  /** @type {string[]} */
+  let failures = [];
+  /**
+   * @param {string} name
+   * @param {unknown} message
+   */
+  const line = (name, message) =>
+    `${name}: ${messageText(message).split('\n')[0]}`.slice(0, 300);
+  try {
+    for (const file of files) {
+      for (const test of file.assertionResults ?? []) {
+        if (test.status === 'failed') {
+          failures.push(
+            line(messageText(test.fullName), (test.failureMessages ?? [])[0]),
+          );
+        }
+      }
+      if (file.status === 'failed' && messageText(file.message) !== '') {
+        failures.push(
+          line(path.basename(messageText(file.name)), file.message),
+        );
+      }
+    }
+  } catch {
+    failures = [];
+  }
+  return {...counts, failures};
 }
 
 /**
@@ -207,7 +267,14 @@ export async function gradeRepo({workspace, base, task, gradeDir}) {
         `--outputFile=${reportFile}`,
         ...files,
       ]);
-      return {...vitestCounts(reportFile), code: ran.code, output: ran.output};
+      const counts = vitestCounts(reportFile);
+      // What a check quotes as `output`: what Vitest printed, then the failing
+      // tests, last, because checks quote the end of it.
+      return {
+        ...counts,
+        code: ran.code,
+        output: [ran.output, ...counts.failures].join('\n'),
+      };
     },
     withoutSourceChanges: fn => withoutSourceChanges(workspace, changed, fn),
     workspace,
@@ -347,6 +414,59 @@ function configFiles(base) {
 }
 
 /**
+ * Puts files back as a revision has them: first every path the revision does
+ * not have is removed, then the paths it has come out of it in one checkout.
+ * In that order a path that differs from another only in case, which on a
+ * case-insensitive disk is the same file, is not removed after it was put
+ * back.
+ * @param {string} workspace
+ * @param {string} rev
+ * @param {string[]} files paths from the workspace
+ */
+export async function restoreFiles(workspace, rev, files) {
+  /** @type {string[]} */
+  const present = [];
+  for (const file of files) {
+    const has = await run(['git', 'cat-file', '-e', `${rev}:${file}`], {
+      cwd: workspace,
+    });
+    if (has.code === 0) {
+      present.push(file);
+    } else {
+      fs.rmSync(path.join(workspace, file), {force: true});
+    }
+  }
+  if (present.length === 0) {
+    return;
+  }
+  // The paths go in a file, as many as there are, and are taken literally,
+  // not as patterns.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-restore-'));
+  try {
+    const list = path.join(dir, 'paths');
+    fs.writeFileSync(list, present.join('\0'));
+    const ran = await run(
+      [
+        'git',
+        '--literal-pathspecs',
+        'checkout',
+        rev,
+        `--pathspec-from-file=${list}`,
+        '--pathspec-file-nul',
+      ],
+      {cwd: workspace},
+    );
+    if (ran.code !== 0) {
+      throw new Error(
+        `git checkout ${rev} of ${present.length} files failed:\n${ran.output.slice(-1000)}`,
+      );
+    }
+  } finally {
+    fs.rmSync(dir, {force: true, recursive: true});
+  }
+}
+
+/**
  * Runs `fn` with the session's changes outside `__tests__` undone, then puts
  * them back: the session's tree, index and commits are as they were. A test
  * the session wrote, and any helper it added beside its tests, stay.
@@ -387,27 +507,19 @@ export async function withoutSourceChanges(workspace, changed, fn) {
   ]);
   const session = await git(['rev-parse', 'HEAD']);
   try {
-    for (const file of changed.filter(name => !inTests(name))) {
-      const existed = await run(['git', 'cat-file', '-e', `${start}:${file}`], {
-        cwd: workspace,
-      });
-      if (existed.code === 0) {
-        await git(['checkout', start, '--', file]);
-      } else {
-        fs.rmSync(path.join(workspace, file), {force: true});
-      }
-    }
+    await restoreFiles(
+      workspace,
+      start,
+      changed.filter(name => !inTests(name)),
+    );
     return await fn();
   } finally {
+    await restoreFiles(workspace, session, changed);
+    // Anything else `fn` changed among the session's files.
     await git(['checkout', session, '--', '.']);
-    for (const file of changed) {
-      const kept = await run(['git', 'cat-file', '-e', `${session}:${file}`], {
-        cwd: workspace,
-      });
-      if (kept.code !== 0) {
-        fs.rmSync(path.join(workspace, file), {force: true});
-      }
-    }
+    // The index exactly as the session's tree, with no entry left of a path
+    // that only the start has.
+    await git(['read-tree', session]);
     // Back to the session's own last commit, with its change in the index as
     // repoChanges left it.
     await git(['reset', '-q', '--soft', head]);

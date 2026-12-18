@@ -37,7 +37,14 @@ import {
 } from '../../evals/lib/grade-repo.mjs';
 import {summarise, wilson} from '../../evals/lib/report.mjs';
 import {closure} from '../../evals/lib/stage-app.mjs';
-import {LEFT_OUT, scrubMentions} from '../../evals/lib/stage-repo.mjs';
+import {
+  dropModules,
+  freshModules,
+  LEFT_OUT,
+  repoChanges,
+  repoDiff,
+  scrubMentions,
+} from '../../evals/lib/stage-repo.mjs';
 import {loadTasks, renderPrompt} from '../../evals/lib/tasks.mjs';
 import {
   assertOutsideRepo,
@@ -66,6 +73,71 @@ function result(fields: Record<string, unknown> = {}) {
     usage: {input_tokens: 10, output_tokens: 5},
     ...fields,
   });
+}
+
+/** Whether the temp folder tells two file names apart by case alone. */
+function caseSensitiveTemp() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-case-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'Probe'), '');
+    return !fs.existsSync(path.join(dir, 'probe'));
+  } finally {
+    fs.rmSync(dir, {force: true, recursive: true});
+  }
+}
+
+/** A git repository in a temp folder, and helpers to change it. */
+function gitFixture(prefix: string) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const git = (...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+      {
+        cwd: dir,
+        encoding: 'utf8',
+      },
+    ).trim();
+  const write = (file: string, text: string) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), {recursive: true});
+    fs.writeFileSync(path.join(dir, file), text);
+  };
+  const read = (file: string) =>
+    fs.existsSync(path.join(dir, file))
+      ? fs.readFileSync(path.join(dir, file), 'utf8')
+      : null;
+  return {dir, git, read, write};
+}
+
+/**
+ * A base with packages installed at its root and in packages/a and
+ * packages/b, and a workspace with the session's own in the same places.
+ */
+function modulesFixture(dir: string) {
+  const base = path.join(dir, 'base');
+  const workspace = path.join(dir, 'workspace');
+  const gradeDir = path.join(dir, 'workspace.grade');
+  for (const root of [base, workspace]) {
+    for (const folder of ['.', 'packages/a', 'packages/b']) {
+      const dep = path.join(root, folder, 'node_modules', 'dep');
+      fs.mkdirSync(dep, {recursive: true});
+      fs.writeFileSync(
+        path.join(dep, 'index.js'),
+        root === base ? `base ${folder}` : `session ${folder}`,
+      );
+    }
+  }
+  const dep = (root: string, folder: string) => {
+    const file = path.join(root, folder, 'node_modules', 'dep', 'index.js');
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  };
+  return {
+    aside: path.join(gradeDir, 'session-node_modules'),
+    base,
+    dep,
+    gradeDir,
+    workspace,
+  };
 }
 
 const init = JSON.stringify({
@@ -745,23 +817,344 @@ describe('repo harness', () => {
         numFailedTests: 2,
         numPassedTests: 5,
         testResults: [
-          {assertionResults: [{status: 'failed'}], status: 'failed'},
-          {assertionResults: [], status: 'failed'},
+          {
+            assertionResults: [
+              {
+                failureMessages: ['AssertionError: expected 1 to be 2\n  at x'],
+                fullName: 'paste keeps bold',
+                status: 'failed',
+              },
+            ],
+            status: 'failed',
+          },
+          {
+            assertionResults: [],
+            message: 'Cannot find module ./gone\n  at y',
+            name: '/w/a/Broken.test.ts',
+            status: 'failed',
+          },
           {assertionResults: [{status: 'passed'}], status: 'passed'},
         ],
       }),
     );
     try {
-      expect(vitestCounts(report)).toEqual({broken: 1, failed: 2, passed: 5});
+      expect(vitestCounts(report)).toEqual({
+        broken: 1,
+        failed: 2,
+        failures: [
+          'paste keeps bold: AssertionError: expected 1 to be 2',
+          'Broken.test.ts: Cannot find module ./gone',
+        ],
+        passed: 5,
+      });
       expect(vitestCounts(path.join(dir, 'missing.json'))).toEqual({
         broken: 0,
         failed: 0,
+        failures: [],
         passed: 0,
       });
     } finally {
       fs.rmSync(dir, {force: true, recursive: true});
     }
   });
+
+  it('counts a Vitest report before reading its messages, whatever a test threw, and counts a file whose hooks threw', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-vitest-'));
+    const report = path.join(dir, 'report.json');
+    // What Vitest 5 writes for a test that throws an object or null, a file
+    // whose error is an object, and files whose beforeAll or afterAll throws.
+    fs.writeFileSync(
+      report,
+      JSON.stringify({
+        numFailedTests: 2,
+        numPassedTests: 1,
+        testResults: [
+          {
+            assertionResults: [
+              {
+                failureMessages: [{a: 1}],
+                fullName: 'throws an object',
+                status: 'failed',
+              },
+              {
+                failureMessages: [null],
+                fullName: 'throws null',
+                status: 'failed',
+              },
+            ],
+            status: 'failed',
+          },
+          {
+            assertionResults: [],
+            message: {code: 'E_LOAD'},
+            name: '/w/a/Object.test.ts',
+            status: 'failed',
+          },
+          {
+            assertionResults: [{fullName: 'needs the fix', status: 'skipped'}],
+            message: 'Error: setup needs the fix\n  at z',
+            name: '/w/a/BeforeAll.test.ts',
+            status: 'failed',
+          },
+          {
+            assertionResults: [{fullName: 'runs', status: 'passed'}],
+            message: 'Error: teardown failed\n  at q',
+            name: '/w/a/AfterAll.test.ts',
+            status: 'failed',
+          },
+        ],
+      }),
+    );
+    try {
+      expect(vitestCounts(report)).toEqual({
+        broken: 3,
+        failed: 2,
+        failures: [
+          'throws an object: {"a":1}',
+          'throws null: ',
+          'Object.test.ts: {"code":"E_LOAD"}',
+          'BeforeAll.test.ts: Error: setup needs the fix',
+          'AfterAll.test.ts: Error: teardown failed',
+        ],
+        passed: 1,
+      });
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  });
+
+  it("gives a graded workspace the base's packages, drops them and the session's set aside, and gives them back again", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-drop-'));
+    try {
+      const {aside, base, dep, gradeDir, workspace} = modulesFixture(dir);
+      await freshModules(base, workspace, aside);
+      for (const folder of ['.', 'packages/a', 'packages/b']) {
+        expect(dep(workspace, folder)).toBe(`base ${folder}`);
+      }
+      expect(fs.readdirSync(aside)).toHaveLength(3);
+      dropModules(base, workspace, gradeDir);
+      for (const folder of ['.', 'packages/a', 'packages/b']) {
+        expect(
+          fs.existsSync(path.join(workspace, folder, 'node_modules')),
+        ).toBe(false);
+        expect(dep(base, folder)).toBe(`base ${folder}`);
+      }
+      expect(fs.existsSync(aside)).toBe(false);
+      await freshModules(base, workspace, aside);
+      for (const folder of ['.', 'packages/a', 'packages/b']) {
+        expect(dep(workspace, folder)).toBe(`base ${folder}`);
+      }
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  }, 30_000);
+
+  it("leaves the base's packages alone when the session linked a package folder to the base's", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-drop-'));
+    try {
+      const {aside, base, dep, gradeDir, workspace} = modulesFixture(dir);
+      fs.rmSync(path.join(workspace, 'packages/a'), {recursive: true});
+      fs.symlinkSync(
+        path.join(base, 'packages/a'),
+        path.join(workspace, 'packages/a'),
+      );
+      await freshModules(base, workspace, aside);
+      dropModules(base, workspace, gradeDir);
+      expect(dep(base, 'packages/a')).toBe('base packages/a');
+      expect(dep(base, '.')).toBe('base .');
+      expect(
+        fs.lstatSync(path.join(workspace, 'packages/a')).isSymbolicLink(),
+      ).toBe(true);
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  }, 30_000);
+
+  it('leaves a folder outside the workspace alone when the session linked a new package folder to it', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-drop-'));
+    try {
+      const {base, gradeDir, workspace} = modulesFixture(dir);
+      const outside = path.join(dir, 'outside');
+      fs.mkdirSync(path.join(outside, 'node_modules', 'dep'), {
+        recursive: true,
+      });
+      fs.symlinkSync(outside, path.join(workspace, 'packages/c'));
+      dropModules(base, workspace, gradeDir);
+      expect(fs.existsSync(path.join(outside, 'node_modules', 'dep'))).toBe(
+        true,
+      );
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  }, 30_000);
+
+  it("writes nothing into the base when the session linked one package folder to another's in the base", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-drop-'));
+    try {
+      const {aside, base, dep, gradeDir, workspace} = modulesFixture(dir);
+      fs.rmSync(path.join(workspace, 'packages/b'), {recursive: true});
+      fs.symlinkSync(
+        path.join(base, 'packages/a'),
+        path.join(workspace, 'packages/b'),
+      );
+      await freshModules(base, workspace, aside);
+      expect(dep(base, 'packages/a')).toBe('base packages/a');
+      expect(
+        fs.readdirSync(path.join(base, 'packages/a/node_modules')),
+      ).toEqual(['dep']);
+      dropModules(base, workspace, gradeDir);
+      expect(dep(base, 'packages/a')).toBe('base packages/a');
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  }, 30_000);
+
+  it('gives and drops packages without throwing when the session replaced the packages folder with a file', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-drop-'));
+    try {
+      const {aside, base, dep, gradeDir, workspace} = modulesFixture(dir);
+      fs.rmSync(path.join(workspace, 'packages'), {recursive: true});
+      fs.writeFileSync(path.join(workspace, 'packages'), 'not a folder');
+      await freshModules(base, workspace, aside);
+      expect(dep(workspace, '.')).toBe('base .');
+      expect(() => dropModules(base, workspace, gradeDir)).not.toThrow();
+      expect(fs.existsSync(path.join(workspace, 'node_modules'))).toBe(false);
+      expect(fs.readFileSync(path.join(workspace, 'packages'), 'utf8')).toBe(
+        'not a folder',
+      );
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  }, 30_000);
+
+  it('lists both paths of a file the session moved', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-rename-'));
+    const git = (...args: string[]) =>
+      execFileSync(
+        'git',
+        ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args],
+        {
+          cwd: dir,
+          encoding: 'utf8',
+        },
+      );
+    try {
+      git('init', '-q');
+      fs.mkdirSync(path.join(dir, 'src'));
+      fs.writeFileSync(
+        path.join(dir, 'src/format.ts'),
+        'export const a = 1;\n'.repeat(20),
+      );
+      git('add', '-A');
+      git('commit', '-q', '-m', 'start');
+      fs.renameSync(
+        path.join(dir, 'src/format.ts'),
+        path.join(dir, 'src/cellFormat.ts'),
+      );
+      expect(await repoChanges(dir)).toEqual([
+        'src/cellFormat.ts',
+        'src/format.ts',
+      ]);
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  }, 30_000);
+
+  it('shows a moved file as a rename in the diff, however large, and still lists both its paths as changes', async () => {
+    const {dir, git, write} = gitFixture('evals-diff-');
+    try {
+      git('init', '-q');
+      // Past the 200,000 characters the command runner keeps of an output.
+      write(
+        'src/LexicalSelection.ts',
+        'export const value = 1;\n'.repeat(11_000),
+      );
+      git('add', '-A');
+      git('commit', '-q', '-m', 'start');
+      fs.renameSync(
+        path.join(dir, 'src/LexicalSelection.ts'),
+        path.join(dir, 'src/Selection.ts'),
+      );
+      const diff = await repoDiff(dir);
+      expect(diff.startsWith('diff --git')).toBe(true);
+      expect(diff).toContain('rename from src/LexicalSelection.ts');
+      expect(await repoChanges(dir)).toEqual([
+        'src/LexicalSelection.ts',
+        'src/Selection.ts',
+      ]);
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  }, 30_000);
+
+  it('puts back the old path of a moved file while the check runs, then the session as it was, index included', async () => {
+    const {dir, git, read, write} = gitFixture('evals-mutation-');
+    try {
+      git('init', '-q');
+      const text = 'export const a = 1;\n'.repeat(20);
+      write('src/format.ts', text);
+      git('add', '-A');
+      git('commit', '-q', '-m', 'start');
+      fs.renameSync(
+        path.join(dir, 'src/format.ts'),
+        path.join(dir, 'src/cellFormat.ts'),
+      );
+      write('src/__tests__/unit/cellFormat.test.ts', 'test');
+      const changed = await repoChanges(dir);
+      const status = git('status', '--porcelain');
+      const files = ['src/format.ts', 'src/cellFormat.ts'];
+      const during = await withoutSourceChanges(dir, changed, async () =>
+        files.map(read),
+      );
+      expect(during).toEqual([text, null]);
+      expect(files.map(read)).toEqual([null, text]);
+      expect(git('status', '--porcelain')).toBe(status);
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  }, 30_000);
+
+  it.skipIf(caseSensitiveTemp())(
+    'puts back a file the session renamed only in case, on a disk that does not tell them apart',
+    async () => {
+      const {dir, git, read, write} = gitFixture('evals-case-rename-');
+      try {
+        git('init', '-q');
+        const text = 'export const a = 1;\n'.repeat(20);
+        write('src/TableImportExtension.ts', text);
+        git('add', '-A');
+        git('commit', '-q', '-m', 'start');
+        git('mv', 'src/TableImportExtension.ts', 'src/tableImportExtension.ts');
+        // Mostly the same text, so git sees a rename.
+        write('src/tableImportExtension.ts', `${text}export const b = 2;\n`);
+        write('src/__tests__/unit/table.test.ts', 'test');
+        const changed = await repoChanges(dir);
+        expect(changed).toEqual([
+          'src/TableImportExtension.ts',
+          'src/__tests__/unit/table.test.ts',
+          'src/tableImportExtension.ts',
+        ]);
+        const status = git('status', '--porcelain');
+        const sources = () =>
+          fs
+            .readdirSync(path.join(dir, 'src'))
+            .filter(name => name.endsWith('.ts'));
+        const during = await withoutSourceChanges(dir, changed, async () => ({
+          names: sources(),
+          text: read('src/TableImportExtension.ts'),
+        }));
+        expect(during).toEqual({names: ['TableImportExtension.ts'], text});
+        expect(sources()).toEqual(['tableImportExtension.ts']);
+        expect(read('src/tableImportExtension.ts')).toBe(
+          `${text}export const b = 2;\n`,
+        );
+        expect(git('status', '--porcelain')).toBe(status);
+      } finally {
+        fs.rmSync(dir, {force: true, recursive: true});
+      }
+    },
+    30_000,
+  );
 
   it('undoes only the change outside __tests__, then puts the session back as it was', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-mutation-'));
@@ -819,7 +1212,8 @@ describe('repo harness', () => {
     } finally {
       fs.rmSync(dir, {force: true, recursive: true});
     }
-  });
+    // Several git commands: slow on a busy machine.
+  }, 30_000);
 
   it('tells a test file from the code it tests', () => {
     expect(

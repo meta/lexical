@@ -39,6 +39,7 @@ import {writeReport} from './lib/report.mjs';
 import {packLexical, prepareAppBase} from './lib/stage-app.mjs';
 import {
   applyPatch,
+  dropModules,
   pnpmStore,
   prepareRepoBase,
   repoChanges,
@@ -423,8 +424,9 @@ function freshRunDir(out, label) {
  * @property {(workspace: string, started: Map<string, string> | null) => Promise<string[]>} written
  *   every file a session added or changed
  * @property {(given: {base: string, task: import('./lib/tasks.mjs').Task, workspace: string, written: string[], gradeDir: string}) => Promise<import('./lib/grade-app.mjs').Grade>} grade
- * @property {(workspace: string) => void} drop drops a graded workspace's
- *   installed packages, which grading puts back
+ * @property {(base: string, workspace: string, gradeDir: string) => void} drop drops a
+ *   graded workspace's installed packages, which grading puts back; it never
+ *   throws, so it can run after any try
  * @property {(base: string) => Record<string, string>} sessionEnv variables a
  *   session of the harness needs besides agentEnv's
  */
@@ -433,11 +435,16 @@ function freshRunDir(out, label) {
 const HARNESSES = {
   app: {
     answer: async (task, part, workspace) => overlay(task[part], workspace),
-    drop: workspace =>
-      fs.rmSync(path.join(workspace, 'node_modules'), {
-        force: true,
-        recursive: true,
-      }),
+    drop: (_base, workspace) => {
+      try {
+        fs.rmSync(path.join(workspace, 'node_modules'), {
+          force: true,
+          recursive: true,
+        });
+      } catch (error) {
+        log(`could not drop the packages of ${workspace}: ${String(error)}`);
+      }
+    },
     grade: given => gradeApp(given),
     sessionEnv: () => ({}),
     stage: async (runDir, build) => {
@@ -466,9 +473,22 @@ const HARNESSES = {
   repo: {
     answer: (task, part, workspace) =>
       applyPatch(task[part], workspace, `${part}.patch`),
-    // A repo workspace keeps its packages: dropping 100,000 cloned files
-    // takes longer than the clone did, and they cost no disk space.
-    drop: () => {},
+    // On macOS a repo workspace keeps its packages: dropping 100,000 cloned
+    // files takes longer than the clone did, and they cost no disk space.
+    // Elsewhere they are full copies (two per run, the session's and the
+    // base's), so they go; a regrade copies the base's back in. A workspace
+    // the session left in a shape cleanup cannot handle keeps its packages,
+    // and the grade stands.
+    drop: (base, workspace, gradeDir) => {
+      if (process.platform === 'darwin') {
+        return;
+      }
+      try {
+        dropModules(base, workspace, gradeDir);
+      } catch (error) {
+        log(`could not drop the packages of ${workspace}: ${String(error)}`);
+      }
+    },
     grade: given => gradeRepo(given),
     // pnpm uses the store the base was installed from, and does not check the
     // installed packages before `pnpm run`, which would reinstall them.
@@ -531,7 +551,11 @@ async function selfTest(options) {
         workspace,
         written: await harness.written(workspace, started),
       });
-      harness.drop(workspace);
+      harness.drop(
+        base,
+        workspace,
+        path.join(runDir, 'self-test', task.id, `${label}.grade`),
+      );
       writeJson(
         path.join(runDir, 'self-test', task.id, `${label}.json`),
         grade,
@@ -885,6 +909,7 @@ async function evaluate(options) {
       }
       /** @type {number | null | undefined} */
       let cost = 0;
+      const workspace = path.join(runRoot, 'workspace');
       try {
         // A first try that never started is kept beside the second, for a
         // person to read why.
@@ -892,7 +917,6 @@ async function evaluate(options) {
           fs.rmSync(`${runRoot}-try1`, {force: true, recursive: true});
           fs.renameSync(runRoot, `${runRoot}-try1`);
         }
-        const workspace = path.join(runRoot, 'workspace');
         const started = await harness.start(base, task, workspace);
         const home = path.join(runRoot, 'home');
         const tmp = path.join(runRoot, 'tmp');
@@ -987,12 +1011,15 @@ async function evaluate(options) {
           task,
           workspace,
         });
-        harness.drop(workspace);
         log(
           `${name}: ${record.passed ? 'pass' : `fail (${record.failure})`}, $${record.costUsd === null ? '?' : record.costUsd.toFixed(2)}, ${record.seconds}s; spent $${(budget.spentUsd + (cost ?? options.runBudgetUsd)).toFixed(2)}`,
         );
         return;
       } finally {
+        // Every try drops its packages, graded or not: one that did not
+        // start, or whose grading threw, is kept for a person to read, but
+        // not its copies of the packages.
+        harness.drop(base, workspace, path.join(runRoot, 'grade'));
         fs.rmSync(path.join(runRoot, 'tmp'), {force: true, recursive: true});
         fs.rmSync(path.join(runRoot, 'home'), {force: true, recursive: true});
         budget.settle(cost);
@@ -1132,7 +1159,7 @@ async function regrade(dir) {
       record.why =
         error instanceof Error ? error.message.slice(0, 1000) : String(error);
     }
-    harness.drop(workspace);
+    harness.drop(base, workspace, path.join(runRoot, 'grade'));
     record.regradedAt = new Date().toISOString();
     writeJson(recordFile, record);
     log(
