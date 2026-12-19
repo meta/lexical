@@ -304,8 +304,10 @@ export class TableSelection implements BaseSelection {
       return false;
     };
 
+    // A cell's own text format is not reachable through the range
+    // `$formatCells` formats, so only its contents count.
     return this.getNodes().some(
-      node => $isTableCellNode(node) && $cellHasFormat(node),
+      node => $isTableCellNode(node) && node.getChildren().some($cellHasFormat),
     );
   }
 

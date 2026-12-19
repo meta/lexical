@@ -7,11 +7,15 @@
  */
 
 import {buildEditorFromExtensions, DecoratorTextNode} from '@lexical/extension';
+import {RichTextExtension} from '@lexical/rich-text';
 import {
   $createTableCellNode,
   $createTableNode,
   $createTableRowNode,
   $createTableSelectionFrom,
+  $isTableCellNode,
+  $isTableNode,
+  $isTableRowNode,
   $isTableSelection,
   type TableCellNode,
   TableExtension,
@@ -20,6 +24,7 @@ import {
 import {
   $create,
   $createParagraphNode,
+  $createRangeSelection,
   $createTextNode,
   $getRoot,
   $getSelection,
@@ -151,7 +156,7 @@ describe('FORMAT_TEXT_COMMAND over selected table cells', () => {
           editor.setRootElement(container);
           return () => document.body.removeChild(container);
         },
-        dependencies: [TableExtension],
+        dependencies: [RichTextExtension, TableExtension],
         name: 'table-selection-has-format-host',
       }),
     );
@@ -193,6 +198,79 @@ describe('FORMAT_TEXT_COMMAND over selected table cells', () => {
 
     editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
     expect(readBold()).toEqual([true, true]);
+  });
+
+  test('toggles bold off and on for a cell selection after a range formats across the table', () => {
+    using editor = buildTableEditor();
+
+    editor.update(
+      () => {
+        const root = $getRoot();
+        const beforeText = $createTextNode('before');
+        const before = $createParagraphNode().append(beforeText);
+        const rowNode = $createTableRowNode();
+        const tableNode = $createTableNode().append(rowNode);
+        const afterText = $createTextNode('after');
+        const after = $createParagraphNode().append(afterText);
+        root.clear().append(before, tableNode, after);
+        for (const text of ['one', 'two']) {
+          rowNode.append(
+            $createTableCellNode().append(
+              $createParagraphNode().append($createTextNode(text)),
+            ),
+          );
+        }
+        const range = $createRangeSelection();
+        range.anchor.set(beforeText.getKey(), 0, 'text');
+        range.focus.set(
+          afterText.getKey(),
+          afterText.getTextContentSize(),
+          'text',
+        );
+        $setSelection(range);
+      },
+      {discrete: true},
+    );
+
+    // Formatting a range that crosses the table sets the cells' own text
+    // format as well as the text's.
+    editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
+    editor.update(
+      () => {
+        const tableNode = $getRoot().getChildAtIndex(1);
+        assert($isTableNode(tableNode), 'Expected a table');
+        const row = tableNode.getFirstChildOrThrow();
+        assert($isTableRowNode(row), 'Expected a table row');
+        const cells = row.getChildren();
+        assert(
+          $isTableCellNode(cells[0]) && $isTableCellNode(cells[1]),
+          'Expected two cells',
+        );
+        $setSelection($createTableSelectionFrom(tableNode, cells[0], cells[1]));
+      },
+      {discrete: true},
+    );
+
+    const readCells = () =>
+      editor.read(() => {
+        const selection = $getSelection();
+        assert($isTableSelection(selection), 'Expected a table selection');
+        const cells = selection.getNodes().filter($isTableCellNode);
+        return {
+          bold: cells
+            .flatMap(cell => cell.getAllTextNodes())
+            .map(node => node.hasFormat('bold')),
+          hasFormat: selection.hasFormat('bold'),
+        };
+      });
+
+    expect(readCells()).toEqual({bold: [true, true], hasFormat: true});
+
+    editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
+    expect(readCells()).toEqual({bold: [false, false], hasFormat: false});
+
+    editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
+    expect(readCells()).toEqual({bold: [true, true], hasFormat: true});
   });
 });
 
