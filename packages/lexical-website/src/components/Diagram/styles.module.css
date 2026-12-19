@@ -1,0 +1,40 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+.figure {
+  /* The layout follows the docs' column, not the window: with the sidebar
+     and the table of contents, the column is under 700px in a 997px to
+     1275px window. */
+  container-type: inline-size;
+  line-height: 0;
+  margin: 1.5rem 0 1.75rem;
+}
+
+/*
+ * Never wider than drawn, so the text keeps its size. ThemedImage shows the
+ * image of the reader's colours (display: none on the other); these rules
+ * only pick the layout: the wide drawing where the column holds it whole
+ * (every wide drawing is 700px, WIDE in scripts/diagrams/draw.mjs), the
+ * narrow one elsewhere.
+ */
+.figure img {
+  height: auto;
+  max-width: 100%;
+}
+
+@container (min-width: 700px) {
+  .narrow {
+    display: none !important;
+  }
+}
+
+@container (max-width: 699.98px) {
+  .wide {
+    display: none !important;
+  }
+}
