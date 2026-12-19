@@ -225,24 +225,44 @@ describe('ListItemBodyNode', () => {
     });
   });
 
-  test('copying one whole item with a body keeps the list item', () => {
-    using editor = build();
-    update(editor, () => {
-      $getRoot()
-        .clear()
-        .append(
-          $createListNode('bullet').append(
-            $item($t('Install'), $body($p('note'))),
-          ),
-        );
-      const [install, note] = $getRoot().getAllTextNodes();
-      const selection = install.select(0, 0);
-      selection.focus.set(note.getKey(), 4, 'text');
-      const html = $generateHtmlFromNodes(editor, selection);
-      expect(html).toContain('<ul');
-      expect(html).toContain('<li');
-      expect(html).toContain('note');
-    });
+  test.each([
+    ['one block', ['note']],
+    ['two blocks', ['note', 'more']],
+  ])(
+    'copying one whole item with a body of %s keeps the list item',
+    (_name, blocks) => {
+      using editor = build();
+      update(editor, () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $item($t('Install'), $body(...blocks.map(b => $p(b)))),
+            ),
+          );
+        const texts = $getRoot().getAllTextNodes();
+        const last = texts[texts.length - 1];
+        const selection = texts[0].select(0, 0);
+        selection.focus.set(last.getKey(), last.getTextContentSize(), 'text');
+        const html = $generateHtmlFromNodes(editor, selection);
+        expect(html).toContain('<ul');
+        expect(html).toContain('<li');
+        expect(html).toContain(blocks[blocks.length - 1]);
+        // Part of the item is not the whole item: no list around it.
+        const part = texts[0].select(1, 1);
+        part.focus.set(last.getKey(), last.getTextContentSize(), 'text');
+        expect($generateHtmlFromNodes(editor, part)).not.toContain('<li');
+      });
+    },
+  );
+
+  test("only the body has text content of its own: list items keep ElementNode's", () => {
+    expect(ListItemNode.prototype.getTextContent).toBe(
+      ElementNode.prototype.getTextContent,
+    );
+    expect(ListItemNode.prototype.getTextContentSize).toBe(
+      ElementNode.prototype.getTextContentSize,
+    );
   });
 
   test('renders a div inside the li, with the theme class', () => {

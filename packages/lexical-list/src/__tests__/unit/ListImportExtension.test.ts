@@ -463,7 +463,7 @@ describe('ListItemNode block flattening', () => {
     importInto(editor, '<ul><li>x<hr />y</li></ul>');
     editor.read(() => {
       // The rule's text is empty; the body's blocks are separated by a newline.
-      expect($liChildTypes()).toEqual(['text:x', 'listitem-body:\ny']);
+      expect($liChildTypes()).toEqual(['text:x', 'listitem-body:\n\ny']);
       const list = $getRoot().getFirstChild();
       assert($isListNode(list), 'expected a ListNode');
       const li = list.getFirstChild();

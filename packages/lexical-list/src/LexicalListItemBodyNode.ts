@@ -190,6 +190,27 @@ export class ListItemBodyNode extends ElementNode {
   }
 
   /**
+   * The body's text, after a line break when the item's own text comes
+   * right before it, as a selection across them reads (`RangeSelection`'s
+   * `getTextContent`): the body's first block is a line of its own. On the
+   * body rather than the item, so that only an item's body has text content
+   * of its own and list items keep `ElementNode`'s.
+   */
+  getTextContent(): string {
+    const text = super.getTextContent();
+    return this.$followsText() ? '\n' + text : text;
+  }
+
+  getTextContentSize(): number {
+    return super.getTextContentSize() + (this.$followsText() ? 1 : 0);
+  }
+
+  private $followsText(): boolean {
+    const previous = this.getPreviousSibling();
+    return previous !== null && previous.isInline();
+  }
+
+  /**
    * A body is not left empty: a deletion that removes all it holds removes
    * it too (and its transform removes one left empty otherwise).
    */
