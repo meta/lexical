@@ -219,7 +219,14 @@ function cellsFor(
       // so every mode meets every config within a family (all of them
       // with MATRIX_FULL).
       const picked = FULL ? configs : [configs[(i + j) % configs.length]];
-      for (const config of picked) {
+      // A block item is a shape only an app with the option makes: with it
+      // off, the normalization lifts the block out of its list.
+      const needsBlockItems = shapes.some(
+        s => s.name === 'list/number-block-items',
+      );
+      for (const config of picked.map(c =>
+        needsBlockItems ? {...c, listBlockItems: 'on' as const} : c,
+      )) {
         cells.push({
           config,
           mode,
@@ -232,7 +239,7 @@ function cellsFor(
   return cells;
 }
 
-const CONFIGS = configProduct(['dom', 'blockIds']);
+const CONFIGS = configProduct(['dom', 'blockIds', 'listBlockItems']);
 
 // Every list type and start next to every named-slot host, on either side,
 // with a paragraph and a second list between.

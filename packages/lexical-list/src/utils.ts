@@ -6,10 +6,18 @@
  *
  */
 
+import type {ListExtension} from './LexicalListExtension';
+
+import {getPeerDependencyFromEditor} from '@lexical/extension';
 import invariant from '@lexical/internal/invariant';
 import {
   $findMatchingParent,
+  $getEditor,
+  $isDecoratorNode,
+  $isElementNode,
+  $isParagraphNode,
   type ElementNode,
+  type LexicalEditor,
   type LexicalNode,
   type Spread,
 } from 'lexical';
@@ -81,9 +89,7 @@ export function $getTopListNode(listItem: LexicalNode): ListNode {
  */
 export function $isLastItemInList(listItem: ListItemNode): boolean {
   let isLast = true;
-  const firstChild = listItem.getFirstChild();
-
-  if ($isListNode(firstChild)) {
+  if ($isWrapperListItemNode(listItem)) {
     return false;
   }
   let parent: ElementNode | null = listItem;
@@ -206,4 +212,134 @@ export function $getNewListStart(
   // deliberately does not advance the counter for items that only wrap a nested
   // list, so index and value diverge as soon as the list has a sublist.
   return listItem.getValue();
+}
+
+const NO_BLOCK_ITEM_TYPES: ReadonlySet<string> = new Set();
+
+// One reader per editor: the extension set is fixed after build, so the
+// dependency lookup happens once and every later check is a WeakMap get and
+// a signal peek.
+const blockItemTypeReaders = new WeakMap<
+  LexicalEditor,
+  () => ReadonlySet<string>
+>();
+
+/**
+ * The block types `editor`'s list items may hold as a block item (see
+ * {@link $isBlockListItem}): `ListConfig.blockItemTypes`, read from
+ * `ListExtension`'s output. Empty for an editor built without the extension.
+ */
+function getBlockItemTypes(editor: LexicalEditor): ReadonlySet<string> {
+  let reader = blockItemTypeReaders.get(editor);
+  if (reader === undefined) {
+    const dep = getPeerDependencyFromEditor<typeof ListExtension>(
+      editor,
+      '@lexical/list/List',
+    );
+    if (dep === undefined) {
+      reader = () => NO_BLOCK_ITEM_TYPES;
+    } else {
+      let last: readonly string[] | undefined;
+      let types = NO_BLOCK_ITEM_TYPES;
+      reader = () => {
+        // A config written whole without this key has no signal for it.
+        const signal = dep.output.blockItemTypes;
+        const value = signal === undefined ? undefined : signal.peek();
+        if (value !== last) {
+          last = value;
+          types =
+            value === undefined || value.length === 0
+              ? NO_BLOCK_ITEM_TYPES
+              : new Set(value);
+        }
+        return types;
+      };
+    }
+    blockItemTypeReaders.set(editor, reader);
+  }
+  return reader();
+}
+
+/**
+ * Whether `editor`'s list items may hold any block item (its
+ * `ListConfig.blockItemTypes` names a type). Without one, nothing about
+ * lists changes. Default: the active editor.
+ */
+export function $hasBlockListItemTypes(
+  editor: LexicalEditor = $getEditor(),
+): boolean {
+  return getBlockItemTypes(editor).size > 0;
+}
+
+/**
+ * Whether `editor`'s list items may hold `node` as a block item: a block
+ * (not inline, not a paragraph, not a list) whose type the editor's
+ * `ListConfig.blockItemTypes` names. Default: the active editor.
+ */
+export function $canBeBlockListItemChild(
+  node: LexicalNode,
+  editor?: LexicalEditor,
+): boolean {
+  if ($isListNode(node) || $isParagraphNode(node)) {
+    return false;
+  }
+  if (!$isElementNode(node) && !$isDecoratorNode(node)) {
+    return false;
+  }
+  if (node.isInline()) {
+    return false;
+  }
+  // Resolved only for a block that could be one, so text and paragraphs (every
+  // ordinary item) never ask for an editor.
+  const target = editor || $activeEditorOrNull();
+  return target !== null && getBlockItemTypes(target).has(node.getType());
+}
+
+/**
+ * The active editor, or null in a read of a state with no editor
+ * (`editorState.read(fn)` without `{editor}`), where Lexical has no
+ * non-throwing way to ask.
+ */
+function $activeEditorOrNull(): LexicalEditor | null {
+  try {
+    return $getEditor();
+  } catch (_e) {
+    return null;
+  }
+}
+
+/**
+ * Checks whether the node is a block item: a ListItemNode whose only child
+ * is a block it may hold (a table, a code block; see
+ * `ListConfig.blockItemTypes`). Like a nested list's wrapper item, a block
+ * item belongs to the item before it: it has no marker of its own and takes
+ * no number. Reads `editor`'s configuration, by default the active editor's;
+ * in a read of a state with no editor (`editorState.read(fn)` without
+ * `{editor}`) it is false, as no list there keeps a block.
+ */
+export function $isBlockListItem(
+  node: LexicalNode | null | undefined,
+  editor?: LexicalEditor,
+): boolean {
+  if (!$isListItemNode(node) || node.getChildrenSize() !== 1) {
+    return false;
+  }
+  const child = node.getFirstChild();
+  return child !== null && $canBeBlockListItemChild(child, editor);
+}
+
+const WrapperListItemNodeBrand: unique symbol = Symbol.for(
+  '@lexical/WrapperListItemNodeBrand',
+);
+
+/**
+ * Checks whether the node is a list item that draws no row of its own: a
+ * nested list's wrapper item (see {@link $isNestedListNode}) or a block item
+ * (see {@link $isBlockListItem}). Such an item belongs to the item before
+ * it: it has no marker, checkbox or number of its own.
+ */
+export function $isWrapperListItemNode(
+  node: LexicalNode | null | undefined,
+): node is Spread<{[WrapperListItemNodeBrand]: never}, ListItemNode> {
+  return $isNestedListNode(node) || $isBlockListItem(node);
 }
