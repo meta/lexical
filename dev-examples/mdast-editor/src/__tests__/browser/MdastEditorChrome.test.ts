@@ -472,6 +472,24 @@ describe('read-only', () => {
     });
   });
 
+  test.each([
+    [0, 'Note'],
+    [1, ' text'],
+  ] as const)(
+    'a selection ending at offset %i of the footnotes container stays in the note',
+    async (offset, expected) => {
+      const {editor, root, selection} = await mountReadOnlyFootnotes();
+      const section = root.querySelector('.footnotes')!;
+      const text = section.querySelector('[data-lexical-text]')!.firstChild!;
+      const container = section.closest('[data-lexical-slot]')!;
+      selection.setBaseAndExtent(text, 4, container, offset);
+      document.dispatchEvent(new Event('selectionchange'));
+      editor.read(() => {
+        expect($getSelection()!.getTextContent()).toBe(expected);
+      });
+    },
+  );
+
   test('a copy to the end of the root includes the trailing footnotes', async () => {
     const {root, selection} = await mountReadOnlyFootnotes();
     const body = root.querySelector('[data-lexical-text]')!.firstChild!;

@@ -3267,6 +3267,23 @@ export function $internalResolveSelectionPoint(
         resolvedNode,
         moveSelectionToEnd ? 'next' : 'previous',
       );
+    } else if (
+      editor._slotsUsed &&
+      $isElementNode(resolvedNode) &&
+      $getSlotHostKey(resolvedNode) !== null &&
+      editor.getElementByKey(resolvedNode.getKey()) === childDOM
+    ) {
+      // The unkeyed slot container wraps just the slot value. Resolve
+      // its offsets to that value's edges instead of walking up to a
+      // host that may have no parent (e.g. the root).
+      return [
+        $createPoint(
+          resolvedNode.getKey(),
+          moveSelectionToEnd ? resolvedNode.getChildrenSize() : 0,
+          'element',
+        ),
+        dirty,
+      ];
     } else {
       let resolvedElement = $getNodeFromDOM(dom);
       // Ensure resolvedElement is actually a element.
