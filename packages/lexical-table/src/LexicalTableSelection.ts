@@ -279,7 +279,7 @@ export class TableSelection implements BaseSelection {
   /**
    * Returns whether the provided TextFormatType is present on the Selection.
    * This will be true if any text in any of the selected cells' blocks carries
-   * the format, and if any block in them would type in that format.
+   * the format, or if any block in them would type in that format.
    *
    * @param type the TextFormatType to check for.
    * @returns true if the provided format is currently toggled on the Selection, false otherwise.
