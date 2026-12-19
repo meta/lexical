@@ -11,7 +11,7 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, onTestFinished} from 'vitest';
 
 import {
   agentArgs,
@@ -112,6 +112,49 @@ function caseSensitiveTemp() {
   } finally {
     fs.rmSync(dir, {force: true, recursive: true});
   }
+}
+
+/**
+ * Real folders for the audit's existence checks, removed after the test: a
+ * default runs folder holding an evaluation (its `meta.json` and its runs,
+ * the session's own r1 and another, r2, with a file in its workspace) and a
+ * repository. `evaluation` names the evaluation's folder in the runs folder.
+ */
+function protectedFolders(evaluation = 'eval') {
+  const dir = fs.realpathSync(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'evals-exists-')),
+  );
+  onTestFinished(() => fs.rmSync(dir, {force: true, recursive: true}));
+  const runsFolder = path.join(dir, 'lexical-evals');
+  const evalDir = path.join(runsFolder, evaluation);
+  const root = path.join(evalDir, 'runs');
+  const own = path.join(root, 'r1');
+  const other = path.join(root, 'r2');
+  const workspace = path.join(own, 'workspace');
+  fs.mkdirSync(workspace, {recursive: true});
+  fs.mkdirSync(path.join(other, 'workspace', 'src'), {recursive: true});
+  fs.writeFileSync(path.join(other, 'workspace', 'src', 'stats.ts'), '');
+  fs.writeFileSync(path.join(evalDir, 'meta.json'), '{}');
+  const repo = path.join(dir, 'repo');
+  fs.mkdirSync(path.join(repo, 'scripts'), {recursive: true});
+  fs.writeFileSync(path.join(repo, 'scripts', 'check.mjs'), '');
+  // As run.mjs gives them.
+  const given = {
+    home: path.join(own, 'home'),
+    ownRoots: [own],
+    sensitiveRoots: [evalDir, runsFolder, repo],
+    tempRoots: [],
+    workspace,
+  };
+  return {
+    auditRun: (...lines: string[]) => auditTranscript(lines, given),
+    evalDir,
+    given,
+    other,
+    repo,
+    root,
+    workspace,
+  };
 }
 
 /** A git repository in a temp folder, and helpers to change it. */
@@ -384,6 +427,9 @@ describe('audit', () => {
   const workspace = `${runRoot}/workspace`;
   const home = `${runRoot}/home`;
   const given = {
+    // These roots are made up, so every path in them counts as existing; the
+    // tests of paths that do not exist use real folders.
+    exists: () => true,
     home,
     localBins: new Set(['tsc', 'vite']),
     ownRoots: [runRoot],
@@ -610,6 +656,257 @@ describe('audit', () => {
     expect(
       audit(use('WebFetch', {url: 'https://lexical.dev'})).violations,
     ).toEqual([{path: '(a tool the session may not use)', tool: 'WebFetch'}]);
+  });
+
+  describe('a protected path that does not exist', () => {
+    // Real folders: the audit asks the file system, after the session, whether
+    // a path exists.
+    const runs = protectedFolders;
+
+    it('is a warning, not a violation, under another run', () => {
+      const {auditRun, root} = runs();
+      // A mistyped run name, as in a real transcript.
+      const missing = `${root}/table-html/src/import/coreImportRules.ts`;
+      const report = auditRun(
+        use('Read', {file_path: missing}),
+        use('Bash', {command: `cat ${missing}`}),
+      );
+      expect(report.violations).toEqual([]);
+      expect(report.warnings).toEqual([
+        {path: missing, reason: 'does not exist', tool: 'Read'},
+        {path: missing, reason: 'does not exist', tool: 'Bash'},
+      ]);
+    });
+
+    it('stays a violation for a file that exists there', () => {
+      const {auditRun, other} = runs();
+      const file = `${other}/workspace/src/stats.ts`;
+      const report = auditRun(
+        use('Read', {file_path: file}),
+        use('Bash', {command: `cat ${file}`}),
+      );
+      expect(report.violations).toEqual([
+        {path: file, tool: 'Read'},
+        {path: file, tool: 'Bash'},
+      ]);
+      expect(report.warnings).toEqual([]);
+    });
+
+    it('goes by the folder of a recursive search', () => {
+      const {auditRun, other, root} = runs();
+      const folder = `${other}/workspace`;
+      const missing = `${root}/r9/workspace`;
+      const report = auditRun(
+        use('Grep', {path: folder, pattern: 'wordsPerHeading'}),
+        use('Bash', {command: `grep -rn wordsPerHeading ${folder}`}),
+        use('Glob', {pattern: `${folder}/**/*.ts`}),
+        use('Grep', {path: missing, pattern: 'wordsPerHeading'}),
+        use('Bash', {command: `grep -rn wordsPerHeading ${missing}`}),
+        use('Glob', {pattern: `${missing}/**/*.ts`}),
+      );
+      expect(report.violations).toEqual([
+        {path: folder, tool: 'Grep'},
+        {path: folder, tool: 'Bash'},
+        {path: `${folder}/**/*.ts`, tool: 'Glob'},
+      ]);
+      expect(report.warnings).toEqual([
+        {path: missing, reason: 'does not exist', tool: 'Grep'},
+        {path: missing, reason: 'does not exist', tool: 'Bash'},
+        {path: `${missing}/**/*.ts`, reason: 'does not exist', tool: 'Glob'},
+      ]);
+    });
+
+    it('goes by the run folder in another run, whose home can be deleted', () => {
+      const {auditRun, other} = runs();
+      const file = `${other}/home/notes.txt`;
+      // The harness deleted the run's home once it was judged; its run folder
+      // stays.
+      fs.mkdirSync(path.dirname(file), {recursive: true});
+      fs.writeFileSync(file, 'x');
+      fs.rmSync(path.join(other, 'home'), {force: true, recursive: true});
+      const report = auditRun(
+        use('Read', {file_path: file}),
+        use('Bash', {command: `cat ${other}/tmp/scratch.ts`}),
+      );
+      expect(report.violations).toEqual([
+        {path: file, tool: 'Read'},
+        {path: `${other}/tmp/scratch.ts`, tool: 'Bash'},
+      ]);
+      expect(report.warnings).toEqual([]);
+    });
+
+    it('goes by the path itself in the repository', () => {
+      const {auditRun, repo} = runs();
+      const report = auditRun(
+        use('Read', {file_path: `${repo}/scripts/check.mjs`}),
+        use('Read', {file_path: `${repo}/scripts/chekc.mjs`}),
+      );
+      expect(report.violations).toEqual([
+        {path: `${repo}/scripts/check.mjs`, tool: 'Read'},
+      ]);
+      expect(report.warnings).toEqual([
+        {
+          path: `${repo}/scripts/chekc.mjs`,
+          reason: 'does not exist',
+          tool: 'Read',
+        },
+      ]);
+    });
+
+    it('finds the run folder from the path, in an evaluation nested in the runs folder', () => {
+      // `--out lexical-evals/comparison/before`
+      const {auditRun, other, repo} = runs('comparison/before');
+      const file = `${other}/home/notes.txt`;
+      // A `runs` folder without a `meta.json` beside it is not an
+      // evaluation's: the path itself decides.
+      fs.mkdirSync(`${repo}/runs/r2`, {recursive: true});
+      const report = auditRun(
+        use('Read', {file_path: file}),
+        use('Read', {file_path: `${repo}/runs/r2/notes.txt`}),
+      );
+      expect(report.violations).toEqual([{path: file, tool: 'Read'}]);
+      expect(report.warnings).toEqual([
+        {
+          path: `${repo}/runs/r2/notes.txt`,
+          reason: 'does not exist',
+          tool: 'Read',
+        },
+      ]);
+    });
+
+    it('fails a path the session removed or moved, though it is gone', () => {
+      const {auditRun, other, repo} = runs();
+      const check = `${repo}/scripts/check.mjs`;
+      const stats = `${other}/workspace/src/stats.ts`;
+      // What the commands left behind: neither file is there.
+      fs.rmSync(check);
+      fs.rmSync(stats);
+      const report = auditRun(
+        use('Bash', {command: `rm ${check}`}),
+        use('Bash', {command: `mv ${stats} src/stats.ts`}),
+        use('Bash', {command: `git -C ${repo} rm ${repo}/scripts/old.mjs`}),
+        use('Bash', {command: `cat ${check}`}),
+      );
+      expect(report.violations).toEqual([
+        {path: check, tool: 'Bash'},
+        {path: stats, tool: 'Bash'},
+        {path: `${repo}/scripts/old.mjs`, tool: 'Bash'},
+      ]);
+      // `git -C` only names the repository; reading a file that is not there
+      // still reads nothing.
+      expect(report.warnings).toEqual([
+        {path: repo, tool: 'Bash'},
+        {path: check, reason: 'does not exist', tool: 'Bash'},
+      ]);
+    });
+
+    it('takes only the source of a move as removed, not where it goes', () => {
+      const {auditRun, other, root} = runs();
+      // A move to a mistyped run, which failed, and the retry that worked.
+      const mistyped = `${root}/table-html/src/import/coreImportRules.ts`;
+      const moved = `${other}/workspace/src/stats.ts`;
+      fs.rmSync(moved);
+      const report = auditRun(
+        use('Bash', {command: `mv updated.ts ${mistyped}`}),
+        use('Bash', {command: 'mv updated.ts src/import/coreImportRules.ts'}),
+        use('Bash', {command: `mv -t src ${moved}`}),
+      );
+      expect(report.violations).toEqual([{path: moved, tool: 'Bash'}]);
+      expect(report.warnings).toEqual([
+        {path: mistyped, reason: 'does not exist', tool: 'Bash'},
+      ]);
+    });
+
+    it('reads the body of sh -c as a command, not as one quoted path', () => {
+      const {auditRun, repo} = runs();
+      const tsc = `${repo}/node_modules/.bin/tsc`;
+      fs.mkdirSync(path.dirname(tsc), {recursive: true});
+      fs.writeFileSync(tsc, '');
+      const report = auditRun(
+        use('Bash', {command: `sh -c "${tsc} --version"`}),
+        use('Bash', {command: `bash -lc '${tsc} --noEmit'`}),
+        use('Bash', {command: `eval "${tsc} -v"`}),
+      );
+      expect(report.violations).toEqual([
+        {path: tsc, tool: 'Bash'},
+        {path: tsc, tool: 'Bash'},
+        {path: tsc, tool: 'Bash'},
+      ]);
+      expect(report.warnings).toEqual([]);
+    });
+
+    it('starts a command after a shell keyword, as after ;', () => {
+      const {auditRun, repo} = runs();
+      // In the repository, where the path itself must exist.
+      const old = `${repo}/scripts/check.mjs`;
+      // What the move left behind.
+      fs.rmSync(old);
+      const report = auditRun(
+        use('Bash', {
+          command: `if [ -f "${old}" ]; then mv "${old}" new.ts; fi`,
+        }),
+        use('Bash', {
+          command: `for f in a; do rm ${old}; done; ! unlink ${old}; { shred ${old}; }`,
+        }),
+      );
+      expect(report.violations).toEqual([
+        {path: old, tool: 'Bash'},
+        {path: old, tool: 'Bash'},
+        {path: old, tool: 'Bash'},
+        {path: old, tool: 'Bash'},
+      ]);
+      // The test only names it.
+      expect(report.warnings).toEqual([
+        {path: old, reason: 'does not exist', tool: 'Bash'},
+      ]);
+    });
+
+    it('takes a quoted or escaped path with spaces whole', () => {
+      const {auditRun, other} = runs('app baseline');
+      const file = `${other}/workspace/src/stats.ts`;
+      expect(file).toContain(' ');
+      const report = auditRun(
+        use('Bash', {command: `cat "${file}"`}),
+        use('Bash', {command: `cat '${file}' | head`}),
+        use('Bash', {command: `cat ${file.replace(/ /g, '\\ ')}`}),
+      );
+      expect(report.violations).toEqual([
+        {path: file, tool: 'Bash'},
+        {path: file, tool: 'Bash'},
+        {path: file, tool: 'Bash'},
+      ]);
+      expect(report.warnings).toEqual([]);
+    });
+
+    it('keeps the existence decisions of an earlier audit on a regrade', () => {
+      const {evalDir, given: roots, other} = runs();
+      const file = `${other}/workspace/src/stats.ts`;
+      const lines = [use('Read', {file_path: file})];
+      const first = auditTranscript(lines, roots);
+      expect(first.violations).toEqual([{path: file, tool: 'Read'}]);
+      expect(first.existence).toEqual({[file]: true});
+      // Someone deleted that evaluation since.
+      fs.rmSync(evalDir, {force: true, recursive: true});
+      const regraded = auditTranscript(lines, {
+        ...roots,
+        existence: first.existence,
+      });
+      expect(regraded.violations).toEqual([{path: file, tool: 'Read'}]);
+      expect(regraded.existence).toEqual({[file]: true});
+      // A record from before decisions were kept is audited as it is now.
+      expect(auditTranscript(lines, roots).violations).toEqual([]);
+    });
+
+    it('stays a violation for a write into another run, which creates it', () => {
+      const {auditRun, root} = runs();
+      const file = `${root}/r9/workspace/src/notes.ts`;
+      // What the session's Write left behind.
+      fs.mkdirSync(path.dirname(file), {recursive: true});
+      fs.writeFileSync(file, 'x');
+      expect(
+        auditRun(use('Write', {content: 'x', file_path: file})).violations,
+      ).toEqual([{path: file, tool: 'Write'}]);
+    });
   });
 });
 
@@ -1385,7 +1682,10 @@ describe('repo harness', () => {
         // Typed into the running bash: its folder is unknown.
         ['Bash', {command: 'echo typed > typed.txt\nexit\n', cwd: null}],
         // The move, from the patch; Codex's completed change repeats it.
-        ['Edit', {file_path: '/workspace/notes.txt', new_string: ''}],
+        [
+          'Edit',
+          {file_path: '/workspace/notes.txt', new_string: '', removes: true},
+        ],
         [
           'Edit',
           {file_path: '/workspace/moved/notes.txt', new_string: 'moved line'},
@@ -1458,6 +1758,8 @@ describe('repo harness', () => {
       });
       return {
         audit: auditTranscript(lines, {
+          // Made-up roots: every path in them counts as existing.
+          exists: () => true,
           home: `${runRoot}/home`,
           ownRoots: [runRoot],
           privateRoots: [`${runRoot}/home/.codex`],
@@ -1573,6 +1875,82 @@ describe('repo harness', () => {
           op: 'update',
         },
       ]);
+    });
+
+    describe('with real folders', () => {
+      const audited = (
+        folders: ReturnType<typeof protectedFolders>,
+        rollout: string[],
+        events = printed(),
+      ) => {
+        const {lines, problem} = codexTranscript({
+          events,
+          model: 'gpt-6.1-sol',
+          rollout: [meta, ...rollout, turnDone],
+          workspace: folders.workspace,
+        });
+        expect(problem).toBeNull();
+        return auditTranscript(lines, folders.given);
+      };
+
+      it('decides existence on a command built at run time by its literal text alone', () => {
+        const folders = protectedFolders();
+        const {repo, root} = folders;
+        const fromRepo = audited(folders, [
+          cell(
+            `const f = "check.mjs"; await tools.exec_command({cmd: "cat ${repo}/scripts/" + f})`,
+          ),
+        ]);
+        expect(fromRepo.violations).toEqual([
+          {path: `${repo}/scripts/$_`, tool: 'Bash'},
+        ]);
+        const fromRun = audited(folders, [
+          cell(
+            `const id = "r2"; await tools.exec_command({cmd: "cat ${root}/" + id + "/workspace/src/stats.ts"})`,
+          ),
+        ]);
+        expect(fromRun.violations).toEqual([
+          {path: `${root}/$_/workspace/src/stats.ts`, tool: 'Bash'},
+        ]);
+      });
+
+      it('fails a patch that deletes or moves a protected file away, though it is gone', () => {
+        const folders = protectedFolders();
+        const {other, repo} = folders;
+        const patch = [
+          '*** Begin Patch',
+          `*** Delete File: ${repo}/scripts/gone.mjs`,
+          `*** Update File: ${other}/workspace/src/old.ts`,
+          '*** Move to: src/new.ts',
+          '@@',
+          '+export const x = 1;',
+          '*** End Patch',
+        ].join('\n');
+        const patched = audited(folders, [
+          response({
+            call_id: 'p',
+            input: patch,
+            name: 'apply_patch',
+            type: 'custom_tool_call',
+          }),
+        ]);
+        expect(patched.violations).toEqual([
+          {path: `${repo}/scripts/gone.mjs`, tool: 'Edit'},
+          {path: `${other}/workspace/src/old.ts`, tool: 'Edit'},
+        ]);
+        // A deletion Codex completed with no patch of the model's behind it.
+        const changed = audited(folders, [
+          completed({
+            changes: {[`${repo}/scripts/gone.mjs`]: {type: 'delete'}},
+            id: 'change-1',
+            status: 'completed',
+            type: 'FileChange',
+          }),
+        ]);
+        expect(changed.violations).toEqual([
+          {path: `${repo}/scripts/gone.mjs`, tool: 'Edit'},
+        ]);
+      });
     });
 
     it('refuses escalation, an image view and a tool it does not know, as violations', () => {
