@@ -1,0 +1,91 @@
+name: '@lexical/y gate of record (pull request)'
+
+# The full generated-history gate of @lexical/y
+# (packages/lexical-y/src/__tests__/gate/README.md) on a pull request's head,
+# compared run by run with its base (the merge base with the branch it
+# targets). Run by hand from the Actions tab, by a maintainer, before a
+# @lexical/y change merges, with the head commit they reviewed; pull
+# requests from forks are refused, since the shards run the head's code in a
+# run of the default branch. A run that gains a gate class, a gate class on
+# the head, or error-path faults that no longer fire fails the job; with
+# `strict`, so does any changed run (the bar for a refactor).
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Pull request number (a branch of this repository: forks are refused)'
+        required: true
+        type: string
+      head:
+        description: 'The head commit you reviewed (full SHA): the run refuses any other'
+        required: true
+        type: string
+      strict:
+        description: 'Fail on any changed run (a refactor changes none)'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  refs:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      base: ${{ steps.refs.outputs.base }}
+      head: ${{ steps.refs.outputs.head }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Find the pull request's head and base
+        id: refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          REVIEWED: ${{ inputs.head }}
+        run: |
+          if ! [[ "$PR" =~ ^[1-9][0-9]{0,6}$ ]]; then
+            echo "::error::pr must be a pull request number, got '$PR'"
+            exit 1
+          fi
+          if ! [[ "$REVIEWED" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::head must be a full commit SHA, got '$REVIEWED'"
+            exit 1
+          fi
+          # The shards install and run the head's code in a run of the
+          # default branch, so only code a maintainer reviewed, from a branch
+          # of this repository, runs there.
+          read -r cross target current < <(gh pr view "$PR" --json isCrossRepository,baseRefName,headRefOid \
+            --jq '[.isCrossRepository, .baseRefName, .headRefOid] | @tsv')
+          if [ "$cross" != false ]; then
+            echo "::error::#$PR comes from a fork; run the gate locally (packages/lexical-y/src/__tests__/gate/README.md)"
+            exit 1
+          fi
+          if [ "$current" != "$REVIEWED" ]; then
+            echo "::error::#$PR's head is $current, not the reviewed $REVIEWED"
+            exit 1
+          fi
+          git fetch --no-tags origin "$REVIEWED" "+refs/heads/$target:refs/remotes/origin/$target"
+          head=$REVIEWED
+          base=$(git merge-base "$head" "refs/remotes/origin/$target")
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "Gate of record: #$PR head \`$head\` against \`$base\` (merge base with $target)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  gate:
+    needs: refs
+    uses: ./.github/workflows/call-y-gate.yml
+    with:
+      base: ${{ needs.refs.outputs.base }}
+      head: ${{ needs.refs.outputs.head }}
+      strict: ${{ inputs.strict }}
