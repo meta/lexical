@@ -31,6 +31,7 @@ import {
   $getSelectionSlotFrame,
   $getSiblingCaret,
   $getSlot,
+  $getSlotFrame,
   $getSlotNames,
   $getTextPointCaret,
   $isChildCaret,
@@ -52,6 +53,7 @@ import {
   findAllLexicalElementsDeep,
   getDOMSelection,
   getDOMSelectionPoints,
+  getDOMSelectionRange,
   getEditorPropertyFromDOMNode,
   INTERNAL_$withExportMemo,
   isHTMLElement,
@@ -811,6 +813,73 @@ export async function copyToClipboard(
   });
 }
 
+function $getCopyEndpoint(
+  editor: LexicalEditor,
+  dom: Node,
+  range: Range | null,
+): LexicalNode | null {
+  // A root offset immediately outside a slot can still end a selection
+  // wholly inside it. Only use that slot if Lexical selected it too.
+  if (
+    range &&
+    dom === editor.getRootElement() &&
+    range.startContainer !== range.endContainer
+  ) {
+    const frame = $getSelectionSlotFrame($getSelection());
+    const slotDOM = frame && editor.getElementByKey(frame.getKey());
+    const index =
+      range.startContainer === dom ? range.startOffset : range.endOffset - 1;
+    if (slotDOM && dom.childNodes[index] === slotDOM.parentElement) {
+      return frame;
+    }
+  }
+  // A slot container has no key. Count an endpoint on it as inside
+  // the slot only if the range actually includes part of the value.
+  if (
+    isHTMLElement(dom) &&
+    dom.hasAttribute('data-lexical-slot') &&
+    dom.firstChild &&
+    range &&
+    range.intersectsNode(dom.firstChild)
+  ) {
+    dom = dom.firstChild;
+  }
+  return $getNearestNodeFromDOMNode(dom);
+}
+
+function $crossesSlotBoundary(
+  editor: LexicalEditor,
+  domSelection: Selection,
+  anchorDOM: Node,
+  focusDOM: Node,
+): boolean {
+  const range = getDOMSelectionRange(domSelection, editor.getRootElement());
+  const anchor = $getCopyEndpoint(editor, anchorDOM, range);
+  const focus = $getCopyEndpoint(editor, focusDOM, range);
+  if (anchor && focus && $getSlotFrame(anchor) !== $getSlotFrame(focus)) {
+    return true;
+  }
+  // A range ending on the root can enclose an entire slot even when
+  // neither endpoint is inside it. Ignore hidden, unmounted slots.
+  const root = $getRoot();
+  if (!range || (!root.is(anchor) && !root.is(focus))) {
+    return false;
+  }
+  for (const name of $getSlotNames(root)) {
+    const slot = $getSlot(root, name);
+    const dom = slot && editor.getElementByKey(slot.getKey());
+    if (
+      dom &&
+      dom.parentElement &&
+      dom.parentElement.style.display !== 'none' &&
+      range.intersectsNode(dom)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // TODO shouldn't pass editor (pass namespace directly)
 function $copyToClipboardEvent(
   editor: LexicalEditor,
@@ -831,12 +900,21 @@ function $copyToClipboardEvent(
     const points = getDOMSelectionPoints(domSelection, editor.getRootElement());
     const anchorDOM = points.anchorNode;
     const focusDOM = points.focusNode;
-    if (
-      anchorDOM !== null &&
-      focusDOM !== null &&
-      !isSelectionWithinEditor(editor, anchorDOM, focusDOM)
-    ) {
-      return false;
+    if (anchorDOM !== null && focusDOM !== null) {
+      if (!isSelectionWithinEditor(editor, anchorDOM, focusDOM)) {
+        return false;
+      }
+      // In a read-only editor the browser can select across a slot boundary.
+      // Lexical can only serialize one frame, so let the browser copy the
+      // full DOM selection instead of replacing it with a fragment.
+      if (
+        editor._slotsUsed &&
+        !editor.isEditable() &&
+        $isRangeSelection(selection) &&
+        $crossesSlotBoundary(editor, domSelection, anchorDOM, focusDOM)
+      ) {
+        return false;
+      }
     }
 
     data = $getClipboardDataFromSelection(selection);
