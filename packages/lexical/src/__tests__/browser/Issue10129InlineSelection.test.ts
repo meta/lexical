@@ -6,41 +6,51 @@
  *
  */
 
-import {$createLinkNode, LinkNode} from '@lexical/link';
+import {buildEditorFromExtensions, defineExtension} from '@lexical/extension';
+import {
+  $createLinkNode,
+  $isLinkNode,
+  $toggleLink,
+  LinkNode,
+} from '@lexical/link';
 import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
   $getSelection,
   $isRangeSelection,
-  createEditor,
+  $nodesOfType,
 } from 'lexical';
 import {assert, expect, onTestFinished, test} from 'vitest';
 import {commands} from 'vitest/browser';
 
-test('a drag starting at the left edge of a link anchors inside it', async () => {
+function setup() {
   const root = document.createElement('div');
   root.id = 'issue-10129';
   root.contentEditable = 'true';
   root.style.font = '28px monospace';
   document.body.append(root);
-  const editor = createEditor({nodes: [LinkNode]});
+  const editor = buildEditorFromExtensions(
+    defineExtension({name: '[inline-selection]', nodes: [LinkNode]}),
+  );
   editor.setRootElement(root);
   onTestFinished(() => {
-    editor.setRootElement(null);
+    editor.dispose();
     root.remove();
   });
   editor.update(
     () => {
-      $getRoot().append(
-        $createParagraphNode().append(
-          $createTextNode('before'),
-          $createLinkNode('https://example.com').append(
-            $createTextNode('linktext'),
+      $getRoot()
+        .clear()
+        .append(
+          $createParagraphNode().append(
+            $createTextNode('before'),
+            $createLinkNode('https://example.com').append(
+              $createTextNode('linktext'),
+            ),
+            $createTextNode('after'),
           ),
-          $createTextNode('after'),
-        ),
-      );
+        );
     },
     {discrete: true},
   );
@@ -50,11 +60,16 @@ test('a drag starting at the left edge of a link anchors inside it', async () =>
   const {left, top} = root.getBoundingClientRect();
   const x = box.left - left;
   const y = box.top - top + box.height / 2;
+  return {editor, width: box.width, x, y};
+}
+
+test('a drag starting at the left edge of a link anchors inside it', async () => {
+  const {editor, width, x, y} = setup();
   await commands.mouseDrag(
     '#issue-10129',
     [
       [x + 1, y],
-      [x + box.width / 2, y],
+      [x + width / 2, y],
     ],
     {maxStep: 6},
   );
@@ -64,5 +79,35 @@ test('a drag starting at the left edge of a link anchors inside it', async () =>
     expect(selection.getTextContent()).toBe('link');
     expect(selection.anchor.getNode().getTextContent()).toBe('linktext');
     expect(selection.anchor.offset).toBe(0);
+  });
+});
+
+test('dragging back past the start of a link leaves it out of the selection', async () => {
+  const {editor, width, x, y} = setup();
+  await commands.mouseDrag(
+    '#issue-10129',
+    [
+      [x + 1, y],
+      [x + width / 2, y],
+      [x - 40, y],
+    ],
+    {maxStep: 6},
+  );
+  editor.getEditorState().read(() => {
+    const selection = $getSelection();
+    assert($isRangeSelection(selection));
+    expect(selection.isBackward()).toBe(true);
+    expect(selection.anchor.getNode().getTextContent()).toBe('before');
+    expect(selection.anchor.offset).toBe(6);
+    expect(selection.getNodes().some($isLinkNode)).toBe(false);
+  });
+  editor.update(() => $toggleLink('https://new.example.com'), {discrete: true});
+  editor.getEditorState().read(() => {
+    const links = $nodesOfType(LinkNode);
+    const original = links.find(node => node.getTextContent() === 'linktext');
+    expect(original?.getURL()).toBe('https://example.com');
+    expect(links.map(node => node.getURL())).toContain(
+      'https://new.example.com',
+    );
   });
 });

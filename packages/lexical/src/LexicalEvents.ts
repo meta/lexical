@@ -119,6 +119,7 @@ import {
   $isSameFrame,
   $prepareCompositionTarget,
   mergePendingCompositionFormat,
+  type PointType,
   type RangeSelection,
 } from './LexicalSelection';
 import {
@@ -866,6 +867,22 @@ function $adjustMouseDrag(
   }
 }
 
+// A browser may report an inline start on the element itself or on
+// its first text child. Both are adjacent to the preceding text.
+function $getTextBeforeInlineStart(point: PointType): TextNode | null {
+  if (point.offset !== 0) {
+    return null;
+  }
+  const node = $getNodeByKey(point.key);
+  const inline =
+    $isTextNode(node) && !node.getPreviousSibling() ? node.getParent() : node;
+  const before =
+    $isElementNode(inline) && inline.isInline()
+      ? inline.getPreviousSibling()
+      : null;
+  return $isTextNode(before) ? before : null;
+}
+
 function $moveMouseDragFocus(
   editor: LexicalEditor,
   event: MouseEvent,
@@ -913,23 +930,22 @@ function $moveMouseDragFocus(
   // A Shift press keeps the anchor the platform chose (macOS: the far end).
   if (!isPress && $isRangeSelection(previous)) {
     const {key, offset, type} = previous.anchor;
-    // At the start of an inline element the DOM can report the end of
-    // the preceding text. Keep the equivalent inline anchor of the range.
-    const node =
-      anchor.type === 'element' && anchor.offset === 0 && type === 'text'
-        ? anchor.getNode()
-        : null;
-    const sibling =
-      $isElementNode(node) && node.isInline()
-        ? node.getPreviousSibling()
-        : null;
-    if (
-      sibling === null ||
-      sibling.getKey() !== key ||
-      sibling.getTextContentSize() !== offset ||
-      selection.isCollapsed()
-    ) {
-      anchor.set(key, offset, type, true);
+    // On a reverse drag, leave the inline node out of the selected nodes.
+    // On a forward drag, keep the equivalent start inside it.
+    const collapsed = selection.isCollapsed();
+    const before = !collapsed && $getTextBeforeInlineStart(previous.anchor);
+    if (before && focus.isBefore(previous.anchor)) {
+      anchor.set(before.getKey(), before.getTextContentSize(), 'text', true);
+    } else {
+      const sibling =
+        !collapsed && type === 'text' && $getTextBeforeInlineStart(anchor);
+      if (
+        !sibling ||
+        sibling.getKey() !== key ||
+        sibling.getTextContentSize() !== offset
+      ) {
+        anchor.set(key, offset, type, true);
+      }
     }
   }
   const {clientX: x, clientY: y} = event;
