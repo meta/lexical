@@ -737,6 +737,49 @@ export class ListItemNode extends ElementNode {
     );
   }
 
+  /**
+   * The item's text, with a line break between its own text and a body that
+   * follows it, as a selection across them reads (`RangeSelection`'s
+   * `getTextContent`): the body's first block is a line of its own.
+   */
+  getTextContent(): string {
+    const text = super.getTextContent();
+    const at = this.$textOffsetOfBody();
+    return at === null ? text : text.slice(0, at) + '\n' + text.slice(at);
+  }
+
+  getTextContentSize(): number {
+    return (
+      super.getTextContentSize() + (this.$textOffsetOfBody() === null ? 0 : 1)
+    );
+  }
+
+  /**
+   * Where the item's first body starts in the text `ElementNode` gives it,
+   * when inline content comes right before that body; null otherwise.
+   */
+  private $textOffsetOfBody(): number | null {
+    // Found before any size is read: a size read here for every item would
+    // read each nested item's text once more per level of nesting.
+    const children = this.getChildren();
+    const index = children.findIndex(
+      child => child instanceof ListItemBodyNode,
+    );
+    if (index < 1 || !children[index - 1].isInline()) {
+      return null;
+    }
+    let offset = 0;
+    for (let i = 0; i < index; i++) {
+      const child = children[i];
+      offset += child.getTextContentSize();
+      if ($isElementNode(child) && !child.isInline()) {
+        // ElementNode's separator after a block that is not the last child.
+        offset += 2;
+      }
+    }
+    return offset;
+  }
+
   extractWithChild(child: LexicalNode, selection: BaseSelection): boolean {
     if (!$isRangeSelection(selection)) {
       return false;

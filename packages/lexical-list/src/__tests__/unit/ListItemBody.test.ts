@@ -182,6 +182,69 @@ describe('ListItemBodyNode', () => {
     expect(rootShape(other)).toEqual(rootShape(editor));
   });
 
+  test("its first line follows the item's text after a line break, in the item's text content", () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('Install'), $body($p('note'), $p('more'))),
+            $item($body($p('alone'))),
+          ),
+        );
+    });
+    editor.read(() => {
+      const list = $getRoot().getFirstChildOrThrow() as ListNode;
+      const [first, second] = list.getChildren() as ListItemNode[];
+      expect(first.getTextContent()).toBe('Install\nnote\n\nmore');
+      expect(first.getTextContentSize()).toBe(first.getTextContent().length);
+      // No text before the body: no line break either.
+      expect(second.getTextContent()).toBe('alone');
+      expect(second.getTextContentSize()).toBe(5);
+    });
+  });
+
+  test("a deeply nested list's text content takes time linear in its depth", () => {
+    using editor = build();
+    update(editor, () => {
+      // 40 levels: reading each level's text twice would take 2^40 reads.
+      let inner = $createListNode('bullet').append($item($t('deep')));
+      for (let i = 0; i < 40; i++) {
+        inner = $createListNode('bullet').append(
+          $item($t(`level ${i}`)),
+          $item(inner),
+        );
+      }
+      $getRoot().clear().append(inner);
+    });
+    editor.read(() => {
+      const text = $getRoot().getTextContent();
+      expect(text).toContain('deep');
+      expect($getRoot().getTextContentSize()).toBe(text.length);
+    });
+  });
+
+  test('copying one whole item with a body keeps the list item', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('Install'), $body($p('note'))),
+          ),
+        );
+      const [install, note] = $getRoot().getAllTextNodes();
+      const selection = install.select(0, 0);
+      selection.focus.set(note.getKey(), 4, 'text');
+      const html = $generateHtmlFromNodes(editor, selection);
+      expect(html).toContain('<ul');
+      expect(html).toContain('<li');
+      expect(html).toContain('note');
+    });
+  });
+
   test('renders a div inside the li, with the theme class', () => {
     using editor = buildEditorFromExtensions(
       defineExtension({

@@ -355,7 +355,9 @@ const CASES: Case[] = [
         ($block([0, 1]) as ElementNode).append($createHorizontalRuleNode()),
       ),
     // The rule stays in its item, in a body (D145): the list is not split.
-    shape: [['number 1', 'one', 'two/', 'three']],
+    // The item's text, a line break, then its body's rule (whose text is a
+    // line break too).
+    shape: [['number 1', 'one', 'two//', 'three']],
     tokens: ['one', 'two', 'three'],
   },
   {
