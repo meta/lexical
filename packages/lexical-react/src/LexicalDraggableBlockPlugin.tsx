@@ -295,10 +295,11 @@ function setTargetLine(
     targetBlockElem.getBoundingClientRect();
   const {top: anchorTop, width: anchorWidth} =
     anchorElem.getBoundingClientRect();
-  const scale = getTransformScale(
-    anchorElem,
-    calculateZoomLevel(anchorElem, true),
-  );
+  // Everything here is in on-screen pixels until it is written to the line, so
+  // the factor keeps any ancestor zoom along with the transform scale.
+  const scale = getTransformScale(anchorElem, 1);
+  const scaleX =
+    anchorElem.offsetWidth > 0 ? anchorWidth / anchorElem.offsetWidth : 1;
   const {marginTop, marginBottom} = getCollapsedMargins(targetBlockElem);
   let lineTop = targetBlockElemTop;
   if (mouseY >= targetBlockElemTop) {
@@ -317,7 +318,7 @@ function setTargetLine(
 
   targetLineElem.style.transform = `translate(${left}px, ${top}px)`;
   targetLineElem.style.width = `${
-    anchorWidth / scale - (TEXT_BOX_HORIZONTAL_PADDING - SPACE) * 2
+    anchorWidth / scaleX - (TEXT_BOX_HORIZONTAL_PADDING - SPACE) * 2
   }px`;
   targetLineElem.style.opacity = '.4';
 }

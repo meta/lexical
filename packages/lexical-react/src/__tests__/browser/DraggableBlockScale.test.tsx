@@ -92,7 +92,12 @@ function Editor({
   );
 }
 
-function setUp(scale: number) {
+interface Case {
+  scale: number;
+  zoom: number;
+}
+
+function setUp({scale, zoom}: Case) {
   const outer = document.createElement('div');
   outer.style.transform = `scale(${scale})`;
   outer.style.transformOrigin = '0 0';
@@ -101,6 +106,9 @@ function setUp(scale: number) {
   outer.style.left = '0';
   const scroller = document.createElement('div');
   scroller.style.position = 'relative';
+  if (zoom !== 1) {
+    scroller.style.zoom = String(zoom);
+  }
   const anchorElem = document.createElement('div');
   anchorElem.style.position = 'relative';
   anchorElem.style.width = `${ANCHOR_WIDTH}px`;
@@ -158,10 +166,21 @@ function hover(target: HTMLElement) {
 }
 
 describe('DraggableBlockPlugin under CSS scale (#6748)', () => {
-  // scale 1 is the control: it must keep behaving exactly as before.
-  for (const scale of [1, 0.5, 2]) {
-    test(`places the drag handle beside the hovered block at scale ${scale}`, () => {
-      const {anchorElem, paragraphs} = setUp(scale);
+  // scale 1 is the control: it must keep behaving exactly as before. The zoom
+  // cases put CSS zoom on an ancestor of the anchor, alone and with a scale.
+  const cases: Case[] = [
+    {scale: 1, zoom: 1},
+    {scale: 0.5, zoom: 1},
+    {scale: 2, zoom: 1},
+    {scale: 1, zoom: 2},
+    {scale: 0.5, zoom: 2},
+  ];
+  for (const c of cases) {
+    const name = `scale ${c.scale}, zoom ${c.zoom}`;
+    // On-screen pixels per pixel of the anchor's own.
+    const ratio = c.scale * c.zoom;
+    test(`places the drag handle beside the hovered block at ${name}`, () => {
+      const {anchorElem, paragraphs} = setUp(c);
       const third = paragraphs[2];
       hover(third);
 
@@ -172,12 +191,12 @@ describe('DraggableBlockPlugin under CSS scale (#6748)', () => {
       const menuCentre = menuRect.top + menuRect.height / 2;
       expect(menuCentre).toBeGreaterThanOrEqual(blockRect.top);
       expect(menuCentre).toBeLessThanOrEqual(
-        blockRect.top + LINE_HEIGHT * scale,
+        blockRect.top + LINE_HEIGHT * ratio,
       );
     });
 
-    test(`puts the drop line in the gap between blocks at scale ${scale}`, () => {
-      const {anchorElem, paragraphs} = setUp(scale);
+    test(`puts the drop line in the gap between blocks at ${name}`, () => {
+      const {anchorElem, paragraphs} = setUp(c);
       const [first, second] = paragraphs;
       hover(first);
 
@@ -212,7 +231,7 @@ describe('DraggableBlockPlugin under CSS scale (#6748)', () => {
         0,
       );
       expect(lineRect.width).toBeCloseTo(
-        anchorRect.width - 2 * LINE_INSET * scale,
+        anchorRect.width - 2 * LINE_INSET * ratio,
         0,
       );
       act(() => {
