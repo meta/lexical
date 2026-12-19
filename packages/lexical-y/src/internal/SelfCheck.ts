@@ -132,6 +132,7 @@ export function $checkWrite(writer: Writer): string[] {
     };
     $pushInline(want, nodes, ctx);
     const left = prevShownEnd(writer.view, end, writer.state.hidden);
+    const remapped = writer.remappedKeys(unit.cs.y, left);
     const have = new Atoms();
     readAtoms(
       writer.view,
@@ -175,6 +176,9 @@ export function $checkWrite(writer: Writer): string[] {
       lastKey = key;
       const fields = writer.textFields(a[TYPE_KEY], b[TYPE_KEY]);
       for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+        if (remapped !== undefined && remapped.has(k)) {
+          continue;
+        }
         // A segment key under text the editor holds in a node Lexical
         // merges (an opener an undo restored, left open over later lines):
         // a reader keeps such a node apart only by its type, mode or detail,

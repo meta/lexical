@@ -3841,5 +3841,202 @@ for (const gc of [false, true]) {
         'paragraph[aa |bb/f8| cc/c5| dd/c6] code[hl:let|hl: x |hl:=|hl: |hl:1|hl:;|hl: y]',
       );
     });
+
+    for (const highlighter of ['Prism', 'Shiki'] as const) {
+      test(`a NodeState value set in the update that ends the composition on a held code line joined into a paragraph with an inline decorator is kept while the decorator stays intact (${highlighter}, ${variant})`, async () => {
+        const t = await setup(
+          () => {
+            const cd = $createTextNode('CD');
+            $setState(cd, note, 'old');
+            $getRoot().append(
+              $createParagraphNode().append(
+                $createTextNode('AB'),
+                cd,
+                $createTextNode('GH'),
+                $create(InlineEquationNode),
+                $createTextNode(' '),
+              ),
+              $createCodeNode('javascript').append(
+                $createCodeHighlightNode('let x = 1;'),
+              ),
+            );
+          },
+          {
+            gc,
+            ids,
+            nodes: [...NODES, InlineEquationNode],
+            prepare: (editor: LexicalEditor) => {
+              if (highlighter === 'Prism') {
+                registerCodeHighlighting(editor);
+              } else {
+                registerShikiHighlighting(editor);
+              }
+            },
+          },
+        );
+        const host = document.createElement('div');
+        host.contentEditable = 'true';
+        document.body.append(host);
+        t.a.editor.setRootElement(host);
+        host.focus();
+        onTestFinished(() => {
+          t.a.editor.setRootElement(null);
+          host.remove();
+          t.peers.forEach(p => p.stop());
+        });
+        startComposing(t.a);
+        await t.sync();
+        joinCode(t.b);
+        await t.sync();
+        t.a.update(() => {
+          $setCompositionKey(null);
+          for (const n of $selectIn([0], 2, 4).extract()) {
+            if ($isTextNode(n)) {
+              $setState(n, note, 'new');
+            }
+          }
+          $setSelection(null);
+        });
+        await converged(t);
+        const fresh = await freshReader(t.a);
+        onTestFinished(() => fresh.stop());
+        for (const peer of [...t.peers, fresh]) {
+          expect(show(peer)).not.toContain('hl:');
+          const decos = peer.read(() => {
+            const first = $getRoot().getFirstChildOrThrow();
+            return $isElementNode(first)
+              ? first.getChildren().filter(c => c instanceof InlineEquationNode)
+                  .length
+              : 0;
+          });
+          expect(decos).toBe(1);
+          const notes = peer.read(() =>
+            $getRoot()
+              .getAllTextNodes()
+              .flatMap(n =>
+                [...n.getTextContent()].map(() =>
+                  $getState(n, note) === 'new' ? 'N' : '-',
+                ),
+              )
+              .join(''),
+          );
+          expect(notes.slice(0, 6)).toBe('--NN--');
+          expect(peer.read(() => $getRoot().getTextContent())).toBe(
+            'ABCDGHx^2 let x = 1;',
+          );
+        }
+      });
+    }
+
+    for (const direction of ['flat-to-nested', 'nested-to-flat'] as const) {
+      for (const prependParagraph of [false, true] as const) {
+        test(`a NodeState value changed in the update that ends the composition stays when a collaborator converted the held code block into a text class with a different flat/nested layout (${direction}, ${prependParagraph ? 'prepend, ' : ''}${variant})`, async () => {
+          const flatHl = direction === 'flat-to-nested';
+          const t = await setup(
+            () => {
+              const first = flatHl
+                ? $create(FlatAnchorHighlightNode).setTextContent('let ')
+                : $createCodeHighlightNode('let ');
+              $setState(first, flatAnchor, true);
+              const second = flatHl
+                ? $create(FlatAnchorHighlightNode).setTextContent('x = 1;')
+                : $createCodeHighlightNode('x = 1;');
+              $getRoot().append(
+                $createCodeNode('javascript').append(first, second),
+              );
+            },
+            {
+              gc,
+              ids,
+              nodes: [...NODES, FlatAnchorTextNode, FlatAnchorHighlightNode],
+              prepare: (editor: LexicalEditor) => {
+                const SourceHl = flatHl
+                  ? FlatAnchorHighlightNode
+                  : CodeHighlightNode;
+                editor.registerNodeTransform(SourceHl, n => {
+                  if (!$isCodeNode(n.getParent())) {
+                    const replacement = flatHl
+                      ? $createTextNode(n.getTextContent())
+                      : $create(FlatAnchorTextNode).setTextContent(
+                          n.getTextContent(),
+                        );
+                    $setState(
+                      replacement,
+                      flatAnchor,
+                      $getState(n, flatAnchor),
+                    );
+                    n.replace(replacement);
+                  }
+                });
+              },
+            },
+          );
+          const host = document.createElement('div');
+          host.contentEditable = 'true';
+          document.body.append(host);
+          t.a.editor.setRootElement(host);
+          host.focus();
+          onTestFinished(() => {
+            t.a.editor.setRootElement(null);
+            host.remove();
+            t.peers.forEach(p => p.stop());
+          });
+          t.a.update(() => {
+            const n = $getRoot().getAllTextNodes()[0];
+            n.select(1, 1);
+            $setCompositionKey(n.getKey());
+          });
+          await t.sync();
+          t.b.update(() => {
+            const code = $getRoot().getFirstChildOrThrow();
+            if ($isElementNode(code)) {
+              code.replace($createParagraphNode(), true);
+            }
+            $setSelection(null);
+          });
+          await t.sync();
+          t.a.update(() => {
+            $setCompositionKey(null);
+            if (prependParagraph) {
+              $getRoot()
+                .getFirstChildOrThrow()
+                .insertBefore(
+                  $createParagraphNode().append($createTextNode('prep ')),
+                );
+            }
+            const lineIndex = prependParagraph ? 1 : 0;
+            for (const n of $selectIn([lineIndex], 0, 4).extract()) {
+              if ($isTextNode(n)) {
+                $setState(n, flatAnchor, false);
+              }
+            }
+            for (const n of $selectIn([lineIndex], 4, 10).extract()) {
+              if ($isTextNode(n)) {
+                $setState(n, flatAnchor, true);
+              }
+            }
+            $setSelection(null);
+          });
+          await converged(t);
+          const fresh = await freshReader(t.a);
+          onTestFinished(() => fresh.stop());
+          for (const peer of [...t.peers, fresh]) {
+            const flags = peer.read(() => {
+              const target = $getRoot().getLastChildOrThrow();
+              return ($isElementNode(target) ? target.getAllTextNodes() : [])
+                .flatMap(n =>
+                  [...n.getTextContent()].map(() =>
+                    $getState(n, flatAnchor) ? '1' : '0',
+                  ),
+                )
+                .join('');
+            });
+            expect(flags).toBe('0000111111');
+            expect(peer.errors).toEqual([]);
+            expect(peer.warnings).toEqual([]);
+          }
+        });
+      }
+    }
   }
 }
