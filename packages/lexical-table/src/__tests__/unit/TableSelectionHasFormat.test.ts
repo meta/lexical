@@ -6,22 +6,24 @@
  *
  */
 
+import {buildEditorFromExtensions} from '@lexical/extension';
 import {
   $createTableCellNode,
   $createTableNode,
   $createTableRowNode,
   $createTableSelectionFrom,
-  $isTableCellNode,
   $isTableSelection,
+  TableExtension,
   type TableNode,
 } from '@lexical/table';
 import {
   $createParagraphNode,
-  $createRangeSelection,
   $createTextNode,
   $getRoot,
   $getSelection,
   $setSelection,
+  defineExtension,
+  FORMAT_TEXT_COMMAND,
   type LexicalNode,
   TEXT_TYPE_TO_FORMAT,
   type TextFormatType,
@@ -61,12 +63,6 @@ describe('TableSelection.hasFormat', () => {
         },
         {discrete: true},
       );
-    }
-
-    function $selectedCells() {
-      const selection = $getSelection();
-      assert($isTableSelection(selection), 'Expected a table selection');
-      return selection.getNodes().filter($isTableCellNode);
     }
 
     function hasFormat(type: TextFormatType): boolean {
@@ -130,47 +126,6 @@ describe('TableSelection.hasFormat', () => {
       expect(hasFormat('italic')).toBe(false);
     });
 
-    test('reports the bold that the table formatting path just applied', () => {
-      buildAndSelect(
-        () => $plainParagraph('one'),
-        () => $plainParagraph('two'),
-      );
-
-      // The same walk `TableObserver.$formatCells` performs when the toolbar's
-      // Bold button dispatches FORMAT_TEXT_COMMAND over a cell selection.
-      testEnv.editor.update(
-        () => {
-          const selection = $getSelection();
-          assert($isTableSelection(selection), 'Expected a table selection');
-          const formatSelection = $createRangeSelection();
-          const alignFormatWith = selection.hasFormat('bold')
-            ? 0
-            : TEXT_TYPE_TO_FORMAT.bold;
-          for (const cellNode of $selectedCells()) {
-            formatSelection.anchor.set(cellNode.getKey(), 0, 'element');
-            formatSelection.focus.set(
-              cellNode.getKey(),
-              cellNode.getChildrenSize(),
-              'element',
-            );
-            formatSelection.formatText('bold', alignFormatWith);
-          }
-        },
-        {discrete: true},
-      );
-
-      // Precondition: the formatting really did land on the cells' text.
-      testEnv.editor.read(() => {
-        expect(
-          $selectedCells()
-            .flatMap(cell => cell.getAllTextNodes())
-            .map(node => node.hasFormat('bold')),
-        ).toEqual([true, true]);
-      });
-
-      expect(hasFormat('bold')).toBe(true);
-    });
-
     test('reports false for a format no selected cell has', () => {
       buildAndSelect(
         () => $plainParagraph('one'),
@@ -180,5 +135,61 @@ describe('TableSelection.hasFormat', () => {
       expect(hasFormat('bold')).toBe(true);
       expect(hasFormat('italic')).toBe(false);
     });
+  });
+});
+
+describe('FORMAT_TEXT_COMMAND over selected table cells', () => {
+  function buildTableEditor() {
+    return buildEditorFromExtensions(
+      defineExtension({
+        afterRegistration(editor) {
+          // The table selection observer needs the editor to have a root element.
+          const container = document.createElement('div');
+          document.body.appendChild(container);
+          editor.setRootElement(container);
+          return () => document.body.removeChild(container);
+        },
+        dependencies: [TableExtension],
+        name: 'table-selection-has-format-host',
+      }),
+    );
+  }
+
+  test('toggles bold off and back on for a cell selection', () => {
+    using editor = buildTableEditor();
+
+    editor.update(
+      () => {
+        const rowNode = $createTableRowNode();
+        const tableNode = $createTableNode().append(rowNode);
+        $getRoot().clear().append(tableNode);
+        const cells = ['one', 'two'].map(text => {
+          const cellNode = $createTableCellNode().append(
+            $createParagraphNode().append(
+              $createTextNode(text).setFormat('bold'),
+            ),
+          );
+          rowNode.append(cellNode);
+          return cellNode;
+        });
+        $setSelection($createTableSelectionFrom(tableNode, cells[0], cells[1]));
+      },
+      {discrete: true},
+    );
+
+    const readBold = () =>
+      editor.read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .map(node => node.hasFormat('bold')),
+      );
+
+    expect(readBold()).toEqual([true, true]);
+
+    editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
+    expect(readBold()).toEqual([false, false]);
+
+    editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
+    expect(readBold()).toEqual([true, true]);
   });
 });
