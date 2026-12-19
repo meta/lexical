@@ -29,6 +29,7 @@ import {
 } from 'lexical';
 
 import {
+  $deleteForwardIntoListItemBody,
   $handleListInsertParagraph,
   $insertList,
   $removeList,
@@ -170,12 +171,17 @@ export function registerList(
       (isBackward, fromEditor) => {
         // A nested editor's deletion propagates here before that editor's own
         // EDITOR-priority handler runs; it is not about this editor's list.
-        if (!isBackward || fromEditor !== editor) {
+        if (fromEditor !== editor) {
           return false;
         }
         const selection = $getSelection();
         if (!$isRangeSelection(selection)) {
           return false;
+        }
+        if (!isBackward) {
+          // Forward Delete at the end of an item's text joins its body's
+          // first line, as Backspace at the start of that line does.
+          return $deleteForwardIntoListItemBody(selection);
         }
         const listItem = $getListItemAtCollapsedStart(selection);
         return listItem !== null && listItem.collapseAtStart(selection);

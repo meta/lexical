@@ -31,9 +31,11 @@ import {
   $createListNode,
   $isListNode,
   ListExtension,
+  ListItemBodyNode,
   ListItemNode,
   ListNode,
   type ListType,
+  registerList,
   type SerializedListNode,
 } from '@lexical/list';
 import {$createMarkNode, MarkNode} from '@lexical/mark';
@@ -74,6 +76,7 @@ import {
   createEditor,
   createState,
   DecoratorNode,
+  defineExtension,
   ElementNode,
   getDeclaredNodeStructure,
   INTERNAL_$normalizeNodeStructure,
@@ -99,10 +102,27 @@ function shape(node: LexicalNode): unknown {
   return json.text !== undefined ? String(json.text) : node.getType();
 }
 
-function build($init: () => void, withStructure: boolean) {
+/**
+ * The list nodes without `ListItemBodyNode`, as an editor that registers
+ * `ListNode` and `ListItemNode` itself has them: a block in a list item is
+ * lifted out and the list split around it, as before list item bodies. The
+ * list extension registers the body, where such a block goes into the item's
+ * body instead (see the list item body tests).
+ */
+const ListWithoutBodyExtension = defineExtension({
+  name: 'list-without-body',
+  nodes: () => [ListNode, ListItemNode],
+  register: editor => registerList(editor),
+});
+
+function build(
+  $init: () => void,
+  withStructure: boolean,
+  withBody: boolean = false,
+) {
   const deps: AnyLexicalExtension[] = [
     RichTextExtension,
-    ListExtension,
+    withBody ? ListExtension : ListWithoutBodyExtension,
     LinkExtension,
     TableExtension,
     HorizontalRuleExtension,
@@ -192,6 +212,7 @@ describe('declarations', () => {
     expect(getDeclaredNodeStructure(ListItemNode).children).toEqual([
       'inline',
       ListNode,
+      ListItemBodyNode,
     ]);
     const link = getDeclaredNodeStructure(LinkNode);
     expect(link.inline).toBe(true);
@@ -1882,7 +1903,7 @@ describe('carets, empty inline elements and dirty order', () => {
     return buildEditorFromExtensions({
       dependencies: [
         RichTextExtension,
-        ListExtension,
+        ListWithoutBodyExtension,
         LinkExtension,
         configExtension(TableExtension, {hasHorizontalScroll: false}),
         HorizontalRuleExtension,

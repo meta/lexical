@@ -20,9 +20,14 @@ import {
   type RangeSelection,
 } from '../LexicalSelection';
 import {$getSlotFrame, $getSlotNames} from '../LexicalSlot';
-import {$isBlockContainer} from '../LexicalStructure';
+import {
+  $isBlockContainer,
+  INTERNAL_$getBlockHolderClass,
+  INTERNAL_isInlineContent,
+} from '../LexicalStructure';
 import {
   $copyNode,
+  $create,
   $getNodeByKeyOrThrow,
   $getRoot,
   $isRootOrShadowRoot,
@@ -878,11 +883,97 @@ export function $splitAtPointCaretNext(
 }
 
 /**
+ * Where `caret` is among the children of a holder of inline content that
+ * keeps blocks in a body (a list item, see `INTERNAL_$getBlockHolderClass`),
+ * puts the block `node` in that body rather than splitting the holder: the
+ * body right before the caret when nothing but it is there, else the body
+ * that follows the inline content after the caret, else a new one in its
+ * place. The inline content after the caret goes into a paragraph after
+ * `node`, so the content keeps its order; with none, at the end of the body,
+ * an empty paragraph follows `node`, as at the end of a root, so the caret
+ * has a line after it to go to. The holder is left to be split at the
+ * start of its text (an empty holder included), where a body would have no
+ * text before it, and where it holds a block other than its body (a list
+ * item that wraps a nested list). Returns the caret after `node`, or null (nothing changed) anywhere else.
+ */
+function $insertIntoBody(
+  node: LexicalNode,
+  caret: PointCaret<'next'>,
+): null | NodeCaret<'next'> {
+  if ($isTextPointCaret(caret) || INTERNAL_isInlineContent(node)) {
+    return null;
+  }
+  if (node.isParentRequired()) {
+    return null;
+  }
+  const holder = $isChildCaret(caret) ? caret.origin : caret.origin.getParent();
+  if (!$isElementNode(holder) || $isRootOrShadowRoot(holder)) {
+    return null;
+  }
+  const bodyClass = INTERNAL_$getBlockHolderClass(holder);
+  if (
+    bodyClass === null ||
+    // A holder that holds another block (the nested list of a list item
+    // that wraps one) is split as before: a body would sit next to it.
+    holder
+      .getChildren()
+      .some(
+        child =>
+          !INTERNAL_isInlineContent(child) && !(child instanceof bodyClass),
+      )
+  ) {
+    return null;
+  }
+  const before = $isChildCaret(caret) ? null : caret.origin;
+  if (before === null) {
+    // At the start of the holder's text: a body there would have no text
+    // before it, so no line for the holder's own content (an empty list
+    // item would show its marker beside the block). Split as before.
+    return null;
+  }
+  const rest: LexicalNode[] = [];
+  let next: LexicalNode | null = before.getNextSibling();
+  for (; next !== null && INTERNAL_isInlineContent(next);) {
+    rest.push(next);
+    next = next.getNextSibling();
+  }
+  const blocks: LexicalNode[] = [node];
+  const intoNext =
+    !(rest.length === 0 && before instanceof bodyClass) &&
+    next instanceof bodyClass;
+  if (rest.length > 0) {
+    // ElementNode's own splice: the paragraph takes the nodes as they are.
+    blocks.push($createParagraphNode().splice(0, 0, rest));
+  } else if (!intoNext) {
+    // At the end of the body, as at the end of a root: an empty paragraph
+    // after the node gives the caret a line to go to.
+    blocks.push($createParagraphNode());
+  }
+  if (rest.length === 0 && before instanceof bodyClass) {
+    before.splice(before.getChildrenSize(), 0, blocks);
+  } else if (next instanceof bodyClass) {
+    next.splice(0, 0, blocks);
+  } else {
+    const body = $create(bodyClass);
+    if (next !== null) {
+      next.insertBefore(body, false);
+    } else {
+      $getChildCaret(holder, 'previous').insert(body);
+    }
+    body.splice(0, 0, blocks);
+  }
+  return $getSiblingCaret(node.getLatest(), 'next');
+}
+
+/**
  * If the insertion caret is in a block container (the root, a shadow root, or
  * a declared container, see {@link $isBlockContainer}), the node will be
  * inserted there, otherwise the parent nodes will be split according to the
  * given options, up to the nearest block container. With
  * `rootMode: 'root'`, shadow roots and declared containers are split too.
+ * A holder of inline content that keeps blocks in a body of a class it
+ * declares (a list item, where the list extension registers its body) is not
+ * split either: the node goes into that body.
  * @param node - The node to be inserted
  * @param caret - The location to insert or split from
  * @returns The node after its insertion
@@ -946,6 +1037,12 @@ export function $insertNodeToNearestRootAtCaret<
       )
     ) {
       break;
+    }
+    if (stopsAtContainers) {
+      const afterNode = $insertIntoBody(node, insertCaret);
+      if (afterNode !== null) {
+        return $getCaretInDirection(afterNode, caret.direction);
+      }
     }
   }
   invariant(

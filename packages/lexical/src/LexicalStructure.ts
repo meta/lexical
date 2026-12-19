@@ -162,7 +162,8 @@ function declaredChildren(
 /**
  * For a merging class that lists child classes (no `'inline'`): the first
  * listed class that does not hold inline content (possibly with a nested
- * instance of `klass`), or null.
+ * instance of `klass`, and a body of a class that always holds blocks as a
+ * shadow root, see {@link INTERNAL_isBlockShadowRootClass}), or null.
  */
 function mergingChildNotInline(
   klass: Klass<LexicalNode>,
@@ -181,7 +182,11 @@ function mergingChildNotInline(
       (Array.isArray(item) &&
         item.includes('inline') &&
         item.every(
-          e => e === 'inline' || e === klass || klass.prototype instanceof e,
+          e =>
+            e === 'inline' ||
+            e === klass ||
+            klass.prototype instanceof e ||
+            INTERNAL_isBlockShadowRootClass(e),
         ));
     if (!ok) {
       return entry as Klass<LexicalNode>;
@@ -390,6 +395,120 @@ function allows(children: NodeChildrenConfig, child: LexicalNode): boolean {
     }
   }
   return false;
+}
+
+const blockShadowRootCache = /* @__PURE__ */ new WeakMap<
+  Klass<LexicalNode>,
+  boolean
+>();
+
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * Whether every node of `klass` is a shadow root that holds blocks: the class
+ * declares `children: 'block'` and its `isShadowRoot()` returns `true` on a
+ * bare instance (a table cell, `QuoteContainerNode`, a list item's body).
+ * Depends on the class only.
+ *
+ * A holder of inline content that lists such a class in its declared
+ * `children` keeps a block in a node of that class rather than being split
+ * around it (see {@link StaticNodeConfigValue.children}), and `@lexical/y`
+ * still stores such a holder as a line, the node being stored inside it as a
+ * container of blocks.
+ */
+export function INTERNAL_isBlockShadowRootClass(
+  klass: Klass<LexicalNode>,
+): boolean {
+  let result = blockShadowRootCache.get(klass);
+  if (result === undefined) {
+    result = false;
+    if (
+      klass.prototype instanceof ElementNode &&
+      declaredChildren(klass) === 'block'
+    ) {
+      try {
+        result =
+          (klass.prototype as ElementNode).isShadowRoot.call(
+            Object.create(klass.prototype),
+          ) === true;
+      } catch (_e) {
+        result = false;
+      }
+    }
+    blockShadowRootCache.set(klass, result);
+  }
+  return result;
+}
+
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * The class `holder` keeps blocks in (its body class): for a holder whose
+ * class declares a list of children that names `'inline'`, the first listed
+ * class that {@link INTERNAL_isBlockShadowRootClass} accepts and the active
+ * editor registers. Null for any other holder, and where the editor does
+ * not register the class (an editor that registers `ListItemNode` without
+ * the list extension), so that such a holder is split around a block as
+ * before.
+ */
+export function INTERNAL_$getBlockHolderClass(
+  holder: ElementNode,
+): Klass<ElementNode> | null {
+  const rule = cachedNodeStructure(
+    holder.constructor as Klass<LexicalNode>,
+  ).children;
+  if (!Array.isArray(rule) || !rule.includes('inline')) {
+    return null;
+  }
+  for (const entry of rule) {
+    if (
+      entry !== 'inline' &&
+      INTERNAL_isBlockShadowRootClass(entry) &&
+      $getEditor().hasNode(entry)
+    ) {
+      return entry as Klass<ElementNode>;
+    }
+  }
+  return null;
+}
+
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * Whether `child` is a body of `holder`: a node of a class that holds
+ * blocks as a shadow root (see {@link INTERNAL_isBlockShadowRootClass})
+ * which `holder`'s class, a holder of inline content, lists in its declared
+ * `children` (a list item's `ListItemBodyNode`). Unlike
+ * {@link INTERNAL_$getBlockHolderClass} it reads declarations only, so it
+ * needs no active editor (an export in `editorState.read`).
+ */
+export function INTERNAL_isBlockHolderBody(
+  holder: LexicalNode,
+  child: LexicalNode,
+): boolean {
+  const rule = cachedNodeStructure(
+    holder.constructor as Klass<LexicalNode>,
+  ).children;
+  return (
+    Array.isArray(rule) &&
+    rule.includes('inline') &&
+    rule.some(
+      entry =>
+        entry !== 'inline' &&
+        child instanceof entry &&
+        INTERNAL_isBlockShadowRootClass(entry),
+    )
+  );
+}
+
+/**
+ * Whether a block that a holder may not hold can go into the holder's body
+ * (see {@link INTERNAL_$getBlockHolderClass}) instead: any block but one
+ * that needs a parent of its own kind (a list item, a table row), which is
+ * lifted out as before so that its own parent's rules apply to it.
+ */
+function isWrappedInBody(node: LexicalNode): boolean {
+  return !isInlineChild(node) && !node.isParentRequired();
 }
 
 /**
@@ -989,29 +1108,49 @@ function liftsFromStructure(
 
 /**
  * What a holder of inline content does with each child: keeps it, joins it
- * (a plain paragraph, not in an inline element), or lifts it out (any other
- * block, or an allowed child the holder's hook lifts). Disallowed inline
- * content with nowhere to go (a misdeclared class) is kept, never dropped.
+ * (a plain paragraph, not in an inline element), wraps it (a block the
+ * holder keeps in its body, see {@link INTERNAL_$getBlockHolderClass}), or
+ * lifts it out (any other block, or an allowed child the holder's hook
+ * lifts). A plain paragraph after a body (one the holder holds, or one a
+ * block before it goes into) is wrapped too, so that what follows a block
+ * of the holder stays after it. Disallowed inline content with nowhere to go
+ * (a misdeclared class) is kept, never dropped.
  */
-function inlineRuleKinds(
+function $inlineRuleKinds(
   holder: ElementNode,
   rule: NodeChildrenConfig,
   children: readonly LexicalNode[],
   explicit: boolean,
-): ('keep' | 'join' | 'lift')[] {
+): ('keep' | 'join' | 'lift' | 'wrap')[] {
   const inlineHolder = holder.isInline();
   const lifts = liftsFromStructure(holder);
-  return children.map(c =>
-    allows(rule, c)
-      ? lifts !== null && lifts.call(holder, c, explicit)
-        ? 'lift'
-        : 'keep'
-      : !inlineHolder && isJoinableParagraph(rule, c)
-        ? 'join'
-        : isInlineChild(c)
-          ? 'keep'
-          : 'lift',
-  );
+  const body = INTERNAL_$getBlockHolderClass(holder);
+  let afterBody = false;
+  return children.map(c => {
+    if (allows(rule, c)) {
+      if (lifts !== null && lifts.call(holder, c, explicit)) {
+        // What follows goes into a copy of the holder, with no body yet.
+        afterBody = false;
+        return 'lift';
+      }
+      if (body !== null && c instanceof body) {
+        afterBody = true;
+      }
+      return 'keep';
+    }
+    if (!inlineHolder && isJoinableParagraph(rule, c)) {
+      return body !== null && afterBody ? 'wrap' : 'join';
+    }
+    if (isInlineChild(c)) {
+      return 'keep';
+    }
+    if (body !== null && isWrappedInBody(c)) {
+      afterBody = true;
+      return 'wrap';
+    }
+    afterBody = false;
+    return 'lift';
+  });
 }
 
 /**
@@ -1105,18 +1244,55 @@ function $applyInlineRule(
 ): ElementNode[] {
   const inlineHolder = holder.isInline();
   const children = holder.getChildren();
-  const kinds = inlineRuleKinds(holder, rule, children, ctx.explicit);
+  const kinds = $inlineRuleKinds(holder, rule, children, ctx.explicit);
   if (kinds.every(k => k === 'keep')) {
     return [holder];
   }
   const pieces: RebuildPiece[] = [];
   const emptyLines: {paragraph: ElementNode; segment: Segment; at: number}[] =
     [];
+  const bodyClass = kinds.includes('wrap')
+    ? INTERNAL_$getBlockHolderClass(holder)
+    : null;
   let segment: Segment = {content: [], hadChildren: false, holder: null};
   let last: 'none' | 'inline' | 'line' | 'block' = 'none';
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     const kind = kinds[i];
+    if (kind === 'wrap') {
+      // Into the body just before it, else the body just after the run of
+      // blocks it starts, else a new body in its place: a block the holder
+      // keeps moves only into the body, and an existing body (whose content
+      // collaborators may be editing) is never moved or copied.
+      segment.hadChildren = true;
+      const body = bodyClass!;
+      const prev = segment.content[segment.content.length - 1];
+      if (prev !== undefined && prev instanceof body) {
+        $append(prev, [child]);
+        ctx.written.add(prev.getKey());
+        continue;
+      }
+      let end = i + 1;
+      while (end < children.length && kinds[end] === 'wrap') {
+        end++;
+      }
+      const next = children[end];
+      const run = children.slice(i, end);
+      let target: ElementNode;
+      if (next !== undefined && kinds[end] === 'keep' && next instanceof body) {
+        target = next;
+        ElementNode.prototype.splice.call(target, 0, 0, run as LexicalNode[]);
+      } else {
+        target = $create(body);
+        $append(target, run);
+        segment.content.push(target);
+      }
+      ctx.changed = true;
+      ctx.written.add(target.getKey());
+      last = 'block';
+      i = end - 1;
+      continue;
+    }
     if (kind === 'lift') {
       if (inlineHolder && $isElementNode(child)) {
         // Out of an inline element (a link, a mark), the block's inline
@@ -1355,7 +1531,7 @@ function $applyRules(
     return null;
   }
   if (rule === 'inline' || rule.includes('inline')) {
-    return inlineRuleKinds(holder, rule, children, ctx.explicit).every(
+    return $inlineRuleKinds(holder, rule, children, ctx.explicit).every(
       k => k === 'keep',
     )
       ? null

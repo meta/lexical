@@ -12,7 +12,7 @@ import {CodeHighlightNode, CodeNode} from '@lexical/code';
 import {HorizontalRuleNode} from '@lexical/extension';
 import {HashtagNode} from '@lexical/hashtag';
 import {AutoLinkNode, LinkNode} from '@lexical/link';
-import {ListItemNode, ListNode} from '@lexical/list';
+import {ListItemBodyNode, ListItemNode, ListNode} from '@lexical/list';
 import {MarkNode} from '@lexical/mark';
 import {OverflowNode} from '@lexical/overflow';
 import {HeadingNode, QuoteContainerNode, QuoteNode} from '@lexical/rich-text';
@@ -46,6 +46,7 @@ const PlaygroundNodes: Klass<LexicalNode>[] = [
   HeadingNode,
   ListNode,
   ListItemNode,
+  ListItemBodyNode,
   QuoteNode,
   QuoteContainerNode,
   CodeNode,

@@ -18,6 +18,7 @@ import {
   $isTextNode,
   type BaseSelection,
   type ElementNode,
+  INTERNAL_isBlockHolderBody,
   type LexicalNode,
   type LineBreakNode,
   type NodeKey,
@@ -324,6 +325,11 @@ function $exportChildrenForSelection(
   }
 
   mainLoop: for (const child of children) {
+    if ($isBlockHolderChild(child)) {
+      // A list item's body: its blocks are written by the list's transformer
+      // after the item's line.
+      continue;
+    }
     let childIncluded = child.isSelected(selection);
 
     // Try text match transformers (links, etc.)
@@ -488,6 +494,18 @@ function $exportTopLevelElements(
   }
 }
 
+/**
+ * Whether `child` is the body of a holder of inline content (a list item's
+ * `ListItemBodyNode`): a node of the class its parent declares to keep its
+ * blocks in, which a line of inline content does not write (the holder's
+ * own export writes it). Other shadow roots, a table cell among them, are
+ * exported as before.
+ */
+function $isBlockHolderChild(child: LexicalNode): boolean {
+  const parent = child.getParent();
+  return parent !== null && INTERNAL_isBlockHolderBody(parent, child);
+}
+
 function $exportChildren(
   node: ElementNode,
   textTransformersIndex: TextFormatTransformer[],
@@ -527,6 +545,11 @@ function $exportChildPieces(
   }
 
   mainLoop: for (const child of children) {
+    if ($isBlockHolderChild(child)) {
+      // A list item's body: its blocks are written by the list's transformer
+      // after the item's line.
+      continue;
+    }
     for (const transformer of textMatchTransformers) {
       if (!transformer.export) {
         continue;

@@ -21,6 +21,7 @@ import {
   $isParagraphNode,
   $isRangeSelection,
   $isRootOrShadowRoot,
+  $isTextNode,
   $rewindSiblingCaret,
   $setDirectionFromDOM,
   $setFormatFromDOM,
@@ -60,6 +61,12 @@ import {
 import {$createListNode, $isListNode, type ListType} from './';
 import {$handleIndent, $handleOutdent, mergeLists} from './formatList';
 import {GENERATED_LISTITEM} from './LexicalListGeneratedJSON';
+import {
+  $isListItemBodyNode,
+  $splitListItemBody,
+  $takeListItemBodies,
+  ListItemBodyNode,
+} from './LexicalListItemBodyNode';
 import {ListNode} from './LexicalListNode';
 import {$getNewListStart, $isNestedListNode} from './utils';
 
@@ -275,7 +282,10 @@ export class ListItemNode extends ElementNode {
           }
         }
       },
-      children: ['inline', ListNode],
+      // A nested list is all an item holds (the wrapper item indent builds,
+      // see INTERNAL_$liftsFromStructure); blocks go in a body after its
+      // text.
+      children: ['inline', ListNode, ListItemBodyNode],
       extends: ElementNode,
       generated: GENERATED_LISTITEM,
       importDOM: buildImportMap({
@@ -432,17 +442,23 @@ export class ListItemNode extends ElementNode {
     }
     const toReplaceKey = this.__key;
     let prevSizeBeforeChildrenTransfer = 0;
+    let contentSize = 0;
     if (includeChildren) {
       invariant(
         $isElementNode(replaceWithNode),
         'includeChildren should only be true for ElementNodes',
       );
       prevSizeBeforeChildrenTransfer = replaceWithNode.getChildrenSize();
-      replaceWithNode.splice(
-        prevSizeBeforeChildrenTransfer,
-        0,
-        this.getChildren(),
-      );
+      // The replacement takes the item's text; the blocks of its body, which
+      // the replacement cannot hold, follow it.
+      const {blocks, content} = $takeListItemBodies(this.getChildren());
+      contentSize = content.length;
+      replaceWithNode.splice(prevSizeBeforeChildrenTransfer, 0, content);
+      let at: LexicalNode = replaceWithNode;
+      for (const block of blocks) {
+        at.insertAfter(block, false);
+        at = block;
+      }
     }
     // The base LexicalNode.replace remaps element-anchored selection points
     // from the replaced node to the replacement, but this override skips
@@ -456,7 +472,8 @@ export class ListItemNode extends ElementNode {
           if (point.key === toReplaceKey && point.type === 'element') {
             point.set(
               replaceWithNode.getKey(),
-              prevSizeBeforeChildrenTransfer + point.offset,
+              prevSizeBeforeChildrenTransfer +
+                Math.min(point.offset, contentSize),
               'element',
             );
           }
@@ -567,7 +584,10 @@ export class ListItemNode extends ElementNode {
       return true;
     }
 
-    const paragraph = $createParagraphNode().append(...this.getChildren());
+    // The paragraph takes the item's text; the blocks of its body, which a
+    // paragraph cannot hold, follow it.
+    const {blocks, content} = $takeListItemBodies(this.getChildren());
+    const paragraph = $createParagraphNode().append(...content);
 
     const nextSiblings = this.getNextSiblings();
     if (nextSiblings.length > 0) {
@@ -576,6 +596,11 @@ export class ListItemNode extends ElementNode {
       listNode.insertAfter(newList);
     }
     listNode.insertAfter(paragraph);
+    let at: LexicalNode = paragraph;
+    for (const block of blocks) {
+      at.insertAfter(block, false);
+      at = block;
+    }
     this.remove();
     if (listNode.getChildrenSize() === 0) {
       listNode.remove();
@@ -722,10 +747,32 @@ export class ListItemNode extends ElementNode {
     const anchorNode = selection.anchor.getNode();
     const focusNode = selection.focus.getNode();
 
+    if (!this.isParentOf(anchorNode) || !this.isParentOf(focusNode)) {
+      return false;
+    }
+    if (!this.getChildren().some($isListItemBodyNode)) {
+      return this.getTextContent().length === selection.getTextContent().length;
+    }
+    // With a body, the text of the item and of a selection across it differ
+    // in their line breaks between blocks; the item is whole when the
+    // selection runs from the start of its first leaf to the end of its last.
+    const [start, end] = selection.isBackward()
+      ? [selection.focus, selection.anchor]
+      : [selection.anchor, selection.focus];
+    const first = this.getFirstDescendant();
+    const last = this.getLastDescendant();
     return (
-      this.isParentOf(anchorNode) &&
-      this.isParentOf(focusNode) &&
-      this.getTextContent().length === selection.getTextContent().length
+      first !== null &&
+      last !== null &&
+      start.key === first.getKey() &&
+      start.offset === 0 &&
+      end.key === last.getKey() &&
+      end.offset ===
+        ($isElementNode(last)
+          ? last.getChildrenSize()
+          : $isTextNode(last)
+            ? last.getTextContentSize()
+            : 1)
     );
   }
 
@@ -854,7 +901,7 @@ function $convertListItemElement(domNode: HTMLElement): DOMConversionOutput {
   $setFormatFromDOM(node, domNode);
 
   return {
-    after: setFormatFromChildren.bind(null, node),
+    after: $setFormatFromChildren.bind(null, node),
     node: $setDirectionFromDOM(node, domNode),
   };
 }
@@ -866,10 +913,10 @@ function $convertCheckboxInput(domNode: Element): DOMConversionOutput {
   }
   const checked = domNode.hasAttribute('checked');
   const node = $createListItemNode(checked);
-  return {after: setFormatFromChildren.bind(null, node), node};
+  return {after: $setFormatFromChildren.bind(null, node), node};
 }
 
-function setFormatFromChildren(
+function $setFormatFromChildren(
   listItemNode: ListItemNode,
   children: LexicalNode[],
 ): LexicalNode[] {
@@ -884,7 +931,9 @@ function setFormatFromChildren(
     listItemNode.setFormat(firstChild.getFormatType());
     return firstChild.getChildren();
   }
-  return children;
+  // Blocks after the item's text go into its body, where the editor has the
+  // body class, as the DOMImportExtension rules build it.
+  return $splitListItemBody(children, head => head) || children;
 }
 
 /**

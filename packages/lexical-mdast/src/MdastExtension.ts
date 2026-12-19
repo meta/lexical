@@ -32,7 +32,7 @@ import {
   namedSignals,
 } from '@lexical/extension';
 import {LinkNode} from '@lexical/link';
-import {ListItemNode, ListNode} from '@lexical/list';
+import {ListItemBodyNode, ListItemNode, ListNode} from '@lexical/list';
 import {HeadingNode, QuoteContainerNode, QuoteNode} from '@lexical/rich-text';
 import {
   $getState,
@@ -69,6 +69,7 @@ import {
   $exportLineBreak,
   $exportLink,
   $exportList,
+  $exportListItemBody,
   $importBlockquote,
   $importBreak,
   $importCode,
@@ -413,15 +414,19 @@ export const MdastRichTextExtension = defineExtension({
 });
 
 /**
- * Ordered and unordered lists, shipping {@link ListNode} and
- * {@link ListItemNode}. For GFM task lists (`- [x] …`) add
+ * Ordered and unordered lists, shipping {@link ListNode},
+ * {@link ListItemNode} and {@link ListItemBodyNode} (the blocks a list item
+ * holds after its text). For GFM task lists (`- [x] …`) add
  * {@link MdastTaskListExtension}.
  * @experimental
  */
 export const MdastListExtension = defineExtension({
   dependencies: [
     configExtension(MdastExtension, {
-      exportRules: [{$export: $exportList, type: ListNode}],
+      exportRules: [
+        {$export: $exportList, type: ListNode},
+        {$export: $exportListItemBody, type: ListItemBodyNode},
+      ],
       importRules: [
         {$import: $importList, type: 'list'},
         {$import: $importListItem, type: 'listItem'},
@@ -429,7 +434,7 @@ export const MdastListExtension = defineExtension({
     }),
   ],
   name: '@lexical/mdast/List',
-  nodes: [ListNode, ListItemNode],
+  nodes: [ListNode, ListItemNode, ListItemBodyNode],
 });
 
 /**

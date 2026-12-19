@@ -38,12 +38,15 @@ import type {
 import {$createCodeNode, $isCodeNode} from '@lexical/code-core';
 import {$createLinkNode, $isAutoLinkNode, $isLinkNode} from '@lexical/link';
 import {
+  $createListItemBodyNode,
   $createListItemNode,
   $createListNode,
   $getTaskListItemChecked,
+  $isListItemBodyNode,
   $isListItemNode,
   $isListNode,
   $setTaskListItemChecked,
+  ListItemBodyNode,
 } from '@lexical/list';
 import {
   $createHeadingNode,
@@ -341,11 +344,23 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
     typeof node.checked === 'boolean' ? node.checked : undefined,
   );
   const extraItems: ListItemNode[] = [];
+  // Where the editor has a list item body (the list extensions register it),
+  // the item's blocks other than its first paragraphs (a table, a code
+  // block, a heading, and the paragraphs after one) go into a body after its
+  // text, as CommonMark nests them in the item. Otherwise they are put in the
+  // item as before (and lifted out of it where the structure is enforced).
+  const hasBody = $getEditor().hasNode(ListItemBodyNode);
+  let body: ListItemBodyNode | null = null;
   for (const child of node.children) {
     if (child.type === 'list') {
       // A nested list is represented in Lexical as a ListItemNode whose only
       // child is the nested ListNode, appended as a sibling of this item.
       extraItems.push($append($createListItemNode(), ctx.importNode(child)));
+    } else if (hasBody && (body !== null || child.type !== 'paragraph')) {
+      if (body === null) {
+        body = $createListItemBodyNode();
+      }
+      $append(body, ctx.importNode(child));
     } else if (child.type === 'paragraph') {
       const last = item.getLastChild();
       if (last !== null && $breakAfter(last)) {
@@ -356,8 +371,18 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
       $append(item, ctx.importNode(child));
     }
   }
+  if (body !== null) {
+    $append(item, [body]);
+  }
   return [item, ...extraItems];
 };
+
+/**
+ * A list item's body (`ListItemBodyNode`) writes its blocks into the item, as
+ * CommonMark nests blocks in a list item.
+ */
+export const $exportListItemBody: MdastExportHandler = (node, ctx) =>
+  $isListItemBodyNode(node) ? ctx.exportChildren(node) : null;
 
 export const $importCode: MdastImportHandler<Code> = (node, ctx) => {
   const code = $createCodeNode(node.lang || undefined);

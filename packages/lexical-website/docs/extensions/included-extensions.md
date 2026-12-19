@@ -84,7 +84,7 @@ Framework-agnostic accessibility extensions. See [Keyboard Accessibility](/docs/
 
 [@lexical/list](/docs/api/modules/lexical_list)
 
-- [ListExtension](/docs/api/modules/lexical_list#listextension) - ListNode, ListItemNode
+- [ListExtension](/docs/api/modules/lexical_list#listextension) - ListNode, ListItemNode, ListItemBodyNode (the blocks a list item holds after its text)
 - [CheckListExtension](/docs/api/modules/lexical_list#checklistextension) - Checklist support for ListNode and ListItemNode
 
 [@lexical/mark](/docs/api/modules/lexical_mark)
@@ -102,7 +102,7 @@ Experimental micromark/mdast-based Markdown support (every extension in this pac
 - [MdastHeadingExtension](/docs/api/modules/lexical_mdast#mdastheadingextension) - ATX & setext headings (HeadingNode)
 - [MdastBlockquoteExtension](/docs/api/modules/lexical_mdast#mdastblockquoteextension) - Block quotes (QuoteNode)
 - [MdastRichTextExtension](/docs/api/modules/lexical_mdast#mdastrichtextextension) - Bundle of heading + blockquote
-- [MdastListExtension](/docs/api/modules/lexical_mdast#mdastlistextension) - Ordered/unordered lists (ListNode, ListItemNode)
+- [MdastListExtension](/docs/api/modules/lexical_mdast#mdastlistextension) - Ordered/unordered lists (ListNode, ListItemNode, ListItemBodyNode)
 - [MdastTaskListExtension](/docs/api/modules/lexical_mdast#mdasttasklistextension) - GFM task lists (`- [x]`), layered on MdastListExtension
 - [MdastCodeExtension](/docs/api/modules/lexical_mdast#mdastcodeextension) - Fenced & indented code blocks (CodeNode)
 - [MdastLinkExtension](/docs/api/modules/lexical_mdast#mdastlinkextension) - Links, CommonMark autolinks, reference links (LinkNode)

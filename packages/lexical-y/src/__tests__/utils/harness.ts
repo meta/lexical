@@ -19,6 +19,7 @@ import {AutoLinkNode, LinkNode} from '@lexical/link';
 import {
   $isListItemNode,
   $isListNode,
+  ListItemBodyNode,
   ListItemNode,
   ListNode,
 } from '@lexical/list';
@@ -181,6 +182,7 @@ export const NODES: Klass<LexicalNode>[] = [
   QuoteNode,
   ListNode,
   ListItemNode,
+  ListItemBodyNode,
   LinkNode,
   AutoLinkNode,
   TableNode,
@@ -579,6 +581,10 @@ export function mainNormalizes(peer: Peer): string | null {
   editor.update(() => {}, {discrete: true});
   const after = JSON.stringify(editor.getEditorState().toJSON());
   dispose();
+  if (before !== after && process.env.DEBUG_MAIN) {
+    // eslint-disable-next-line no-console
+    console.log('BEFORE ' + before + '\nAFTER ' + after);
+  }
   return before === after ? null : after;
 }
 

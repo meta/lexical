@@ -24,6 +24,41 @@ Attempts to remove lists inside the current selection based on a set of opiniona
 
 ### ListItemNode
 
+### ListItemBodyNode
+
+The blocks a list item holds after its text: a table, a code block, a quote, a
+heading, more paragraphs. A list item holds inline content, a nested list (in
+an item of its own, the shape indent builds) or a body. The body declares
+`children: 'block'` and is always a shadow root, so a table in a list item
+stays in the item without breaking the rule that blocks sit only under a root
+or a shadow root. `ListExtension` registers it. With it, inserting a table at
+a caret in a list item's text puts the table in the item's body (at the start
+of the text, or in an empty item, the list is split around it as before), the HTML
+importer puts an `<li>`'s blocks after its text in a body
+(`<li><p>text</p></li>` is still plain item text), and `NodeStructureExtension`
+puts a block it finds in a list item into the item's body instead of splitting
+the list. The exported HTML has no wrapper: `<li>text<table>…</table></li>`.
+In the editor it renders as a `<div>` in the item's `<li>`, with the theme
+class `list.listitemBody`.
+
+Enter at the end of an item's text adds an item after it (its body stays with
+it), and Enter in the empty last paragraph of a body leaves it for a new item.
+Backspace at the start of the body's first paragraph, or Delete at the end of
+the item's text, joins that paragraph to the item's text.
+
+In a check list the body is inside the item's `<li role="checkbox">`, whose
+children assistive technology treats as presentational, so a table there is
+not announced as a table (in bullet and number lists it is).
+
+Every editor that reads a document with a body needs this node, a
+collaborator on `@lexical/yjs` included. To keep the old document shape while
+those readers upgrade, build the list feature without the body instead of
+depending on `ListExtension` (which `CheckListExtension` depends on): register
+`ListNode` and `ListItemNode`, call `registerList(editor)` (with
+`registerListStrictIndentTransform(editor)` for strict indent and
+`registerCheckList(editor)` for check lists), and for HTML import add
+`configExtension(DOMImportExtension, {rules: ListImportRules})`.
+
 ## Commands
 
 For convenience, we provide a set of commands that can be used to connect a plugin to trigger typical list manipulation functionality:
@@ -78,6 +113,8 @@ Lists can be styled using the following properties in the EditorTheme passed to 
     listitemChecked?: EditorThemeClassName;
     // Applies to all list items with checked property set to "false"
     listitemUnchecked?: EditorThemeClassName;
+    // Applies to the blocks a list item holds after its text (ListItemBodyNode)
+    listitemBody?: EditorThemeClassName;
     // Applies only to list and list items that are not at the top level.
     nested?: {
       list?: EditorThemeClassName;

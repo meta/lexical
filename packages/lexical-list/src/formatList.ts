@@ -33,6 +33,7 @@ import {
   type LexicalNode,
   type NodeKey,
   type ParagraphNode,
+  type RangeSelection,
 } from 'lexical';
 
 import {
@@ -45,6 +46,11 @@ import {
   ListItemNode,
   type ListNode,
 } from './';
+import {
+  $isListItemBodyNode,
+  $takeListItemBodies,
+  type ListItemBodyNode,
+} from './LexicalListItemBodyNode';
 import {
   $getAllListItems,
   $getNewListStart,
@@ -475,7 +481,7 @@ export function $removeList(): void {
       if ($getSlotHost(listNode) !== null) {
         continue;
       }
-      let insertionPoint: ListNode | ParagraphNode = listNode;
+      let insertionPoint: LexicalNode = listNode;
 
       const listItems = $getAllListItems(listNode);
 
@@ -495,10 +501,19 @@ export function $removeList(): void {
           .setDirection(listItemNode.getDirection())
           .setStyle(listItemNode.getStyle());
 
-        append(paragraph, listItemNode.getChildren());
+        // The paragraph takes the item's text; the blocks of its body, which
+        // a paragraph cannot hold, follow it.
+        const {blocks, content} = $takeListItemBodies(
+          listItemNode.getChildren(),
+        );
+        append(paragraph, content);
 
         insertionPoint.insertAfter(paragraph);
         insertionPoint = paragraph;
+        for (const block of blocks) {
+          insertionPoint.insertAfter(block, false);
+          insertionPoint = block;
+        }
 
         // Points in the item's children move with them. A point on the item
         // itself (an empty item, or a caret beside an inline decorator) moves
@@ -765,6 +780,118 @@ function $outdentFromItemWithContent(
 }
 
 /**
+ * Enter in the empty last paragraph of a list item's body leaves the body, as
+ * Enter in an empty item leaves the list: the paragraph is removed (and the
+ * body with it, if it held nothing else), and a new item follows the item,
+ * with the caret in it. Anywhere else in a body, Enter is the shadow root's
+ * own (it splits the block the caret is in). Returns whether it acted.
+ */
+function $exitListItemBody(selection: RangeSelection): boolean {
+  const anchor = selection.anchor.getNode();
+  const paragraph = $isElementNode(anchor) ? anchor : anchor.getParent();
+  if (
+    !$isParagraphNode(paragraph) ||
+    paragraph.getNextSibling() !== null ||
+    paragraph.getTextContent().trim() !== '' ||
+    !paragraph.getChildren().every($isTextNode)
+  ) {
+    return false;
+  }
+  const body = paragraph.getParent();
+  const item = body && body.getParent();
+  if (!$isListItemBodyNode(body) || !$isListItemNode(item)) {
+    return false;
+  }
+  if (paragraph.getPreviousSibling() === null) {
+    body.remove();
+  } else {
+    paragraph.remove();
+  }
+  const next = item.insertNewAfter(selection, false);
+  next.setTextStyle(selection.style).setTextFormat(selection.format).select();
+  return true;
+}
+
+/**
+ * The body right after a collapsed caret at the end of a list item's text
+ * (the caret after the item's last inline content, or an element point on
+ * the item just before the body), or null anywhere else.
+ */
+function $bodyAfterItemText(
+  selection: RangeSelection,
+): ListItemBodyNode | null {
+  if (!selection.isCollapsed()) {
+    return null;
+  }
+  const {anchor} = selection;
+  const item = $findMatchingParent(anchor.getNode(), $isListItemNode);
+  if (item === null) {
+    return null;
+  }
+  const children = item.getChildren();
+  const first = children.findIndex($isListItemBodyNode);
+  if (first === -1) {
+    return null;
+  }
+  const body = children[first] as ListItemBodyNode;
+  if (anchor.type === 'element' && anchor.key === item.getKey()) {
+    return anchor.offset === first ? body : null;
+  }
+  if (first === 0) {
+    return null;
+  }
+  const last = children[first - 1];
+  const leaf = $isElementNode(last) ? last.getLastDescendant() : last;
+  if (leaf === null || anchor.key !== leaf.getKey()) {
+    return null;
+  }
+  const end =
+    anchor.type === 'text'
+      ? leaf.getTextContentSize()
+      : $isElementNode(leaf)
+        ? leaf.getChildrenSize()
+        : 1;
+  return anchor.offset === end ? body : null;
+}
+
+/**
+ * Enter at the end of a list item's text, where only its body follows: a new
+ * item after the item, its body staying with the text it follows, and the
+ * caret in the new item. Splitting the item there would leave the new item
+ * no text before the body, and so no line for the caret. Returns whether it
+ * acted.
+ */
+function $enterBeforeListItemBody(selection: RangeSelection): boolean {
+  const body = $bodyAfterItemText(selection);
+  if (body === null || !body.getNextSiblings().every($isListItemBodyNode)) {
+    return false;
+  }
+  const item = body.getParent();
+  if (!$isListItemNode(item)) {
+    return false;
+  }
+  const next = item.insertNewAfter(selection, false);
+  next.setTextStyle(selection.style).setTextFormat(selection.format).select();
+  return true;
+}
+
+/**
+ * Forward Delete at the end of a list item's text, before its body: the
+ * body's first block joins the item's text, as Backspace at the start of
+ * that block does (see {@link ListItemBodyNode.collapseAtStart}). A table or
+ * other block without a line of its own is not joined. Returns whether it
+ * acted.
+ *
+ * @internal
+ */
+export function $deleteForwardIntoListItemBody(
+  selection: RangeSelection,
+): boolean {
+  const body = $bodyAfterItemText(selection);
+  return body !== null && body.collapseAtStart();
+}
+
+/**
  * Attempts to insert a ParagraphNode at selection and selects the new node. The selection must contain a ListItemNode
  * or a node that does not already contain text. If its grandparent is the root/shadow root, it will get the ListNode
  * (which should be the parent node) and insert the ParagraphNode as a sibling to the ListNode. If the ListNode is
@@ -780,6 +907,9 @@ export function $handleListInsertParagraph(
 
   if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
     return false;
+  }
+  if ($exitListItemBody(selection) || $enterBeforeListItemBody(selection)) {
+    return true;
   }
   // Only run this code on empty list items (including whitespace-only)
   const anchor = selection.anchor.getNode();

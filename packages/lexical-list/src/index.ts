@@ -13,6 +13,12 @@ import {
   $removeList,
 } from './formatList';
 import {
+  $createListItemBodyNode,
+  $isListItemBodyNode,
+  ListItemBodyNode,
+  type SerializedListItemBodyNode,
+} from './LexicalListItemBodyNode';
+import {
   $createListItemNode,
   $getTaskListItemChecked,
   $isListItemNode,
@@ -49,22 +55,26 @@ export {
 export {WordListImportExtension} from './WordListImportExtension';
 
 export {
+  $createListItemBodyNode,
   $createListItemNode,
   $createListNode,
   $getListDepth,
   $getTaskListItemChecked,
   $handleListInsertParagraph,
   $insertList,
+  $isListItemBodyNode,
   $isListItemNode,
   $isListNode,
   $removeList,
   $setTaskListItemChecked,
   INSERT_CHECK_LIST_COMMAND,
+  ListItemBodyNode,
   ListItemNode,
   ListNode,
   ListNodeTagType,
   ListType,
   registerCheckList,
+  SerializedListItemBodyNode,
   SerializedListItemNode,
   SerializedListNode,
 };
