@@ -13,6 +13,7 @@ import {
   $toggleLink,
   LinkNode,
 } from '@lexical/link';
+import {RichTextExtension} from '@lexical/rich-text';
 import {
   $createParagraphNode,
   $createTextNode,
@@ -22,16 +23,20 @@ import {
   $nodesOfType,
 } from 'lexical';
 import {assert, expect, onTestFinished, test} from 'vitest';
-import {commands} from 'vitest/browser';
+import {commands, userEvent} from 'vitest/browser';
 
-function setup() {
+function setup(bold = false) {
   const root = document.createElement('div');
   root.id = 'issue-10129';
   root.contentEditable = 'true';
   root.style.font = '28px monospace';
   document.body.append(root);
   const editor = buildEditorFromExtensions(
-    defineExtension({name: '[inline-selection]', nodes: [LinkNode]}),
+    defineExtension({
+      dependencies: [RichTextExtension],
+      name: '[inline-selection]',
+      nodes: [LinkNode],
+    }),
   );
   editor.setRootElement(root);
   onTestFinished(() => {
@@ -44,7 +49,7 @@ function setup() {
         .clear()
         .append(
           $createParagraphNode().append(
-            $createTextNode('before'),
+            $createTextNode('before').setFormat(bold ? 'bold' : 0),
             $createLinkNode('https://example.com').append(
               $createTextNode('linktext'),
             ),
@@ -63,24 +68,27 @@ function setup() {
   return {editor, width: box.width, x, y};
 }
 
-test('a drag starting at the left edge of a link anchors inside it', async () => {
-  const {editor, width, x, y} = setup();
-  await commands.mouseDrag(
-    '#issue-10129',
-    [
-      [x + 1, y],
-      [x + width / 2, y],
-    ],
-    {maxStep: 6},
-  );
-  editor.getEditorState().read(() => {
-    const selection = $getSelection();
-    assert($isRangeSelection(selection));
-    expect(selection.getTextContent()).toBe('link');
-    expect(selection.anchor.getNode().getTextContent()).toBe('linktext');
-    expect(selection.anchor.offset).toBe(0);
-  });
-});
+test.each([0, 1])(
+  'a drag starting %ipx inside a link anchors inside it',
+  async offset => {
+    const {editor, width, x, y} = setup();
+    await commands.mouseDrag(
+      '#issue-10129',
+      [
+        [x + offset, y],
+        [x + width / 2, y],
+      ],
+      {maxStep: 6},
+    );
+    editor.getEditorState().read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection));
+      expect(selection.getTextContent()).toBe('link');
+      expect(selection.anchor.getNode().getTextContent()).toBe('linktext');
+      expect(selection.anchor.offset).toBe(0);
+    });
+  },
+);
 
 test('dragging back past the start of a link leaves it out of the selection', async () => {
   const {editor, width, x, y} = setup();
@@ -109,5 +117,33 @@ test('dragging back past the start of a link leaves it out of the selection', as
     expect(links.map(node => node.getURL())).toContain(
       'https://new.example.com',
     );
+  });
+});
+
+test('returning to the start of a link keeps the preceding text format', async () => {
+  const {editor, width, x, y} = setup(true);
+  await commands.mouseDrag(
+    '#issue-10129',
+    [
+      [x, y],
+      [x + width / 2, y],
+      [x, y],
+    ],
+    {maxStep: 6},
+  );
+  editor.getEditorState().read(() => {
+    const selection = $getSelection();
+    assert($isRangeSelection(selection));
+    expect(selection.isCollapsed()).toBe(true);
+    expect(selection.anchor.getNode().getTextContent()).toBe('before');
+    expect(selection.anchor.offset).toBe(6);
+    expect(selection.hasFormat('bold')).toBe(true);
+  });
+  await userEvent.keyboard('X');
+  editor.getEditorState().read(() => {
+    const first = $getRoot().getAllTextNodes()[0];
+    expect(first.getTextContent()).toBe('beforeX');
+    expect(first.hasFormat('bold')).toBe(true);
+    expect($nodesOfType(LinkNode)[0].getTextContent()).toBe('linktext');
   });
 });

@@ -933,8 +933,14 @@ function $moveMouseDragFocus(
     // On a reverse drag, leave the inline node out of the selected nodes.
     // On a forward drag, keep the equivalent start inside it.
     const collapsed = selection.isCollapsed();
-    const before = !collapsed && $getTextBeforeInlineStart(previous.anchor);
-    if (before && focus.isBefore(previous.anchor)) {
+    const before = $getTextBeforeInlineStart(previous.anchor);
+    // At the original boundary, keep the caret and formatting of a click.
+    if (
+      before &&
+      ((focus.key === before.getKey() &&
+        focus.offset === before.getTextContentSize()) ||
+        (!collapsed && focus.isBefore(previous.anchor)))
+    ) {
       anchor.set(before.getKey(), before.getTextContentSize(), 'text', true);
     } else {
       const sibling =
