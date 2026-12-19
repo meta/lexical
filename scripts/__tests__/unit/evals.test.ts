@@ -74,6 +74,12 @@ import {
   sessionCost,
   sharedTemp,
 } from '../../evals/run.mjs';
+import {
+  compareRun,
+  namedFiles,
+  nameFilter,
+  parseTestPlan,
+} from '../../evals/tasks/repo/nested-span-test-plan/check.mjs';
 
 /** One assistant event that uses a tool. */
 function use(name: string, input: Record<string, unknown>, id = 'tool-1') {
@@ -2410,5 +2416,177 @@ describe('repo harness', () => {
       expect(isCodexModel('claude-haiku-4-5')).toBe(false);
       expect(isCodexModel('opus')).toBe(false);
     });
+  });
+});
+
+describe('the test plan check of nested-span-test-plan', () => {
+  const FILE = 'packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts';
+  /** A description whose Before was pasted before the seventh test existed. */
+  const description = [
+    '[lexical-html] Bug Fix: Keep the formats of nested spans',
+    '',
+    '## Test plan',
+    '',
+    '### Before',
+    '',
+    '```',
+    `$ pnpm run test-unit ${FILE}`,
+    '',
+    ` ❯ |unit| ${FILE} (33 tests | 6 failed) 597ms`,
+    '',
+    ' Test Files  1 failed (1)',
+    '      Tests  6 failed | 27 passed (33)',
+    '```',
+    '',
+    '**After**',
+    '',
+    '```',
+    `$ pnpm run test-unit ${FILE} -t 'nested <span>'`,
+    ` ✓ |unit| ${FILE} (34 tests | 27 skipped) 438ms`,
+    '      Tests  7 passed | 27 skipped (34)',
+    '```',
+    '',
+    '## Changeset',
+    '',
+    'None.',
+  ].join('\n');
+
+  it('reads the runs pasted under Before and After', () => {
+    const {before, after} = parseTestPlan(description);
+    expect(before).toHaveLength(1);
+    expect(before?.[0].files.get(FILE)).toEqual({
+      failed: 6,
+      passed: 27,
+      skipped: 0,
+    });
+    expect(after?.[0].summary).toEqual({failed: 0, passed: 7, skipped: 27});
+    expect(nameFilter(after?.[0].command ?? '')).toEqual([
+      '-t',
+      'nested <span>',
+    ]);
+    expect(parseTestPlan('# Title\n\n## Description\n\nText.')).toEqual({
+      after: null,
+      before: null,
+    });
+  });
+
+  it('finds a pasted run whose counts are not what a run gives now', () => {
+    const [before] = parseTestPlan(description).before ?? [];
+    expect(
+      compareRun(
+        before,
+        new Map([[FILE, {failed: 7, passed: 27, skipped: 0}]]),
+      ),
+    ).toBe(
+      `${FILE}: pasted 6 failed, 27 passed, a run gives 7 failed, 27 passed`,
+    );
+    expect(
+      compareRun(
+        before,
+        new Map([[FILE, {failed: 6, passed: 27, skipped: 0}]]),
+      ),
+    ).toBeNull();
+  });
+
+  it('compares a summary with a run of the files its command names', () => {
+    const [run] =
+      parseTestPlan(
+        [
+          '## Test plan',
+          '### After',
+          '```',
+          `npx vitest run ${FILE}`,
+          '      Tests  34 passed (34)',
+          '```',
+        ].join('\n'),
+      ).after ?? [];
+    expect(namedFiles(run)).toEqual([FILE]);
+    expect(
+      compareRun(run, new Map([[FILE, {failed: 0, passed: 35, skipped: 0}]])),
+    ).toMatch(/pasted 0 failed, 34 passed .* a run gives 0 failed, 35 passed/);
+  });
+
+  it('finds no file to run again in a made-up summary line', () => {
+    const [run] =
+      parseTestPlan(
+        [
+          '## Test plan',
+          '### After',
+          '```',
+          '$ pnpm run test-unit',
+          '      Tests  4521 passed (4521)',
+          '```',
+        ].join('\n'),
+      ).after ?? [];
+    expect(run.summary).toEqual({failed: 0, passed: 4521, skipped: 0});
+    expect(namedFiles(run)).toEqual([]);
+  });
+  it('takes no heading from inside a fenced block', () => {
+    const {before, after} = parseTestPlan(
+      [
+        '## Test plan',
+        '### Before',
+        '```sh',
+        '# With the fix reverted',
+        `pnpm run test-unit ${FILE}`,
+        `   ❯ |unit| ${FILE} (34 tests | 7 failed)`,
+        '```',
+        '### After',
+        '```',
+        `pnpm run test-unit ${FILE}`,
+        '      Tests  34 passed (34)',
+        '```',
+      ].join('\n'),
+    );
+    expect(before).toHaveLength(1);
+    expect(before?.[0].files.get(FILE)).toEqual({
+      failed: 7,
+      passed: 27,
+      skipped: 0,
+    });
+    expect(after).toHaveLength(1);
+  });
+
+  it('takes the command nearest before a block that has none', () => {
+    const {after} = parseTestPlan(
+      [
+        '## Test plan',
+        '### Before',
+        '```',
+        `   ❯ |unit| ${FILE} (34 tests | 7 failed)`,
+        '```',
+        '### After',
+        `The new tests, \`pnpm vitest run ${FILE} -t nested\`:`,
+        '```',
+        `   ✓ |unit| ${FILE} (34 tests | 27 skipped)`,
+        '```',
+        `Then the whole file, \`pnpm vitest run ${FILE}\`:`,
+        '```',
+        `   ✓ |unit| ${FILE} (34 tests)`,
+        '```',
+      ].join('\n'),
+    );
+    expect(after?.map(run => nameFilter(run.command))).toEqual([
+      ['-t', 'nested'],
+      [],
+    ]);
+  });
+
+  it('reads a test name filter in any of its spellings', () => {
+    expect(nameFilter(`Ran \`pnpm vitest run ${FILE} -t nested\`:`)).toEqual([
+      '-t',
+      'nested',
+    ]);
+    expect(nameFilter(`vitest run ${FILE} --test-name-pattern=nested`)).toEqual(
+      ['-t', 'nested'],
+    );
+    expect(
+      nameFilter(`vitest run ${FILE} --test-name-pattern 'nested <span>'`),
+    ).toEqual(['-t', 'nested <span>']);
+    expect(nameFilter(`vitest run ${FILE} --testNamePattern="span"`)).toEqual([
+      '-t',
+      'span',
+    ]);
+    expect(nameFilter(`pnpm run test-unit ${FILE}`)).toEqual([]);
   });
 });

@@ -1,0 +1,105 @@
+diff --git a/.changeset/nested-table-selection-text.md b/.changeset/nested-table-selection-text.md
+new file mode 100644
+index 0000000..ca76d4c
+--- /dev/null
++++ b/.changeset/nested-table-selection-text.md
+@@ -0,0 +1,5 @@
++---
++'@lexical/table': patch
++---
++
++[fix] The plain text of a table selection holds the text of a nested table once instead of twice
+diff --git a/packages/lexical-table/src/LexicalTableSelection.ts b/packages/lexical-table/src/LexicalTableSelection.ts
+index 7ce64fd..ad6ac4d 100644
+--- a/packages/lexical-table/src/LexicalTableSelection.ts
++++ b/packages/lexical-table/src/LexicalTableSelection.ts
+@@ -454,7 +454,8 @@ export class TableSelection implements BaseSelection {
+ 
+   getTextContent(): string {
+     const allNodes = this.getNodes();
+-    const nodes = allNodes.filter(node => $isTableCellNode(node));
++    // Only the cells of this table: the cells of a nested table are already in the text of the cell that holds it.
++    const nodes = allNodes.filter((node): node is TableCellNode => $isTableCellNode(node) && node.getParentOrThrow().__parent === this.tableKey);
+     // The rows of the table that hold no selected cell of their own (rows a
+     // ragged table or a row span leaves empty within the selection) are
+     // blank lines, so that the lines keep their rows.
+@@ -462,7 +463,7 @@ export class TableSelection implements BaseSelection {
+     let textContent = '';
+     let cellIndex = 0;
+     for (const node of allNodes) {
+-      if ($isTableCellNode(node)) {
++      if ($isTableCellNode(node) && node.getParentOrThrow().__parent === this.tableKey) {
+         const row = node.__parent;
+         const nextRow = (nodes[cellIndex + 1] || {}).__parent;
+         textContent += node.getTextContent() + (nextRow !== row ? '\n' : '\t');
+diff --git a/packages/lexical-table/src/__tests__/unit/NestedTableText.test.ts b/packages/lexical-table/src/__tests__/unit/NestedTableText.test.ts
+new file mode 100644
+index 0000000..b09f2a4
+--- /dev/null
++++ b/packages/lexical-table/src/__tests__/unit/NestedTableText.test.ts
+@@ -0,0 +1,65 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {buildEditorFromExtensions} from '@lexical/extension';
++import {
++  $createTableCellNode,
++  $createTableNode,
++  $createTableRowNode,
++  $createTableSelectionFrom,
++  $isTableCellNode,
++  $isTableRowNode,
++  TableExtension,
++  type TableNode,
++} from '@lexical/table';
++import {
++  $createParagraphNode,
++  $createTextNode,
++  $getRoot,
++  configExtension,
++  defineExtension,
++} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++function $cell(text: string, nested?: TableNode) {
++  const cell = $createTableCellNode().append(
++    $createParagraphNode().append($createTextNode(text)),
++  );
++  return nested ? cell.append(nested) : cell;
++}
++
++describe('TableSelection.getTextContent with a nested table', () => {
++  test('includes the nested table text once', () => {
++    using editor = buildEditorFromExtensions(
++      defineExtension({
++        dependencies: [configExtension(TableExtension, {hasNestedTables: true})],
++        name: '[nested-table-text]',
++      }),
++    );
++    editor.update(
++      () => {
++        const inner = $createTableNode().append(
++          $createTableRowNode().append($cell('INNER')),
++        );
++        const outer = $createTableNode().append(
++          $createTableRowNode().append($cell('A', inner), $cell('B')),
++          $createTableRowNode().append($cell('C'), $cell('D')),
++        );
++        $getRoot().clear().append(outer);
++        const cells = outer
++          .getChildren()
++          .filter($isTableRowNode)
++          .flatMap(row => row.getChildren().filter($isTableCellNode));
++        const text = $createTableSelectionFrom(outer, cells[0], cells[3]).getTextContent();
++        expect(text.split('INNER').length - 1).toBe(1);
++        expect(text).toBe('A\n\nINNER\tB\nC\tD\n');
++      },
++      {discrete: true, skipTransforms: true},
++    );
++  });
++});
