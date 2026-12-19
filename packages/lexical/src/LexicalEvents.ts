@@ -913,7 +913,24 @@ function $moveMouseDragFocus(
   // A Shift press keeps the anchor the platform chose (macOS: the far end).
   if (!isPress && $isRangeSelection(previous)) {
     const {key, offset, type} = previous.anchor;
-    anchor.set(key, offset, type, true);
+    // At the start of an inline element the DOM can report the end of
+    // the preceding text. Keep the equivalent inline anchor of the range.
+    const node =
+      anchor.type === 'element' && anchor.offset === 0 && type === 'text'
+        ? anchor.getNode()
+        : null;
+    const sibling =
+      $isElementNode(node) && node.isInline()
+        ? node.getPreviousSibling()
+        : null;
+    if (
+      sibling === null ||
+      sibling.getKey() !== key ||
+      sibling.getTextContentSize() !== offset ||
+      selection.isCollapsed()
+    ) {
+      anchor.set(key, offset, type, true);
+    }
   }
   const {clientX: x, clientY: y} = event;
   // Not in a document without layout (jsdom).
