@@ -118,6 +118,7 @@ import {
   $internalResolveSelectionPoint,
   $isSameFrame,
   $prepareCompositionTarget,
+  mergePendingCompositionFormat,
   type RangeSelection,
 } from './LexicalSelection';
 import {
@@ -133,8 +134,11 @@ import {
   $getDOMTextNode,
   $getNearestNodeFromDOMNode,
   $getNodeByKey,
+  $isEventFromEmbeddedInput,
+  $isSelectionCapturedInDecoratorInput,
   $isTokenOrSegmented,
   $isTokenOrTab,
+  $onUpdate,
   $setSelection,
   $shouldInsertTextAfterOrBeforeTextNode,
   $updateSelectedTextFromDOM,
@@ -655,7 +659,7 @@ const FOCUSABLE_SELECTOR =
 // iOS answers that focus by opening the keyboard and scrolling to reveal the
 // caret. A decorator is selected with a NodeSelection, which leaves no DOM
 // caret, so iOS reveals the top of the editor instead and the page jumps
-// (facebook/lexical#9112). Cancelling the mousedown keeps the keyboard closed;
+// (meta/lexical#9112). Cancelling the mousedown keeps the keyboard closed;
 // the click still follows, so CLICK_COMMAND handlers select the node as usual.
 //
 // When the editor did not have focus, it is focused from code instead, with
@@ -1180,12 +1184,20 @@ export function registerDefaultCommandHandlers(editor: LexicalEditor) {
  * such an event into a Lexical command would insert text into the editor
  * instead of the focused control.
  *
+ * A focused `<input>`, `<textarea>` or foreign contentEditable in any node's
+ * DOM owns its input events too, as
+ * {@link $isSelectionCapturedInDecoratorInput} decides, even in unmanaged DOM
+ * that wasn't marked with `captureSelection`: an `<input>` that a render
+ * override adds beside a paragraph's children, say. Firefox gives the
+ * `insertFromPaste` input event of a paste there the pasted text as its data,
+ * which would otherwise be inserted at the editor's selection as well.
+ *
  * Two signals are checked because Firefox 152 changed how it dispatches
  * `beforeinput` for these controls (#8738): the event is retargeted off of the
  * focused control, so its composed target no longer points at it. The deep
  * active element still does, and is used as a fallback.
  */
-function isInputEventTargetingCapturedSelection(
+function $isInputEventTargetingCapturedSelection(
   event: InputEvent,
   editor: LexicalEditor,
 ): boolean {
@@ -1209,7 +1221,8 @@ function isInputEventTargetingCapturedSelection(
   return (
     activeElement !== null &&
     rootElement.contains(activeElement) &&
-    isDOMCapturingSelection(activeElement, editor)
+    (isDOMCapturingSelection(activeElement, editor) ||
+      $isSelectionCapturedInDecoratorInput(rootElement, activeElement))
   );
 }
 
@@ -1239,7 +1252,7 @@ function onBeforeInput(event: InputEvent, editor: LexicalEditor): void {
   updateEditorSync(
     editor,
     () => {
-      if (!isInputEventTargetingCapturedSelection(event, editor)) {
+      if (!$isInputEventTargetingCapturedSelection(event, editor)) {
         dispatchCommand(editor, BEFORE_INPUT_COMMAND, event);
       }
     },
@@ -1521,6 +1534,7 @@ function $handleBeforeInput(event: InputEvent): boolean {
 
     case 'insertFromComposition': {
       inputState.compositionPhase = 'idle';
+      $applyPendingCompositionFormatAfterUpdate(editor);
       const skipRedundantInsert = inputState.hadOrphanedCompositionEvents;
       inputState.hadOrphanedCompositionEvents = false;
       const prevCompositionKey = editor._compositionKey;
@@ -1659,8 +1673,8 @@ function onInput(event: InputEvent, editor: LexicalEditor): void {
   // Note that the MutationObserver may or may not have already fired,
   // but the DOM and selection may have already changed.
   // See also:
-  // - https://github.com/facebook/lexical/issues/7028
-  // - https://github.com/facebook/lexical/pull/794
+  // - https://github.com/meta/lexical/issues/7028
+  // - https://github.com/meta/lexical/pull/794
 
   // We don't want the onInput to bubble, in the case of nested editors.
   event.stopPropagation();
@@ -1674,7 +1688,7 @@ function onInput(event: InputEvent, editor: LexicalEditor): void {
   updateEditorSync(
     editor,
     () => {
-      if (!isInputEventTargetingCapturedSelection(event, editor)) {
+      if (!$isInputEventTargetingCapturedSelection(event, editor)) {
         editor.dispatchCommand(INPUT_COMMAND, event);
       }
     },
@@ -1690,6 +1704,15 @@ function $handleInput(event: InputEvent): boolean {
   const data = event.data;
   const targetRange = getTargetRange(event);
 
+  // Mobile Safari on iOS 26 commits a composition by deleting the composed
+  // text (deleteCompositionText) and inserting it again
+  // (insertFromComposition). Once the text is deleted, that insertion is not
+  // the redundant one hadOrphanedCompositionEvents skips: skipped, the
+  // composed word would be lost.
+  if (event.inputType === 'deleteCompositionText') {
+    inputState.hadOrphanedCompositionEvents = false;
+  }
+
   let handled = false;
   let rerenderText = false;
   if (data != null && $isRangeSelection(selection)) {
@@ -1699,13 +1722,13 @@ function $handleInput(event: InputEvent): boolean {
         ? getDOMSelectionPoints(domSelection, editor._rootElement)
         : null;
 
-    // formatText() (e.g. Bold during composition) clears compositionKey,
-    // but the browser still sends insertCompositionText with the
-    // committed text. The browser has already updated the DOM, so we
-    // must not re-insert via CONTROLLED_TEXT_INSERTION_COMMAND — let
+    // An update that releases the composition key while the browser
+    // composes (e.g. $setCompositionKey(null) from app code) leaves the
+    // browser still sending insertCompositionText with the committed
+    // text. The browser has already updated the DOM, so we must not
+    // re-insert via CONTROLLED_TEXT_INSERTION_COMMAND — let
     // $updateSelectedTextFromDOM sync from the DOM instead. Not gated
-    // on IS_IOS because the formatText → $setCompositionKey(null) path
-    // is platform-independent.
+    // on IS_IOS because releasing the key is platform-independent.
     const isOrphanedCompositionEnd =
       event.inputType === 'insertCompositionText' &&
       inputState.compositionPhase !== 'ending-firefox' &&
@@ -1741,6 +1764,7 @@ function $handleInput(event: InputEvent): boolean {
       if (inputState.compositionPhase === 'ending-firefox') {
         const tokenRedirected = $onCompositionEndImpl(editor, data);
         inputState.compositionPhase = 'idle';
+        $applyPendingCompositionFormatAfterUpdate(editor);
         if (tokenRedirected) {
           $addUpdateTag(COMPOSITION_END_TAG);
           $flushMutations();
@@ -1814,6 +1838,7 @@ function $handleInput(event: InputEvent): boolean {
       $onCompositionEndImpl(editor, data || undefined);
       $addUpdateTag(COMPOSITION_END_TAG);
       inputState.compositionPhase = 'idle';
+      $applyPendingCompositionFormatAfterUpdate(editor);
     }
   }
 
@@ -1835,6 +1860,8 @@ function $handleCompositionStart(event: CompositionEvent): boolean {
   const editor = getActiveEditor();
   const inputState = editor._inputState;
   const selection = $getSelection();
+  // A format change pending from a composition that never ended is dropped.
+  inputState.pendingCompositionFormat = null;
 
   if ($isRangeSelection(selection) && !editor.isComposing()) {
     inputState.compositionPhase = 'composing';
@@ -1889,9 +1916,44 @@ function $handleCompositionStart(event: CompositionEvent): boolean {
 function $handleCompositionEnd(event: CompositionEvent): boolean {
   const editor = getActiveEditor();
   editor._inputState.compositionPhase = 'idle';
+  $applyPendingCompositionFormatAfterUpdate(editor);
   $onCompositionEndImpl(editor, event.data);
   $addUpdateTag(COMPOSITION_END_TAG);
   return true;
+}
+
+/**
+ * Called where a composition ends: applies the text format change requested
+ * while the browser was composing (see $formatText) to the caret, in an update
+ * that runs after the current one. The change is read when that update runs,
+ * so updates queued by listeners of the current one can still change it.
+ */
+function $applyPendingCompositionFormatAfterUpdate(
+  editor: LexicalEditor,
+): void {
+  $onUpdate(() => {
+    if (editor._inputState.pendingCompositionFormat === null) {
+      return;
+    }
+    editor.update(() => {
+      const inputState = editor._inputState;
+      const pending = inputState.pendingCompositionFormat;
+      // A composition that app code started in the meantime keeps the
+      // change for its own end.
+      if (pending === null || inputState.compositionPhase !== 'idle') {
+        return;
+      }
+      inputState.pendingCompositionFormat = null;
+      const selection = $getSelection();
+      if ($isRangeSelection(selection) && selection.isCollapsed()) {
+        // The reconciler keeps the caret's format for the next input
+        // (markCollapsedSelectionFormat).
+        selection.setFormat(
+          mergePendingCompositionFormat(selection.format, pending),
+        );
+      }
+    });
+  });
 }
 
 function $cleanupComposedSubclass(compositionKey: NodeKey | null): void {
@@ -1904,6 +1966,8 @@ function $cleanupComposedSubclass(compositionKey: NodeKey | null): void {
   const composedNode = $getNodeByKey(compositionKey);
   if (
     !$isTextNode(composedNode) ||
+    // Exactly TextNode, which needs no replacing
+    // eslint-disable-next-line @lexical/internal/no-constant-node-type-comparison
     composedNode.getType() === 'text' ||
     $isTokenOrSegmented(composedNode) ||
     !composedNode.isAttached()
@@ -2031,9 +2095,12 @@ function onKeyDown(event: KeyboardEvent, editor: LexicalEditor): void {
     // The virtual keyboard emits Shift events for manual toggles, but not for
     // automatic capitalization. Other key events may clear this state, never
     // set it, since their shiftKey flag also reflects automatic capitalization.
+    // Opening the #+= symbols plane sends the same Shift keydown and keeps
+    // shiftKey set through the symbols until after the next Return, so Shift
+    // only counts for an Enter pressed right after it: any other key clears it.
     inputState.isShiftKeyDown =
       event.key === 'Shift' ||
-      (inputState.isShiftKeyDown && event.shiftKey && event.key !== 'CapsLock');
+      (inputState.isShiftKeyDown && event.shiftKey && event.key === 'Enter');
   }
   inputState.lastKeyDownTimeStamp = event.timeStamp;
   inputState.lastKeyCode = event.key;
@@ -2131,7 +2198,13 @@ function buildKeyDownShortcuts(): KeyDownShortcut[] {
     modifiers: CONTROL_OR_META,
     onMatch: (event, editor) => {
       const prevSelection = editor._editorState._selection;
-      if (prevSelection !== null && !$isRangeSelection(prevSelection)) {
+      // A copy or cut in an input embedded in a node's DOM is the input's.
+      // Preventing the keydown would stop the browser from firing it at all.
+      if (
+        prevSelection !== null &&
+        !$isRangeSelection(prevSelection) &&
+        !$isEventFromEmbeddedInput(event)
+      ) {
         event.preventDefault();
         dispatchCommand(editor, command, event);
       }
@@ -2303,7 +2376,16 @@ function $selectMouseDown(
 const activeNestedEditorsMap: Map<string, LexicalEditor> = new Map();
 
 function onDocumentSelectionChange(event: Event): void {
-  const domSelection = getDOMSelectionFromTarget(event.target);
+  const target = event.target;
+  // Text controls have their own selection. Their bubbling selectionchange
+  // events do not indicate a change to the document's selection.
+  if (
+    isHTMLElement(target) &&
+    (target.nodeName === 'INPUT' || target.nodeName === 'TEXTAREA')
+  ) {
+    return;
+  }
+  const domSelection = getDOMSelectionFromTarget(target);
   if (domSelection === null) {
     return;
   }
@@ -2324,7 +2406,7 @@ function onDocumentSelectionChange(event: Event): void {
   // landing inside outer's tree) never wins because we have already broken
   // out of the loop.
 
-  const ownerDocument = getDOMOwnerDocument(event.target);
+  const ownerDocument = getDOMOwnerDocument(target);
   let nextActiveEditor: LexicalEditor | null = null;
   const registration =
     ownerDocument !== null

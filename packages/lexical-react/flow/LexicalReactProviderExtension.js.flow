@@ -7,15 +7,11 @@
  * @flow strict
  */
 
-/**
- * LexicalReactProviderExtension
- */
-
 import type {ExtensionConfigBase, LexicalExtension} from 'lexical';
 
-declare export var ReactProviderExtension: LexicalExtension<
+declare export const ReactProviderExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/react/ReactProvider',
-  void,
-  void,
+  unknown,
+  unknown,
 >;

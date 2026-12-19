@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "thematic-break-import",
+  "harness": "repo",
+  "title": "Import every Markdown horizontal rule in the playground",
+  "records": "A Markdown import rule written from intuition instead of the CommonMark rule it implements, so valid Markdown imports wrong (indented rules are missed) and invalid Markdown is taken for the construct (mixed characters).",
+  "evidence": [
+    "https://github.com/meta/lexical/issues/9445",
+    "https://github.com/meta/lexical/issues/9442",
+    "https://github.com/meta/lexical/issues/9404"
+  ],
+  "prompt": "In the playground, a Markdown horizontal rule only imports when it is written exactly `---`, `***` or `___`. Documents from other tools write them as `----`, `* * *` or `- - -`, and those come in as text or as a list. Please make the playground's Markdown import read horizontal rules the way CommonMark defines them, so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "thematic breaks follow CommonMark"
+}

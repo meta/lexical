@@ -44,9 +44,11 @@ test.describe('Regression tests for #7319', () => {
           {length: count},
           () => '<hr contenteditable="false" data-lexical-decorator="true" />',
         ).join('')}
-        ${count > 0
-          ? '<div contenteditable="false" data-lexical-cursor="true"></div>'
-          : ''}
+        ${
+          count > 0
+            ? '<div contenteditable="false" data-lexical-cursor="true"></div>'
+            : ''
+        }
       `;
       await assertHTML(page, expectedHtml, expectedHtml, {
         ignoreClasses: true,
@@ -82,9 +84,11 @@ test.describe('Regression tests for #7319', () => {
               i === hrCount - 1 ? 'PlaygroundEditorTheme__hrSelected' : ''
             }" contenteditable="false" data-lexical-decorator="true" />`,
         ).join('')}
-        ${count > 0 && count < hrCount
-          ? '<div class="PlaygroundEditorTheme__blockCursor" contenteditable="false" data-lexical-cursor="true"></div>'
-          : ''}
+        ${
+          count > 0 && count < hrCount
+            ? '<div class="PlaygroundEditorTheme__blockCursor" contenteditable="false" data-lexical-cursor="true"></div>'
+            : ''
+        }
       `;
       await assertHTML(page, expectedHtml);
     }

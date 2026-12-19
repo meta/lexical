@@ -1,0 +1,146 @@
+diff --git a/packages/lexical-list/src/formatList.ts b/packages/lexical-list/src/formatList.ts
+index a828b9d77..112916ae0 100644
+--- a/packages/lexical-list/src/formatList.ts
++++ b/packages/lexical-list/src/formatList.ts
+@@ -20,7 +20,7 @@ import {
+   $getSlotHost,
+   $isBlockContainer,
+   $isElementNode,
+-  $isLeafNode,
++  $isInlineLeafNode,
+   $isParagraphNode,
+   $isRangeSelection,
+   $isTextNode,
+@@ -178,7 +178,7 @@ export function $insertList(listType: ListType): void {
+         continue;
+       }
+ 
+-      let parent = $isLeafNode(node)
++      let parent = $isInlineLeafNode(node)
+         ? node.getParent()
+         : $isListItemNode(node) && node.isEmpty()
+           ? node
+@@ -457,7 +457,7 @@ export function $removeList(): void {
+       for (let i = 0; i < nodes.length; i++) {
+         const node = nodes[i];
+ 
+-        if ($isLeafNode(node)) {
++        if ($isInlineLeafNode(node)) {
+           const listItemNode = $getNearestNodeOfType(node, ListItemNode);
+ 
+           if (listItemNode != null) {
+diff --git a/packages/lexical-react/src/shared/useCharacterLimit.ts b/packages/lexical-react/src/shared/useCharacterLimit.ts
+index c81e937df..418768a75 100644
+--- a/packages/lexical-react/src/shared/useCharacterLimit.ts
++++ b/packages/lexical-react/src/shared/useCharacterLimit.ts
+@@ -19,7 +19,7 @@ import {
+   $getSelection,
+   $getSlotHost,
+   $isElementNode,
+-  $isLeafNode,
++  $isInlineLeafNode,
+   $isRangeSelection,
+   $isTextNode,
+   $setSelection,
+@@ -208,9 +208,9 @@ export function $wrapOverflowedNodes(offset: number): void {
+     // text in via getSlotsTextContent), so the budget is advanced for them
+     // below. Element slot values need no special case: their interior is
+     // counted leaf-by-leaf like any other subtree.
+-    const isSlotValueLeaf = $isLeafNode(node) && $getSlotHost(node) !== null;
++    const isSlotValueLeaf = $isInlineLeafNode(node) && $getSlotHost(node) !== null;
+     const needsOverflowParent =
+-      $isLeafNode(node) &&
++      $isInlineLeafNode(node) &&
+       !isSlotValueLeaf &&
+       !$findMatchingParent(node, $isOverflowNode);
+ 
+diff --git a/packages/lexical-selection/src/range-selection.ts b/packages/lexical-selection/src/range-selection.ts
+index b809a20e9..66907cf80 100644
+--- a/packages/lexical-selection/src/range-selection.ts
++++ b/packages/lexical-selection/src/range-selection.ts
+@@ -21,7 +21,7 @@ import {
+   $isDecoratorNode,
+   $isElementNode,
+   $isExtendableTextPointCaret,
+-  $isLeafNode,
++  $isInlineLeafNode,
+   $isRangeSelection,
+   $isTabNode,
+   $isTextNode,
+@@ -304,7 +304,7 @@ function $isBlockLeafInElement(
+   const parent = node.getParent();
+   if (
+     parent === null ||
+-    !$isLeafNode(node) ||
++    !$isInlineLeafNode(node) ||
+     INTERNAL_isInlineContent(node) ||
+     $isBlockContainer(parent)
+   ) {
+@@ -522,7 +522,7 @@ export function $wrapNodesImpl(
+     nodes.find(
+       (node, i) =>
+         i < nodesLength &&
+-        (($isLeafNode(node) && node.getParent() !== null) ||
++        (($isInlineLeafNode(node) && node.getParent() !== null) ||
+           $isEmptyBlock(node)),
+     ) ?? nodes[0];
+   const elementMapping: Map<NodeKey, ElementNode> = new Map();
+@@ -609,7 +609,7 @@ export function $wrapNodesImpl(
+     }
+     const child = $childIn(block, nodes[i], childOf);
+     const inline = INTERNAL_isInlineContent(child);
+-    if (!inline && !$isLeafNode(child)) {
++    if (!inline && !$isInlineLeafNode(child)) {
+       // A block element in the container: its own content is wrapped.
+       units.push(null);
+       continue;
+@@ -633,7 +633,7 @@ export function $wrapNodesImpl(
+     const node = nodes[i];
+     const unit = units[i];
+ 
+-    if (unit !== null && $isLeafNode(node) && !movedNodes.has(node.getKey())) {
++    if (unit !== null && $isInlineLeafNode(node) && !movedNodes.has(node.getKey())) {
+       const parent = unit.block;
+       const parentKey = unit.key;
+ 
+diff --git a/packages/lexical/flow/Lexical.js.flow b/packages/lexical/flow/Lexical.js.flow
+index 2bcbc73af..700980cd4 100644
+--- a/packages/lexical/flow/Lexical.js.flow
++++ b/packages/lexical/flow/Lexical.js.flow
+@@ -1303,7 +1303,7 @@ declare export function $getNodeByKeyOrThrow(key: NodeKey): LexicalNode;
+  */
+ declare export function $getNodeByKeyOrThrow<N extends LexicalNode>(key: NodeKey): N;
+ declare export function $getRoot(): RootNode;
+-declare export function $isLeafNode<T = unknown>(
++declare export function $isInlineLeafNode<T = unknown>(
+   node: ?LexicalNode,
+ ): node is TextNode | LineBreakNode |  DecoratorNode<T>;
+ declare export function $setCompositionKey(
+diff --git a/packages/lexical/src/LexicalUtils.ts b/packages/lexical/src/LexicalUtils.ts
+index 4a6ba79c1..11ea3b6a0 100644
+--- a/packages/lexical/src/LexicalUtils.ts
++++ b/packages/lexical/src/LexicalUtils.ts
+@@ -443,8 +443,8 @@ export function toggleTextFormatType(
+   return newFormat;
+ }
+ 
+-/** Returns true if the given node is a leaf (TextNode, LineBreakNode, or DecoratorNode). */
+-export function $isLeafNode(
++/** Returns true if the given node is an inline leaf: a TextNode, LineBreakNode or DecoratorNode. */
++export function $isInlineLeafNode(
+   node: LexicalNode | null | undefined,
+ ): node is TextNode | LineBreakNode | DecoratorNode<unknown> {
+   return $isTextNode(node) || $isLineBreakNode(node) || $isDecoratorNode(node);
+diff --git a/packages/lexical/src/index.ts b/packages/lexical/src/index.ts
+index 3b671c3b6..92b3c452b 100644
+--- a/packages/lexical/src/index.ts
++++ b/packages/lexical/src/index.ts
+@@ -409,7 +409,7 @@ export {
+   $isElementDOMSlot,
+   $isEventFromEmbeddedInput,
+   $isInlineElementOrDecoratorNode,
+-  $isLeafNode,
++  $isInlineLeafNode,
+   $isRootOrShadowRoot,
+   $isSelectionCapturedInDecoratorInput,
+   $isShadowRootNode,

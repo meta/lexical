@@ -300,9 +300,7 @@ export class CollabElementNode {
           currIndex += insertDelta.length;
         } else {
           const sharedType = insertDelta as
-            | XmlText
-            | YMap<unknown>
-            | XmlElement;
+            XmlText | YMap<unknown> | XmlElement;
           // A delta can reference a shared type that has already been deleted
           // (e.g. while reconciling an undo against concurrent remote edits). A
           // deleted type has no `__type` and must not be materialized into the

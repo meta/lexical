@@ -28,13 +28,20 @@ export interface EmbedConfig<
   insertNode: (editor: LexicalEditor, result: TEmbedMatchResult) => void;
 }
 
-declare export var URL_MATCHER: RegExp;
-declare export var INSERT_EMBED_COMMAND: LexicalCommand<EmbedConfig<>['type']>;
+declare export const URL_MATCHER: RegExp;
 
+declare export const INSERT_EMBED_COMMAND: LexicalCommand<
+  EmbedConfig<>['type'],
+>;
+
+// $FlowFixMe[incompatible-type]
 declare export class AutoEmbedOption extends MenuOption {
+  title: string;
   onSelect: (targetNode: LexicalNode | null) => void;
   constructor(
     title: string,
-    options: {onSelect: (targetNode: LexicalNode | null) => void},
+    options: {
+      onSelect: (targetNode: LexicalNode | null) => void,
+    },
   ): void;
 }

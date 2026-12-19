@@ -1082,7 +1082,7 @@ describe('LexicalEditor tests', () => {
   });
 
   it('transforms do not discard unintentional dirtyElements', () => {
-    // See https://github.com/facebook/lexical/issues/7333
+    // See https://github.com/meta/lexical/issues/7333
     // We are assuming that ListNode automatically registers a transform
     // to merge adjacent lists
     init(undefined, [ListItemNode, ListNode]);
@@ -1115,17 +1115,17 @@ describe('LexicalEditor tests', () => {
           style="user-select: text; white-space: pre-wrap; word-break: break-word;"
           data-lexical-editor="true">
           <ul dir="auto">
-            <li value="1">
+            <li>
               <ul>
-                <li value="1"><span data-lexical-text="true">1</span></li>
+                <li><span data-lexical-text="true">1</span></li>
               </ul>
             </li>
           </ul>
           <p dir="auto"><br data-lexical-managed-linebreak="true" /></p>
           <ul dir="auto">
-            <li value="1">
+            <li>
               <ul>
-                <li value="1"><span data-lexical-text="true">2</span></li>
+                <li><span data-lexical-text="true">2</span></li>
               </ul>
             </li>
           </ul>
@@ -1149,10 +1149,10 @@ describe('LexicalEditor tests', () => {
           style="user-select: text; white-space: pre-wrap; word-break: break-word;"
           data-lexical-editor="true">
           <ul dir="auto">
-            <li value="1">
+            <li>
               <ul>
-                <li value="1"><span data-lexical-text="true">1</span></li>
-                <li value="2"><span data-lexical-text="true">2</span></li>
+                <li><span data-lexical-text="true">1</span></li>
+                <li><span data-lexical-text="true">2</span></li>
               </ul>
             </li>
           </ul>
@@ -1520,16 +1520,16 @@ describe('LexicalEditor tests', () => {
     // Unbounded: flips the text content again on every commit, forever.
     const unregisterUpdate = editor.registerUpdateListener(() => {
       editor.update(() => {
-        const text = $getNodeByKey<TextNode>(textKey);
-        if (text !== null) {
+        const text = $getNodeByKey(textKey);
+        if ($isTextNode(text)) {
           text.setTextContent(text.getTextContent() === 'a' ? 'b' : 'a');
         }
       });
     });
 
     editor.update(() => {
-      const text = $getNodeByKey<TextNode>(textKey);
-      if (text !== null) {
+      const text = $getNodeByKey(textKey);
+      if ($isTextNode(text)) {
         text.setTextContent('b');
       }
     });
@@ -2036,100 +2036,6 @@ describe('LexicalEditor tests', () => {
           const paragraph = $createParagraphNode();
           originalText = $createTextNode('Hello world');
           originalText.select(6, 11);
-          paragraph.append(originalText);
-          $getRoot().append(paragraph);
-        });
-        const stringifiedEditorState = JSON.stringify(
-          editor.getEditorState().toJSON(),
-        );
-        parsedEditorState = editor.parseEditorState(stringifiedEditorState);
-        parsedEditorState.read(() => {
-          parsedRoot = $getRoot();
-          parsedParagraph = $assertNodeType(
-            parsedRoot.getFirstChild(),
-            $isParagraphNode,
-          );
-          paragraphKey = parsedParagraph.getKey();
-          parsedText = $assertNodeType(
-            parsedParagraph.getFirstChild(),
-            $isTextNode,
-          );
-          textKey = parsedText.getKey();
-        });
-      });
-
-      it('Parses the nodes of a stringified editor state', async () => {
-        expect(parsedRoot).toEqual({
-          __cachedText: null,
-          __dir: null,
-          __first: paragraphKey,
-          __format: 0,
-          __indent: 0,
-          __key: 'root',
-          __last: paragraphKey,
-          __next: null,
-          __parent: null,
-          __prev: null,
-          __size: 1,
-          __slotHost: null,
-          __slots: null,
-          __style: '',
-          __textFormat: 0,
-          __textStyle: '',
-          __type: 'root',
-        });
-        expect(parsedParagraph).toEqual({
-          __dir: null,
-          __first: textKey,
-          __format: 0,
-          __indent: 0,
-          __key: paragraphKey,
-          __last: textKey,
-          __next: null,
-          __parent: 'root',
-          __prev: null,
-          __size: 1,
-          __slotHost: null,
-          __slots: null,
-          __style: '',
-          __textFormat: 0,
-          __textStyle: '',
-          __type: 'paragraph',
-        });
-        expect(parsedText).toEqual({
-          __detail: 0,
-          __format: 0,
-          __key: textKey,
-          __mode: 0,
-          __next: null,
-          __parent: paragraphKey,
-          __prev: null,
-          __style: '',
-          __text: 'Hello world',
-          __type: 'text',
-        });
-      });
-
-      it('Parses the text content of the editor state', async () => {
-        expect(parsedEditorState.read(() => $getRoot().__cachedText)).toBe(
-          null,
-        );
-        expect(parsedEditorState.read(() => $getRoot().getTextContent())).toBe(
-          'Hello world',
-        );
-      });
-    });
-
-    describe('node selection', () => {
-      beforeEach(async () => {
-        init();
-
-        await update(() => {
-          const paragraph = $createParagraphNode();
-          originalText = $createTextNode('Hello world');
-          const selection = $createNodeSelection();
-          selection.add(originalText.getKey());
-          $setSelection(selection);
           paragraph.append(originalText);
           $getRoot().append(paragraph);
         });

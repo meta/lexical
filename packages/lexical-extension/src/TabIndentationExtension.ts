@@ -81,8 +81,7 @@ export function registerTabIndentation(
   editor: LexicalEditor,
   maxIndent?: number | ReadonlySignal<null | number>,
   $canIndent:
-    | CanIndentPredicate
-    | ReadonlySignal<CanIndentPredicate> = $defaultCanIndent,
+    CanIndentPredicate | ReadonlySignal<CanIndentPredicate> = $defaultCanIndent,
 ) {
   return mergeRegister(
     editor.registerCommand(

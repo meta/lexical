@@ -10,8 +10,17 @@ engineStrict: true
 
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
+  # @y/y 14.0.0-rc.31 (published 2026-12-14) is the exact pin @lexical/y needs
+  # (fixes yjs/yjs#825); exempt only this version. Remove after 2026-12-21.
+  - '@y/y@14.0.0-rc.31'
   - '@lexical/*'
+  - 'flow-bin'
+  - 'flow-eslint'
+  - 'flow-estree'
+  - 'flow-parser'
+  - 'flow-transform'
   - 'lexical'
+  - 'prettier'
 
 catalog:
   yjs: '^13.6.31'
@@ -22,7 +31,7 @@ overrides:
   react-dom: '19.2.5'
   '@types/node': '26.4.1'
   postcss: '8.5.15'
-  prettier: '3.8.5'
+  prettier: '3.10.2'
   'yaml@^1': '^1.10.3'
   uuid: '>=14.0.0'
   webpack-dev-server: '>=5.2.4'

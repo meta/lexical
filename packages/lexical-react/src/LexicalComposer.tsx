@@ -58,10 +58,7 @@ const HISTORY_MERGE_OPTIONS = {tag: HISTORY_MERGE_TAG};
  * category, so it cannot be re-applied via `setEditorState` after a round-trip.
  */
 export type InitialEditorStateType =
-  | null
-  | string
-  | EditorState
-  | ((editor: LexicalEditor) => void);
+  null | string | EditorState | ((editor: LexicalEditor) => void);
 
 /**
  * The configuration passed to {@link LexicalComposer} via its `initialConfig`

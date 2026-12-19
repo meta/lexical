@@ -67,13 +67,7 @@ export function afterCloneCodeNode(node: CodeNode, prevNode: CodeNode): void {
 export const GENERATED_CODE: GeneratedJSONFactory = fields => {
   const CODE_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const CODE_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -81,13 +75,7 @@ export const GENERATED_CODE: GeneratedJSONFactory = fields => {
   };
 
   const CODE_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from CodeNode's serialization schema. Do not edit by hand. */
   function exportCodeNode(node: CodeNode): {[key: string]: unknown} {
@@ -223,17 +211,7 @@ export const GENERATED_CODEHIGHLIGHT: GeneratedJSONFactory = fields => {
 
   const CODEHIGHLIGHT_FORMAT_ALIAS = aliasTableOf(fields, 'format', 0) as {
     readonly [key: string]:
-      | 1
-      | 2
-      | 4
-      | 8
-      | 16
-      | 32
-      | 64
-      | 128
-      | 256
-      | 512
-      | 1024;
+      1 | 2 | 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512 | 1024;
   };
 
   const CODEHIGHLIGHT_MODE_SETTER = setterTableOf(fields, 'mode') as {
@@ -241,9 +219,7 @@ export const GENERATED_CODEHIGHLIGHT: GeneratedJSONFactory = fields => {
   };
 
   const CODEHIGHLIGHT_MODE_SETTER_DEFAULT = setterDefaultOf(fields, 'mode') as
-    | 0
-    | 1
-    | 2;
+    0 | 1 | 2;
 
   /** Generated from CodeHighlightNode's serialization schema. Do not edit by hand. */
   function exportCodeHighlightNode(node: CodeHighlightNode): {

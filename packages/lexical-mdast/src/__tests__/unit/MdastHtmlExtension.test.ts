@@ -6,10 +6,13 @@
  *
  */
 
-import type {BlockContent} from 'mdast';
+import type {BlockContent, Root} from 'mdast';
 
 import {
+  $createHorizontalRuleNode,
   buildEditorFromExtensions,
+  getExtensionDependencyFromEditor,
+  HorizontalRuleNode,
   type LexicalEditorWithDispose,
 } from '@lexical/extension';
 import {
@@ -26,7 +29,7 @@ import {
   ImportTextStyle,
   sel,
 } from '@lexical/html';
-import {LinkExtension} from '@lexical/link';
+import {$isLinkNode, LinkExtension} from '@lexical/link';
 import {ListExtension, ListNode} from '@lexical/list';
 import {
   $createQuoteNode,
@@ -36,6 +39,7 @@ import {
 } from '@lexical/rich-text';
 import {
   $create,
+  $createLineBreakNode,
   $createParagraphNode,
   $createTextNode,
   $getRoot,
@@ -50,19 +54,25 @@ import {
   type LexicalNode,
   type TextNode,
 } from 'lexical';
-import {describe, expect, it} from 'vitest';
+import {$assertNodeType} from 'lexical/src/__tests__/utils';
+import {fromMarkdown} from 'mdast-util-from-markdown';
+import {assert, describe, expect, it} from 'vitest';
 
 import {
   $convertFromMarkdownString,
+  $convertFromMdast,
+  $convertSelectionToMarkdownString,
   $convertToMarkdownString,
   $exportViaDOM,
   ImportContextMarkdown,
   MdastCommonMarkExtension,
   type MdastExportHandler,
   MdastExtension,
+  MdastGfmExtension,
   MdastHtmlExtension,
   MdastShadowRootQuoteExtension,
   MdastStrikethroughExtension,
+  MdastTableExtension,
   rawHtmlBlock,
   RenderContextMarkdownExport,
 } from '../../index';
@@ -717,6 +727,228 @@ describe('MdastHtmlExtension', () => {
       expect(out).toBe('press <kbd>**Ctrl**</kbd>');
       expect(importExport(out)).toBe(out);
     });
+
+    it.each(['<span>https\\://x.com</span>', 'a <b>www\\.x.com</b> b'])(
+      'keeps a URL in inline raw HTML as text with GFM: %j',
+      markdown => {
+        // The transform of MdastHtmlExtension moves the text into the HTML
+        // node, before or after the literal autolink transform runs.
+        for (const dependencies of [
+          [MdastGfmExtension, MdastHtmlExtension],
+          [MdastHtmlExtension, MdastGfmExtension],
+        ]) {
+          using editor = buildEditorFromExtensions(
+            defineExtension({dependencies, name: '[root]'}),
+          );
+          editor.update(
+            () => {
+              $convertFromMarkdownString(markdown);
+            },
+            {discrete: true},
+          );
+          editor.read(() => {
+            expect(
+              $collectTextNodes().filter(node => $isLinkNode(node.getParent())),
+            ).toEqual([]);
+          });
+        }
+      },
+    );
+
+    describe('text that GFM autolink splits', () => {
+      // The extension listed later runs its mdast transform first, so the
+      // two orders run the autolink transform after or before the HTML one.
+      const orders = [
+        [MdastCommonMarkExtension, MdastGfmExtension, MdastHtmlExtension],
+        [MdastCommonMarkExtension, MdastHtmlExtension, MdastGfmExtension],
+      ];
+      const italicLinkY = [
+        ['x ', 'italic', 'text'],
+        ['a@b.co', 'italic', 'link'],
+        [' y', 'italic', 'text'],
+      ];
+
+      it.for([
+        ['<i>x a\\@b.co y</i>', italicLinkY],
+        ['# <i>x a\\@b.co y</i>', italicLinkY],
+        [
+          '| h |\n| - |\n| <i>x a\\@b.co y</i> |',
+          [['h', '', 'text'], ...italicLinkY],
+        ],
+        ['*<i>x a\\@b.co y</i>*', italicLinkY],
+        [
+          '<i>x <b>a\\@b.co z</b> y</i>',
+          [
+            ['x ', 'italic', 'text'],
+            ['a@b.co', 'bold italic', 'link'],
+            [' z', 'bold italic', 'text'],
+            [' y', 'italic', 'text'],
+          ],
+        ],
+        [
+          '<i>x a\\@b.co</i><b>c\\@d.co y</b>',
+          [
+            ['x ', 'italic', 'text'],
+            ['a@b.co', 'italic', 'link'],
+            ['c@d.co', 'bold', 'link'],
+            [' y', 'bold', 'text'],
+          ],
+        ],
+        // A www link exists before the HTML transform runs, so nothing
+        // splits here; this row pins that it stays a link in both orders.
+        [
+          '<i>x www.a.com y</i>',
+          [
+            ['x ', 'italic', 'text'],
+            ['www.a.com', 'italic', 'link'],
+            [' y', 'italic', 'text'],
+          ],
+        ],
+      ] as const)('keeps all text of %j in both orders', ([markdown, want]) => {
+        for (const dependencies of orders) {
+          using editor = buildEditorFromExtensions(
+            defineExtension({dependencies, name: '[root]'}),
+          );
+          editor.update(
+            () => {
+              $convertFromMarkdownString(markdown);
+            },
+            {discrete: true},
+          );
+          editor.read(() => {
+            expect(
+              $collectTextNodes().map(node => [
+                node.getTextContent(),
+                (['bold', 'italic'] as const)
+                  .filter(format => node.hasFormat(format))
+                  .join(' '),
+                $isLinkNode(node.getParent()) ? 'link' : 'text',
+              ]),
+            ).toEqual(want);
+          });
+        }
+      });
+    });
+
+    it('groups the phrasing between two tags in one htmlInlineRun', () => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [MdastCommonMarkExtension, MdastHtmlExtension],
+          name: '[root]',
+        }),
+      );
+      const {registry} = getExtensionDependencyFromEditor(
+        editor,
+        MdastExtension,
+      ).output;
+      // The tree a transform that runs after the HTML one would see.
+      const tree = fromMarkdown('p <kbd>Ctrl *x*</kbd> q', {
+        extensions: registry.micromarkExtensions,
+        mdastExtensions: registry.mdastExtensions,
+      });
+      const [paragraph] = tree.children;
+      assert(paragraph.type === 'paragraph');
+      const htmlInline = paragraph.children[1];
+      assert(htmlInline.type === 'htmlInline');
+      expect(
+        htmlInline.children.map(child => [
+          child.type,
+          'children' in child ? child.children.map(({type}) => type) : [],
+        ]),
+      ).toEqual([['htmlInlineRun', ['text', 'emphasis']]]);
+    });
+
+    it('keeps a run of only whitespace between two tags', () => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [MdastCommonMarkExtension, MdastHtmlExtension],
+          name: '[root]',
+        }),
+      );
+      editor.update(
+        () => {
+          $convertFromMarkdownString('<span><i>a</i> <b>b</b></span>');
+        },
+        {discrete: true},
+      );
+      editor.read(() => {
+        expect(
+          $collectTextNodes().map(node => [
+            node.getTextContent(),
+            (['bold', 'italic'] as const)
+              .filter(format => node.hasFormat(format))
+              .join(' '),
+          ]),
+        ).toEqual([
+          ['a', 'italic'],
+          [' ', ''],
+          ['b', 'bold'],
+        ]);
+      });
+    });
+
+    it('imports the children of an htmlInlineRun past an import rule for its type', () => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            MdastCommonMarkExtension,
+            MdastHtmlExtension,
+            configExtension(MdastExtension, {
+              importRules: [{$import: () => null, type: 'htmlInlineRun'}],
+            }),
+          ],
+          name: '[root]',
+        }),
+      );
+      editor.update(
+        () => {
+          $convertFromMarkdownString('p <i>x *y*</i> q');
+        },
+        {discrete: true},
+      );
+      expect(editor.read(() => $getRoot().getTextContent())).toBe('p x y q');
+    });
+
+    it('imports a phrasing child of an htmlInline built without runs', () => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [MdastCommonMarkExtension, MdastHtmlExtension],
+          name: '[root]',
+        }),
+      );
+      const tree: Root = {
+        children: [
+          {
+            children: [
+              {type: 'text', value: 'a '},
+              {
+                children: [
+                  {children: [{type: 'text', value: 'hello'}], type: 'strong'},
+                ],
+                type: 'htmlInline',
+                value: '<i><span data-mdast-child="0">&#8203;</span></i>',
+              },
+            ],
+            type: 'paragraph',
+          },
+        ],
+        type: 'root',
+      };
+      editor.update(() => $convertFromMdast(tree), {discrete: true});
+      editor.read(() => {
+        expect(
+          $collectTextNodes().map(node => [
+            node.getTextContent(),
+            (['bold', 'italic'] as const)
+              .filter(format => node.hasFormat(format))
+              .join(' '),
+          ]),
+        ).toEqual([
+          ['a ', ''],
+          ['hello', 'bold italic'],
+        ]);
+      });
+    });
   });
 
   describe('interaction with plain spans and templates', () => {
@@ -892,6 +1124,386 @@ describe('MdastHtmlExtension', () => {
       // the sibling outside it sees the default.
       expect(editor.read(() => $getRoot().getTextContent())).toBe(
         'a saw:from-emphasis b saw:default',
+      );
+    });
+  });
+
+  it('writes a block raw HTML imports as in a cell after the table', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          MdastCommonMarkExtension,
+          MdastExtension,
+          MdastHtmlExtension,
+          MdastTableExtension,
+        ],
+        name: '[root]',
+      }),
+    );
+    editor.update(() => $convertFromMarkdownString('| a |\n| - |\n| <hr> |'), {
+      discrete: true,
+    });
+    editor.read(() => {
+      expect($convertToMarkdownString()).toBe('| a |\n| - |\n|   |\n\n***');
+    });
+  });
+
+  it('writes raw HTML embedding Markdown in a cell after the table', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          MdastCommonMarkExtension,
+          MdastExtension,
+          MdastHtmlExtension,
+          MdastTableExtension,
+          configExtension(MdastExtension, {
+            exportRules: [
+              {
+                $export: () => [rawHtmlBlock('<hr class="x">')],
+                type: HorizontalRuleNode,
+              },
+            ],
+          }),
+        ],
+        name: '[root]',
+      }),
+    );
+    editor.update(
+      () => {
+        $convertFromMarkdownString('| a |\n| - |\n| 1 |');
+        const table = $assertNodeType(
+          $getRoot().getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        const row = $assertNodeType(
+          table.getLastChildOrThrow(),
+          $isElementNode,
+        );
+        const cell = $assertNodeType(
+          row.getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        cell.append($createHorizontalRuleNode());
+      },
+      {discrete: true},
+    );
+    editor.read(() => {
+      expect($convertToMarkdownString()).toBe(
+        '| a |\n| - |\n| 1 |\n\n<hr class="x">',
+      );
+    });
+  });
+
+  it('writes raw HTML embedding Markdown in a cell paragraph after the table', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          MdastCommonMarkExtension,
+          MdastExtension,
+          MdastHtmlExtension,
+          MdastTableExtension,
+          configExtension(MdastExtension, {
+            exportRules: [
+              {
+                $export: () => [rawHtmlBlock('<hr class="x">')],
+                type: HorizontalRuleNode,
+              },
+            ],
+          }),
+        ],
+        name: '[root]',
+      }),
+    );
+    editor.update(
+      () => {
+        $convertFromMarkdownString('| a |\n| - |\n| 1 |');
+        const table = $assertNodeType(
+          $getRoot().getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        const row = $assertNodeType(
+          table.getLastChildOrThrow(),
+          $isElementNode,
+        );
+        const cell = $assertNodeType(
+          row.getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        $assertNodeType(cell.getFirstChildOrThrow(), $isElementNode).append(
+          $createHorizontalRuleNode(),
+          $createTextNode('2'),
+        );
+      },
+      {discrete: true},
+    );
+    editor.read(() => {
+      expect($convertToMarkdownString()).toBe(
+        '| a      |\n| ------ |\n| 1<br>2 |\n\n<hr class="x">',
+      );
+    });
+  });
+
+  it('keeps a block raw HTML imports as in its aligned cell paragraph', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          MdastCommonMarkExtension,
+          MdastExtension,
+          MdastHtmlExtension,
+          MdastTableExtension,
+        ],
+        name: '[root]',
+      }),
+    );
+    editor.update(
+      () => $convertFromMarkdownString('| <hr> | b |\n| :-: | - |\n| x | y |'),
+      {discrete: true},
+    );
+    editor.read(() => {
+      expect($convertToMarkdownString()).toBe(
+        '|     | b |\n| :-: | - |\n|  x  | y |\n\n***',
+      );
+    });
+  });
+
+  it('reads the pipes in raw HTML in a cell of a tree parsed with the editor’s grammar', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          MdastCommonMarkExtension,
+          MdastExtension,
+          MdastHtmlExtension,
+          MdastTableExtension,
+          LinkExtension,
+        ],
+        name: '[root]',
+      }),
+    );
+    const markdown = '| a |\n| - |\n| <a href="x\\|y">q</a> |';
+    const {registry} = getExtensionDependencyFromEditor(
+      editor,
+      MdastExtension,
+    ).output;
+    const tree = fromMarkdown(markdown, {
+      extensions: registry.micromarkExtensions,
+      mdastExtensions: registry.mdastExtensions,
+    });
+    for (const $convert of [
+      () => $convertFromMarkdownString(markdown),
+      () => $convertFromMdast(tree),
+    ]) {
+      editor.update($convert, {discrete: true});
+      editor.read(() => {
+        expect($convertToMarkdownString()).toBe(
+          '| a         |\n| --------- |\n| [q](x\\|y) |',
+        );
+      });
+    }
+  });
+
+  it('keeps the inline content of a block without a rule in its cell', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          MdastCommonMarkExtension,
+          MdastExtension,
+          MdastTableExtension,
+        ],
+        name: '[root]',
+        nodes: [CalloutNode],
+      }),
+    );
+    editor.update(
+      () => {
+        $convertFromMarkdownString('# T\n\n| a |\n| - |\n| 1 |\n\nend');
+        const table = $assertNodeType(
+          $getRoot().getChildAtIndex(1),
+          $isElementNode,
+        );
+        const row = $assertNodeType(
+          table.getLastChildOrThrow(),
+          $isElementNode,
+        );
+        const cell = $assertNodeType(
+          row.getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        cell
+          .clear()
+          .append(
+            $create(CalloutNode).append(
+              $createTextNode('a'),
+              $createTextNode('b').toggleFormat('bold'),
+              $createLineBreakNode(),
+              $createTextNode('c'),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    editor.read(() => {
+      expect($convertToMarkdownString()).toBe(
+        '# T\n\n| a           |\n| ----------- |\n| a**b**<br>c |\n\nend',
+      );
+    });
+  });
+
+  it('writes a block in a cell as its export rule does', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          MdastExtension,
+          MdastTableExtension,
+          configExtension(MdastExtension, {
+            exportRules: [
+              {
+                // The rule writes the title slot, then the body.
+                $export: (node, ctx) => [
+                  {
+                    children: ctx.exportInline(
+                      $assertNodeType($getSlot(node, 'title'), $isElementNode),
+                    ),
+                    type: 'paragraph',
+                  },
+                  ...ctx.exportBlocks($assertNodeType(node, $isElementNode)),
+                ],
+                type: 'x-callout',
+              },
+            ],
+          }),
+        ],
+        name: '[root]',
+        nodes: [CalloutNode],
+      }),
+    );
+    editor.update(
+      () => {
+        $convertFromMarkdownString('| a |\n| - |\n| b |');
+        const callout = $create(CalloutNode).append(
+          $createParagraphNode().append($createTextNode('body')),
+        );
+        $setSlot(
+          callout,
+          'title',
+          $createParagraphNode().append($createTextNode('title')),
+        );
+        const table = $assertNodeType(
+          $getRoot().getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        const row = $assertNodeType(
+          table.getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        const cell = $assertNodeType(
+          row.getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        cell.clear().append(callout);
+      },
+      {discrete: true},
+    );
+    editor.read(() => {
+      expect($convertToMarkdownString()).toBe(
+        '| title<br>body |\n| ------------- |\n| b             |',
+      );
+    });
+  });
+
+  it('writes a selection in a named slot of a block in a cell as copied in the cell', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          MdastExtension,
+          MdastHtmlExtension,
+          MdastTableExtension,
+          configExtension(MdastExtension, {
+            exportRules: [{$export: $exportViaDOM, type: 'x-callout'}],
+          }),
+        ],
+        name: '[root]',
+        nodes: [CalloutNode],
+      }),
+    );
+    editor.update(
+      () => {
+        $convertFromMarkdownString('| a |\n| - |\n| b |');
+        const title = $createTextNode('title');
+        const callout = $create(CalloutNode).append($createParagraphNode());
+        $setSlot(callout, 'title', $createParagraphNode().append(title));
+        const table = $assertNodeType(
+          $getRoot().getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        const row = $assertNodeType(
+          table.getLastChildOrThrow(),
+          $isElementNode,
+        );
+        const cell = $assertNodeType(
+          row.getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        cell.append(callout);
+        title.select(1, 4);
+      },
+      {discrete: true},
+    );
+    editor.read(() => {
+      // As copied from a callout outside a table.
+      expect($convertSelectionToMarkdownString()).toBe(
+        '<x-callout open>\n<header>\nitl\n</header>\n\n\n\n</x-callout>',
+      );
+    });
+  });
+
+  it('keeps the column of a cell whose reached content goes after the table', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          MdastExtension,
+          MdastHtmlExtension,
+          MdastTableExtension,
+          configExtension(MdastExtension, {
+            exportRules: [{$export: $exportViaDOM, type: 'x-callout'}],
+          }),
+        ],
+        name: '[root]',
+        nodes: [CalloutNode],
+      }),
+    );
+    editor.update(
+      () => {
+        $convertFromMarkdownString('| a | b |\n| - | - |\n| x | 2 |\n\nend');
+        const body = $createTextNode('body');
+        const callout = $create(CalloutNode).append(
+          $createParagraphNode().append(body),
+        );
+        $setSlot(callout, 'title', $createParagraphNode());
+        const table = $assertNodeType(
+          $getRoot().getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        const row = $assertNodeType(
+          table.getLastChildOrThrow(),
+          $isElementNode,
+        );
+        const cell = $assertNodeType(
+          row.getFirstChildOrThrow(),
+          $isElementNode,
+        );
+        cell.append(callout);
+        const selection = body.select(1, 1);
+        selection.focus.set(
+          $getRoot().getLastChildOrThrow().getKey(),
+          0,
+          'element',
+        );
+      },
+      {discrete: true},
+    );
+    editor.read(() => {
+      expect($convertSelectionToMarkdownString()).toMatch(
+        /^\| {3}\| 2 \|\n\| - \| - \|\n\n<x-callout open>/,
       );
     });
   });

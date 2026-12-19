@@ -7,6 +7,12 @@
  * @flow strict
  */
 
+import * as React from 'react';
+
 declare export function CharacterLimitPlugin(props: {
   charset: 'UTF-8' | 'UTF-16',
-}): React.Node;
+  maxLength: number,
+  renderer?: (rendererProps: {
+    remainingCharacters: number,
+  }) => React.JSX.Element,
+}): React.JSX.Element;

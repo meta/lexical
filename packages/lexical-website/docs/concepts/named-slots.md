@@ -1,14 +1,5 @@
 # Named Slots
 
-:::warning
-
-Named slots are experimental. The APIs described here are tagged
-`@experimental`, may change without a major version bump, and the
-serialization and collab formats should be treated as unstable until the
-feature is stabilized.
-
-:::
-
 Named slots let a single host node (an ElementNode or a DecoratorNode) own
 several isolated editable regions addressed by name — a Card's `title`, a
 PullQuote's `quote` and `attribution` — inside the host's own EditorState.
@@ -427,6 +418,10 @@ eagerly, so two clients
 concurrently setting *different* slot names for the first time merge
 per-entry instead of racing. Malformed or hostile remote entries are
 validated and skipped.
+
+The Yjs 14 binding, `@lexical/y`, stores each slot on its host's node under
+its own name, so slots of different names merge as well (see
+[How content is stored](../collaboration/y.md#how-content-is-stored)).
 
 :::caution
 

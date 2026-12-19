@@ -7,6 +7,22 @@
  * @flow strict
  */
 
-/**
- * LexicalTreeViewExtension
- */
+import type {LexicalExtension} from 'lexical';
+
+import {TreeView} from '@lexical/react/LexicalTreeView';
+import * as React from 'react';
+
+export type TreeViewConfig = Omit<Parameters<typeof TreeView>[0], 'editor'>;
+
+declare export function TreeViewExtensionComponent(
+  props: Partial<TreeViewConfig>,
+): React.JSX.Element;
+
+declare export const TreeViewExtension: LexicalExtension<
+  TreeViewConfig,
+  '@lexical/react/TreeView',
+  {
+    Component: typeof TreeViewExtensionComponent,
+  },
+  unknown,
+>;
