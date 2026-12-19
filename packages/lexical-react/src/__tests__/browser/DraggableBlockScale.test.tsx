@@ -34,9 +34,11 @@ const ANCHOR_WIDTH = 600;
 function Editor({
   anchorElem,
   editorRef,
+  editorZoom,
 }: {
   anchorElem: HTMLElement;
   editorRef: RefObject<LexicalEditor | null>;
+  editorZoom: number;
 }) {
   const menuRef = useRef<HTMLDivElement | null>(null);
   const targetLineRef = useRef<HTMLDivElement | null>(null);
@@ -52,7 +54,11 @@ function Editor({
       <RichTextPlugin
         contentEditable={
           <ContentEditable
-            style={{lineHeight: `${LINE_HEIGHT}px`, padding: '0 28px'}}
+            style={{
+              lineHeight: `${LINE_HEIGHT}px`,
+              padding: '0 28px',
+              ...(editorZoom !== 1 ? {zoom: editorZoom} : {}),
+            }}
           />
         }
         ErrorBoundary={({children}) => <>{children}</>}
@@ -95,9 +101,20 @@ function Editor({
 interface Case {
   scale: number;
   zoom: number;
+  // CSS zoom on the contenteditable itself.
+  editorZoom?: number;
+  // A fixed (possibly fractional) anchor height, with the content overflowing.
+  anchorHeight?: string;
+  blockCount?: number;
 }
 
-function setUp({scale, zoom}: Case) {
+function setUp({
+  scale,
+  zoom,
+  editorZoom = 1,
+  anchorHeight,
+  blockCount = 4,
+}: Case) {
   const outer = document.createElement('div');
   outer.style.transform = `scale(${scale})`;
   outer.style.transformOrigin = '0 0';
@@ -112,6 +129,9 @@ function setUp({scale, zoom}: Case) {
   const anchorElem = document.createElement('div');
   anchorElem.style.position = 'relative';
   anchorElem.style.width = `${ANCHOR_WIDTH}px`;
+  if (anchorHeight !== undefined) {
+    anchorElem.style.height = anchorHeight;
+  }
   scroller.append(anchorElem);
   outer.append(scroller);
   document.body.append(outer);
@@ -121,7 +141,13 @@ function setUp({scale, zoom}: Case) {
   const root = createRoot(container);
   const editorRef = createRef<LexicalEditor>();
   act(() => {
-    root.render(<Editor anchorElem={anchorElem} editorRef={editorRef} />);
+    root.render(
+      <Editor
+        anchorElem={anchorElem}
+        editorRef={editorRef}
+        editorZoom={editorZoom}
+      />,
+    );
   });
   onTestFinished(() => {
     act(() => {
@@ -137,8 +163,8 @@ function setUp({scale, zoom}: Case) {
         $getRoot()
           .clear()
           .append(
-            ...['one', 'two', 'three', 'four'].map(text =>
-              $createParagraphNode().append($createTextNode(text)),
+            ...Array.from({length: blockCount}, (_, i) =>
+              $createParagraphNode().append($createTextNode(`block ${i}`)),
             ),
           );
       },
@@ -241,4 +267,35 @@ describe('DraggableBlockPlugin under CSS scale (#6748)', () => {
       });
     });
   }
+  test('places the drag handle beside the hovered block with CSS zoom on the contenteditable', () => {
+    const {anchorElem, paragraphs} = setUp({editorZoom: 2, scale: 1, zoom: 1});
+    const third = paragraphs[2];
+    hover(third);
+
+    const menuRect = anchorElem
+      .querySelector<HTMLElement>(`.${MENU_CLASS}`)!
+      .getBoundingClientRect();
+    const blockRect = third.getBoundingClientRect();
+    const menuCentre = menuRect.top + menuRect.height / 2;
+    expect(menuCentre).toBeGreaterThanOrEqual(blockRect.top);
+    expect(menuCentre).toBeLessThanOrEqual(blockRect.top + LINE_HEIGHT * 2);
+  });
+
+  test('keeps an unscaled anchor with a fractional height exact far down', () => {
+    // offsetHeight rounds 100.5 to 101, which must not read as a scale.
+    const {anchorElem, paragraphs} = setUp({
+      anchorHeight: '100.5px',
+      blockCount: 80,
+      scale: 1,
+      zoom: 1,
+    });
+    const target = paragraphs[70];
+    hover(target);
+
+    const menuRect = anchorElem
+      .querySelector<HTMLElement>(`.${MENU_CLASS}`)!
+      .getBoundingClientRect();
+    const blockRect = target.getBoundingClientRect();
+    expect(menuRect.top).toBeCloseTo(blockRect.top, 0);
+  });
 });

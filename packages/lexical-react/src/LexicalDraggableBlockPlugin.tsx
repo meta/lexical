@@ -214,14 +214,26 @@ function getBlockElement(
  * on-screen pixels, while a `translate()` set on a child of `anchorElem` is in
  * the anchor's own pixels, so offsets taken from rects are divided by it.
  */
-function getTransformScale(anchorElem: HTMLElement, zoomLevel: number) {
-  const {offsetHeight} = anchorElem;
-  if (offsetHeight <= 0 || zoomLevel <= 0) {
+// offsetWidth/offsetHeight are rounded to whole pixels while the rect is not, so
+// a ratio within rounding of 1 is treated as no scale at all.
+function getScaleRatio(onScreen: number, own: number) {
+  if (own <= 0 || Math.abs(onScreen - own) < 1) {
     return 1;
   }
-  const scale =
-    anchorElem.getBoundingClientRect().height / offsetHeight / zoomLevel;
-  return Number.isFinite(scale) && scale > 0 ? scale : 1;
+  const ratio = onScreen / own;
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+}
+
+function getTransformScale(anchorElem: HTMLElement, zoomLevel: number) {
+  if (zoomLevel <= 0) {
+    return 1;
+  }
+  return (
+    getScaleRatio(
+      anchorElem.getBoundingClientRect().height,
+      anchorElem.offsetHeight,
+    ) / zoomLevel
+  );
 }
 
 function setMenuPosition(
@@ -298,8 +310,7 @@ function setTargetLine(
   // Everything here is in on-screen pixels until it is written to the line, so
   // the factor keeps any ancestor zoom along with the transform scale.
   const scale = getTransformScale(anchorElem, 1);
-  const scaleX =
-    anchorElem.offsetWidth > 0 ? anchorWidth / anchorElem.offsetWidth : 1;
+  const scaleX = getScaleRatio(anchorWidth, anchorElem.offsetWidth);
   const {marginTop, marginBottom} = getCollapsedMargins(targetBlockElem);
   let lineTop = targetBlockElemTop;
   if (mouseY >= targetBlockElemTop) {
