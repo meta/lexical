@@ -15,6 +15,7 @@ import {
   $getNodeByKey,
   $getSelection,
   $isElementNode,
+  $isInlineFormattable,
   $isTextNode,
   $normalizeSelection__EXPERIMENTAL,
   type BaseSelection,
@@ -288,7 +289,7 @@ export class TableSelection implements BaseSelection {
     const formatFlag = TEXT_TYPE_TO_FORMAT[type];
 
     const $cellHasFormat = (node: LexicalNode): boolean => {
-      if ($isTextNode(node)) {
+      if ($isTextNode(node) || $isInlineFormattable(node)) {
         return (node.getFormat() & formatFlag) !== 0;
       }
       if ($isElementNode(node)) {

@@ -6,17 +6,19 @@
  *
  */
 
-import {buildEditorFromExtensions} from '@lexical/extension';
+import {buildEditorFromExtensions, DecoratorTextNode} from '@lexical/extension';
 import {
   $createTableCellNode,
   $createTableNode,
   $createTableRowNode,
   $createTableSelectionFrom,
   $isTableSelection,
+  type TableCellNode,
   TableExtension,
   type TableNode,
 } from '@lexical/table';
 import {
+  $create,
   $createParagraphNode,
   $createTextNode,
   $getRoot,
@@ -191,5 +193,45 @@ describe('FORMAT_TEXT_COMMAND over selected table cells', () => {
 
     editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
     expect(readBold()).toEqual([true, true]);
+  });
+});
+
+describe('TableSelection.hasFormat with inline formattable nodes', () => {
+  test('reports bold on a bold decorator in a selected cell', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        afterRegistration(innerEditor) {
+          const container = document.createElement('div');
+          document.body.appendChild(container);
+          innerEditor.setRootElement(container);
+          return () => document.body.removeChild(container);
+        },
+        dependencies: [TableExtension],
+        name: 'table-selection-has-format-decorator-host',
+        nodes: [DecoratorTextNode],
+      }),
+    );
+    let cellNode: TableCellNode;
+    editor.update(
+      () => {
+        const rowNode = $createTableRowNode();
+        const tableNode = $createTableNode().append(rowNode);
+        cellNode = $createTableCellNode().append(
+          $createParagraphNode().append(
+            $create(DecoratorTextNode).setFormat(TEXT_TYPE_TO_FORMAT.bold),
+          ),
+        );
+        rowNode.append(cellNode);
+        $getRoot().clear().append(tableNode);
+        $setSelection($createTableSelectionFrom(tableNode, cellNode, cellNode));
+      },
+      {discrete: true},
+    );
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isTableSelection(selection), 'Expected a table selection');
+      expect(selection.hasFormat('bold')).toBe(true);
+      expect(selection.hasFormat('italic')).toBe(false);
+    });
   });
 });
