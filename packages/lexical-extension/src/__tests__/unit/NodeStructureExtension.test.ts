@@ -646,7 +646,7 @@ describe('NodeStructureExtension', () => {
     ]);
   });
 
-  test('a table in a list item is lifted out of the list', () => {
+  test('a list item keeps a table it holds', () => {
     using editor = build(() => {
       $getRoot().append(
         $createListNode('bullet').append(
@@ -664,14 +664,18 @@ describe('NodeStructureExtension', () => {
         ),
       );
     }, true);
-    const shapes = rootShape(editor) as unknown[];
-    // No text lost or duplicated, and the table is no longer in the list.
-    expect(JSON.stringify(shapes).match(/"[xyc]"/g)).toEqual([
-      '"x"',
-      '"c"',
-      '"y"',
+    // As a plain Lexical load keeps it: the list is not split around it.
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'x'],
+        [
+          'listitem',
+          ['table', ['tablerow', ['tablecell', ['paragraph', 'c']]]],
+        ],
+        ['listitem', 'y'],
+      ],
     ]);
-    expect((shapes as unknown[][]).map(s => s[0])).toContain('table');
   });
 
   test('a heading inside a link becomes a heading holding the link', () => {
@@ -1013,20 +1017,16 @@ describe('NodeStructureExtension', () => {
     ]);
   });
 
-  test('a block lifted out of a list item splits the list and keeps its type', () => {
-    const $h = () => $createHeadingNode('h2').append($createTextNode('h'));
+  test('a block decorator lifted out of a list item splits the list', () => {
+    const $hr = () => $createHorizontalRuleNode();
     const cases: [() => LexicalNode[], unknown[]][] = [
       [
-        () => [$h(), $createTextNode('a')],
-        [[1, 'x'], 'heading', [2, 'a', 'y']],
+        () => [$hr(), $createTextNode('a')],
+        [[1, 'x'], 'horizontalrule', [2, 'a', 'y']],
       ],
       [
-        () => [$createTextNode('a'), $h()],
-        [[1, 'x', 'a'], 'heading', [3, 'y']],
-      ],
-      [
-        () => [$createCodeNode().append($createTextNode('c'))],
-        [[1, 'x'], 'code', [2, 'y']],
+        () => [$createTextNode('a'), $hr()],
+        [[1, 'x', 'a'], 'horizontalrule', [3, 'y']],
       ],
     ];
     for (const [$item, expected] of cases) {
@@ -1035,7 +1035,45 @@ describe('NodeStructureExtension', () => {
     }
   });
 
-  test('no table, row or text is lost when blocks are lifted out of a list', () => {
+  test('a list item keeps a heading, a code block or a quote it holds', () => {
+    const cases: [() => LexicalNode[], unknown][] = [
+      [
+        () => [
+          $createHeadingNode('h2').append($createTextNode('h')),
+          $createTextNode('a'),
+        ],
+        ['listitem', ['heading', 'h'], 'a'],
+      ],
+      [
+        () => [
+          $createTextNode('a'),
+          $createCodeNode().append($createTextNode('c')),
+        ],
+        ['listitem', 'a', ['code', 'c']],
+      ],
+      [
+        () => [$createQuoteNode().append($createTextNode('q'))],
+        ['listitem', ['quote', 'q']],
+      ],
+      [
+        // A plain paragraph still becomes a line of the item.
+        () => [
+          $createParagraphNode().append($createTextNode('p')),
+          $createCodeNode().append($createTextNode('c')),
+        ],
+        ['listitem', 'p', ['code', 'c']],
+      ],
+    ];
+    for (const [$item, expected] of cases) {
+      using editor = build(() => $numbered(1, 'x', $item, 'y'), true);
+      expect(rootShape(editor)).toEqual([
+        ['list', ['listitem', 'x'], expected, ['listitem', 'y']],
+      ]);
+      expect(listValues(editor)).toEqual([[1, 2, 3]]);
+    }
+  });
+
+  test('no table, row or text is lost when a block is lifted out of a list', () => {
     const $table = (text: string) =>
       $createTableNode().append(
         $createTableRowNode().append(
@@ -1063,12 +1101,10 @@ describe('NodeStructureExtension', () => {
       'table',
       ['tablerow', ['tablecell', ['paragraph', text]]],
     ];
+    // The rule is lifted out; the tables stay in their item.
     expect(rootShape(editor)).toEqual([
       'horizontalrule',
-      ['list', ['listitem', 'x']],
-      table('t1'),
-      table('t2'),
-      ['list', ['listitem', 'y']],
+      ['list', ['listitem', 'x'], ['listitem', table('t1'), table('t2'), 'y']],
     ]);
   });
 

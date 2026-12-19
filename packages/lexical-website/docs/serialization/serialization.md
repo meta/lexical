@@ -612,9 +612,15 @@ class MentionNode extends ElementNode {
   it goes on up until it reaches a node that may hold it. Out of an inline
   element (a link, a mark), the block's inline content, and that of every
   block it holds (list items, table cells), is first wrapped in a copy of the
-  element, so its URL or comment ids stay on all of it. A horizontal rule
-  in a list item splits the list, wherever it sits in the item, and an
-  ordered list's second part starts at the next number. A list item that
+  element, so its URL or comment ids stay on all of it. A list item is the
+  exception: it keeps a block element it holds (a table, a code block, a
+  quote, a heading, a block container) where it is, as a plain load and the
+  legacy `importDOM` of an `<li>` leave it, rather than splitting the list
+  around it (an import through `DOMImportExtension` flattens a quote,
+  heading or code block in an `<li>` into the item's text and drops a
+  table); a plain paragraph in it still becomes a line of it. A horizontal rule (a
+  block decorator) in a list item splits the list, wherever it sits in the
+  item, and an ordered list's second part starts at the next number. A list item that
   holds a nested list holds nothing else, as indent and HTML import build it:
   next to other content (left by a paste into a nested list item), the
   nested list is lifted out the same way and wrapped in an item of its own,
@@ -696,8 +702,8 @@ still joins that paragraph to the block before the container.
 [`$isBlockContainer(node)`](/docs/api/modules/lexical#isblockcontainer)
 tells whether a node is one. A container that declares nothing keeps the
 usual behavior, where `$insertList` replaces the whole container with the
-list; but if it also holds a block a list item cannot hold (a quote,
-another box), the paragraph (or heading, or quote) holding the selected
+list; but if it also holds a block that is not a list item's own content
+(a quote, another box), the paragraph (or heading, or quote) holding the selected
 text becomes a list in place, inside the container, instead of the list
 being dropped.
 

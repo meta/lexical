@@ -532,13 +532,19 @@ export class Roles {
       return 'container';
     }
     const p = this.$role(parent);
-    if (p === 'line' && !parent.isShadowRoot() && this.$isNestedLine(node)) {
+    if (
+      p === 'line' &&
+      !parent.isShadowRoot() &&
+      !$keepsInLine(parent as ElementNode, node) &&
+      this.$isNestedLine(node)
+    ) {
       // A line written inside a line (an update without the normalization,
       // which then lifts it out) is stored as lines of the container, the
       // way the normalization leaves it (see Writer#$pushLine). Invariant:
-      // never as a node of its own inside the line. Why: its single sequence
-      // could only hold one line, and every later split of it would copy its
-      // text.
+      // never as a node of its own inside the line, except where the line
+      // keeps it (a heading, code block or quote in a list item, which the
+      // normalization leaves there). Why: its single sequence could only
+      // hold one line, and every later split of it would copy its text.
       return 'line';
     }
     const blocksAllowed =
@@ -610,6 +616,23 @@ export class Roles {
     }
     invariant(false, '@lexical/y: node is not attached');
   }
+}
+
+/**
+ * Whether `line` keeps `child`, a block its declared `children` do not
+ * allow, where the node structure normalization leaves it (a list item
+ * keeps a block element it holds: `ListItemNode`'s
+ * `INTERNAL_$keepsInStructure`). Such a child is stored in the line as a
+ * node of its own (`i:<type>`), as a table in a list item is, not as lines
+ * of the container.
+ */
+function $keepsInLine(line: ElementNode, child: LexicalNode): boolean {
+  const hook = (line as unknown as {INTERNAL_$keepsInStructure?: unknown})
+    .INTERNAL_$keepsInStructure;
+  return (
+    typeof hook === 'function' &&
+    (hook as (held: LexicalNode) => boolean).call(line, child) === true
+  );
 }
 
 /**

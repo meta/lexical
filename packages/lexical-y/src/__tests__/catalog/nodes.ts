@@ -698,6 +698,31 @@ export const NODE_SHAPES: readonly NodeShape[] = [
       () => $catalogList(type, 3, true),
     ),
   ]),
+  // A list whose items hold blocks, which a list item keeps: text then a
+  // table, a code block alone, a quote in an item of a nested list.
+  block(
+    'list/blocks-in-items',
+    'container',
+    [ListNode, ListItemNode],
+    '@lexical/*',
+    ['list', 'table', 'derived'],
+    () =>
+      $createListNode('number').append(
+        $createListItemNode().append($t('with a table'), $table(false)),
+        $createListItemNode().append(
+          $createCodeNode().append($t('code alone')),
+        ),
+        $createListItemNode().append(
+          $createListNode('number').append(
+            $createListItemNode().append(
+              $t('inner'),
+              $createQuoteNode().append($t('a quote')),
+            ),
+          ),
+        ),
+        $createListItemNode().append($t('last')),
+      ),
+  ),
   // Tables.
   block(
     'table/list-in-cell',
