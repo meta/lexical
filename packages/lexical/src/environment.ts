@@ -93,8 +93,29 @@ function isIOS(): boolean {
 /** Whether the current platform is iOS or iPadOS (iPhone, iPad, iPod). */
 export const IS_IOS: boolean = isIOS();
 
-/** Whether the current platform is Android. */
-export const IS_ANDROID: boolean = testUserAgent(/Android/);
+/** @__NO_SIDE_EFFECTS__ */
+function isAndroid(): boolean {
+  return (
+    testUserAgent(/Android/) ||
+    // Android browsers in "Desktop site" mode (the default on tablets) report
+    // a desktop Linux user agent, but not a desktop navigator.platform. An ARM
+    // Linux device whose primary pointer is a mouse is not matched, nor is a
+    // WebKit port (it must stay IS_SAFARI): Android browsers are Blink or
+    // Gecko. Current Chrome (ChromeOS too) and Firefox 123+ report
+    // "Linux x86_64" on desktop Linux whatever the CPU, so outside Android
+    // only an older browser, or one whose platform is overridden, on ARM Linux
+    // with a touch screen as its primary pointer is matched.
+    (testPlatform(/^Linux (arm|aarch64)/) &&
+      testUserAgent(/Chrome\/|Firefox\//) &&
+      // eslint-disable-next-line no-restricted-syntax
+      typeof window.matchMedia === 'function' &&
+      // eslint-disable-next-line no-restricted-syntax
+      window.matchMedia('(pointer: coarse)').matches)
+  );
+}
+
+/** Whether the current platform is Android, including a browser in "Desktop site" mode. */
+export const IS_ANDROID: boolean = isAndroid();
 
 /** Whether the current browser is Safari (excludes Android WebView which has a similar UA string). */
 export const IS_SAFARI: boolean =

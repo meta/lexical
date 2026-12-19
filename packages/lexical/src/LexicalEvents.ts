@@ -81,6 +81,7 @@ import {
 } from '.';
 import {
   CAN_USE_BEFORE_INPUT,
+  IS_ANDROID,
   IS_ANDROID_CHROME,
   IS_APPLE,
   IS_APPLE_WEBKIT,
@@ -117,8 +118,10 @@ import {
   $internalRefreshSelectionFormatAndStyle,
   $internalResolveSelectionPoint,
   $isSameFrame,
+  $isTextInsertionRedirected,
   $prepareCompositionTarget,
   mergePendingCompositionFormat,
+  type PointType,
   type RangeSelection,
 } from './LexicalSelection';
 import {
@@ -289,7 +292,13 @@ function $shouldPreventDefaultAndInsertText(
       (anchorNode.getFormat() !== selection.format ||
         anchorNode.getStyle() !== selection.style)) ||
     // One last set of heuristics to check against.
-    $shouldInsertTextAfterOrBeforeTextNode(selection, anchorNode)
+    $shouldInsertTextAfterOrBeforeTextNode(
+      selection,
+      anchorNode,
+      !isBeforeInput &&
+        isDOMTextNode(domAnchorNode) &&
+        (domAnchorNode.nodeValue || '').startsWith(text, anchor.offset),
+    )
   );
 }
 
@@ -1863,7 +1872,36 @@ function $handleCompositionStart(event: CompositionEvent): boolean {
   // A format change pending from a composition that never ended is dropped.
   inputState.pendingCompositionFormat = null;
 
+  // Android keyboards recompose the word before the caret. When the caret sits
+  // right after an inline element that takes no text after it (a LinkNode),
+  // that word is the element's text: compose at its end, and move the composed
+  // text out when the composition ends ($moveComposedTextOutOfParent).
+  if (
+    IS_ANDROID_CHROME &&
+    $isRangeSelection(selection) &&
+    !editor.isComposing() &&
+    selection.isCollapsed() &&
+    selection.anchor.type === 'element' &&
+    selection.anchor.offset > 0
+  ) {
+    const before = selection.anchor
+      .getNode()
+      .getChildAtIndex(selection.anchor.offset - 1);
+    if (
+      $isElementNode(before) &&
+      before.isInline() &&
+      !before.canInsertTextAfter()
+    ) {
+      const last = before.getLastDescendant();
+      if ($isTextNode(last) && last.getParent() === before) {
+        // Moves this selection in place; its format and style are kept.
+        last.select();
+      }
+    }
+  }
+
   if ($isRangeSelection(selection) && !editor.isComposing()) {
+    inputState.compositionEdge = null;
     inputState.compositionPhase = 'composing';
     inputState.hadOrphanedCompositionEvents = false;
     const anchor = selection.anchor;
@@ -1885,10 +1923,15 @@ function $handleCompositionStart(event: CompositionEvent): boolean {
         (node.getFormat() !== selection.format ||
           ($isTextNode(node) && node.getStyle() !== selection.style))) ||
       ($isTextNode(node) &&
-        ($isTokenOrSegmented(node) ||
-          (anchor.offset === 0 && !node.canInsertTextBefore()) ||
-          (anchor.offset === node.getTextContentSize() &&
-            !node.canInsertTextAfter())))
+        $isTextInsertionRedirected(
+          node,
+          anchor.offset,
+          // Android keyboards recompose the word before the caret, inside the
+          // parent: moving the caret out of it loses the text. Only an inline
+          // parent (a link) is left: out of a block, the text would go into
+          // the block's parent (the root).
+          !IS_ANDROID && node.getParentOrThrow().isInline(),
+        ))
     ) {
       // Prepare a text node for the native composition. Desktop WebKit uses
       // the rendered composition suffix instead of adding a placeholder to
@@ -1907,6 +1950,23 @@ function $handleCompositionStart(event: CompositionEvent): boolean {
       if ($isRangeSelection(updatedSelection)) {
         $setCompositionKey(updatedSelection.anchor.key);
       }
+    } else if (
+      IS_ANDROID_CHROME &&
+      $isTextNode(node) &&
+      selection.isCollapsed() &&
+      anchor.offset === node.getTextContentSize() &&
+      $isAtInlineParentEdge(node, anchor.offset)
+    ) {
+      // The composition stays inside a parent that takes no text at this
+      // edge (Android keyboards recompose the word before the caret, so it
+      // cannot be moved out now). Remember the text it started with, so the
+      // composed text can be moved out of the parent when it ends.
+      inputState.compositionEdge = {
+        format: selection.format,
+        key: node.getKey(),
+        style: selection.style,
+        text: node.getTextContent(),
+      };
     }
   }
 
@@ -1992,6 +2052,13 @@ function $cleanupComposedSubclass(compositionKey: NodeKey | null): void {
 function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
   const compositionKey = editor._compositionKey;
   $setCompositionKey(null);
+  const inputState = editor._inputState;
+  const edge =
+    inputState.compositionEdge !== null &&
+    inputState.compositionEdge.key === compositionKey
+      ? inputState.compositionEdge
+      : null;
+  inputState.compositionEdge = null;
 
   // Handle termination of composition.
   if (compositionKey !== null && data != null) {
@@ -2045,6 +2112,7 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
           const focus = selection.focus;
           selection.anchor.set(focus.key, focus.offset, focus.type);
         }
+        $moveComposedTextOutOfParent(edge);
         dispatchCommand(editor, KEY_ENTER_COMMAND, null);
         $cleanupComposedSubclass(compositionKey);
         return false;
@@ -2070,7 +2138,94 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
 
   $updateSelectedTextFromDOM(true, editor, data);
   $cleanupComposedSubclass(compositionKey);
+  $moveComposedTextOutOfParent(edge);
   return false;
+}
+
+/**
+ * Whether `$isTextInsertionRedirected` holds at this offset of a text node
+ * and the node's parent is inline (a LinkNode). The composed text is moved
+ * only then: with a block parent, `$insertText` could put it into the block's
+ * parent (the root).
+ */
+function $isAtInlineParentEdge(node: TextNode, offset: number): boolean {
+  return (
+    node.getParentOrThrow().isInline() &&
+    $isTextInsertionRedirected(node, offset)
+  );
+}
+
+/**
+ * Android Chrome: a composition that started where `$isAtInlineParentEdge`
+ * holds (the end of a LinkNode's text) has ended. Put the text it added
+ * back through RangeSelection.insertText at that edge, with the caret format of
+ * the composition start, which places it as typing would. Nothing moves when
+ * the composition changed the text it started with (an autocorrection), or when
+ * the edge no longer redirects. A selection point in the added text moves with
+ * it; any other selection is kept.
+ */
+function $moveComposedTextOutOfParent(
+  edge: LexicalEditor['_inputState']['compositionEdge'],
+): void {
+  if (edge === null) {
+    return;
+  }
+  const node = $getNodeByKey(edge.key);
+  if (!$isTextNode(node) || !node.isAttached()) {
+    return;
+  }
+  const text = node.getTextContent();
+  if (text.length <= edge.text.length || !text.startsWith(edge.text)) {
+    return;
+  }
+  const added = text.slice(edge.text.length);
+  const edgeOffset = edge.text.length;
+  const before = $getSelection();
+  const saved = before === null ? null : before.clone();
+  node.setTextContent(edge.text);
+  if (!$isAtInlineParentEdge(node, edgeOffset)) {
+    node.setTextContent(text);
+    return;
+  }
+  const insertion = node.select(edgeOffset, edgeOffset);
+  insertion.format = edge.format;
+  insertion.style = edge.style;
+  insertion.insertText(added);
+  if (saved === null) {
+    // There was no selection: insertText made one; drop it again.
+    $setSelection(null);
+    return;
+  }
+  const after = $getSelection();
+  if (!$isRangeSelection(after)) {
+    return;
+  }
+  // The inserted text ends at the caret insertText left.
+  const end = after.anchor;
+  const movePoint = (point: PointType): void => {
+    if (point.key === node.getKey() && point.offset > edgeOffset) {
+      point.set(end.key, end.offset - text.length + point.offset, 'text');
+    }
+  };
+  if ($isRangeSelection(saved)) {
+    const atEnd =
+      saved.isCollapsed() &&
+      saved.anchor.key === node.getKey() &&
+      saved.anchor.offset === text.length;
+    if (atEnd) {
+      // Keep the caret insertText left, with the style of the moved word,
+      // unless the caret got another style during the composition. A
+      // selectionchange gives the caret the style of the text it is in (the
+      // link's), so only a style other than that one was set on purpose.
+      if (saved.style !== node.getStyle()) {
+        after.style = saved.style;
+      }
+      return;
+    }
+    movePoint(saved.anchor);
+    movePoint(saved.focus);
+  }
+  $setSelection(saved);
 }
 
 function onCompositionEnd(
