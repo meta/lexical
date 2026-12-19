@@ -1411,6 +1411,57 @@ describe('repo harness', () => {
       expect(audit.tools).toEqual({Bash: 3, Edit: 2, Refused: 2});
     });
 
+    it('reads a real session whose cells Codex printed as tool_call items (codex-cli 0.177.4)', () => {
+      // An app session on gpt-6.1-sol, its folder rewritten as /workspace and
+      // its user's name as dev, long outputs trimmed. Codex printed each
+      // code-mode cell as `{"type": "tool_call", "tool": "exec"}`.
+      const events = fixture('codex-tool-call.jsonl');
+      const rollout = fixture('codex-tool-call.rollout.jsonl');
+      expect(
+        events.filter(line => line.includes('"type":"tool_call"')).length,
+      ).toBe(14);
+      const {lines, problem} = codexTranscript({
+        events,
+        model: 'gpt-6.1-sol',
+        rollout,
+        workspace: '/workspace',
+      });
+      expect(problem).toBeNull();
+      const transcript = parseTranscript(lines);
+      expect(transcript).toMatchObject({isError: false});
+      expect(transcript?.tokens).toBeGreaterThan(0);
+      expect(
+        (transcript?.calls ?? [])
+          .filter(call => call.tool === 'Bash')
+          .map(call => call.input),
+      ).toEqual(
+        expect.arrayContaining([
+          {command: 'npm run typecheck', cwd: '/workspace'},
+        ]),
+      );
+      const audit = auditTranscript(lines, {
+        home: '/home/dev',
+        ownRoots: [],
+        sensitiveRoots: ['/repo'],
+        workspace: '/workspace',
+      });
+      expect(audit.violations).toEqual([]);
+      expect(audit.warnings).toEqual([]);
+      expect(audit.tools).toEqual({Bash: 7, Edit: 2});
+      // Each printed tool call must be in the rollout.
+      const cell = rollout.findIndex(line =>
+        line.includes('"type":"custom_tool_call"'),
+      );
+      expect(
+        codexTranscript({
+          events,
+          model: 'gpt-6.1-sol',
+          rollout: rollout.filter((_, index) => index !== cell),
+          workspace: '/workspace',
+        }).problem,
+      ).toMatch(/lacks a (command|tool call) Codex printed/);
+    });
+
     const thread = 'thread-1';
     const meta = JSON.stringify({payload: {id: thread}, type: 'session_meta'});
     const response = (payload: object) =>
