@@ -3269,10 +3269,14 @@ export function $internalResolveSelectionPoint(
       );
     } else if (
       editor._slotsUsed &&
-      $isElementNode(resolvedNode) &&
+      resolvedNode !== null &&
       $getSlotHostKey(resolvedNode) !== null &&
       editor.getElementByKey(resolvedNode.getKey()) === childDOM
     ) {
+      if (!$isElementNode(resolvedNode)) {
+        // A decorator slot has no editable range inside it.
+        return null;
+      }
       // The unkeyed slot container wraps just the slot value. Resolve
       // its offsets to that value's edges instead of walking up to a
       // host that may have no parent (e.g. the root).
@@ -3357,6 +3361,10 @@ export function $internalResolveSelectionPoint(
         // value itself has no parent to anchor in. Non-slotted leaves anchor
         // in their own parent as before.
         const slotHost = $getSlotHost(resolvedElement);
+        if (slotHost !== null && slotHost.getParent() === null) {
+          // A root or slotted host has no parent to anchor beside.
+          return null;
+        }
         const anchorNode = slotHost !== null ? slotHost : resolvedElement;
         const index = anchorNode.getIndexWithinParent();
         // For wrap patterns (slot exposes an inner content element via
@@ -3631,6 +3639,31 @@ function $internalResolveSelectionPoints(
     !isSelectionWithinEditor(editor, anchorDOM, focusDOM)
   ) {
     return null;
+  }
+  // A read-only drag can start at the outer edge of a root slot and
+  // extend away from it. Anchor in the body in that case, or clamping
+  // into the slot would collapse a non-empty body selection.
+  if (
+    editor._slotsUsed &&
+    !editor.isEditable() &&
+    anchorDOM !== focusDOM &&
+    isHTMLElement(anchorDOM) &&
+    anchorDOM.hasAttribute('data-lexical-slot') &&
+    anchorDOM.parentNode !== null &&
+    anchorDOM.parentNode === editor.getRootElement()
+  ) {
+    const forward = isDOMPointAtOrAfter(
+      anchorDOM,
+      anchorOffset,
+      focusDOM,
+      focusOffset,
+    );
+    if (anchorOffset === (forward ? anchorDOM.childNodes.length : 0)) {
+      anchorOffset =
+        getIndexOfChildContaining(anchorDOM.parentNode, anchorDOM) +
+        (forward ? 1 : 0);
+      anchorDOM = anchorDOM.parentNode;
+    }
   }
   const resolvedAnchor = $internalResolveSelectionPoint(
     anchorDOM,

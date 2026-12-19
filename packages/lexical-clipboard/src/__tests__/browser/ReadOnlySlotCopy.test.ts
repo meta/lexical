@@ -40,9 +40,9 @@ function setupEditor(mountNote = true) {
     editor.dispose();
     root.remove();
   });
-  if (mountNote) {
-    mountSlotContainer(editor, 'root', 'note', root);
-  }
+  const container = mountNote
+    ? mountSlotContainer(editor, 'root', 'note', root)
+    : null;
   const selection = window.getSelection();
   const body = editor.getElementByKey(keys.body)?.firstChild;
   const note = editor.getElementByKey(keys.note)?.firstChild;
@@ -60,7 +60,7 @@ function setupEditor(mountNote = true) {
     return {data, event};
   }
 
-  return {body, copy, note, root, selection};
+  return {body, container, copy, note, root, selection};
 }
 
 describe('copy in a read-only editor with a root slot', () => {
@@ -101,6 +101,49 @@ describe('copy in a read-only editor with a root slot', () => {
       expect(data.types).toHaveLength(0);
     },
   );
+
+  test.each([
+    [0, 'No'],
+    [1, 'te'],
+  ] as const)(
+    'keeps Lexical data up to offset %i of the note container',
+    (offset, expected) => {
+      const {container, copy, note, selection} = setupEditor();
+      assert(container);
+      selection.setBaseAndExtent(note, 2, container, offset);
+      const {data, event} = copy();
+      expect(event.defaultPrevented).toBe(true);
+      expect(data.getData('text/plain')).toBe(expected);
+      expect(data.types).toContain('application/x-lexical-editor');
+    },
+  );
+
+  test.each(['body', 'container'] as const)(
+    'keeps Lexical data when a drag from the %s only touches a trailing slot',
+    start => {
+      const {body, container, copy, root, selection} = setupEditor();
+      assert(container);
+      root.append(container);
+      if (start === 'body') {
+        selection.setBaseAndExtent(body, 2, container, 0);
+      } else {
+        selection.setBaseAndExtent(container, 0, body, 2);
+      }
+      const {data, event} = copy();
+      expect(event.defaultPrevented).toBe(true);
+      expect(data.getData('text/plain')).toBe('dy');
+      expect(data.types).toContain('application/x-lexical-editor');
+    },
+  );
+
+  test('leaves a body range including the whole trailing slot to the browser', () => {
+    const {body, container, copy, root, selection} = setupEditor();
+    assert(container);
+    root.append(container);
+    selection.setBaseAndExtent(body, 2, container, 1);
+    expect(selection.toString().replace(/\s/g, '')).toBe('dyNote');
+    expect(copy().event.defaultPrevented).toBe(false);
+  });
 
   test.each(['body', 'note'] as const)(
     'still writes Lexical data for a selection inside the %s',

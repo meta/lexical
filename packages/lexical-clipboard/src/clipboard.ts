@@ -813,35 +813,47 @@ export async function copyToClipboard(
   });
 }
 
+function $getCopyEndpoint(dom: Node, range: Range | null): LexicalNode | null {
+  // A slot container has no key. Count an endpoint on it as inside
+  // the slot only if the range actually includes part of the value.
+  if (
+    isHTMLElement(dom) &&
+    dom.hasAttribute('data-lexical-slot') &&
+    dom.firstChild &&
+    range &&
+    range.intersectsNode(dom.firstChild)
+  ) {
+    dom = dom.firstChild;
+  }
+  return $getNearestNodeFromDOMNode(dom);
+}
+
 function $crossesSlotBoundary(
   editor: LexicalEditor,
   domSelection: Selection,
   anchorDOM: Node,
   focusDOM: Node,
 ): boolean {
-  const anchor = $getNearestNodeFromDOMNode(anchorDOM);
-  const focus = $getNearestNodeFromDOMNode(focusDOM);
+  const range = getDOMSelectionRange(domSelection, editor.getRootElement());
+  const anchor = $getCopyEndpoint(anchorDOM, range);
+  const focus = $getCopyEndpoint(focusDOM, range);
   if (anchor && focus && $getSlotFrame(anchor) !== $getSlotFrame(focus)) {
     return true;
   }
   // A range ending on the root can enclose an entire slot even when
   // neither endpoint is inside it. Ignore hidden, unmounted slots.
   const root = $getRoot();
-  if (!root.is(anchor) && !root.is(focus)) {
-    return false;
-  }
-  const range = getDOMSelectionRange(domSelection, editor.getRootElement());
-  if (!range) {
+  if (!range || (!root.is(anchor) && !root.is(focus))) {
     return false;
   }
   for (const name of $getSlotNames(root)) {
     const slot = $getSlot(root, name);
     const dom = slot && editor.getElementByKey(slot.getKey());
-    const container = dom && dom.parentElement;
     if (
-      container &&
-      container.style.display !== 'none' &&
-      range.intersectsNode(container)
+      dom &&
+      dom.parentElement &&
+      dom.parentElement.style.display !== 'none' &&
+      range.intersectsNode(dom)
     ) {
       return true;
     }
