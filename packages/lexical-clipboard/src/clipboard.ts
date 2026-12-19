@@ -813,7 +813,26 @@ export async function copyToClipboard(
   });
 }
 
-function $getCopyEndpoint(dom: Node, range: Range | null): LexicalNode | null {
+function $getCopyEndpoint(
+  editor: LexicalEditor,
+  dom: Node,
+  range: Range | null,
+): LexicalNode | null {
+  // A root offset immediately outside a slot can still end a selection
+  // wholly inside it. Only use that slot if Lexical selected it too.
+  if (
+    range &&
+    dom === editor.getRootElement() &&
+    range.startContainer !== range.endContainer
+  ) {
+    const frame = $getSelectionSlotFrame($getSelection());
+    const slotDOM = frame && editor.getElementByKey(frame.getKey());
+    const index =
+      range.startContainer === dom ? range.startOffset : range.endOffset - 1;
+    if (slotDOM && dom.childNodes[index] === slotDOM.parentElement) {
+      return frame;
+    }
+  }
   // A slot container has no key. Count an endpoint on it as inside
   // the slot only if the range actually includes part of the value.
   if (
@@ -835,8 +854,8 @@ function $crossesSlotBoundary(
   focusDOM: Node,
 ): boolean {
   const range = getDOMSelectionRange(domSelection, editor.getRootElement());
-  const anchor = $getCopyEndpoint(anchorDOM, range);
-  const focus = $getCopyEndpoint(focusDOM, range);
+  const anchor = $getCopyEndpoint(editor, anchorDOM, range);
+  const focus = $getCopyEndpoint(editor, focusDOM, range);
   if (anchor && focus && $getSlotFrame(anchor) !== $getSlotFrame(focus)) {
     return true;
   }

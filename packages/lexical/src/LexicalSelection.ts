@@ -3262,32 +3262,36 @@ export function $internalResolveSelectionPoint(
     }
     resolvedNode = $getNodeFromDOM(childDOM);
 
-    if ($isTextNode(resolvedNode)) {
-      resolvedOffset = $getTextNodeOffset(
-        resolvedNode,
-        moveSelectionToEnd ? 'next' : 'previous',
-      );
-    } else if (
+    if (
       editor._slotsUsed &&
       resolvedNode !== null &&
       $getSlotHostKey(resolvedNode) !== null &&
       editor.getElementByKey(resolvedNode.getKey()) === childDOM
     ) {
-      if (!$isElementNode(resolvedNode)) {
-        // A decorator slot has no editable range inside it.
+      // The unkeyed slot container wraps just the slot value. Resolve
+      // its offsets to the edges of the slotted element.
+      if ($isElementNode(resolvedNode)) {
+        return [
+          $createPoint(
+            resolvedNode.getKey(),
+            moveSelectionToEnd ? resolvedNode.getChildrenSize() : 0,
+            'element',
+          ),
+          dirty,
+        ];
+      }
+      // A decorator falls through to the host's normal caret resolution
+      // unless the host has no parent to anchor beside.
+      const host = $getSlotHost(resolvedNode);
+      if (host !== null && host.getParent() === null) {
         return null;
       }
-      // The unkeyed slot container wraps just the slot value. Resolve
-      // its offsets to that value's edges instead of walking up to a
-      // host that may have no parent (e.g. the root).
-      return [
-        $createPoint(
-          resolvedNode.getKey(),
-          moveSelectionToEnd ? resolvedNode.getChildrenSize() : 0,
-          'element',
-        ),
-        dirty,
-      ];
+    }
+    if ($isTextNode(resolvedNode)) {
+      resolvedOffset = $getTextNodeOffset(
+        resolvedNode,
+        moveSelectionToEnd ? 'next' : 'previous',
+      );
     } else {
       let resolvedElement = $getNodeFromDOM(dom);
       // Ensure resolvedElement is actually a element.

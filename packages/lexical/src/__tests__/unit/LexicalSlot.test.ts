@@ -2714,6 +2714,48 @@ describe('named-slots: selection resolution at slot boundaries', () => {
     },
   );
 
+  test.each([
+    [0, 0],
+    [1, 4],
+  ])(
+    'a caret at offset %i of a decorator slot container resolves in the host text',
+    (offset, expected) => {
+      using editor = createSlotEditor();
+      let hostKey = '';
+      let textKey = '';
+      editor.update(
+        () => {
+          const text = $createTextNode('Host');
+          const host = $createParagraphNode().append(text);
+          $setSlot(
+            host,
+            'media',
+            $createTestDecoratorNode().setIsInline(false),
+          );
+          $getRoot().append(host);
+          hostKey = host.getKey();
+          textKey = text.getKey();
+        },
+        {discrete: true},
+      );
+      const container = mountSlotContainer(
+        editor,
+        hostKey,
+        'media',
+        editor.getElementByKey(hostKey)!,
+      );
+      assert(container);
+      const selection = resolveCaret(editor, container, offset);
+      assert(selection);
+      expect(selection.isCollapsed()).toBe(true);
+      expect(selection.anchor).toMatchObject({
+        key: textKey,
+        offset: expected,
+        type: 'text',
+      });
+    },
+  );
+
   test('a block decorator in a root slot has no range caret', () => {
     using editor = createSlotEditor();
     editor.update(

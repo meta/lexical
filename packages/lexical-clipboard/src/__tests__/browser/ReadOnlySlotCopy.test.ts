@@ -136,6 +136,31 @@ describe('copy in a read-only editor with a root slot', () => {
     },
   );
 
+  test('keeps Lexical data from the last note to the end of the root', () => {
+    const {container, copy, note, root, selection} = setupEditor();
+    assert(container);
+    root.append(container);
+    selection.setBaseAndExtent(note, 2, root, root.childNodes.length);
+    const {data, event} = copy();
+    expect(event.defaultPrevented).toBe(true);
+    expect(data.getData('text/plain')).toBe('te');
+    expect(data.types).toContain('application/x-lexical-editor');
+  });
+
+  test('leaves the copy to the browser when the root anchor selects the body in Lexical', () => {
+    const {copy, note, root, selection} = setupEditor();
+    selection.setBaseAndExtent(root, 0, note, 2);
+    expect(selection.toString().trim()).toBe('No');
+    expect(copy().event.defaultPrevented).toBe(false);
+  });
+
+  test('leaves a copy from a leading note through the body to the browser', () => {
+    const {copy, note, root, selection} = setupEditor();
+    selection.setBaseAndExtent(note, 2, root, root.childNodes.length);
+    expect(selection.toString().replace(/\s/g, '')).toBe('teBody');
+    expect(copy().event.defaultPrevented).toBe(false);
+  });
+
   test('leaves a body range including the whole trailing slot to the browser', () => {
     const {body, container, copy, root, selection} = setupEditor();
     assert(container);
