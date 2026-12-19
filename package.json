@@ -219,7 +219,7 @@
     "y-websocket": "^2.1.0"
   },
   "dependencies": {
-    "semver": "^7.7.4",
+    "semver": "^7.8.6",
     "yjs": "^13.6.31"
   },
   "browserslist": [
