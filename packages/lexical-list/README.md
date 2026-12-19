@@ -32,8 +32,9 @@ an item of its own, the shape indent builds) or a body. The body declares
 `children: 'block'` and is always a shadow root, so a table in a list item
 stays in the item without breaking the rule that blocks sit only under a root
 or a shadow root. `ListExtension` registers it. With it, inserting a table at
-a caret in a list item's text puts the table in the item's body (at the start
-of the text, or in an empty item, the list is split around it as before), the HTML
+a caret in a list item's text puts the table at the start of the item's body
+(at the start of the text, or in an empty item, the list is split around it as
+before), the HTML
 importer puts an `<li>`'s blocks after its text in a body
 (`<li><p>text</p></li>` is still plain item text), and `NodeStructureExtension`
 puts a block it finds in a list item into the item's body instead of splitting
@@ -43,8 +44,13 @@ class `list.listitemBody`.
 
 Enter at the end of an item's text adds an item after it (its body stays with
 it), and Enter in the empty last paragraph of a body leaves it for a new item.
-Backspace at the start of the body's first paragraph, or Delete at the end of
-the item's text, joins that paragraph to the item's text.
+No edit at the boundary of the item's text and its body moves text across it,
+as at the boundaries of table cells: Backspace at the start of the body's first
+paragraph moves the caret to the end of the item's text (an empty first
+paragraph is removed), and Delete at the end of the item's text moves it into
+the body. A collaborator's concurrent typing on either side stays where it was
+typed. Inserting a block in the middle of the item's text puts it at the start
+of the body and leaves the text whole.
 
 In a check list the body is inside the item's `<li role="checkbox">`, whose
 children assistive technology treats as presentational, so a table there is

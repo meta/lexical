@@ -279,7 +279,7 @@ describe('wrap, not lift', () => {
 });
 
 describe('inserting a block at a caret in a holder with a body', () => {
-  test('goes into the body; the text after the caret follows it', () => {
+  test('goes at the start of the body; the text stays whole in the holder', () => {
     using editor = build();
     load(editor, () => [$put($create(Note), [$createTextNode('abcd')])]);
     editor.update(
@@ -292,11 +292,11 @@ describe('inserting a block at a caret in a holder with a body', () => {
     expect(editor.read(() => $getRoot().getChildren().map(shape))).toEqual([
       [
         'test-note',
-        'ab',
+        'abcd',
         [
           'test-note-body',
           ['test-plain-box', ['paragraph', 'box']],
-          ['paragraph', 'cd'],
+          ['paragraph'],
         ],
       ],
     ]);

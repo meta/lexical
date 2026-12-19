@@ -47,6 +47,7 @@ import {
   ListItemNode,
   ListNode,
   type ListType,
+  registerList,
 } from '@lexical/list';
 import {$createHeadingNode} from '@lexical/rich-text';
 import {
@@ -54,6 +55,7 @@ import {
   $createTableNode,
   $createTableRowNode,
 } from '@lexical/table';
+import {$insertNodeToNearestRoot} from '@lexical/utils';
 import * as Y from '@y/y';
 import {
   $createParagraphNode,
@@ -64,6 +66,7 @@ import {
   $isTextNode,
   $setState,
   defineExtension,
+  DELETE_CHARACTER_COMMAND,
   type ElementNode,
   type LexicalNode,
   type SerializedLexicalNode,
@@ -754,4 +757,122 @@ describe('edits around a body are marker writes: the stored body is kept', () =>
       expect(a.read(() => $getRoot().getTextContent())).toContain('note!');
     });
   }
+});
+
+// Edits at the boundary of a list item's text and its body never move text
+// between the item's line and the body: a move between containers is a
+// delete and a copy, which a collaborator's concurrent edit of the moved
+// text does not follow, so that edit would be lost or land elsewhere. D147.
+describe('edits at the boundary of an item and its body keep a collaborator’s typing', () => {
+  const $labelAndBody =
+    (...paragraphs: string[]) =>
+    () =>
+      $getRoot().append(
+        $createListNode('bullet').append(
+          $createListItemNode().append(
+            $createTextNode('head tail'),
+            $createListItemBodyNode().append(
+              ...paragraphs.map(text =>
+                $createParagraphNode().append($createTextNode(text)),
+              ),
+            ),
+          ),
+        ),
+      );
+  const $label = () => $item(0).getFirstChild() as LexicalNode;
+  const $bodyText = (i: number) => $body().getAllTextNodes()[i];
+  /** Runs `$fn` with the list's commands registered, as the editor has. */
+  const $withList = ($fn: () => void) => () => {
+    const unregister = registerList($getEditor());
+    try {
+      $fn();
+    } finally {
+      unregister();
+    }
+  };
+
+  test('forward Delete at the end of the item text, while a collaborator types in the body’s first paragraph', async () => {
+    const {a, b, peers, offline, sync} = await setup($labelAndBody('foobar'));
+    offline();
+    a.update(
+      $withList(() => {
+        const label = $label();
+        if ($isTextNode(label)) {
+          label.select(9, 9);
+        }
+        $getEditor().dispatchCommand(DELETE_CHARACTER_COMMAND, false);
+      }),
+    );
+    b.update(() => $typeIn($bodyText(0), 3, '!'));
+    await sync();
+    await expectConverged(
+      peers,
+      'list[bullet](listitem("head tail" listitem-body(paragraph("foo!bar"))))',
+    );
+  });
+
+  test('Backspace at the start of the body’s first paragraph, while a collaborator types in it', async () => {
+    const {a, b, peers, offline, sync} = await setup($labelAndBody('foobar'));
+    offline();
+    // What Backspace runs there (RangeSelection.deleteCharacter collapses the
+    // block's nearest ancestor at its start, the body); the list unit tests
+    // run the keystroke itself.
+    a.update(() => {
+      $bodyText(0).select(0, 0);
+      $body().collapseAtStart();
+    });
+    b.update(() => $typeIn($bodyText(0), 3, '!'));
+    await sync();
+    await expectConverged(
+      peers,
+      'list[bullet](listitem("head tail" listitem-body(paragraph("foo!bar"))))',
+    );
+  });
+
+  test('a block inserted in the middle of the item text, while a collaborator types in the text after the caret', async () => {
+    const {a, b, peers, offline, sync} = await setup(() =>
+      $getRoot().append(
+        $createListNode('bullet').append(
+          $createListItemNode().append($createTextNode('head tail')),
+        ),
+      ),
+    );
+    offline();
+    a.update(() => {
+      const label = $label();
+      if ($isTextNode(label)) {
+        label.select(4, 4);
+      }
+      $insertNodeToNearestRoot(
+        $createHeadingNode('h2').append($createTextNode('BLOCK')),
+      );
+    });
+    b.update(() => $typeIn($label(), 7, '!'));
+    await sync();
+    // The typing stays where it was typed, in the item's own text.
+    await expectConverged(
+      peers,
+      'list[bullet](listitem("head ta!il" listitem-body(heading[h2]("BLOCK") paragraph())))',
+    );
+  });
+
+  test('a block inserted in the middle of the item text before a body, while a collaborator types in the body', async () => {
+    const {a, b, peers, offline, sync} = await setup($labelAndBody('note'));
+    offline();
+    a.update(() => {
+      const label = $label();
+      if ($isTextNode(label)) {
+        label.select(4, 4);
+      }
+      $insertNodeToNearestRoot(
+        $createHeadingNode('h2').append($createTextNode('BLOCK')),
+      );
+    });
+    b.update(() => $typeIn($bodyText(0), 4, '!'));
+    await sync();
+    await expectConverged(
+      peers,
+      'list[bullet](listitem("head tail" listitem-body(heading[h2]("BLOCK") paragraph("note!"))))',
+    );
+  });
 });

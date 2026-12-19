@@ -1955,6 +1955,13 @@ not merge as a user might expect:
   the item shows their blocks in order. A body whose blocks collaborators
   remove at once is left empty (its transform removes an empty body on local
   edits only) until an edit there.
+- **A list item turned into another block.** Removing the list, turning
+  an item into a heading or paragraph, or Backspace at the start of an item's
+  text puts the body's blocks after the new block: a move, so text a
+  collaborator types in those blocks at the same time is lost. Edits at the
+  boundary of an item's text and its body (Backspace at the start of the
+  body, Delete at the end of the item's text, inserting a block in the item's
+  text) move no text, so typing on either side is kept.
 - **An emptied `QuoteContainerNode`.** Its transform gives an empty
   container a paragraph, on local edits only: two collaborators who each
   remove a different one of its last blocks at once leave it empty (a read

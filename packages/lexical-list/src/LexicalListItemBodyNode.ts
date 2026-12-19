@@ -25,7 +25,7 @@ import {
   type SerializedPartial,
 } from 'lexical';
 
-import {$isListItemNode} from './LexicalListItemNode';
+import {$isListItemNode, type ListItemNode} from './LexicalListItemNode';
 import {$isListNode} from './LexicalListNode';
 
 /**
@@ -149,10 +149,12 @@ export class ListItemBodyNode extends ElementNode {
   }
 
   /**
-   * Backspace at the start of the body's first block: that block's content
-   * joins the item's text, after what the item holds before the body, as
-   * Backspace joins two lines. A table or other block without a line of its
-   * own is not joined (nothing happens). An emptied body is removed.
+   * Backspace at the start of the body's first block moves the caret to the
+   * end of the item's text, as Backspace at the start of a table cell stays
+   * in the cell: no text moves between the item's line and its body. Joining
+   * the block's text to the item's would move it across containers, and a
+   * collaborator's concurrent typing in it would be lost. An empty first
+   * paragraph, which holds no text, is removed (and an emptied body with it).
    */
   collapseAtStart(): boolean {
     const item = this.getParent();
@@ -160,32 +162,26 @@ export class ListItemBodyNode extends ElementNode {
     if (!$isListItemNode(item) || first === null) {
       return false;
     }
-    if (
-      !(first instanceof ElementNode) ||
-      first.isShadowRoot() ||
-      !first.getChildren().every(child => child.isInline())
-    ) {
-      return false;
-    }
-    const content = first.getChildren();
-    const at = this.getIndexWithinParent();
-    // ElementNode's own splice: ListItemNode.append would unwrap paragraphs.
-    ElementNode.prototype.splice.call(item, at, 0, content);
-    if (content.length > 0) {
-      content[0].selectStart();
-    } else {
-      // An empty block: the caret goes to the end of the item's text.
-      const prev = this.getPreviousSibling();
-      if (prev !== null) {
-        prev.selectEnd();
-      } else {
-        item.select(0, 0);
+    if ($isParagraphNode(first) && first.isEmpty()) {
+      first.remove();
+      if (this.isEmpty()) {
+        this.remove();
       }
     }
-    first.remove();
-    if (this.isEmpty()) {
-      this.remove();
-    }
+    $selectEndOfItemText(item, this);
+    return true;
+  }
+
+  /**
+   * Forward Delete at the end of the item's text, before this body: the
+   * caret moves to the start of the body, as forward Delete at the end of a
+   * table cell's text does not join the next cell: no text moves between the
+   * item's line and its body.
+   *
+   * @internal
+   */
+  collapseAtEndOfItemText(): true {
+    this.selectStart();
     return true;
   }
 
@@ -234,6 +230,33 @@ export function $isListItemBodyNode(
   node: LexicalNode | null | undefined,
 ): node is ListItemBodyNode {
   return node instanceof ListItemBodyNode;
+}
+
+/**
+ * Selects the end of the text `item` holds before `body`, or the item's start
+ * when it holds no text before it.
+ */
+function $selectEndOfItemText(
+  item: ListItemNode,
+  body: ListItemBodyNode,
+): void {
+  const prev = body.isAttached() ? body.getPreviousSibling() : null;
+  if (prev !== null) {
+    prev.selectEnd();
+  } else {
+    let end: LexicalNode | null = null;
+    for (const child of item.getChildren()) {
+      if (!child.isInline()) {
+        break;
+      }
+      end = child;
+    }
+    if (end !== null) {
+      end.selectEnd();
+    } else {
+      item.select(0, 0);
+    }
+  }
 }
 
 /**

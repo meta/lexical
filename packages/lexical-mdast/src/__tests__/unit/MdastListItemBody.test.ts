@@ -179,7 +179,7 @@ describe('list item bodies in Markdown', () => {
     expect(again.read($root)).toEqual(editor.read($root));
   });
 
-  it('a block after a sublist goes into the body of its item, before the sublist', () => {
+  it('a block after a sublist: the sublist and the block go into the body, in their order', () => {
     using editor = createEditor();
     const markdown = [
       '- a',
@@ -194,12 +194,39 @@ describe('list item bodies in Markdown', () => {
     });
     expect(editor.read($root)).toEqual([
       {
-        bullet: [['a', {body: ['code']}], [{bullet: [['b']]}], ['c']],
+        bullet: [['a', {body: [{bullet: [['b']]}, 'code']}], ['c']],
       },
     ]);
     const out = editor.read(() => $convertToMarkdownString());
+    // The order the Markdown had: the sublist, then the code block.
+    expect(out.indexOf('- b')).toBeLessThan(out.indexOf('```js'));
     using again = createEditor();
     again.update(() => $convertFromMarkdownString(out), {discrete: true});
     expect(again.read($root)).toEqual(editor.read($root));
+  });
+
+  it('outer, sublist, heading keeps its order through import and export', () => {
+    using editor = createEditor();
+    const markdown = ['- outer', '  - sub', '', '  ## H', '- next'].join('\n');
+    editor.update(() => $convertFromMarkdownString(markdown), {
+      discrete: true,
+    });
+    const out = editor.read(() => $convertToMarkdownString());
+    expect(out.indexOf('outer')).toBeLessThan(out.indexOf('sub'));
+    expect(out.indexOf('sub')).toBeLessThan(out.indexOf('## H'));
+    expect(out.indexOf('## H')).toBeLessThan(out.indexOf('next'));
+  });
+
+  it('a sublist with nothing after it stays an item of its own (indent nesting)', () => {
+    using editor = createEditor();
+    const markdown = ['- a', '', '  ## H', '', '  - b', '- c'].join('\n');
+    editor.update(() => $convertFromMarkdownString(markdown), {
+      discrete: true,
+    });
+    expect(editor.read($root)).toEqual([
+      {
+        bullet: [['a', {body: ['heading']}], [{bullet: [['b']]}], ['c']],
+      },
+    ]);
   });
 });

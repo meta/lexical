@@ -42,10 +42,12 @@ import {$insertNodeToNearestRoot} from '@lexical/utils';
 import {
   $createParagraphNode,
   $createTextNode,
+  $findMatchingParent,
   $getNodeByKey,
   $getRoot,
   $getSelection,
   $isElementNode,
+  $isParagraphNode,
   $isRangeSelection,
   $isTextNode,
   configExtension,
@@ -574,7 +576,7 @@ describe('inserting a table into a list item', () => {
     });
   });
 
-  test('in the middle of the item text: the text after the caret follows the table in the body', () => {
+  test('in the middle of the item text: the table goes at the start of the body, and the text stays whole', () => {
     using editor = build();
     update(editor, () => {
       $getRoot()
@@ -588,7 +590,42 @@ describe('inserting a table into a list item', () => {
     expect(rootShape(editor)).toEqual([
       [
         'list',
-        ['listitem', 'ab', ['listitem-body', TABLE_1X1, ['paragraph', 'cd']]],
+        ['listitem', 'abcd', ['listitem-body', TABLE_1X1, ['paragraph']]],
+      ],
+    ]);
+    // The caret leaves the item's text for the block's landing paragraph.
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      const block = selection.anchor.getNode();
+      expect($isParagraphNode(block) && block.isEmpty()).toBe(true);
+      expect($isListItemBodyNode(block.getParent())).toBe(true);
+    });
+  });
+
+  test('in the middle of the item text, before an existing body: at the start of that body, the text whole', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('abcd'), $body($p('note'))),
+          ),
+        );
+      $caretIn('abcd', 2);
+    });
+    update(editor, () => {
+      $insertNodeToNearestRoot($createTableNodeWithDimensions(1, 1, false));
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'abcd',
+          ['listitem-body', TABLE_1X1, ['paragraph', 'note']],
+        ],
       ],
     ]);
   });
@@ -811,7 +848,7 @@ describe('editing around a list item body', () => {
     ]);
   });
 
-  test('Backspace at the start of the body joins its first paragraph to the item text', () => {
+  test('Backspace at the start of the body moves the caret to the end of the item text, and moves no text', () => {
     using editor = build();
     update(editor, () => {
       $getRoot()
@@ -826,19 +863,34 @@ describe('editing around a list item body', () => {
         );
       $caretIn('note', 0);
     });
+    const before = rootShape(editor);
     $backspace(editor);
-    expect(rootShape(editor)).toEqual([
-      ['list', ['listitem', 'anote', ['listitem-body', TABLE_1X1]]],
-    ]);
+    expect(rootShape(editor)).toEqual(before);
     editor.read(() => {
       const selection = $getSelection();
       assert($isRangeSelection(selection), 'expected a range selection');
-      expect(selection.anchor.getNode().getTextContent()).toBe('anote');
+      expect(selection.anchor.getNode().getTextContent()).toBe('a');
       expect(selection.anchor.offset).toBe(1);
     });
   });
 
-  test('Backspace at the start of the only paragraph of a body removes the body', () => {
+  test('Backspace in the first cell of a table that opens a body changes nothing, as the table does on its own', () => {
+    using editor = build();
+    update(editor, () => {
+      $installRun();
+      const cell = $getRoot()
+        .getAllTextNodes()
+        .find(n => n.getTextContent() === 'install')!;
+      expect(cell).toBeDefined();
+      const body = cell.getParentOrThrow().getLastChildOrThrow() as ElementNode;
+      body.selectStart();
+    });
+    const before = rootShape(editor);
+    $backspace(editor);
+    expect(rootShape(editor)).toEqual(before);
+  });
+
+  test('Backspace at the start of the only paragraph of a body keeps its text there', () => {
     using editor = build();
     update(editor, () => {
       $getRoot()
@@ -849,10 +901,37 @@ describe('editing around a list item body', () => {
       $caretIn('b', 0);
     });
     $backspace(editor);
-    expect(rootShape(editor)).toEqual([['list', ['listitem', 'ab']]]);
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', 'a', ['listitem-body', ['paragraph', 'b']]]],
+    ]);
   });
 
-  test('Delete at the end of the item text joins the first paragraph of its body', () => {
+  test('Backspace in an empty only paragraph of a body removes it, and the body with it', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('a'), $body($createParagraphNode())),
+          ),
+        );
+      const body = $getRoot()
+        .getAllTextNodes()[0]
+        .getNextSibling() as ElementNode;
+      body.selectStart();
+    });
+    $backspace(editor);
+    expect(rootShape(editor)).toEqual([['list', ['listitem', 'a']]]);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      expect(selection.anchor.getNode().getTextContent()).toBe('a');
+      expect(selection.anchor.offset).toBe(1);
+    });
+  });
+
+  test('Delete at the end of the item text moves the caret to the start of its body, and moves no text', () => {
     using editor = build();
     update(editor, () => {
       $getRoot()
@@ -867,13 +946,18 @@ describe('editing around a list item body', () => {
         );
       $caretIn('a', 1);
     });
+    const before = rootShape(editor);
     editor.dispatchCommand(DELETE_CHARACTER_COMMAND, false);
-    expect(rootShape(editor)).toEqual([
-      ['list', ['listitem', 'anote', ['listitem-body', TABLE_1X1]]],
-    ]);
+    expect(rootShape(editor)).toEqual(before);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      expect(selection.anchor.getNode().getTextContent()).toBe('note');
+      expect(selection.anchor.offset).toBe(0);
+    });
   });
 
-  test('Delete at the end of the item text before a table does nothing', () => {
+  test('Delete at the end of the item text before a table moves the caret into its first cell', () => {
     using editor = build();
     update(editor, () => {
       $installRun();
@@ -882,6 +966,14 @@ describe('editing around a list item body', () => {
     const before = rootShape(editor);
     editor.dispatchCommand(DELETE_CHARACTER_COMMAND, false);
     expect(rootShape(editor)).toEqual(before);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      const node = selection.anchor.getNode();
+      expect(
+        $findMatchingParent(node, n => n.getType() === 'tablecell'),
+      ).not.toBe(null);
+    });
   });
 
   test('Backspace at the start of the item text: the item becomes a paragraph, and its blocks follow it', () => {
@@ -997,7 +1089,7 @@ describe('editing around a list item body', () => {
     ]);
   });
 
-  test('removing the list with the caret in the body: the caret stays in its block', () => {
+  test('removing a list with the caret in a body paragraph leaves the list around it: the paragraph is in no list', () => {
     using editor = build();
     update(editor, () => {
       $getRoot()
@@ -1011,14 +1103,61 @@ describe('editing around a list item body', () => {
       $removeList();
     });
     expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'install', ['listitem-body', ['paragraph', 'note']]],
+      ],
+    ]);
+  });
+
+  test('removing a list with the caret in a list in a body removes that list only', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item(
+              $t('install'),
+              $body($createListNode('number').append($item($t('inner')))),
+            ),
+          ),
+        );
+      $caretIn('inner', 2);
+      $removeList();
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'install', ['listitem-body', ['paragraph', 'inner']]],
+      ],
+    ]);
+  });
+
+  test('removing the list over a range from the item text into its body removes the outer list, the caret staying in its block', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('install'), $body($p('note'))),
+          ),
+        );
+      const [install, note] = $getRoot().getAllTextNodes();
+      const selection = install.select(1, 1);
+      selection.focus.set(note.getKey(), 2, 'text');
+      $removeList();
+    });
+    expect(rootShape(editor)).toEqual([
       ['paragraph', 'install'],
       ['paragraph', 'note'],
     ]);
     editor.read(() => {
       const selection = $getSelection();
       assert($isRangeSelection(selection), 'expected a range selection');
-      expect(selection.anchor.getNode().getTextContent()).toBe('note');
-      expect(selection.anchor.offset).toBe(2);
+      expect(selection.focus.getNode().getTextContent()).toBe('note');
+      expect(selection.focus.offset).toBe(2);
     });
   });
 

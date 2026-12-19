@@ -351,8 +351,29 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
   // item as before (and lifted out of it where the structure is enforced).
   const hasBody = $getEditor().hasNode(ListItemBodyNode);
   let body: ListItemBodyNode | null = null;
-  for (const child of node.children) {
-    if (child.type === 'list') {
+  // A sublist is a sibling item of this one in Lexical, after its body. When
+  // a block follows a sublist in the item (`- a`, `  - b`, `  ## H`), the
+  // sublist and everything after it go into the body instead, in their
+  // order: a sublist written as its own item would come after the block.
+  const children = node.children;
+  let firstListInBody = -1;
+  if (hasBody) {
+    const firstList = children.findIndex(child => child.type === 'list');
+    if (
+      firstList !== -1 &&
+      children.slice(firstList).some(child => child.type !== 'list')
+    ) {
+      firstListInBody = firstList;
+    }
+  }
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (firstListInBody !== -1 && i >= firstListInBody) {
+      if (body === null) {
+        body = $createListItemBodyNode();
+      }
+      $append(body, ctx.importNode(child));
+    } else if (child.type === 'list') {
       // A nested list is represented in Lexical as a ListItemNode whose only
       // child is the nested ListNode, appended as a sibling of this item.
       extraItems.push($append($createListItemNode(), ctx.importNode(child)));

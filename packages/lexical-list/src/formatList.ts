@@ -9,7 +9,6 @@
 import type {ListType} from './LexicalListNode';
 
 import invariant from '@lexical/internal/invariant';
-import {$getNearestNodeOfType} from '@lexical/utils';
 import {
   $copyNode,
   $createParagraphNode,
@@ -23,6 +22,7 @@ import {
   $isLeafNode,
   $isParagraphNode,
   $isRangeSelection,
+  $isRootOrShadowRoot,
   $isTextNode,
   $normalizeCaret,
   $setPointFromCaret,
@@ -43,7 +43,7 @@ import {
   $isListItemNode,
   $isListNode,
   $setTaskListItemChecked,
-  ListItemNode,
+  type ListItemNode,
   type ListNode,
 } from './';
 import {
@@ -449,6 +449,24 @@ export function mergeNestedListsAtSeam(
  * removeList will also generate new ParagraphNodes in the removed ListNode's place. Any child node
  * inside a ListItemNode will be appended to the new ParagraphNodes.
  */
+/**
+ * The list item `node` is in, within its own root or shadow root: a node in
+ * a list item's body or a table cell is in that scope, not in the list
+ * around it.
+ */
+function $getListItemInScope(node: LexicalNode): ListItemNode | null {
+  for (let parent = node.getParent(); parent !== null;) {
+    if ($isListItemNode(parent)) {
+      return parent;
+    }
+    if ($isRootOrShadowRoot(parent)) {
+      return null;
+    }
+    parent = parent.getParent();
+  }
+  return null;
+}
+
 export function $removeList(): void {
   const selection = $getSelection();
 
@@ -464,7 +482,7 @@ export function $removeList(): void {
         const node = nodes[i];
 
         if ($isLeafNode(node)) {
-          const listItemNode = $getNearestNodeOfType(node, ListItemNode);
+          const listItemNode = $getListItemInScope(node);
 
           if (listItemNode != null) {
             listNodes.add($getTopListNode(listItemNode));
@@ -877,10 +895,9 @@ function $enterBeforeListItemBody(selection: RangeSelection): boolean {
 
 /**
  * Forward Delete at the end of a list item's text, before its body: the
- * body's first block joins the item's text, as Backspace at the start of
- * that block does (see {@link ListItemBodyNode.collapseAtStart}). A table or
- * other block without a line of its own is not joined. Returns whether it
- * acted.
+ * caret moves to the start of the body, and no text moves between the
+ * item's line and its body (see {@link ListItemBodyNode.collapseAtStart}).
+ * Returns whether it acted.
  *
  * @internal
  */
@@ -888,7 +905,7 @@ export function $deleteForwardIntoListItemBody(
   selection: RangeSelection,
 ): boolean {
   const body = $bodyAfterItemText(selection);
-  return body !== null && body.collapseAtStart();
+  return body !== null && body.collapseAtEndOfItemText();
 }
 
 /**

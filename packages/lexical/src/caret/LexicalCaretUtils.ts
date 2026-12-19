@@ -885,16 +885,19 @@ export function $splitAtPointCaretNext(
 /**
  * Where `caret` is among the children of a holder of inline content that
  * keeps blocks in a body (a list item, see `INTERNAL_$getBlockHolderClass`),
- * puts the block `node` in that body rather than splitting the holder: the
- * body right before the caret when nothing but it is there, else the body
- * that follows the inline content after the caret, else a new one in its
- * place. The inline content after the caret goes into a paragraph after
- * `node`, so the content keeps its order; with none, at the end of the body,
- * an empty paragraph follows `node`, as at the end of a root, so the caret
- * has a line after it to go to. The holder is left to be split at the
+ * puts the block `node` in that body rather than splitting the holder. From
+ * the holder's text (at its end or in its middle) `node` goes at the start
+ * of the body that follows the text, or of a new one there, followed by an
+ * empty paragraph for the caret to go to; the text stays where it is, so a
+ * collaborator's concurrent typing in it stays in place (moving the text
+ * after the caret into the body would be a move across containers, which a
+ * concurrent edit of that text does not follow). After a body (the end of
+ * the holder), `node` goes at the end of that body, followed by an empty
+ * paragraph, as at the end of a root. The holder is left to be split at the
  * start of its text (an empty holder included), where a body would have no
  * text before it, and where it holds a block other than its body (a list
- * item that wraps a nested list). Returns the caret after `node`, or null (nothing changed) anywhere else.
+ * item that wraps a nested list). Returns the caret after `node`, or null
+ * (nothing changed) anywhere else.
  */
 function $insertIntoBody(
   node: LexicalNode,
@@ -931,36 +934,22 @@ function $insertIntoBody(
     // item would show its marker beside the block). Split as before.
     return null;
   }
-  const rest: LexicalNode[] = [];
+  if (before instanceof bodyClass) {
+    before.splice(before.getChildrenSize(), 0, [node, $createParagraphNode()]);
+    return $getSiblingCaret(node.getLatest(), 'next');
+  }
+  let last: LexicalNode = before;
   let next: LexicalNode | null = before.getNextSibling();
-  for (; next !== null && INTERNAL_isInlineContent(next);) {
-    rest.push(next);
+  while (next !== null && INTERNAL_isInlineContent(next)) {
+    last = next;
     next = next.getNextSibling();
   }
-  const blocks: LexicalNode[] = [node];
-  const intoNext =
-    !(rest.length === 0 && before instanceof bodyClass) &&
-    next instanceof bodyClass;
-  if (rest.length > 0) {
-    // ElementNode's own splice: the paragraph takes the nodes as they are.
-    blocks.push($createParagraphNode().splice(0, 0, rest));
-  } else if (!intoNext) {
-    // At the end of the body, as at the end of a root: an empty paragraph
-    // after the node gives the caret a line to go to.
-    blocks.push($createParagraphNode());
-  }
-  if (rest.length === 0 && before instanceof bodyClass) {
-    before.splice(before.getChildrenSize(), 0, blocks);
-  } else if (next instanceof bodyClass) {
-    next.splice(0, 0, blocks);
+  if (next instanceof bodyClass) {
+    next.splice(0, 0, [node]);
   } else {
     const body = $create(bodyClass);
-    if (next !== null) {
-      next.insertBefore(body, false);
-    } else {
-      $getChildCaret(holder, 'previous').insert(body);
-    }
-    body.splice(0, 0, blocks);
+    last.insertAfter(body, false);
+    body.splice(0, 0, [node, $createParagraphNode()]);
   }
   return $getSiblingCaret(node.getLatest(), 'next');
 }
