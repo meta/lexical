@@ -896,30 +896,6 @@ const lastBlockGivenToBody = new WeakMap<object, Map<NodeKey, NodeKey>>();
 /**
  * @internal For Lexical's own code; not public API.
  *
- * Where `caret` is in the text of a holder of inline content that keeps
- * blocks in a body (a list item, see `INTERNAL_$getBlockHolderClass`), puts
- * `blocks` in that body rather than splitting the holder or anything in its
- * text, and returns the last of them; null (nothing changed) anywhere else.
- *
- * From the holder's text (at its end or in its middle, inside an inline
- * element too) the blocks go at the start of the body that follows the
- * text, or of a new one there, followed by an empty paragraph for the caret
- * to go to; after blocks given to that body from the text earlier in the
- * same update, so that blocks inserted one by one keep their order. The text
- * stays where it is: moving the text after the caret into the body would be
- * a move between containers in a collaborative document, which a
- * collaborator's concurrent edit of that text does not follow. After a body
- * (the end of the holder), the blocks go at the end of that body, followed
- * by an empty paragraph. Without `landing` (a paste whose last block takes
- * the caret), no empty paragraph is added. Nothing is done at the start of the holder's text
- * (an empty holder included), where a body would have no text before it,
- * where the holder holds a block other than its body (a list item that wraps
- * a nested list), or for an inline node, a node that needs a parent of its
- * own kind, or a node of the holder's own nested group.
- */
-/**
- * @internal For Lexical's own code; not public API.
- *
  * Whether {@link INTERNAL_$insertBlocksIntoHolderBody} would put `blocks` in
  * a body at `caret`. Reads only.
  */
@@ -989,6 +965,30 @@ function $planHolderBodyInsertion(
   return {bodyClass, child};
 }
 
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * Where `caret` is in the text of a holder of inline content that keeps
+ * blocks in a body (a list item, see `INTERNAL_$getBlockHolderClass`), puts
+ * `blocks` in that body rather than splitting the holder or anything in its
+ * text, and returns the last of them; null (nothing changed) anywhere else.
+ *
+ * From the holder's text (at its end or in its middle, inside an inline
+ * element too) the blocks go at the start of the body that follows the
+ * text, or of a new one there, followed by an empty paragraph for the caret
+ * to go to; after blocks given to that body from the text earlier in the
+ * same update, so that blocks inserted one by one keep their order. The text
+ * stays where it is: moving the text after the caret into the body would be
+ * a move between containers in a collaborative document, which a
+ * collaborator's concurrent edit of that text does not follow. After a body
+ * (the end of the holder), the blocks go at the end of that body, followed
+ * by an empty paragraph. Without `landing` (a paste whose last block takes
+ * the caret), no empty paragraph is added. Nothing is done at the start of the holder's text
+ * (an empty holder included), where a body would have no text before it,
+ * where the holder holds a block other than its body (a list item that wraps
+ * a nested list), or for an inline node, a node that needs a parent of its
+ * own kind, or a node of the holder's own nested group.
+ */
 export function INTERNAL_$insertBlocksIntoHolderBody(
   blocks: readonly LexicalNode[],
   caret: PointCaret<'next'>,

@@ -110,6 +110,32 @@ test.describe('List item body', () => {
     await expect(frame.locator('li table th').first()).toHaveText('npm i');
   });
 
+  test('a check item with a table in its body toggles from its box, not from beside the table', async ({
+    page,
+  }) => {
+    await focusEditor(page);
+    await click(page, '.block-controls');
+    await click(page, '.dropdown .icon.check-list');
+    await page.keyboard.type('Task');
+    await insertTable(page, 3, 2);
+    const frame = getPageOrFrame(page);
+    const li = frame
+      .locator('div[contenteditable] li[role="checkbox"]')
+      .first();
+    const table = li.locator('table');
+    await expect(table).toHaveCount(1);
+    const liBox = await li.boundingBox();
+    const tableBox = await table.boundingBox();
+    // Beside the middle of the table, in the gutter where the box's strip
+    // runs down the item.
+    await page.mouse.click(liBox.x + 4, tableBox.y + tableBox.height / 2);
+    await expect(li).toHaveAttribute('aria-checked', 'false');
+    // On the box, on the item's first line.
+    const textBox = await li.locator('span:text-is("Task")').boundingBox();
+    await page.mouse.click(liBox.x + 4, textBox.y + textBox.height / 2);
+    await expect(li).toHaveAttribute('aria-checked', 'true');
+  });
+
   test('assistive technology reads one list whose item holds the table', async ({
     page,
     isCollab,
