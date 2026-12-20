@@ -31,12 +31,20 @@ import {
 import {$getListDepth} from './utils';
 
 export {
+  $getListItemHead,
+  $isBlockListItemNode,
+  $isListItemHead,
+} from './blockListItem';
+export {BlockListItemNode} from './LexicalBlockListItemNode';
+export {
   type CheckListConfig,
   CheckListExtension,
   type ListConfig,
   ListExtension,
+  ListItemBlocksExtension,
 } from './LexicalListExtension';
 export {ListImportRules, ListSchema} from './ListImportExtension';
+export {$isListItemContinuation} from './listItemImport';
 export {
   INSERT_ORDERED_LIST_COMMAND,
   INSERT_UNORDERED_LIST_COMMAND,

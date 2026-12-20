@@ -593,6 +593,57 @@
   left: auto;
   right: 0.35em;
 }
+/*
+ * An item that holds blocks (ListItemBlocksExtension) draws its checkbox with
+ * a control of its own, beside its first line rather than in the middle of
+ * the item, and not with the item's ::before and ::after.
+ */
+.PlaygroundEditorTheme__listItemChecked:has(
+    > .PlaygroundEditorTheme__listItemCheckbox
+  ):before,
+.PlaygroundEditorTheme__listItemChecked:has(
+    > .PlaygroundEditorTheme__listItemCheckbox
+  ):after,
+.PlaygroundEditorTheme__listItemUnchecked:has(
+    > .PlaygroundEditorTheme__listItemCheckbox
+  ):before {
+  display: none;
+}
+.PlaygroundEditorTheme__listItemCheckbox {
+  position: absolute;
+  top: 0.3em;
+  left: 0;
+  width: 0.9em;
+  height: 0.9em;
+  box-sizing: border-box;
+  cursor: pointer;
+  border: 1px solid #999;
+  border-radius: 2px;
+  outline: none;
+}
+[dir='rtl'] > .PlaygroundEditorTheme__listItemCheckbox {
+  left: auto;
+  right: 0;
+}
+.PlaygroundEditorTheme__listItemCheckbox:focus {
+  box-shadow: 0 0 0 2px #a6cdfe;
+}
+.PlaygroundEditorTheme__listItemCheckbox[aria-checked='true'] {
+  border-color: rgb(61, 135, 245);
+  background-color: #3d87f5;
+}
+.PlaygroundEditorTheme__listItemCheckbox[aria-checked='true']:after {
+  content: '';
+  position: absolute;
+  top: 45%;
+  left: 0.3em;
+  width: 0.2em;
+  height: 0.4em;
+  border-color: #fff;
+  border-style: solid;
+  border-width: 0 0.1em 0.1em 0;
+  transform: translateY(-50%) rotate(45deg);
+}
 .PlaygroundEditorTheme__nestedListItem {
   list-style-type: none;
 }

@@ -26,12 +26,18 @@ import {
   type LexicalNode,
 } from 'lexical';
 
+import {$isBlockListItemNode} from './blockListItem';
 import {
   $createListItemNode,
   $isListItemNode,
   type ListItemNode,
 } from './LexicalListItemNode';
-import {$createListNode, $isListNode, type ListNode} from './LexicalListNode';
+import {$createListNode, $isListNode} from './LexicalListNode';
+import {
+  $appendImportedListItemText,
+  $importBlockListItemChildren,
+  $normalizeImportedListItems,
+} from './listItemImport';
 
 /**
  * Mirrors the legacy `isDomChecklist` heuristic from
@@ -43,38 +49,6 @@ function isDomChecklist(domNode: HTMLElement): boolean {
       '[__lexicallisttype="check"], .contains-task-list, [data-is-checklist="1"]',
     ) || domNode.querySelector(':scope > [aria-checked]') !== null
   );
-}
-
-/**
- * Lift nested `ListNode`s out of `ListItemNode`s into sibling
- * `ListItemNode`s (the legacy `$normalizeChildren` shape). Also wraps any
- * non-`ListItemNode` children in a new `ListItemNode`.
- *
- * The wrapper items come from `listNode.createListItemNode()` — the same
- * subclass hook the legacy `$normalizeChildren` uses — so a `ListNode`
- * subclass gets its own item type here too.
- */
-function $normalizeListChildren(
-  children: LexicalNode[],
-  listNode: ListNode,
-): ListItemNode[] {
-  const out: ListItemNode[] = [];
-  for (const child of children) {
-    if ($isListItemNode(child)) {
-      out.push(child);
-      const innerChildren = child.getChildren();
-      if (innerChildren.length > 1) {
-        for (const inner of innerChildren) {
-          if ($isListNode(inner)) {
-            out.push(listNode.createListItemNode().append(inner));
-          }
-        }
-      }
-    } else {
-      out.push(listNode.createListItemNode().append(child));
-    }
-  }
-  return out;
 }
 
 const ListRule = defineImportRule({
@@ -98,7 +72,7 @@ const ListRule = defineImportRule({
         0,
         0,
         $propagateTextAlignToBlockChildren(
-          $normalizeListChildren(ctx.$importChildren(el), node),
+          $normalizeImportedListItems(ctx.$importChildren(el), node),
           el,
         ),
       ),
@@ -148,7 +122,7 @@ function $liftFormatFromSingleParagraph(
  * (`HeadingNode`), or block decorator (`HorizontalRuleNode`, …) is just as
  * much a block boundary and must not be silently spliced into the list item
  * as-is. A nested `ListNode` is the one deliberate exception — it is a valid
- * list-item child that {@link $normalizeListChildren} lifts into a sibling,
+ * list-item child that {@link $normalizeImportedListItems} lifts into a sibling,
  * so it is preserved here rather than unwrapped.
  *
  * When the editor enforces declared node structure
@@ -160,7 +134,7 @@ function $liftFormatFromSingleParagraph(
 function $flattenListItemBlocks(children: LexicalNode[]): LexicalNode[] {
   const $isBoundary = (node: LexicalNode): boolean =>
     $isBlockLevel(node) && !$isListNode(node);
-  if (!children.some($isBoundary)) {
+  if (!children.some($isBoundary) && !children.some($isListNode)) {
     return children;
   }
   // Partition into segments — each maximal run of inline siblings, and each
@@ -175,7 +149,14 @@ function $flattenListItemBlocks(children: LexicalNode[]): LexicalNode[] {
   };
   const lifts = INTERNAL_isNodeStructureEnforced($getEditor());
   for (const child of children) {
-    if ($isBoundary(child)) {
+    if ($isListNode(child)) {
+      // A nested list is lifted into an item of its own
+      // ($normalizeImportedListItems), with the content after it in another:
+      // no line break goes next to it, where it would be left at the edge of
+      // the item's text.
+      flushInlineRun();
+      segments.push({lifted: true, nodes: [child]});
+    } else if ($isBoundary(child)) {
       flushInlineRun();
       // Unwrap a block ElementNode to its inline content; a childless block
       // DecoratorNode stands on its own line.
@@ -199,6 +180,28 @@ function $flattenListItemBlocks(children: LexicalNode[]): LexicalNode[] {
   return out;
 }
 
+/**
+ * The children of an imported `<li>`, from what its element's children
+ * imported as. A list item that holds blocks (`ListItemBlocksExtension`)
+ * keeps them, its text in its head paragraph (see
+ * {@link $importBlockListItemChildren}); any other list item holds its text
+ * directly, a sole wrapping paragraph's alignment lifted onto it (see
+ * {@link $liftFormatFromSingleParagraph}) and its blocks flattened into it
+ * (see {@link $flattenListItemBlocks}).
+ */
+function $listItemChildren(
+  node: ListItemNode,
+  children: LexicalNode[],
+): LexicalNode[] {
+  if ($isBlockListItemNode(node)) {
+    return $importBlockListItemChildren(node, children);
+  }
+  // Lift a sole wrapping paragraph's format onto the item *before*
+  // flattening, otherwise the paragraph would already be unwrapped and its
+  // alignment lost.
+  return $flattenListItemBlocks($liftFormatFromSingleParagraph(node, children));
+}
+
 const ListItemRule = defineImportRule({
   $import: (ctx, el) => {
     const ariaChecked = el.getAttribute('aria-checked');
@@ -212,16 +215,7 @@ const ListItemRule = defineImportRule({
     $setFormatFromDOM(node, el);
     $setDirectionFromDOM(node, el);
     return [
-      node.splice(
-        0,
-        0,
-        // Lift a sole wrapping paragraph's format onto the item *before*
-        // flattening, otherwise the paragraph would already be unwrapped and
-        // its alignment lost.
-        $flattenListItemBlocks(
-          $liftFormatFromSingleParagraph(node, ctx.$importChildren(el)),
-        ),
-      ),
+      node.splice(0, 0, $listItemChildren(node, ctx.$importChildren(el))),
     ];
   },
   match: sel.tag('li'),
@@ -243,15 +237,7 @@ function $buildChecklistItem(
   const node = $createListItemNode(checked);
   $setFormatFromDOM(node, el);
   $setDirectionFromDOM(node, el);
-  return [
-    node.splice(
-      0,
-      0,
-      $flattenListItemBlocks(
-        $liftFormatFromSingleParagraph(node, ctx.$importChildren(el)),
-      ),
-    ),
-  ];
+  return [node.splice(0, 0, $listItemChildren(node, ctx.$importChildren(el)))];
 }
 
 const TaskListItemRule = defineImportRule({
@@ -294,8 +280,9 @@ export const ListSchema: ChildSchema = {
   // become the children of a synthetic `ListItemNode`. `ListItemNode`
   // is itself a block-level container of inlines, so no intermediate
   // `ParagraphNode` is needed (and the demoted-paragraph normalization
-  // would strip one anyway).
-  $packageRun: run => [$createListItemNode().splice(0, 0, run)],
+  // would strip one anyway); a list item that holds blocks puts them in its
+  // head.
+  $packageRun: run => [$appendImportedListItemText($createListItemNode(), run)],
   name: 'ListSchema',
 };
 

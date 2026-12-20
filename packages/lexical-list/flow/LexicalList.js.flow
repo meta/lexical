@@ -46,6 +46,7 @@ declare export function $isListItemNode(
 declare export function $isListNode(
   node: ?LexicalNode,
 ): node is ListNode;
+declare export function $isListItemContinuation(item: ListItemNode): boolean;
 declare export function indentList(): void;
 declare export function $insertList(
   listType: ListType,
@@ -82,6 +83,23 @@ declare export class ListItemNode extends ElementNode {
       | SerializedPartial<SerializedListItemNode>,
   ): ListItemNode;
 }
+/**
+ * A list item that holds blocks, its text in its head paragraph
+ * (`li > paragraph block*`); see ListItemBlocksExtension.
+ * @experimental
+ */
+declare export class BlockListItemNode extends ListItemNode {
+  isShadowRoot(): boolean;
+}
+declare export function $isBlockListItemNode(
+  node: ?LexicalNode,
+): node is BlockListItemNode;
+declare export function $getListItemHead(
+  listItem: ListItemNode,
+): ParagraphNode | null;
+declare export function $isListItemHead(
+  node: ?LexicalNode,
+): node is ParagraphNode;
 declare export class ListNode extends ElementNode {
   __tag: ListNodeTagType;
   __start: number;
@@ -141,3 +159,4 @@ export type ListConfig = {
 };
 declare export var ListExtension: LexicalExtension<ListConfig, "@lexical/list/List", NamedSignalsOutput<ListConfig>, void>;
 declare export var CheckListExtension: LexicalExtension<ExtensionConfigBase, "@lexical/list/CheckList", void, void>;
+declare export var ListItemBlocksExtension: LexicalExtension<ExtensionConfigBase, "@lexical/list/ListItemBlocks", void, void>;

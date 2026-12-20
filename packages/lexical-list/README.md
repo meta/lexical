@@ -24,6 +24,119 @@ Attempts to remove lists inside the current selection based on a set of opiniona
 
 ### ListItemNode
 
+### List items that hold blocks: `ListItemBlocksExtension`
+
+:::warning Experimental
+:::
+
+By default a `ListItemNode` holds its text directly (`li > text`), and a nested
+list in an item of its own. Register `ListItemBlocksExtension` to make every
+list item of an editor a `BlockListItemNode`, which holds blocks: its text in a
+paragraph, its **head**, then any other blocks the item holds (more
+paragraphs, a table, a code block, a quote), as in ProseMirror and CommonMark:
+
+```ts
+const editor = buildEditorFromExtensions({
+  dependencies: [RichTextExtension, ListItemBlocksExtension],
+  name: 'my-editor',
+});
+// li > paragraph block*
+```
+
+It opts in per editor, for all its list items. `BlockListItemNode` keeps the
+type `'listitem'` (a node replacement that keeps the type), so
+`$createListItemNode()`, `$isListItemNode()`, the `<li>` import, the Markdown
+shortcuts and JSON all work as before, and JSON of an item saved without
+the extension (its text as its children) loads with that text in a head
+paragraph. A nested list is still all an item holds (the item indent builds):
+a list after the head of an item is lifted into an item of its own.
+
+`$getListItemHead(item)` returns the head, `$isListItemHead(node)` tells
+whether a paragraph is one, and `$isBlockListItemNode(node)` whether an item
+holds blocks.
+
+The head stands for the item:
+
+- Enter at the end of the head adds an item after the item (its blocks stay
+  with it); in the middle of the head it splits the item, the new item before
+  taking the text before the caret; in an empty item it leaves the list or
+  outdents, as in any list; in the empty last paragraph of an item it adds an
+  item after it. Elsewhere in the item's blocks it splits the block, as in any
+  shadow root.
+- Backspace at the start of the head outdents a nested item. An item that
+  holds only its head turns out of the list (its head becomes a paragraph).
+  An item that holds blocks joins the item before it when that item holds
+  blocks too (its head and blocks become blocks of it); otherwise its head
+  alone leaves the list as a paragraph and the item keeps its blocks under an
+  empty head. No block is moved out of an item, so a collaborator's typing in
+  it is kept.
+- No text crosses the boundary between the head and the block after it:
+  Backspace at the start of that block moves the caret to the end of the head,
+  and Delete at the end of the head moves it into the block. Delete at the end
+  of an item's head joins the next item's text to it; at the end of its last
+  block, the next item's head and blocks join it as blocks. Backspace at the
+  start of a paragraph after a list whose last item holds blocks moves the
+  caret to the end of the item.
+- Pasting a list into an item adds its items next to the item, as in any
+  list: a new item before it takes the text before the caret, and the item
+  keeps the text after the caret and its blocks, joined by the last pasted
+  item's text.
+- A selection deleted from one item's text into the next item's text joins
+  the two, as in any list; into an item that holds blocks, the rest of its
+  text stays in it.
+- Tab and Shift+Tab in the head indent and outdent the item, with its blocks.
+- `$setBlocksType` on the head turns the item into the new block (the item
+  leaves the list as before, its blocks following); `$insertList` and the list
+  commands change the item's list, from its head or any of its blocks;
+  `$removeList` turns each head into a paragraph, its blocks after it, the
+  item's NodeState (a block id) going to that paragraph.
+- A block inserted from the head goes right after it (at the start of the
+  head, before the item, splitting the list), and the head is never split; a
+  paste of paragraphs alone into a head adds items, as in any list.
+- The item owns what its line carries: alignment and direction set on the
+  head move to the item, the head's indent is the list's, its text format and
+  style are the item's, and NodeState set on it moves to the item.
+
+HTML, Markdown and mdast read and write these items:
+
+- HTML export writes a lone head as the item's own text (`<li>text</li>`,
+  `<li></li>` when empty), the same HTML as an item without blocks, the head's
+  `data-` attributes and direction on the `<li>`; an item with blocks is
+  `<li><p>text</p><table>…</table></li>`.
+- HTML import (the `DOMImportExtension` rules, the legacy `importDOM`,
+  clipboard paste and `WordListImportExtension`) keeps an `<li>`'s blocks: each
+  run of text is a paragraph (whitespace, `<br>` and wrapping spans make none),
+  the first paragraph is the head, and its alignment (Google Docs aligns the
+  `<p>` in the `<li>`) and direction go to the item. A first block of another
+  kind (`<li><h2>T</h2></li>`) follows an empty head, rather than becoming the
+  item's text, so nothing is lost.
+- Markdown (`@lexical/markdown` and `@lexical/mdast`) writes an item's blocks
+  under it, indented to its content, as CommonMark nests blocks in a list item,
+  and reads them back into the item. Block shortcuts typed in a head do what
+  they do in an item without blocks (nothing, but a task marker, which checks
+  the item); typed in another paragraph of the item they work as anywhere.
+- An item's content after a nested list (`<li>a<ul>…</ul><h2>H</h2></li>`, or a
+  block indented under an item after its sublist) goes in an item after the
+  nested list's, with an empty head, so the order is kept;
+  `$isListItemContinuation(item)` tells such an item, and the exporters write
+  it back after the nested list, so it round-trips. This applies to items
+  without blocks too: the HTML importers put the text after a nested list in an
+  item after it, rather than before the nested list.
+
+Collaboration: `@lexical/y` stores these items exactly as it stores an
+inline item's text, its blocks inside the item's line, so a room needs no
+migration and inline and block clients read each other's plain items.
+`@lexical/yjs` (collab v1 and v2) stores an item's head as the item's own
+content too, so existing documents open without a write; it stores the blocks
+after a head only in a document marked with
+`allowListItemBlocks__EXPERIMENTAL(root)`, once every client registers the
+extension (see the collaboration documentation).
+
+Plan: block items are opt-in now. A later release will make them the default
+(a breaking change, with an opt-out for a release or more), and a release
+after that will remove items that hold their text directly; JSON of such items
+will keep loading.
+
 ## Commands
 
 For convenience, we provide a set of commands that can be used to connect a plugin to trigger typical list manipulation functionality:

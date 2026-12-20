@@ -19,7 +19,7 @@ import {
 } from '@lexical/code-shiki';
 import {INSERT_HORIZONTAL_RULE_COMMAND} from '@lexical/extension';
 import {$isLinkNode, TOGGLE_LINK_COMMAND} from '@lexical/link';
-import {$isListNode, ListNode} from '@lexical/list';
+import {$isListItemHead, $isListNode, ListNode} from '@lexical/list';
 import {ExtensionComponent} from '@lexical/react/ExtensionComponent';
 import {INSERT_EMBED_COMMAND} from '@lexical/react/LexicalAutoEmbedPlugin';
 import {useLexicalFocusManagerRef} from '@lexical/react/useLexicalFocusManagerRef';
@@ -560,6 +560,11 @@ function $findTopLevelElement(node: LexicalNode) {
 
   if (topLevelElement === null) {
     topLevelElement = node.getTopLevelElementOrThrow();
+  }
+  // The head of a list item that holds blocks is the item's line: the
+  // block is its list.
+  if ($isListItemHead(topLevelElement)) {
+    return $findTopLevelElement(topLevelElement.getParentOrThrow());
   }
   return topLevelElement;
 }

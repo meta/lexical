@@ -58,9 +58,11 @@ import {
 } from 'lexical';
 
 import {$createListNode, $isListNode, type ListType} from './';
+import {$isBlockListItemNode} from './blockListItem';
 import {$handleIndent, $handleOutdent, mergeLists} from './formatList';
 import {GENERATED_LISTITEM} from './LexicalListGeneratedJSON';
 import {ListNode} from './LexicalListNode';
+import {$importBlockListItemChildren} from './listItemImport';
 import {$getNewListStart, $isNestedListNode} from './utils';
 
 /**
@@ -854,7 +856,7 @@ function $convertListItemElement(domNode: HTMLElement): DOMConversionOutput {
   $setFormatFromDOM(node, domNode);
 
   return {
-    after: setFormatFromChildren.bind(null, node),
+    after: $setFormatFromChildren.bind(null, node),
     node: $setDirectionFromDOM(node, domNode),
   };
 }
@@ -866,13 +868,18 @@ function $convertCheckboxInput(domNode: Element): DOMConversionOutput {
   }
   const checked = domNode.hasAttribute('checked');
   const node = $createListItemNode(checked);
-  return {after: setFormatFromChildren.bind(null, node), node};
+  return {after: $setFormatFromChildren.bind(null, node), node};
 }
 
-function setFormatFromChildren(
+function $setFormatFromChildren(
   listItemNode: ListItemNode,
   children: LexicalNode[],
 ): LexicalNode[] {
+  if ($isBlockListItemNode(listItemNode)) {
+    // A list item that holds blocks keeps them, its text in its head (which
+    // gives the item its alignment, as below).
+    return $importBlockListItemChildren(listItemNode, children);
+  }
   const firstChild = children[0];
   // google doc sets the alignment of the <p> tag inside the <li>
   if (

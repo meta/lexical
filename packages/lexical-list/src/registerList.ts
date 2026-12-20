@@ -29,6 +29,11 @@ import {
 } from 'lexical';
 
 import {
+  $getListItemHead,
+  $isBlockListItemNode,
+  $isListItemHead,
+} from './blockListItem';
+import {
   $handleListInsertParagraph,
   $insertList,
   $removeList,
@@ -81,6 +86,28 @@ function $getListItemAtCollapsedStart(
     current = parent;
   }
   return current;
+}
+
+/**
+ * Whether a collapsed selection is at the very start of the block that
+ * follows the head of a list item that holds blocks.
+ */
+function $isAtStartOfBlockAfterHead(selection: RangeSelection): boolean {
+  if (!selection.isCollapsed() || selection.anchor.offset !== 0) {
+    return false;
+  }
+  let current: LexicalNode | null = selection.anchor.getNode();
+  while (current !== null) {
+    const parent: LexicalNode | null = current.getParent();
+    if ($isBlockListItemNode(parent)) {
+      return $isListItemHead(current.getPreviousSibling());
+    }
+    if (current.getPreviousSibling() !== null) {
+      return false;
+    }
+    current = parent;
+  }
+  return false;
 }
 
 export function registerList(
@@ -153,6 +180,14 @@ export function registerList(
           event.preventDefault();
           return true;
         }
+        // The start of the block after an item's head: no text crosses into
+        // the head (see RangeSelection.deleteCharacter), which the native
+        // deletion that follows the key on iOS would do.
+        if ($isAtStartOfBlockAfterHead(selection)) {
+          selection.deleteCharacter(true);
+          event.preventDefault();
+          return true;
+        }
         return false;
       },
       COMMAND_PRIORITY_BEFORE_EDITOR,
@@ -183,7 +218,8 @@ export function registerList(
       COMMAND_PRIORITY_BEFORE_LOW,
     ),
     editor.registerNodeTransform(ListItemNode, node => {
-      const firstChild = node.getFirstChild();
+      // An item that holds blocks keeps its text in its head.
+      const firstChild = ($getListItemHead(node) || node).getFirstChild();
       if (firstChild) {
         if ($isTextNode(firstChild)) {
           const style = firstChild.getStyle();
@@ -203,15 +239,34 @@ export function registerList(
           (selection.style !== node.getTextStyle() ||
             selection.format !== node.getTextFormat()) &&
           selection.isCollapsed() &&
-          node.is(selection.anchor.getNode())
+          (node.is(selection.anchor.getNode()) ||
+            selection.anchor.getNode().is($getListItemHead(node)))
         ) {
           node.setTextStyle(selection.style).setTextFormat(selection.format);
         }
       }
     }),
     editor.registerNodeTransform(TextNode, node => {
-      const listItemParentNode = node.getParent();
+      const parent = node.getParent();
+      // The text of an item that holds blocks is in its head.
+      const listItemParentNode = $isListItemHead(parent)
+        ? parent.getParent()
+        : parent;
       if (
+        parent !== null &&
+        !parent.is(listItemParentNode) &&
+        $isListItemNode(listItemParentNode) &&
+        node.is(parent.getFirstChild())
+      ) {
+        const style = node.getStyle();
+        const format = node.getFormat();
+        if (
+          style !== listItemParentNode.getTextStyle() ||
+          format !== listItemParentNode.getTextFormat()
+        ) {
+          listItemParentNode.setTextStyle(style).setTextFormat(format);
+        }
+      } else if (
         $isListItemNode(listItemParentNode) &&
         node.is(listItemParentNode.getFirstChild())
       ) {
