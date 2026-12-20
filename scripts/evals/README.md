@@ -46,7 +46,10 @@ same tree; `meta.json` records its fingerprint (`lockHash`), the commit, and a
 hash of any uncommitted change (`diff`), so a before/after of an uncommitted
 change can be told apart. Before any session starts the run proves the app grader: the
 untouched app type checks and builds, a file with two type errors fails with
-two errors, and the app holds one copy of `lexical`.
+two errors, the app holds one copy of `lexical`, and, when a selected task has
+a browser check, the grader's Chromium launches and opens a blank page (if it
+does not, the run stops and names the fix,
+`pnpm exec playwright install chromium-headless-shell`).
 
 The run folder is outside the repository (`$TMPDIR/lexical-evals/<time>-app`
 unless `--out` names one). It holds `report.md`, `summary.json`, one record per

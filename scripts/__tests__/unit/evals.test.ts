@@ -11,7 +11,7 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {describe, expect, it, onTestFinished} from 'vitest';
+import {describe, expect, it, onTestFinished, vi} from 'vitest';
 
 import {
   agentArgs,
@@ -52,7 +52,7 @@ import {
 } from '../../evals/lib/grade-repo.mjs';
 import {installBrowserGlobals} from '../../evals/lib/jsdom-globals.mjs';
 import {summarise, wilson} from '../../evals/lib/report.mjs';
-import {closure} from '../../evals/lib/stage-app.mjs';
+import {checkBrowser, closure} from '../../evals/lib/stage-app.mjs';
 import {
   dropModules,
   freshModules,
@@ -1171,6 +1171,52 @@ describe('tasks', () => {
     expect(() => closure(['@lexical/nope'], packages)).toThrow(
       /no public package/,
     );
+  });
+
+  it('refuses to start a run with a browser task when the grader cannot launch Chromium', async () => {
+    const selected = tasks.filter(task =>
+      ['comment-box', 'words-per-heading'].includes(task.id),
+    );
+    expect(selected.map(task => task.check).sort()).toEqual([
+      'browser',
+      'node',
+    ]);
+    const launch = vi.fn(() =>
+      Promise.reject(
+        new Error(
+          "browserType.launch: Executable doesn't exist at /nowhere/chrome-headless-shell\n╔═══╗",
+        ),
+      ),
+    );
+    await expect(checkBrowser(selected, launch)).rejects.toThrow(
+      /browser checks of comment-box cannot run:\n {4}browserType\.launch: Executable doesn't exist at \/nowhere\/chrome-headless-shell\n {4}Fix: run pnpm exec playwright install chromium-headless-shell/,
+    );
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens and closes a blank page in the launched browser', async () => {
+    const page = {close: vi.fn(() => Promise.resolve())};
+    const browser = {
+      close: vi.fn(() => Promise.resolve()),
+      newPage: vi.fn(() => Promise.resolve(page)),
+    };
+    const launch = vi.fn(() => Promise.resolve(browser));
+    await checkBrowser(
+      tasks.filter(task => task.check === 'browser'),
+      launch,
+    );
+    expect(browser.newPage).toHaveBeenCalledTimes(1);
+    expect(page.close).toHaveBeenCalledTimes(1);
+    expect(browser.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('launches no browser when no selected task has a browser check', async () => {
+    const launch = vi.fn(() => Promise.reject(new Error('not installed')));
+    await checkBrowser(
+      tasks.filter(task => task.check === 'node'),
+      launch,
+    );
+    expect(launch).not.toHaveBeenCalled();
   });
 });
 
