@@ -59,6 +59,7 @@ import {
   getDeclaredNodeStructure,
   INDENT_CONTENT_COMMAND,
   INSERT_PARAGRAPH_COMMAND,
+  KEY_BACKSPACE_COMMAND,
   type LexicalEditor,
   type LexicalNode,
   OUTDENT_CONTENT_COMMAND,
@@ -1290,6 +1291,58 @@ describe('editing around a list item body', () => {
       ).toEqual(['list']);
     },
   );
+
+  // On iOS the keydown handler is the only one that runs: rich text lets the
+  // key through, and the beforeinput that follows dispatches no
+  // DELETE_CHARACTER_COMMAND.
+  test('the Backspace keydown alone handles the start of a body: an item with only a body is turned out, one with text moves the caret', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('keep')),
+            $item($body($p('only'))),
+            $item($t('label'), $body($p('note'))),
+          ),
+        );
+    });
+    const keydown = () => {
+      const event = new KeyboardEvent('keydown', {
+        cancelable: true,
+        key: 'Backspace',
+      });
+      editor.update(
+        () => {
+          editor.dispatchCommand(KEY_BACKSPACE_COMMAND, event);
+        },
+        {discrete: true},
+      );
+      return event.defaultPrevented;
+    };
+    update(editor, () => $caretIn('note', 0));
+    expect(keydown()).toBe(true);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      expect(selection.anchor.getNode().getTextContent()).toBe('label');
+      expect(selection.anchor.offset).toBe(5);
+    });
+    update(editor, () => $caretIn('only', 0));
+    expect(keydown()).toBe(true);
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getChildren()
+          .map(n => [n.getType(), n.getTextContent()]),
+      ),
+    ).toEqual([
+      ['list', 'keep'],
+      ['paragraph', 'only'],
+      ['list', 'label\nnote'],
+    ]);
+  });
 
   test('Backspace at the start of the body after a line break that ends the item text leaves the body', () => {
     using editor = build();
