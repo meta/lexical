@@ -88,6 +88,7 @@ import {
   getSuperclassOf,
   internalMarkNodeAsDirty,
   internalStopExportMemo,
+  isSameTypeReplacement,
 } from './LexicalUtils';
 
 const __DEV__ = process.env.NODE_ENV !== 'production';
@@ -135,6 +136,22 @@ export type SerializedLexicalNode = {
  */
 export type NodeChildrenConfig =
   'inline' | 'block' | readonly ('inline' | Klass<LexicalNode>)[];
+
+/**
+ * @experimental node-structure
+ *
+ * The head of a holder of blocks; see {@link StaticNodeConfigValue.head}.
+ */
+export interface NodeHeadConfig {
+  /** The class of the holder's first child (a subclass counts). */
+  readonly klass: Klass<ElementNode>;
+  /**
+   * Classes of a child that, as the holder's only child, stands in for its
+   * head: a list item that only nests a list (the item indent builds) has no
+   * head paragraph.
+   */
+  readonly unlessOnly?: readonly Klass<LexicalNode>[];
+}
 
 /**
  * @experimental node-structure
@@ -289,6 +306,25 @@ export interface StaticNodeConfigValue<
    * it changes nothing. Inherited by subclasses that do not declare it.
    */
   readonly children?: NodeChildrenConfig;
+  /**
+   * @experimental node-structure
+   *
+   * For a class that holds blocks (`children: 'block'`) as a shadow root:
+   * the class of its first child, its head, which holds the line the node
+   * leads with (a list item's text, in a paragraph). The node always has
+   * one, even when it is empty, unless its only child is one of
+   * `unlessOnly`. A node whose first child is another block (a heading, a
+   * table) gets an empty head before it, and an empty node gets an empty
+   * head. Core adds it in the same update as the change, whether or not
+   * `NodeStructureExtension` is registered.
+   *
+   * Tools that read the declarations may treat the head's content as the
+   * node's own line: `@lexical/y` stores the node as one line, the head's
+   * inline content followed by the other blocks.
+   *
+   * Inherited by subclasses that do not declare it.
+   */
+  readonly head?: NodeHeadConfig;
   /**
    * @experimental node-structure
    *
@@ -2153,7 +2189,16 @@ function errorOnTypeKlassMismatch(
     );
   }
   const editorKlass = registeredNode.klass;
-  if (editorKlass !== klass) {
+  if (
+    editorKlass !== klass &&
+    // The class a same-type replacement replaces is constructed for its
+    // `replace` to turn into the replacement class.
+    !(
+      registeredNode.replace !== null &&
+      isSameTypeReplacement(registeredNode) &&
+      editorKlass.prototype instanceof klass
+    )
+  ) {
     invariant(
       false,
       'Create node: Type %s in node %s does not match registered node %s with the same type',

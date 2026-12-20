@@ -2200,6 +2200,21 @@ function $appendDeepCopyChildren(
   }
 }
 
+/**
+ * @internal
+ *
+ * Whether `registeredNode` is a replacement whose class keeps the type of the
+ * class it replaces (see `LexicalNodeReplacement.withKlass`): its
+ * `klass` is the replacement class, and its `replace` still turns a node of
+ * the replaced class into one.
+ */
+export function isSameTypeReplacement(registeredNode: RegisteredNode): boolean {
+  return (
+    registeredNode.replaceWithKlass !== null &&
+    registeredNode.klass === registeredNode.replaceWithKlass
+  );
+}
+
 /** Applies any registered node replacement for the given node's type, returning the replacement node or the original if none is registered. */
 export function $applyNodeReplacement<N extends LexicalNode>(node: N): N {
   const editor = getActiveEditor();
@@ -2212,7 +2227,13 @@ export function $applyNodeReplacement<N extends LexicalNode>(node: N): N {
     nodeType,
   );
   const {replace, replaceWithKlass} = registeredNode;
-  if (replace !== null) {
+  if (
+    replace !== null &&
+    // A node of a same-type replacement class is already the replacement.
+    !(
+      isSameTypeReplacement(registeredNode) && node instanceof replaceWithKlass!
+    )
+  ) {
     const replacementNode = replace(node);
     const replacementNodeKlass = replacementNode.constructor;
     if (replaceWithKlass !== null) {

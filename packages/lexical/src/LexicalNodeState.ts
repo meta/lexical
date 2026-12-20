@@ -1370,6 +1370,44 @@ export function $carryNodeState(from: LexicalNode, to: LexicalNode): void {
 /**
  * @internal
  *
+ * Moves the NodeState of `from` to `to`, a node that stands for it (a list
+ * item for its head paragraph): what `to` does not hold yet is carried as
+ * {@link $carryNodeState} carries it, and `from` is left with its derived
+ * values alone (which its own code recomputes). Returns whether anything was
+ * moved or cleared.
+ */
+export function INTERNAL_$moveNodeState(
+  from: LexicalNode,
+  to: LexicalNode,
+): boolean {
+  const fromState = from.getLatest().__state;
+  if (fromState === undefined || fromState.size === 0) {
+    return false;
+  }
+  const kept = new Map<AnyStateConfig, unknown>();
+  let moves = fromState.unknownState !== undefined;
+  for (const [stateConfig, value] of fromState.knownState) {
+    if (stateConfig.derived) {
+      kept.set(stateConfig, value);
+    } else if (!stateConfig.isEqual(value, stateConfig.defaultValue)) {
+      moves = true;
+    }
+  }
+  if (!moves) {
+    return false;
+  }
+  $carryNodeState(from, to);
+  const writable = from.getWritable();
+  writable.__state = undefined;
+  for (const [stateConfig, value] of kept) {
+    $setState(writable, stateConfig, value);
+  }
+  return true;
+}
+
+/**
+ * @internal
+ *
  * Clones the NodeState for a given node. Handles aliasing if the state references the from node.
  */
 export function $cloneNodeState<T extends LexicalNode>(
