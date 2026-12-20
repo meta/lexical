@@ -49,6 +49,7 @@ import {
   type ListType,
   registerList,
 } from '@lexical/list';
+import {$createMarkNode} from '@lexical/mark';
 import {$createHeadingNode} from '@lexical/rich-text';
 import {
   $createTableCellNode,
@@ -62,7 +63,9 @@ import {
   $createTextNode,
   $getEditor,
   $getRoot,
+  $getSelection,
   $isElementNode,
+  $isRangeSelection,
   $isTextNode,
   $setState,
   defineExtension,
@@ -854,6 +857,62 @@ describe('edits at the boundary of an item and its body keep a collaborator’s 
       peers,
       'list[bullet](listitem("head ta!il" listitem-body(heading[h2]("BLOCK") paragraph())))',
     );
+  });
+
+  test('a table pasted in the middle of the item text, while collaborators type in the text after the caret and in the body', async () => {
+    const {peers, offline, sync} = await setup($labelAndBody('foobar'), {
+      ids: [1, 2, 3],
+    });
+    const [a, b, c] = peers;
+    offline();
+    a.update(() => {
+      const label = $label();
+      if ($isTextNode(label)) {
+        label.select(4, 4);
+      }
+      const selection = $getSelection();
+      if ($isRangeSelection(selection)) {
+        selection.insertNodes([
+          $createTableNode().append(
+            $createTableRowNode().append(
+              $createTableCellNode().append(
+                $createParagraphNode().append($createTextNode('cell')),
+              ),
+            ),
+          ),
+        ]);
+      }
+    });
+    b.update(() => $typeIn($label(), 7, '!'));
+    c.update(() => $typeIn($bodyText(0), 3, '?'));
+    await sync();
+    const text = a.read(() => $getRoot().getTextContent());
+    await expectConverged(peers);
+    expect(text).toContain('head ta!il');
+    expect(text).toContain('foo?bar');
+  });
+
+  test('a block inserted in the middle of item text inside a mark, while a collaborator types in the text after the caret', async () => {
+    const {a, b, peers, offline, sync} = await setup(() =>
+      $getRoot().append(
+        $createListNode('bullet').append(
+          $createListItemNode().append(
+            $createMarkNode(['m']).append($createTextNode('head tail')),
+          ),
+        ),
+      ),
+    );
+    offline();
+    a.update(() => {
+      $item(0).getAllTextNodes()[0].select(4, 4);
+      $insertNodeToNearestRoot(
+        $createHeadingNode('h2').append($createTextNode('BLOCK')),
+      );
+    });
+    b.update(() => $typeIn($item(0).getAllTextNodes()[0], 7, '!'));
+    await sync();
+    await expectConverged(peers);
+    expect(a.read(() => $item(0).getTextContent())).toContain('head ta!il');
   });
 
   test('a block inserted in the middle of the item text before a body, while a collaborator types in the body', async () => {

@@ -217,6 +217,28 @@ describe('list item bodies in Markdown', () => {
     expect(out.indexOf('## H')).toBeLessThan(out.indexOf('next'));
   });
 
+  it('a table after a sublist round-trips as a table: the item is written loose', () => {
+    using editor = createEditor();
+    const markdown = [
+      '- outer',
+      '  - sub',
+      '',
+      '  | A |',
+      '  | - |',
+      '  | B |',
+    ].join('\n');
+    editor.update(() => $convertFromMarkdownString(markdown), {
+      discrete: true,
+    });
+    expect(editor.read($root)).toEqual([
+      {bullet: [['outer', {body: [{bullet: [['sub']]}, 'table']}]]},
+    ]);
+    const out = editor.read(() => $convertToMarkdownString());
+    using again = createEditor();
+    again.update(() => $convertFromMarkdownString(out), {discrete: true});
+    expect(again.read($root)).toEqual(editor.read($root));
+  });
+
   it('a sublist with nothing after it stays an item of its own (indent nesting)', () => {
     using editor = createEditor();
     const markdown = ['- a', '', '  ## H', '', '  - b', '- c'].join('\n');

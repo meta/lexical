@@ -487,6 +487,10 @@ export function $removeList(): void {
           if (listItemNode != null) {
             listNodes.add($getTopListNode(listItemNode));
           }
+        } else if ($isListItemNode(node)) {
+          // A selected item whose own content is all in its body (its
+          // leaves are in the body's scope, not the list's).
+          listNodes.add($getTopListNode(node));
         }
       }
     }

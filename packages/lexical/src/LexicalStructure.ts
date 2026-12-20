@@ -475,6 +475,31 @@ export function INTERNAL_$getBlockHolderClass(
 /**
  * @internal For Lexical's own code; not public API.
  *
+ * Whether `node` is of a class other than its body class that `holder`'s
+ * class lists in its declared children (a list item's `ListNode`, its
+ * nested group): such a node is not put in the holder's body.
+ */
+export function INTERNAL_isBlockHolderGroupChild(
+  holder: LexicalNode,
+  node: LexicalNode,
+): boolean {
+  const rule = cachedNodeStructure(
+    holder.constructor as Klass<LexicalNode>,
+  ).children;
+  return (
+    Array.isArray(rule) &&
+    rule.some(
+      entry =>
+        entry !== 'inline' &&
+        node instanceof entry &&
+        !INTERNAL_isBlockShadowRootClass(entry),
+    )
+  );
+}
+
+/**
+ * @internal For Lexical's own code; not public API.
+ *
  * Whether `child` is a body of `holder`: a node of a class that holds
  * blocks as a shadow root (see {@link INTERNAL_isBlockShadowRootClass})
  * which `holder`'s class, a holder of inline content, lists in its declared

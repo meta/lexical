@@ -40,6 +40,7 @@ import {
 } from '@lexical/table';
 import {$insertNodeToNearestRoot} from '@lexical/utils';
 import {
+  $createLineBreakNode,
   $createParagraphNode,
   $createTextNode,
   $findMatchingParent,
@@ -603,6 +604,95 @@ describe('inserting a table into a list item', () => {
     });
   });
 
+  test('blocks inserted one by one from the same place in the item text keep their order', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($item($t('ab'), $body($p('note')))),
+        );
+    });
+    update(editor, () => {
+      for (const text of ['one', 'two']) {
+        $caretIn('ab', 1);
+        $insertNodeToNearestRoot($createHeadingNode('h2').append($t(text)));
+      }
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'ab',
+          [
+            'listitem-body',
+            ['heading', 'one'],
+            ['heading', 'two'],
+            ['paragraph', 'note'],
+          ],
+        ],
+      ],
+    ]);
+  });
+
+  test('pasting a table in the middle of the item text: it goes into the body, the text whole', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('head tail'), $body($p('note'))),
+          ),
+        );
+      $caretIn('head tail', 4);
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      selection.insertNodes([
+        $p('pasted'),
+        $createTableNodeWithDimensions(1, 1, false),
+      ]);
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'headpasted tail',
+          ['listitem-body', TABLE_1X1, ['paragraph', 'note']],
+        ],
+      ],
+    ]);
+  });
+
+  test('pasting paragraphs alone in the item text is a paste of items, as before', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append($createListNode('bullet').append($item($t('head tail'))));
+      $caretIn('head tail', 4);
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      selection.insertNodes([$p('X'), $p('Y')]);
+    });
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .map(n => n.getTextContent()),
+      ),
+    ).toEqual(['headX', 'Y tail']);
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getChildren()
+          .some(n => n.getType() === 'listitem-body'),
+      ),
+    ).toBe(false);
+  });
+
   test('in the middle of the item text, before an existing body: at the start of that body, the text whole', () => {
     using editor = build();
     update(editor, () => {
@@ -874,6 +964,34 @@ describe('editing around a list item body', () => {
     });
   });
 
+  test('Backspace at the start of the body after a line break that ends the item text leaves the body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('a'), $createLineBreakNode(), $body($p('note'))),
+          ),
+        );
+      $caretIn('note', 0);
+    });
+    $backspace(editor);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      // An element point on the item, after the line break, before the body.
+      expect(selection.anchor.type).toBe('element');
+      expect($isListItemNode(selection.anchor.getNode())).toBe(true);
+      expect(selection.anchor.offset).toBe(2);
+    });
+    // A second Backspace deletes the line break, as at the end of any text.
+    $backspace(editor);
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', 'a', ['listitem-body', ['paragraph', 'note']]]],
+    ]);
+  });
+
   test('Backspace in the first cell of a table that opens a body changes nothing, as the table does on its own', () => {
     using editor = build();
     update(editor, () => {
@@ -1108,6 +1226,30 @@ describe('editing around a list item body', () => {
         ['listitem', 'install', ['listitem-body', ['paragraph', 'note']]],
       ],
     ]);
+  });
+
+  test('removing the list over a selection of the whole document removes a list whose item holds only a body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $p('before'),
+          $createListNode('bullet').append(
+            $item($body($createHeadingNode('h2').append($t('Title')))),
+          ),
+          $p('after'),
+        );
+      $getRoot().select(0, $getRoot().getChildrenSize());
+      $removeList();
+    });
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getChildren()
+          .map(n => n.getType()),
+      ),
+    ).toEqual(['paragraph', 'paragraph', 'heading', 'paragraph']);
   });
 
   test('removing a list with the caret in a list in a body removes that list only', () => {

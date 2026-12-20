@@ -694,12 +694,19 @@ function $exportListNode(node: ListNode, ctx: MdastExportContext): List {
       }
       continue;
     }
+    const children = ctx.exportBlocks(child);
     const item: ListItem = {
       // Defined for every item of a check list, and for a task item of a
       // bullet or number list.
       checked: $getTaskListItemChecked(child) ?? null,
-      children: ctx.exportBlocks(child),
-      spread: false,
+      children,
+      // A block after a sublist (in a body, see $importListItem) needs the
+      // blank line of a loose item before it: in a tight one a table or a
+      // paragraph right after the sublist would be read as more of the
+      // sublist's last item.
+      spread: children.some(
+        (block, i) => i > 0 && children[i - 1].type === 'list',
+      ),
       type: 'listItem',
     };
     list.children.push(item);

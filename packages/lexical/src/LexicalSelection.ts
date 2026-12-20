@@ -58,6 +58,10 @@ import {
   type TextNode,
 } from '.';
 import {$comparePointCaretNextAcrossSlots} from './caret/LexicalCaret';
+import {
+  INTERNAL_$canInsertBlocksIntoHolderBody,
+  INTERNAL_$insertBlocksIntoHolderBody,
+} from './caret/LexicalCaretUtils';
 import {IS_FIREFOX} from './environment';
 import {
   COMPOSITION_SUFFIX,
@@ -80,7 +84,11 @@ import {
   $getSlotHostKey,
   $getSlotNames,
 } from './LexicalSlot';
-import {$isBlockContainer} from './LexicalStructure';
+import {
+  $isBlockContainer,
+  INTERNAL_$getBlockHolderClass,
+  INTERNAL_isInlineContent,
+} from './LexicalStructure';
 import {
   getActiveEditor,
   getActiveEditorState,
@@ -1322,6 +1330,61 @@ export class RangeSelection implements BaseSelection {
         firstBlock.select(index, index);
       }
       return;
+    }
+
+    // CASE 3c: the text of a holder that keeps blocks in a body (a list item
+    // with the list extension), and a paste that holds a block other than
+    // paragraphs. The first block's inline content, as when pasting into any
+    // block, joins the text at the caret; the other blocks go at the start
+    // of the body, and nothing in the text is split or moved (see
+    // INTERNAL_$insertBlocksIntoHolderBody), so a collaborator's concurrent
+    // typing in it stays where it was typed. At the start of the holder's
+    // text, and for content of the holder's own nested group (a list pasted
+    // into a list item), the paste is the one below.
+    if (
+      $isElementNode(firstBlock) &&
+      INTERNAL_$getBlockHolderClass(firstBlock) !== null
+    ) {
+      const blocksParent = $wrapInlineNodes(nodes);
+      const nodeToSelect = blocksParent.getLastDescendant();
+      const blocks = blocksParent.getChildren();
+      const first = blocks[0];
+      const joinsText =
+        $isElementNode(first) &&
+        INTERNAL_$isBlock(first) &&
+        !first.isShadowRoot() &&
+        !first.isEmpty() &&
+        first.getChildren().every(INTERNAL_isInlineContent);
+      const rest = joinsText ? blocks.slice(1) : blocks;
+      const caret = $caretFromPoint(this.anchor, 'next');
+      // Paragraphs alone are pasted as below (in a list item, as items of
+      // their own); a paste that holds another block (a table, a heading, a
+      // horizontal rule) puts its blocks in the body. Checked before anything
+      // changes.
+      if (
+        rest.some(block => !$isParagraphNode(block)) &&
+        INTERNAL_$canInsertBlocksIntoHolderBody(rest, caret)
+      ) {
+        if (joinsText) {
+          this.insertNodes(first.getChildren());
+        }
+        const selection = $getSelection();
+        const insertCaret = $isRangeSelection(selection)
+          ? $caretFromPoint(selection.anchor, 'next')
+          : caret;
+        const inserted = INTERNAL_$insertBlocksIntoHolderBody(
+          rest,
+          insertCaret,
+        );
+        if (inserted !== null) {
+          if (nodeToSelect !== null && nodeToSelect.isAttached()) {
+            nodeToSelect.selectEnd();
+          } else {
+            inserted.selectEnd();
+          }
+          return;
+        }
+      }
     }
 
     // CASE 3: At least 1 element of the array is not inline

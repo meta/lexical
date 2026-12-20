@@ -49,8 +49,8 @@ as at the boundaries of table cells: Backspace at the start of the body's first
 paragraph moves the caret to the end of the item's text (an empty first
 paragraph is removed), and Delete at the end of the item's text moves it into
 the body. A collaborator's concurrent typing on either side stays where it was
-typed. Inserting a block in the middle of the item's text puts it at the start
-of the body and leaves the text whole.
+typed. Inserting a block in the middle of the item's text, or pasting content
+that holds one, puts it at the start of the body and leaves the text whole.
 
 In a check list the body is inside the item's `<li role="checkbox">`, whose
 children assistive technology treats as presentational, so a table there is

@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  *
  */
+import type {Klass} from '../LexicalEditor';
 import type {LexicalNode, NodeKey} from '../LexicalNode';
 
 import invariant from '@lexical/internal/invariant';
@@ -23,11 +24,14 @@ import {$getSlotFrame, $getSlotNames} from '../LexicalSlot';
 import {
   $isBlockContainer,
   INTERNAL_$getBlockHolderClass,
+  INTERNAL_isBlockHolderGroupChild,
   INTERNAL_isInlineContent,
 } from '../LexicalStructure';
+import {getActiveEditorState} from '../LexicalUpdates';
 import {
   $copyNode,
   $create,
+  $getNodeByKey,
   $getNodeByKeyOrThrow,
   $getRoot,
   $isRootOrShadowRoot,
@@ -883,75 +887,182 @@ export function $splitAtPointCaretNext(
 }
 
 /**
- * Where `caret` is among the children of a holder of inline content that
- * keeps blocks in a body (a list item, see `INTERNAL_$getBlockHolderClass`),
- * puts the block `node` in that body rather than splitting the holder. From
- * the holder's text (at its end or in its middle) `node` goes at the start
- * of the body that follows the text, or of a new one there, followed by an
- * empty paragraph for the caret to go to; the text stays where it is, so a
- * collaborator's concurrent typing in it stays in place (moving the text
- * after the caret into the body would be a move across containers, which a
- * concurrent edit of that text does not follow). After a body (the end of
- * the holder), `node` goes at the end of that body, followed by an empty
- * paragraph, as at the end of a root. The holder is left to be split at the
- * start of its text (an empty holder included), where a body would have no
- * text before it, and where it holds a block other than its body (a list
- * item that wraps a nested list). Returns the caret after `node`, or null
- * (nothing changed) anywhere else.
+ * The last block each body was given from its holder's text in an update:
+ * blocks inserted from the same place one by one (a transform lifting the
+ * blocks of an inline element, a paste) keep their order.
  */
-function $insertIntoBody(
-  node: LexicalNode,
+const lastBlockGivenToBody = new WeakMap<object, Map<NodeKey, NodeKey>>();
+
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * Where `caret` is in the text of a holder of inline content that keeps
+ * blocks in a body (a list item, see `INTERNAL_$getBlockHolderClass`), puts
+ * `blocks` in that body rather than splitting the holder or anything in its
+ * text, and returns the last of them; null (nothing changed) anywhere else.
+ *
+ * From the holder's text (at its end or in its middle, inside an inline
+ * element too) the blocks go at the start of the body that follows the
+ * text, or of a new one there, followed by an empty paragraph for the caret
+ * to go to; after blocks given to that body from the text earlier in the
+ * same update, so that blocks inserted one by one keep their order. The text
+ * stays where it is: moving the text after the caret into the body would be
+ * a move between containers in a collaborative document, which a
+ * collaborator's concurrent edit of that text does not follow. After a body
+ * (the end of the holder), the blocks go at the end of that body, followed
+ * by an empty paragraph. Nothing is done at the start of the holder's text
+ * (an empty holder included), where a body would have no text before it,
+ * where the holder holds a block other than its body (a list item that wraps
+ * a nested list), or for an inline node, a node that needs a parent of its
+ * own kind, or a node of the holder's own nested group.
+ */
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * Whether {@link INTERNAL_$insertBlocksIntoHolderBody} would put `blocks` in
+ * a body at `caret`. Reads only.
+ */
+export function INTERNAL_$canInsertBlocksIntoHolderBody(
+  blocks: readonly LexicalNode[],
   caret: PointCaret<'next'>,
-): null | NodeCaret<'next'> {
-  if ($isTextPointCaret(caret) || INTERNAL_isInlineContent(node)) {
+): boolean {
+  return $planHolderBodyInsertion(blocks, caret) !== null;
+}
+
+function $planHolderBodyInsertion(
+  blocks: readonly LexicalNode[],
+  caret: PointCaret<'next'>,
+): null | {bodyClass: Klass<ElementNode>; child: LexicalNode} {
+  if (blocks.length === 0) {
     return null;
   }
-  if (node.isParentRequired()) {
-    return null;
+  // The holder: the nearest block around the caret, through inline elements.
+  let child: LexicalNode | null = null;
+  let holder: LexicalNode | null = $isChildCaret(caret)
+    ? caret.origin
+    : caret.origin.getParent();
+  if ($isChildCaret(caret) && caret.origin.isInline()) {
+    child = caret.origin;
+    holder = child.getParent();
+  } else if (!$isChildCaret(caret)) {
+    child = caret.origin;
   }
-  const holder = $isChildCaret(caret) ? caret.origin : caret.origin.getParent();
-  if (!$isElementNode(holder) || $isRootOrShadowRoot(holder)) {
+  while (
+    holder !== null &&
+    $isElementNode(holder) &&
+    holder.isInline() &&
+    !$isRootOrShadowRoot(holder)
+  ) {
+    child = holder;
+    holder = holder.getParent();
+  }
+  if (
+    child === null ||
+    !$isElementNode(holder) ||
+    $isRootOrShadowRoot(holder) ||
+    holder.isInline()
+  ) {
     return null;
   }
   const bodyClass = INTERNAL_$getBlockHolderClass(holder);
   if (
     bodyClass === null ||
-    // A holder that holds another block (the nested list of a list item
-    // that wraps one) is split as before: a body would sit next to it.
     holder
       .getChildren()
-      .some(
-        child =>
-          !INTERNAL_isInlineContent(child) && !(child instanceof bodyClass),
-      )
+      .some(c => !INTERNAL_isInlineContent(c) && !(c instanceof bodyClass)) ||
+    blocks.some(
+      block =>
+        INTERNAL_isInlineContent(block) ||
+        block.isParentRequired() ||
+        INTERNAL_isBlockHolderGroupChild(holder, block),
+    )
   ) {
     return null;
   }
-  const before = $isChildCaret(caret) ? null : caret.origin;
-  if (before === null) {
+  if (!(child instanceof bodyClass) && !$hasContentBefore(caret, holder)) {
     // At the start of the holder's text: a body there would have no text
     // before it, so no line for the holder's own content (an empty list
     // item would show its marker beside the block). Split as before.
     return null;
   }
-  if (before instanceof bodyClass) {
-    before.splice(before.getChildrenSize(), 0, [node, $createParagraphNode()]);
-    return $getSiblingCaret(node.getLatest(), 'next');
+  return {bodyClass, child};
+}
+
+export function INTERNAL_$insertBlocksIntoHolderBody(
+  blocks: readonly LexicalNode[],
+  caret: PointCaret<'next'>,
+): LexicalNode | null {
+  const plan = $planHolderBodyInsertion(blocks, caret);
+  if (plan === null) {
+    return null;
   }
-  let last: LexicalNode = before;
-  let next: LexicalNode | null = before.getNextSibling();
+  const {bodyClass} = plan;
+  const child: LexicalNode = plan.child;
+  const last = blocks[blocks.length - 1];
+  if (child instanceof bodyClass) {
+    (child as ElementNode).splice((child as ElementNode).getChildrenSize(), 0, [
+      ...blocks,
+      $createParagraphNode(),
+    ]);
+    return last.getLatest();
+  }
+  let end: LexicalNode = child;
+  let next: LexicalNode | null = child.getNextSibling();
   while (next !== null && INTERNAL_isInlineContent(next)) {
-    last = next;
+    end = next;
     next = next.getNextSibling();
   }
+  let body: ElementNode;
+  let index = 0;
   if (next instanceof bodyClass) {
-    next.splice(0, 0, [node]);
+    body = next as ElementNode;
   } else {
-    const body = $create(bodyClass);
-    last.insertAfter(body, false);
-    body.splice(0, 0, [node, $createParagraphNode()]);
+    body = $create(bodyClass);
+    end.insertAfter(body, false);
+    body.append($createParagraphNode());
   }
-  return $getSiblingCaret(node.getLatest(), 'next');
+  const state = getActiveEditorState();
+  let given = lastBlockGivenToBody.get(state);
+  if (given === undefined) {
+    given = new Map();
+    lastBlockGivenToBody.set(state, given);
+  }
+  const previous = given.get(body.getKey());
+  const previousNode = previous === undefined ? null : $getNodeByKey(previous);
+  if (previousNode !== null && body.is(previousNode.getParent())) {
+    index = previousNode.getIndexWithinParent() + 1;
+  }
+  body.splice(index, 0, [...blocks]);
+  given.set(body.getKey(), last.getKey());
+  return last.getLatest();
+}
+
+/**
+ * Whether anything comes before `caret` in `holder`'s text: text, or a node
+ * before it, at any depth of the inline elements between them.
+ */
+function $hasContentBefore(
+  caret: PointCaret<'next'>,
+  holder: ElementNode,
+): boolean {
+  if ($isTextPointCaret(caret)) {
+    if (caret.offset > 0) {
+      return true;
+    }
+  } else if (!$isChildCaret(caret)) {
+    // A sibling caret: its origin is before it.
+    return true;
+  }
+  for (
+    let node: LexicalNode | null = caret.origin;
+    node !== null && !node.is(holder);
+    node = node.getParent()
+  ) {
+    if (node.getPreviousSibling() !== null) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -1008,6 +1119,17 @@ export function $insertNodeToNearestRootAtCaret<
     options === undefined ||
     options.rootMode === undefined ||
     options.rootMode === 'shadowRoot';
+  // In the text of a holder that keeps blocks in a body (a list item), the
+  // node goes into the body, and nothing in the text is split.
+  if (stopsAtContainers) {
+    const inserted = INTERNAL_$insertBlocksIntoHolderBody([node], insertCaret);
+    if (inserted !== null) {
+      return $getCaretInDirection(
+        $getSiblingCaret(inserted, 'next'),
+        caret.direction,
+      );
+    }
+  }
   for (
     let nextCaret: null | PointCaret<'next'> = insertCaret;
     nextCaret;
@@ -1026,12 +1148,6 @@ export function $insertNodeToNearestRootAtCaret<
       )
     ) {
       break;
-    }
-    if (stopsAtContainers) {
-      const afterNode = $insertIntoBody(node, insertCaret);
-      if (afterNode !== null) {
-        return $getCaretInDirection(afterNode, caret.direction);
-      }
     }
   }
   invariant(

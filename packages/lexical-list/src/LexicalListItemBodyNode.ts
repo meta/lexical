@@ -15,6 +15,7 @@ import {
   $isElementNode,
   $isParagraphNode,
   $isRootOrShadowRoot,
+  $isTextNode,
   addClassNamesToElement,
   type DOMExportOutput,
   type EditorConfig,
@@ -234,28 +235,31 @@ export function $isListItemBodyNode(
 
 /**
  * Selects the end of the text `item` holds before `body`, or the item's start
- * when it holds no text before it.
+ * when it holds no text before it. After a text node the caret goes to its
+ * end; after a line break or an inline decorator, which a point cannot be
+ * in, it is an element point on the item, before the body, so that it does
+ * not move on into the body.
  */
 function $selectEndOfItemText(
   item: ListItemNode,
   body: ListItemBodyNode,
 ): void {
-  const prev = body.isAttached() ? body.getPreviousSibling() : null;
-  if (prev !== null) {
+  const children = item.getChildren();
+  let index = body.isAttached() ? body.getIndexWithinParent() : -1;
+  if (index === -1) {
+    // The body was removed: the end of the item's leading inline content.
+    index = children.findIndex(child => !child.isInline());
+    if (index === -1) {
+      index = children.length;
+    }
+  }
+  const prev = index > 0 ? children[index - 1] : null;
+  if ($isTextNode(prev)) {
+    prev.selectEnd();
+  } else if ($isElementNode(prev) && prev.isInline()) {
     prev.selectEnd();
   } else {
-    let end: LexicalNode | null = null;
-    for (const child of item.getChildren()) {
-      if (!child.isInline()) {
-        break;
-      }
-      end = child;
-    }
-    if (end !== null) {
-      end.selectEnd();
-    } else {
-      item.select(0, 0);
-    }
+    item.select(index, index);
   }
 }
 
