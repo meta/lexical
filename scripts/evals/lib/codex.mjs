@@ -965,7 +965,9 @@ function addedLines(diff) {
  *   tool the session may not use;
  * - `write_stdin` with text is `Bash` with that text and an unknown `cwd`;
  * - `apply_patch` is a `Write` or `Edit` of each file its headers name, with
- *   the lines it adds as the new text;
+ *   the lines it adds as the new text; the `Edit` of a file it deletes or
+ *   moves away is marked `removes`, which the audit fails whether or not the
+ *   file exists;
  * - a code-mode `exec` cell is read for the calls above (see cellCalls);
  * - each command and file change Codex completed is merged into the call it
  *   came from (its outcome), or is a call of its own when no call matches
@@ -1094,13 +1096,18 @@ export function codexTranscript({events, rollout, model, workspace}) {
         call(`${id}-${index}`, 'Write', {content: file.added, file_path: from});
       } else if (file.op === 'delete') {
         patchedOnce(changeKey(from, ''));
-        call(`${id}-${index}`, 'Edit', {file_path: from, new_string: ''});
+        call(`${id}-${index}`, 'Edit', {
+          file_path: from,
+          new_string: '',
+          removes: true,
+        });
       } else {
         patchedOnce(changeKey(to ?? from, file.added));
         if (to !== null) {
           call(`${id}-${index}-from`, 'Edit', {
             file_path: from,
             new_string: '',
+            removes: true,
           });
         }
         call(`${id}-${index}`, 'Edit', {
@@ -1425,7 +1432,7 @@ export function codexTranscript({events, rollout, model, workspace}) {
             call(
               `${id}-${n}`,
               'Edit',
-              {file_path: file, new_string: ''},
+              {file_path: file, new_string: '', removes: true},
               '',
               isError,
             );
@@ -1434,7 +1441,7 @@ export function codexTranscript({events, rollout, model, workspace}) {
               call(
                 `${id}-${n}-from`,
                 'Edit',
-                {file_path: file, new_string: ''},
+                {file_path: file, new_string: '', removes: true},
                 '',
                 isError,
               );

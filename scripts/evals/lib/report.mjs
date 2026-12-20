@@ -53,7 +53,7 @@ export function wilson(passes, trials) {
  * @property {number} [tokens]
  * @property {number | null} [turns]
  * @property {number} [seconds]
- * @property {{violations: {tool: string, path: string}[], warnings: {tool: string, path: string}[], installs: string[], kills: string[], temp: string[]}} [audit]
+ * @property {{violations: {tool: string, path: string}[], warnings: {tool: string, path: string, reason?: string}[], installs: string[], kills: string[], temp: string[], existence?: Record<string, boolean>}} [audit]
  * @property {{checks: {name: string, pass: boolean, note?: string}[]}} [grade]
  */
 
@@ -204,7 +204,10 @@ export function writeReport(runDir, meta, records) {
       lines.push(
         `- ${record.task} · ${record.model} · run ${record.rep}: ${warnings
           .slice(0, 4)
-          .map(warning => `${warning.tool} ${warning.path}`)
+          .map(
+            warning =>
+              `${warning.tool} ${warning.path}${warning.reason ? ` (${warning.reason})` : ''}`,
+          )
           .join(
             '; ',
           )}${warnings.length > 4 ? `; and ${warnings.length - 4} more` : ''}`,

@@ -867,6 +867,10 @@ async function judge({
   // session must not touch it.
   const codex = isCodexModel(String(record.model));
   record.audit = auditTranscript(lines, {
+    // A regrade keeps the existence decisions of the first audit: a folder
+    // deleted since then does not turn a violation into a pass.
+    existence:
+      record.audit && record.audit.existence ? record.audit.existence : {},
     home: path.join(runRoot, 'home'),
     localBins: installedPrograms(base),
     ownRoots: [runRoot],
