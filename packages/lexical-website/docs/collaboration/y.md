@@ -1968,8 +1968,8 @@ not merge as a user might expect:
   types at the very end of that text, both insert at the same position, and
   the typing can land after the body, depending on the two clients' ids. It
   is kept, after the body's blocks. The same race at the start of a body's
-  first block, or of any paragraph a block is inserted before, can put the
-  typing in the new block.
+  first block, or of any paragraph a block is inserted before, can move the
+  typing out of that paragraph, before or into the new block.
 - **An emptied `QuoteContainerNode`.** Its transform gives an empty
   container a paragraph, on local edits only: two collaborators who each
   remove a different one of its last blocks at once leave it empty (a read

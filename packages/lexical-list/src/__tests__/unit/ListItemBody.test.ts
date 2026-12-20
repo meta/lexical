@@ -64,6 +64,10 @@ import {
   OUTDENT_CONTENT_COMMAND,
   type SerializedEditorState,
 } from 'lexical';
+import {
+  $createTestDecoratorNode,
+  TestDecoratorNode,
+} from 'lexical/src/__tests__/utils';
 import {assert, describe, expect, test} from 'vitest';
 
 /** An element as `[type, ...children]`, text as its content. */
@@ -79,7 +83,7 @@ function rootShape(editor: LexicalEditor): unknown[] {
 }
 
 function build(
-  options: {structure?: boolean; check?: boolean} = {},
+  options: {structure?: boolean; check?: boolean; decorator?: boolean} = {},
 ): LexicalEditor & Disposable {
   return buildEditorFromExtensions(
     defineExtension({
@@ -91,6 +95,7 @@ function build(
         ...(options.structure ? [NodeStructureExtension] : []),
       ],
       name: 'list-item-body',
+      nodes: options.decorator ? [TestDecoratorNode] : [],
       onError: e => {
         throw e;
       },
@@ -275,6 +280,27 @@ describe('ListItemBodyNode', () => {
       const html = $generateHtmlFromNodes(editor, selection);
       expect(html).toContain('<li');
       expect(html).toContain('<hr');
+    });
+  });
+
+  test('copying one whole item whose text starts with an inline decorator keeps the list item', () => {
+    using editor = build({decorator: true});
+    update(editor, () => {
+      const item = $item(
+        $createTestDecoratorNode().setIsInline(true),
+        $t('Install'),
+        $body($p('note')),
+      );
+      $getRoot().clear().append($createListNode('bullet').append(item));
+      const selection = item.select(0, 0);
+      const note = $getRoot().getAllTextNodes()[1];
+      selection.focus.set(note.getKey(), 4, 'text');
+      const html = $generateHtmlFromNodes(editor, selection);
+      expect(html).toContain('<li');
+      // From after the decorator, the item is not whole.
+      const part = item.select(1, 1);
+      part.focus.set(note.getKey(), 4, 'text');
+      expect($generateHtmlFromNodes(editor, part)).not.toContain('<li');
     });
   });
 

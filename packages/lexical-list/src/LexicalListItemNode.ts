@@ -747,11 +747,19 @@ export class ListItemNode extends ElementNode {
     const anchorNode = selection.anchor.getNode();
     const focusNode = selection.focus.getNode();
 
-    if (!this.isParentOf(anchorNode) || !this.isParentOf(focusNode)) {
-      return false;
-    }
     if (!this.getChildren().some($isListItemBodyNode)) {
+      if (!this.isParentOf(anchorNode) || !this.isParentOf(focusNode)) {
+        return false;
+      }
       return this.getTextContent().length === selection.getTextContent().length;
+    }
+    // A point on the item itself (before an inline decorator that starts its
+    // text) is in it too.
+    if (
+      !(this.is(anchorNode) || this.isParentOf(anchorNode)) ||
+      !(this.is(focusNode) || this.isParentOf(focusNode))
+    ) {
+      return false;
     }
     // With a body, the text of the item and of a selection across it differ
     // in their line breaks between blocks; the item is whole when the
