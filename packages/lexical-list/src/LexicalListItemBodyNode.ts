@@ -12,8 +12,10 @@ import {
   $createParagraphNode,
   $getDocument,
   $getEditor,
+  $getSelection,
   $isElementNode,
   $isParagraphNode,
+  $isRangeSelection,
   $isRootOrShadowRoot,
   $isTextNode,
   addClassNamesToElement,
@@ -158,12 +160,21 @@ export class ListItemBodyNode extends ElementNode {
    * the block's text to the item's would move it across containers, and a
    * collaborator's concurrent typing in it would be lost. An empty first
    * paragraph, which holds no text, is removed (and an emptied body with it).
+   * In an item with no text, the body's first block is the item's first line,
+   * and Backspace there does what it does at the start of any item
+   * ({@link ListItemNode.collapseAtStart}).
    */
   collapseAtStart(): boolean {
     const item = this.getParent();
     const first = this.getFirstChild();
     if (!$isListItemNode(item) || first === null) {
       return false;
+    }
+    if (this.getPreviousSibling() === null) {
+      // The item has no text: the body's first block is its first line, and
+      // Backspace at its start does what it does at the start of any item.
+      const selection = $getSelection();
+      return $isRangeSelection(selection) && item.collapseAtStart(selection);
     }
     if ($isParagraphNode(first) && first.isEmpty()) {
       first.remove();

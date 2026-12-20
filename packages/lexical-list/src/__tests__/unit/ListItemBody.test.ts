@@ -1147,6 +1147,40 @@ describe('editing around a list item body', () => {
     });
   });
 
+  test('Backspace at the start of an item that holds only a body turns the item out of the list, as at the start of any item', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('number').append(
+            $item($t('one')),
+            $item($body($p('note'))),
+            $item($t('three')),
+          ),
+        );
+      $caretIn('note', 0);
+    });
+    $backspace(editor);
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getChildren()
+          .map(n => [n.getType(), n.getTextContent()]),
+      ),
+    ).toEqual([
+      ['list', 'one'],
+      ['paragraph', 'note'],
+      ['list', 'three'],
+    ]);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      expect(selection.anchor.getNode().getTextContent()).toBe('note');
+      expect(selection.anchor.offset).toBe(0);
+    });
+  });
+
   test('Backspace at the start of the body after a line break that ends the item text leaves the body', () => {
     using editor = build();
     update(editor, () => {

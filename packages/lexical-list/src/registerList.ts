@@ -179,8 +179,9 @@ export function registerList(
           return false;
         }
         if (!isBackward) {
-          // Forward Delete at the end of an item's text joins its body's
-          // first line, as Backspace at the start of that line does.
+          // Forward Delete at the end of an item's text moves the caret to
+          // the start of its body, as Backspace at the start of the body
+          // moves it back: no text crosses the boundary (D147).
           return $deleteForwardIntoListItemBody(selection);
         }
         const listItem = $getListItemAtCollapsedStart(selection);

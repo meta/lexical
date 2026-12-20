@@ -585,9 +585,14 @@ export class ListItemNode extends ElementNode {
     }
 
     // The paragraph takes the item's text; the blocks of its body, which a
-    // paragraph cannot hold, follow it.
+    // paragraph cannot hold, follow it. An item with no text but a body (its
+    // first line the body's first block) gives no paragraph: its blocks
+    // alone take its place.
     const {blocks, content} = $takeListItemBodies(this.getChildren());
-    const paragraph = $createParagraphNode().append(...content);
+    const paragraph =
+      content.length === 0 && blocks.length > 0
+        ? null
+        : $createParagraphNode().append(...content);
 
     const nextSiblings = this.getNextSiblings();
     if (nextSiblings.length > 0) {
@@ -595,8 +600,11 @@ export class ListItemNode extends ElementNode {
       newList.append(...nextSiblings);
       listNode.insertAfter(newList);
     }
-    listNode.insertAfter(paragraph);
-    let at: LexicalNode = paragraph;
+    let at: LexicalNode = listNode;
+    if (paragraph !== null) {
+      listNode.insertAfter(paragraph);
+      at = paragraph;
+    }
     for (const block of blocks) {
       at.insertAfter(block, false);
       at = block;
@@ -605,7 +613,11 @@ export class ListItemNode extends ElementNode {
     if (listNode.getChildrenSize() === 0) {
       listNode.remove();
     }
-    paragraph.selectStart();
+    if (paragraph !== null) {
+      paragraph.selectStart();
+    } else {
+      blocks[0].selectStart();
+    }
 
     return true;
   }
