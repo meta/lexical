@@ -58,7 +58,16 @@ import {heldRuns, isGoneFromLineIn, isLeftOutIn, type LeftOut} from './Shown';
 const OBJ = '\ufffc';
 
 type Special =
-  | {readonly kind: 'inline'; readonly key: NodeKey; readonly node: LexicalNode}
+  | {
+      readonly kind: 'inline';
+      readonly key: NodeKey;
+      readonly node: LexicalNode;
+      /**
+       * A body of head line `node` (see BodyPlaceholder), keyed by the
+       * body's own key: stored as a node of its stored type holding blocks.
+       */
+      readonly body?: true;
+    }
   | {readonly kind: 'marker'; readonly ref: unknown}
   | {readonly kind: 'runEnd'; readonly ref: unknown}
   | {readonly kind: 'oldNode'; readonly item: Item; readonly name: string};
@@ -182,6 +191,35 @@ export const PENDING_LINE_BREAK: LexicalNode = {
 } as unknown as LexicalNode;
 
 /**
+ * Stands for a body of a head line (see Roles#$segmentsOf) in the line's
+ * inline content (see Writer#$lineChildren): written as one inline node,
+ * the body's stored node. Not a LexicalNode.
+ */
+export type BodyPlaceholder = {
+  readonly bodyPlaceholder: true;
+  /** The body's key (see isBodyKey). */
+  readonly key: NodeKey;
+  /** The head line. */
+  readonly line: ElementNode;
+};
+
+export function bodyPlaceholder(key: NodeKey, line: ElementNode): LexicalNode {
+  return {
+    bodyPlaceholder: true,
+    key,
+    line,
+  } satisfies BodyPlaceholder as unknown as LexicalNode;
+}
+
+export function isBodyPlaceholder(node: unknown): node is BodyPlaceholder {
+  return (
+    typeof node === 'object' &&
+    node !== null &&
+    (node as {bodyPlaceholder?: unknown}).bodyPlaceholder === true
+  );
+}
+
+/**
  * Push the inline content `nodes` (children of a line, a run, or an inline
  * container): text, line breaks, wrappers flattened into formats, every other
  * node as one inline child.
@@ -200,6 +238,11 @@ export function $pushInline(
     prevText = null;
     if (node === PENDING_LINE_BREAK) {
       out.pushText('\n', {...wrapperAttrs});
+    } else if (isBodyPlaceholder(node)) {
+      out.pushSpecial(
+        {body: true, key: node.key, kind: 'inline', node: node.line},
+        wrapperAttrs,
+      );
     } else if ($isTextNode(node)) {
       const shown = node.getTextContent();
       const text = toWellFormed(shown);

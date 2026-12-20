@@ -68,6 +68,7 @@ import {
   $foreignFlatKeys,
   $groupFields,
   $isGroupNode,
+  $isHeadLine,
   $isWrapper,
   $levelItemFields,
   $lineAttrs,
@@ -80,6 +81,7 @@ import {
   $wrapperAttrs,
   type Attrs,
   BLOCK_PREFIX,
+  bodyTypeOf,
   canStoreAs,
   decodeFormatValue,
   deriveStorageKind,
@@ -97,6 +99,7 @@ import {
   type GroupSpec,
   hasOwn,
   INLINE_PREFIX,
+  isGroupItemClass,
   isUnsafeKey,
   joinSetMembers,
   joinSetMembersInJSON,
@@ -115,6 +118,7 @@ import {
   ownsNodeAttr,
   rootStateEntries,
   rootStateFromAttrs,
+  sameItemClass,
   SEGMENT_KEY,
   SET_MEMBER_SEPARATOR,
   stableStringify,
@@ -146,6 +150,7 @@ import {$holds, $readSlots, $replaceStored, SLOT_PREFIX} from './Slots';
 import {
   type CS,
   EMPTY_FORMATS,
+  isBodyKey,
   isEndItem,
   type Kind,
   nameOf,
@@ -526,7 +531,97 @@ export class Reader {
     }
   }
 
+  /**
+   * The blocks of body `y` of head line `line`, read in full into the body's
+   * container (keyed by the body's own key, see isBodyKey), without setting
+   * any children: the line's read places them (see $inHeadLine).
+   */
+  private $readBody(y: YNode, line: ElementNode): LexicalNode[] {
+    const state = this.state;
+    let key = state.keyByY.get(y);
+    if (key === undefined || !isBodyKey(key) || state.yByKey.get(key) !== y) {
+      key = state.newBodyKey();
+      state.mapNode(key, y);
+    }
+    let cs = state.containers.get(y);
+    if (cs === undefined || cs.key !== key) {
+      cs = state.newCS(y, key, 'b');
+    }
+    cs.kind = 'b';
+    state.setBodyOwner(key, line.getKey());
+    this.fresh.add(y);
+    this.rebuilt.add(cs);
+    const {parsed} = parseRange(
+      this.view,
+      y._start,
+      null,
+      EMPTY_FORMATS,
+      state.hidden,
+    );
+    const old = cs.units;
+    const {units, tops} = this.$materialize(cs, line, parsed, old);
+    // Placed once the line holds them (see $setChildren): whether each is
+    // an identified block depends on where it is.
+    this.$commitUnits(cs, 0, old.length, units, old, false);
+    for (const top of tops) {
+      state.bodyOf.set(top.getKey(), key);
+      state.runParas.delete(top.getKey());
+    }
+    return tops;
+  }
+
+  /**
+   * The head line that shows body `cs` (see isBodyKey), or null: a change in
+   * the body is read into it.
+   */
+  private $bodyLine(cs: CS): ElementNode | null {
+    const owner = this.state.bodyOwner.get(cs.key);
+    const line = owner === undefined ? null : $getNodeByKey(owner);
+    return $isHeadLine(line) && line.isAttached() ? line : null;
+  }
+
+  /**
+   * The child of head line `line` right before the blocks it shows of body
+   * `cs`, or undefined where it shows none of them (the line is then read
+   * again whole).
+   */
+  private $bodyLead(cs: CS, line: ElementNode): LexicalNode | null | undefined {
+    const bodyOf = this.state.bodyOf;
+    for (let c = line.getFirstChild(); c !== null; c = c.getNextSibling()) {
+      if (bodyOf.get(c.getKey()) === cs.key) {
+        return c.getPreviousSibling();
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Read again the head line that holds body `cs` (a change the body's own
+   * read cannot place): the line in place, else its container's region.
+   */
+  private $rereadBodyLine(cs: CS, line: ElementNode): void {
+    const unit = this.state.unitByKey.get(line.getKey());
+    if (unit === undefined) {
+      return;
+    }
+    if (unit.kind === 'line' && this.$readLineInPlace(unit)) {
+      return;
+    }
+    const holder = $getNodeByKey(unit.cs.key);
+    const i = unit.cs.units.indexOf(unit);
+    if ($isElementNode(holder) && i >= 0) {
+      this.$readRegion(unit.cs, holder, i, i);
+    }
+  }
+
   private $readFullInner(cs: CS, el: ElementNode): void {
+    if (isBodyKey(cs.key)) {
+      const line = this.$bodyLine(cs);
+      if (line !== null) {
+        this.$rereadBodyLine(cs, line);
+      }
+      return;
+    }
     this.fresh.add(cs.y);
     this.rebuilt.add(cs);
     if (cs.y === this.state.root && $isRootNode(el)) {
@@ -768,7 +863,7 @@ export class Reader {
       }
     }
     for (const cs of fullReads) {
-      const el = $getNodeByKey(cs.key);
+      const el = isBodyKey(cs.key) ? this.$bodyLine(cs) : $getNodeByKey(cs.key);
       if ($isElementNode(el)) {
         this.$readFull(cs, el);
       }
@@ -781,6 +876,21 @@ export class Reader {
         fullReads.has(cs) ||
         isDeleted(y)
       ) {
+        continue;
+      }
+      if (isBodyKey(cs.key)) {
+        // A body of a head line: read into its line, after the child before
+        // its blocks; the line again where it shows none of them.
+        const line = this.$bodyLine(cs);
+        if (line === null) {
+          continue;
+        }
+        if (this.$bodyLead(cs, line) === undefined) {
+          this.$rereadBodyLine(cs, line);
+        } else {
+          this.$readChanges(cs, line, items, markerUnits.get(cs));
+        }
+        markerUnits.delete(cs);
         continue;
       }
       const el = $getNodeByKey(cs.key);
@@ -801,7 +911,7 @@ export class Reader {
       }
     }
     for (const [cs, units] of markerUnits) {
-      const el = $getNodeByKey(cs.key);
+      const el = isBodyKey(cs.key) ? this.$bodyLine(cs) : $getNodeByKey(cs.key);
       if ($isElementNode(el) && !isDeleted(cs.y)) {
         this.$readChanges(cs, el, [], units);
       }
@@ -1697,6 +1807,8 @@ export class Reader {
           }
         }
       }
+      // A body's region goes after the child of its line before the body.
+      const bodyLead = isBodyKey(cs.key) ? this.$bodyLead(cs, el) : undefined;
       const {units: fresh, tops} = this.$materialize(
         cs,
         el,
@@ -1725,6 +1837,15 @@ export class Reader {
         prev !== null && el.is(prev.getParent()) && !keep.has(prev.getKey())
           ? prev
           : $lastChildIn(el, units, i);
+      if (cursor === null && bodyLead !== undefined) {
+        // The start of a body: after the child of its line before it.
+        cursor =
+          bodyLead === null ||
+          !el.is(bodyLead.getParent()) ||
+          keep.has(bodyLead.getKey())
+            ? el.getFirstChild()
+            : bodyLead;
+      }
       for (const t of tops) {
         invariant(
           !$holds(t, el),
@@ -1769,6 +1890,8 @@ export class Reader {
     to: number,
     fresh: Unit[],
     old: Unit[],
+    /** Placed by the caller once in place (see $readBody). */
+    place = true,
   ): void {
     const keep = new Set(fresh);
     const unsettled = this.state.unsettled.get(cs.key);
@@ -1789,7 +1912,9 @@ export class Reader {
     }
     for (const u of fresh) {
       this.state.setUnit(u);
-      this.settler.$placeUnit(u);
+      if (place) {
+        this.settler.$placeUnit(u);
+      }
       if (u.key !== null) {
         this.state.noteUnsettled(cs.key, u.key);
       }
@@ -1922,7 +2047,7 @@ export class Reader {
       this.state.unknownTypes.add(g);
     }
     const spec = ginfo === undefined ? null : getGroupSpec(ginfo.klass);
-    if (spec !== null && spec.items.includes(info.klass)) {
+    if (spec !== null && isGroupItemClass(spec.items, info.klass)) {
       // What this editor's classes read: the group fields it owns (see
       // ownsMarkerAttr), as its writes give them.
       const lineFields = ownedFieldsOf(info.klass, false);
@@ -1980,7 +2105,11 @@ export class Reader {
   private $defaultGroup(item: Klass<LexicalNode>): GroupSpec | null {
     for (const {klass} of this.state.editor._nodes.values()) {
       const spec = getGroupSpec(klass);
-      if (spec !== null && spec.klass === klass && spec.items.includes(item)) {
+      if (
+        spec !== null &&
+        spec.klass === klass &&
+        isGroupItemClass(spec.items, item)
+      ) {
         return spec;
       }
     }
@@ -2151,7 +2280,7 @@ export class Reader {
         if (
           info !== undefined &&
           getLineSpec(info.klass) !== null &&
-          !containerGroup.items.includes(info.klass)
+          !isGroupItemClass(containerGroup.items, info.klass)
         ) {
           attrs = {[TYPE_KEY]: containerGroup.items[0].getType()};
         }
@@ -2439,7 +2568,7 @@ export class Reader {
           own !== null &&
           pool.levelKeys.has(own.getKey()) &&
           !pool.lines.has(own.getKey()) &&
-          klassOf(own) === spec.items[0]
+          sameItemClass(klassOf(own), spec.items[0])
         ) {
           wrapper = own;
         } else {
@@ -2451,7 +2580,7 @@ export class Reader {
               pool.lines.has(wrapper.getKey()) ||
               wrapper.is(g) ||
               wrapper.isParentOf(g) ||
-              klassOf(wrapper) !== spec.items[0])
+              !sameItemClass(klassOf(wrapper), spec.items[0]))
           );
         }
         if (wrapper !== undefined) {
@@ -3348,6 +3477,13 @@ export class Reader {
           at = 0;
           end = text.length;
         }
+        if (anchor >= 0 && caretAt !== null) {
+          // The caret's offset in the node as placed: a later read of the
+          // same line in this read (a body's line is read again with its
+          // body, see $rereadBodyLine) places it from there, not from the
+          // offset the node had before this read.
+          this.composedAt = {...caretAt, offset: piece.caretAt! - at + 1};
+        }
         const parts: Piece[] = [];
         if (at > 0) {
           parts.push({...piece, text: text.slice(0, at)});
@@ -3537,6 +3673,16 @@ export class Reader {
           );
         }
         push(br);
+      } else if (
+        el !== null &&
+        $isHeadLine(el) &&
+        storedTypeOf(piece.y) === bodyTypeOf(el.getType())
+      ) {
+        // A body of a head line: its blocks are the line's own children,
+        // after the line's head or a run (D149).
+        for (const block of this.$readBody(piece.y, el)) {
+          push(block);
+        }
       } else {
         let node = this.$storedNode(piece.y);
         if (node === null) {
@@ -3572,6 +3718,9 @@ export class Reader {
       firstWasGroup !== $isGroupNode(top.length > 0 ? top[0] : null)
     ) {
       state.refresh.add(holder.getKey());
+    }
+    if (el !== null && $isHeadLine(el)) {
+      return $inHeadLine(el, top, topItems, shown, this.settler, state);
     }
     if (el !== null && el.isShadowRoot()) {
       return $inShadowRoot(top, topItems, shown, this.settler);
@@ -3688,6 +3837,7 @@ export class Reader {
       right++;
     }
     if (left === prev.length && left === children.length) {
+      this.$placeBodies(el, children);
       return;
     }
     const middle = children.slice(left, children.length - right);
@@ -3736,6 +3886,31 @@ export class Reader {
     }
     const removeCount = prev.length - left - right;
     writable.splice(left, removeCount, middle);
+    this.$placeBodies(el, children);
+  }
+
+  /**
+   * The units of the bodies of head line `el` (its `children`), which a read
+   * committed before they were in place (see $readBody): whether each is an
+   * identified block is known now.
+   */
+  private $placeBodies(el: ElementNode, children: LexicalNode[]): void {
+    if (!$isHeadLine(el)) {
+      return;
+    }
+    const bodies = new Set<NodeKey>();
+    for (const c of children) {
+      const body = this.state.bodyOf.get(c.getKey());
+      if (body !== undefined) {
+        bodies.add(body);
+      }
+    }
+    for (const body of bodies) {
+      const cs = this.state.csByKey.get(body);
+      for (const u of cs === undefined ? [] : cs.units) {
+        this.settler.$placeUnit(u);
+      }
+    }
   }
 
   private $repairSelection(): void {
@@ -4321,6 +4496,112 @@ function lineJSON(
     json.$ = state;
   }
   return json;
+}
+
+/**
+ * The children a read gives a head line (see Roles#$segmentsOf, D149): its
+ * head, a paragraph holding the line's first run of inline content (empty
+ * where there is none), then its bodies' blocks and a paragraph for each
+ * further run, in order. Reuses the line's head and the run paragraphs an
+ * earlier read made (`shown`), in order. Each is built as a default
+ * paragraph, as a fresh read makes it: the line owns the fields of its head
+ * (its alignment and direction; the head's text format and style are the
+ * line's), and a run stores none.
+ */
+function $inHeadLine(
+  line: ElementNode,
+  children: LexicalNode[],
+  items: Item[],
+  shown: ElementNode[],
+  settler: BlockIdSettler,
+  state: State,
+): LexicalNode[] {
+  // A body a remote change deleted is no longer read.
+  state.forgetDeletedBodies(line.getKey());
+  const out: LexicalNode[] = [];
+  const pool = shown.slice();
+  const first = line.getFirstChild();
+  const at = first === null ? -1 : pool.findIndex(p => p.is(first));
+  const head =
+    at >= 0
+      ? pool.splice(at, 1)[0]
+      : pool.length > 0 && !state.runParas.has(pool[0].getKey())
+        ? pool.shift()!
+        : $createParagraphNode();
+  const lineNode = line.getLatest();
+  let run: LexicalNode[] = [];
+  let firstItem: Item | null = null;
+  let isHead = true;
+  const flush = () => {
+    if (!isHead && run.length === 0) {
+      return;
+    }
+    const p = isHead
+      ? head
+      : pool.length > 0
+        ? pool.shift()!
+        : $createParagraphNode();
+    const textFormat = isHead ? lineNode.__textFormat : 0;
+    const textStyle = isHead ? lineNode.__textStyle : '';
+    const st = (p.exportJSON() as {$?: Record<string, unknown>}).$;
+    const ownState =
+      st !== undefined && Object.keys(st).some(k => k !== blockIdState.key);
+    if (
+      p.__format !== 0 ||
+      p.__indent !== 0 ||
+      p.__dir !== null ||
+      p.__textFormat !== textFormat ||
+      p.__textStyle !== textStyle ||
+      ownState
+    ) {
+      const w = p.getWritable();
+      w.__format = 0;
+      w.__indent = 0;
+      w.__dir = null;
+      w.__textFormat = textFormat;
+      w.__textStyle = textStyle;
+      if (ownState) {
+        w.__state = undefined;
+      }
+    }
+    $detachFromKids(p, run);
+    for (const c of p.getChildren()) {
+      if (!run.includes(c)) {
+        c.remove();
+      }
+    }
+    p.splice(0, p.getChildrenSize(), run);
+    settler.noteInlineRun(p, firstItem);
+    if (isHead) {
+      state.runParas.delete(p.getKey());
+      state.setHead(p.getKey(), line.getKey());
+    } else {
+      state.runParas.add(p.getKey());
+    }
+    state.bodyOf.delete(p.getKey());
+    state.movedRuns.delete(p.getKey());
+    out.push(p);
+    run = [];
+    firstItem = null;
+    isHead = false;
+  };
+  children.forEach((c, i) => {
+    if (($isElementNode(c) || $isDecoratorNode(c)) && !c.isInline()) {
+      flush();
+      out.push(c);
+    } else {
+      if (run.length === 0) {
+        firstItem = items[i];
+      }
+      run.push(c);
+    }
+  });
+  flush();
+  for (const p of pool) {
+    settler.noteInlineRun(p, null);
+    state.runParas.delete(p.getKey());
+  }
+  return out;
 }
 
 /**

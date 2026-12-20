@@ -39,6 +39,7 @@ import {
   setup,
   shape,
 } from '../../utils/harness';
+import {BLOCK_ITEM_NODES} from '../../utils/listItemBlocks';
 
 function attach(peer: Peer) {
   const element = document.createElement('div');
@@ -100,50 +101,54 @@ describe('J-1: concurrent formatting in list items that hold only a link', () =>
       () => $linkText(0).select(6, 10).formatText('italic'),
     ],
   ];
-  for (const [name, $editA, $editB] of edits) {
-    test(`J-1 ${name}, then each types a character: no self-check warning`, async () => {
-      const t = await setup(() => {
-        $getRoot().append(
-          $createListNode('bullet').append(
-            $createListItemNode().append(
-              $createLinkNode('https://a.example').append(
-                $createTextNode('alpha beta gamma').toggleFormat('bold'),
+  for (const [name, $editA, $editB] of edits)
+    for (const blocks of [false, true]) {
+      test(`J-1 ${name}, then each types a character: no self-check warning${blocks ? ' (items that hold blocks)' : ''}`, async () => {
+        const t = await setup(
+          () => {
+            $getRoot().append(
+              $createListNode('bullet').append(
+                $createListItemNode().append(
+                  $createLinkNode('https://a.example').append(
+                    $createTextNode('alpha beta gamma').toggleFormat('bold'),
+                  ),
+                ),
+                $createListItemNode().append($createTextNode('plain item')),
+                $createListItemNode().append(
+                  $createLinkNode('https://d.example').append(
+                    $createTextNode('delta epsilon')
+                      .toggleFormat('bold')
+                      .toggleFormat('underline'),
+                  ),
+                ),
               ),
-            ),
-            $createListItemNode().append($createTextNode('plain item')),
-            $createListItemNode().append(
-              $createLinkNode('https://d.example').append(
-                $createTextNode('delta epsilon')
-                  .toggleFormat('bold')
-                  .toggleFormat('underline'),
-              ),
-            ),
-          ),
+            );
+          },
+          blocks ? {nodes: BLOCK_ITEM_NODES} : {},
         );
+        t.peers.forEach(attach);
+        await t.sync();
+        t.offline();
+        t.a.update($editA);
+        t.b.update($editB);
+        t.a.update(() => $linkText(0).select(0, 0).insertText('x'));
+        t.b.update(() => $linkText(0).select(0, 0).insertText('y'));
+        t.a.update(() => $setSelection(null));
+        t.b.update(() => $setSelection(null));
+        await t.sync();
+        // Each client derives a link-only item's textFormat from the text it
+        // reconciled there (a fresh reader from none), as Lexical does without
+        // collaboration: compare the documents without those derived fields.
+        const fresh = await freshReader(t.a);
+        for (const p of [...t.peers, fresh]) {
+          expect(p.errors).toEqual([]);
+          expect(p.warnings).toEqual([]);
+          expect(withoutTextFields(shape(p))).toEqual(
+            withoutTextFields(shape(t.a)),
+          );
+        }
       });
-      t.peers.forEach(attach);
-      await t.sync();
-      t.offline();
-      t.a.update($editA);
-      t.b.update($editB);
-      t.a.update(() => $linkText(0).select(0, 0).insertText('x'));
-      t.b.update(() => $linkText(0).select(0, 0).insertText('y'));
-      t.a.update(() => $setSelection(null));
-      t.b.update(() => $setSelection(null));
-      await t.sync();
-      // Each client derives a link-only item's textFormat from the text it
-      // reconciled there (a fresh reader from none), as Lexical does without
-      // collaboration: compare the documents without those derived fields.
-      const fresh = await freshReader(t.a);
-      for (const p of [...t.peers, fresh]) {
-        expect(p.errors).toEqual([]);
-        expect(p.warnings).toEqual([]);
-        expect(withoutTextFields(shape(p))).toEqual(
-          withoutTextFields(shape(t.a)),
-        );
-      }
-    });
-  }
+    }
 });
 
 /** Each line's text nodes, with bold (B), italic (I), underline (U) and mark ids. */

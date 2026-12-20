@@ -817,6 +817,40 @@ older clients stop writing. The stored names are
 specified in the
 [package README](https://github.com/meta/lexical/tree/main/packages/lexical-y#wire-format-layout-1).
 
+### Lists whose items hold blocks
+
+With `ListItemBlocksExtension` (`@lexical/list`), every list item of the
+editor is a `BlockListItemNode`: its text in a head paragraph, then any
+blocks it holds (more paragraphs, a table, a code block, a quote),
+`li > paragraph block*`. `@lexical/y` stores such an item as it stores any
+list item, and needs no migration:
+
+- The item is one line: the head's text, then the blocks after the head in
+  a body stored inside the line (`i:listitem-body`), then the item's marker,
+  which carries its fields (type, indent, checked, alignment, direction,
+  block id). `describeStorage` shows `listitem: line` and `list: group`, as
+  for items without blocks.
+- The same document stores the same bytes whether its items are inline
+  (items without blocks), hold blocks this way, or keep their text and hold
+  their blocks in a body child node: clients of these shapes share a
+  room, each reads its own shape, and opening a room written by another
+  writes nothing.
+- The item owns its line's fields: alignment, direction and NodeState set on
+  the head move to the item, and every reader shows the head as a plain
+  paragraph with the item's text format and style.
+- Tab, Enter in the head and list type changes write the item's marker
+  alone: what collaborators type in the item's blocks is kept. Backspace at
+  the start of the first block and forward Delete at the end of the head
+  move the caret, and no text crosses between the head and the blocks.
+- Some shapes only come from concurrent edits or from clients of the other
+  shape, and are kept: text after the blocks (a first block added while a
+  collaborator types at the end of the item's text) shows as a paragraph of
+  its own, edited in place; an item that two collaborators each gave its
+  first block keeps two bodies, shown as its blocks in order, and neither
+  is merged into the other. A list in a body (written by a client of the
+  other shape) shows as a list among the item's blocks until a local edit of
+  the item moves it into an item of its own.
+
 ## Wire format
 
 The Yjs content under the binding's root is private to the binding: the
@@ -1926,6 +1960,22 @@ not merge as a user might expect:
   such text when it is itself a pending insertion, and ordinary text typed
   in Editing mode is deleted when the deletion is accepted. There is no way
   yet to declare a key that does not extend over concurrent insertions.
+- **Blocks moved between list items that hold blocks.** Enter in an item's
+  head, joining an item into the one before it (forward Delete at the end
+  of an item's last block, or Backspace at the start of an item after an
+  item that holds blocks) and Backspace at the start of an item after an
+  item that holds only its text keep each item's blocks where they are
+  stored, with what collaborators type in them. Other moves of a block into
+  another item (a drag, an app's tree edit), a list in a body lifted into an
+  item of its own, and a merge of an item's first block into its head by a
+  client that does not keep the boundary, copy the block: a collaborator's
+  concurrent typing in it is lost, as in any move between containers. A
+  block a collaborator adds to an item that is removed at the same time is
+  kept, at the start of the next item: that item then shows an empty first
+  line, the block, and its own text after it. Two collaborators pressing
+  Backspace at the start of the same item at once, where it holds blocks
+  after an item that holds only its text, leave one extra empty paragraph
+  after its text, as two Enters at one place do.
 - **A shadow-root quote's paragraphs.** `$createQuoteNode({shadowRoot:
   true})` declares inline content, so it is stored as one line, its
   paragraphs as nodes inside that line. Enter in one of them writes the

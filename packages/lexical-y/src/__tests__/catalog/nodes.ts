@@ -945,6 +945,10 @@ export const NODE_EXCLUSIONS: ReadonlyMap<string, string> = new Map([
     'internal to the DOM import of lexical; never in an editor state',
   ],
   [
+    'BlockListItemNode',
+    "ListItemBlocksExtension's same-type replacement of ListItemNode (A′ items, D149): an editor's list items are of one shape, so the catalog's editor keeps inline items; catalogAppExtension's `listItems: 'blocks'` builds it, and ListItemBlocks*.test.ts run the catalog's blocks inside such items",
+  ],
+  [
     'HorizontalRuleNode@react',
     "the deprecated @lexical/react subclass of @lexical/extension's HorizontalRuleNode with the same type; an editor registers one of the two",
   ],

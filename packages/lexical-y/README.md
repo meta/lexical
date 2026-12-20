@@ -205,6 +205,16 @@ type records its kind on the root (`k:<type>`); a later client whose class
 derives another kind uses the recorded one when it can, and opens read only
 otherwise.
 
+A block that always holds blocks as a shadow root and declares a `head`
+(`$config`'s `head`, a line class such as `ParagraphNode`) is a `line` too:
+a head line, such as `BlockListItemNode`. Its head's inline content is the
+line's, and the blocks after the head are in a body stored inside the line
+as a node of type `<type>-body` (`i:listitem-body`, holding blocks,
+`c: 'b'`, recorded `k:listitem-body: nested`). Inline content after a body
+reads as a paragraph of its own, and a line may hold several bodies. A list
+item stored so holds exactly the bytes of a list item whose text is inline
+and whose blocks are in a body node of its own (DECISIONS.md D149, D150).
+
 ## Wire format
 
 **Private: read it, never write it.** The Yjs content under the binding's

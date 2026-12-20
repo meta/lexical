@@ -152,17 +152,20 @@ import {
 } from './Read';
 import {
   $isGroupNode,
+  $isHeadLine,
   $isWrapper,
   $nodeAttrs,
   $rootStateAttrs,
   $rootStateDifference,
   $setTextFields,
   type Attrs,
+  bodyTypeOf,
   canonicalJSON,
   canStoreAs,
   deriveStorageKind,
   getGroupSpec,
   identityOf,
+  isHeadLineClass,
   isMergeableText,
   LAYOUT_PREFIX,
   LAYOUT_VERSION,
@@ -210,6 +213,7 @@ import {
 } from './Slots';
 import {
   type CS,
+  isBodyKey,
   isEndItem,
   nameOf,
   Roles,
@@ -4259,26 +4263,47 @@ export class YBinding {
   ): void {
     const nodeMap = editorState._nodeMap;
     const seen = new Set<string>();
-    const visit = (node: LexicalNode | undefined) => {
-      if (node === undefined || !$isElementNode(node) || $isRootNode(node)) {
-        return;
-      }
-      const type = node.getType();
+    const state = this.state;
+    const record = (type: string, pin: Pin) => {
       if (seen.has(type) || pins.has(type)) {
         return;
       }
       seen.add(type);
-      const klass = node.constructor as Klass<LexicalNode>;
-      const kind = storageKindOf(klass);
-      const pin: Pin =
-        kind === 'group' || kind === 'format'
-          ? {by: identityOf(klass), kind}
-          : {kind};
       pins.set(type, pin);
       root.setAttr(
         PIN_PREFIX + type,
-        pin.by === undefined ? kind : kind + '|' + pin.by.join(','),
+        pin.by === undefined ? pin.kind : pin.kind + '|' + pin.by.join(','),
       );
+    };
+    const visit = (node: LexicalNode | undefined) => {
+      if (node === undefined || !$isElementNode(node) || $isRootNode(node)) {
+        return;
+      }
+      const holder =
+        node.__parent === null ? undefined : nodeMap.get(node.__parent);
+      if (
+        holder !== undefined &&
+        isHeadLineClass(holder.constructor as Klass<LexicalNode>) &&
+        ((holder as ElementNode).__first === node.__key ||
+          state.runParas.has(node.__key))
+      ) {
+        // A head line's head or a run after a body: stored as the line's
+        // own content (D149).
+        return;
+      }
+      const klass = node.constructor as Klass<LexicalNode>;
+      const kind = storageKindOf(klass);
+      record(
+        node.getType(),
+        kind === 'group' || kind === 'format'
+          ? {by: identityOf(klass), kind}
+          : {kind},
+      );
+      if (isHeadLineClass(klass) && (node as ElementNode).__size > 1) {
+        // A head line with blocks stores them in a body, which records its
+        // kind as layout 4 records a list item's body (D145).
+        record(bodyTypeOf(node.getType()), {kind: 'nested'});
+      }
     };
     withPins(this._pins, () => {
       if (keys === null) {
@@ -4609,6 +4634,24 @@ export class YBinding {
       Math.random() >= (this.options.selfCheckSample ?? 1)
     ) {
       return;
+    }
+    // A body of a head line is checked with the container that holds its
+    // line (no node of the editor is the body, D149).
+    if ([...rebuilt].some(cs => isBodyKey(cs.key))) {
+      const lines = new Set<CS>();
+      for (const cs of rebuilt) {
+        if (!isBodyKey(cs.key)) {
+          lines.add(cs);
+          continue;
+        }
+        const owner = this.state.bodyOwner.get(cs.key);
+        const unit =
+          owner === undefined ? undefined : this.state.unitByKey.get(owner);
+        if (unit !== undefined) {
+          lines.add(unit.cs);
+        }
+      }
+      rebuilt = lines;
     }
     const editorState = this._editor.getEditorState();
     const problems: string[] = [];
@@ -7090,9 +7133,19 @@ export class YBinding {
     if (node === null || !node.isAttached()) {
       return null;
     }
-    const owner = $isTextNode(node) ? $ownerOf(node) : null;
+    let owner = $isTextNode(node) ? $ownerOf(node) : null;
     if (owner === null) {
       return null;
+    }
+    // A head or a run of a head line is its line's content (D149): the line
+    // is composed in.
+    const holder = owner.getParent();
+    if (
+      $isHeadLine(holder) &&
+      (owner.is(holder.getFirstChild()) ||
+        this.state.runParas.has(owner.getKey()))
+    ) {
+      owner = holder;
     }
     const ownerKey = owner.getKey();
     const unit = this.state.unitByKey.get(ownerKey);
@@ -11403,7 +11456,7 @@ export class YBinding {
         ? null
         : $getNodeByKey(unit.key);
     return $isElementNode(line) && line.isAttached()
-      ? $pointAtAtom(line, offset, this.isShownRun)
+      ? $pointAtAtom(line, offset, this.isShownRun, this.sameAtom)
       : null;
   }
 
@@ -11420,11 +11473,18 @@ export class YBinding {
     if ($isTextNode(node)) {
       offset = point.offset;
     } else if ($isElementNode(node)) {
-      const child = node.getChildAtIndex(point.offset);
+      let el: ElementNode = node;
+      let child = node.getChildAtIndex(point.offset);
+      // On a head line, before its head or a run: at the start of that
+      // paragraph, which holds the line's content (D149).
+      if ($isHeadLine(el) && child !== null && this.isShownRun(child)) {
+        el = child as ElementNode;
+        child = el.getFirstChild();
+      }
       if (child === null) {
         // At the end of an element: the end of a line, or of the content of
         // a container or wrapper whose last child is the target.
-        const last = node.getLastChild();
+        const last = el.getLastChild();
         if (last === null) {
           // An empty line: at its marker, which is also where a point at the
           // end of a line with text can be stored, so a caret or a range's
@@ -11432,9 +11492,35 @@ export class YBinding {
           // emptyLinePositions). A range's start edge is not: moved before
           // what a collaborator types into the line, it would grow the range
           // over their text.
-          const unit = state.unitByKey.get(node.getKey());
+          // An empty head (D149): at its line's start, as an empty line.
+          const holder = el.getParent();
+          const lineKey =
+            $isHeadLine(holder) && el.is(holder.getFirstChild())
+              ? holder.getKey()
+              : el.getKey();
+          const unit = state.unitByKey.get(lineKey);
           if (unit === undefined || unit.end === null) {
             return null;
+          }
+          if (lineKey !== el.getKey() && !preferLeft) {
+            // A range's start edge in an empty head with blocks after it:
+            // before the line's first item (its first body), not at its
+            // marker, which is after the blocks.
+            const view = this.seer();
+            const left = unitLeftEnd(view, unit.cs.units, unit, state.hidden);
+            let first = left === null ? unit.cs.y._start : left.right;
+            while (
+              first !== null &&
+              shownLengthIn(view, first, state.hidden) === 0 &&
+              first !== unit.end
+            ) {
+              first = first.right;
+            }
+            if (first !== null && first !== unit.end) {
+              return relativePositionToJSON(
+                new RelativePosition(null, null, first.id, 0),
+              );
+            }
           }
           const json = relativePositionToJSON(
             new RelativePosition(null, null, unit.end.id, 0),
@@ -11451,12 +11537,17 @@ export class YBinding {
       }
       preferLeft = false;
     }
-    const parent = $ownerOf(target);
+    let parent = $ownerOf(target);
     if (parent === null) {
       return null;
     }
+    // A head or a run of a head line holds the line's own atoms (D149).
+    const holder = parent.getParent();
+    if ($isHeadLine(holder) && this.isShownRun(parent)) {
+      parent = holder;
+    }
     owner = parent;
-    offset += $atomsBefore(parent, target);
+    offset += $atomsBefore(parent, target, this.isShownRun, this.sameAtom);
     const unit = state.unitByKey.get(owner.getKey());
     // A line without a marker (see Unit) ends where its container does, or
     // at the block node after it.
@@ -11637,7 +11728,7 @@ export class YBinding {
     }
     const owner = $getNodeByKey(key);
     return $isElementNode(owner)
-      ? $pointAtAtom(owner, offset, this.isShownRun)
+      ? $pointAtAtom(owner, offset, this.isShownRun, this.sameAtom)
       : null;
   }
 
@@ -11656,7 +11747,35 @@ export class YBinding {
       return false;
     }
     const parent = node.getParent();
+    if ($isHeadLine(parent)) {
+      // A head line's head and runs are its content; its other blocks are
+      // in its bodies (see sameAtom).
+      return (
+        node.is(parent.getFirstChild()) ||
+        this.state.runParas.has(node.getKey())
+      );
+    }
     return parent !== null && parent.isShadowRoot();
+  };
+
+  /**
+   * Whether block `node` of a head line is stored in the same body as
+   * block `prev` right before it: the body is one atom of the line.
+   */
+  private readonly sameAtom = (
+    node: LexicalNode,
+    prev: LexicalNode | null,
+  ): boolean => {
+    if (prev === null) {
+      return false;
+    }
+    const body = this.state.bodyOf.get(node.getKey());
+    return (
+      body !== undefined &&
+      body === this.state.bodyOf.get(prev.getKey()) &&
+      !this.state.runParas.has(prev.getKey()) &&
+      $isHeadLine(node.getParent())
+    );
   };
 
   private $resolvePosition(
@@ -11806,7 +11925,7 @@ export class YBinding {
     if (!$isElementNode(owner)) {
       return null;
     }
-    return $pointAtAtom(owner, offset, this.isShownRun);
+    return $pointAtAtom(owner, offset, this.isShownRun, this.sameAtom);
   }
 }
 
@@ -11997,20 +12116,28 @@ function $wrapperOffsets(owner: ElementNode): Map<NodeKey, number> {
   return out;
 }
 
-function $atomsBefore(owner: ElementNode, target: LexicalNode): number {
+function $atomsBefore(
+  owner: ElementNode,
+  target: LexicalNode,
+  isShownRun: (node: LexicalNode) => boolean = () => false,
+  sameAtom: (node: LexicalNode, prev: LexicalNode | null) => boolean = () =>
+    false,
+): number {
   let n = 0;
   const visit = (el: ElementNode): boolean => {
+    let prev: LexicalNode | null = null;
     for (const c of el.getChildren()) {
       if (c.is(target)) {
         return true;
       }
-      if ($isWrapper(c)) {
+      if ($isWrapper(c) || isShownRun(c)) {
         if (visit(c as ElementNode)) {
           return true;
         }
-      } else {
+      } else if (!sameAtom(c, prev)) {
         n += $atomSize(c);
       }
+      prev = c;
     }
     return false;
   };
@@ -12030,6 +12157,8 @@ function $pointAtAtom(
   owner: ElementNode,
   offset: number,
   isShownRun: (node: LexicalNode) => boolean,
+  sameAtom: (node: LexicalNode, prev: LexicalNode | null) => boolean = () =>
+    false,
 ): {key: NodeKey; offset: number; type: 'text' | 'element'} {
   let remaining = offset;
   let lastText = null as LexicalNode | null;
@@ -12040,13 +12169,23 @@ function $pointAtAtom(
     for (let i = 0; i < children.length; i++) {
       const c = children[i];
       if ($isWrapper(c) || isShownRun(c)) {
+        if (
+          remaining === 0 &&
+          !$isWrapper(c) &&
+          (c as ElementNode).getChildrenSize() === 0
+        ) {
+          // An empty head (or run) at this point: in it, not after it.
+          return {key: c.getKey(), offset: 0, type: 'element'};
+        }
         const r = visit(c as ElementNode);
         if (r !== null) {
           return r;
         }
         continue;
       }
-      const size = $atomSize(c);
+      const size = sameAtom(c, i > 0 ? children[i - 1] : null)
+        ? 0
+        : $atomSize(c);
       if ($isTextNode(c)) {
         lastText = c;
         if (remaining <= size) {
