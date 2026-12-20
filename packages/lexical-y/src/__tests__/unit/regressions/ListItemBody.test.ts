@@ -920,6 +920,68 @@ describe('edits at the boundary of an item and its body keep a collaborator’s 
     expect(text).toContain('foo?bar');
   });
 
+  for (const ids of [
+    [1, 2],
+    [2, 1],
+  ]) {
+    test(`a heading and a paragraph pasted in the middle of the text of an item without a body, while a collaborator types after the caret (ids ${ids})`, async () => {
+      const {a, b, peers, offline, sync} = await setup(
+        () =>
+          $getRoot().append(
+            $createListNode('bullet').append(
+              $createListItemNode().append($createTextNode('head tail')),
+            ),
+          ),
+        {ids},
+      );
+      offline();
+      a.update(() => {
+        const label = $label();
+        if ($isTextNode(label)) {
+          label.select(4, 4);
+        }
+        const selection = $getSelection();
+        if ($isRangeSelection(selection)) {
+          selection.insertNodes([
+            $createHeadingNode('h2').append($createTextNode('BLOCK')),
+            $createParagraphNode().append($createTextNode('pasted')),
+          ]);
+        }
+      });
+      b.update(() => $typeIn($label(), 7, '!'));
+      await sync();
+      await expectConverged(
+        peers,
+        'list[bullet](listitem("head ta!il" listitem-body(heading[h2]("BLOCK") paragraph("pasted"))))',
+      );
+    });
+
+    test(`one paragraph pasted in the text of an item with a body, while a collaborator types after the caret (ids ${ids})`, async () => {
+      const {a, b, peers, offline, sync} = await setup($labelAndBody('note'), {
+        ids,
+      });
+      offline();
+      a.update(() => {
+        const label = $label();
+        if ($isTextNode(label)) {
+          label.select(4, 4);
+        }
+        const selection = $getSelection();
+        if ($isRangeSelection(selection)) {
+          selection.insertNodes([
+            $createParagraphNode().append($createTextNode('one')),
+          ]);
+        }
+      });
+      b.update(() => $typeIn($label(), 7, '!'));
+      await sync();
+      await expectConverged(
+        peers,
+        'list[bullet](listitem("headone ta!il" listitem-body(paragraph("note"))))',
+      );
+    });
+  }
+
   test('a block inserted in the middle of item text inside a mark, while a collaborator types in the text after the caret', async () => {
     const {a, b, peers, offline, sync} = await setup(() =>
       $getRoot().append(

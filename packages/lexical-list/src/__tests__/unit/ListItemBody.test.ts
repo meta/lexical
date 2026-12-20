@@ -766,13 +766,43 @@ describe('inserting a table into a list item', () => {
         $p('Q'),
       ]);
     });
+    // Into an item without a body every pasted block goes into a new body,
+    // and the item's text stays as it is.
     expect(rootShape(editor)).toEqual([
       [
         'list',
-        ['listitem', 'aP b', ['listitem-body', TABLE_1X1, ['paragraph', 'Q']]],
+        [
+          'listitem',
+          'a b',
+          ['listitem-body', ['paragraph', 'P'], TABLE_1X1, ['paragraph', 'Q']],
+        ],
       ],
     ]);
   });
+
+  test.each([4, 9])(
+    'pasting one paragraph at offset %s of the text of an item with a body joins its text, and splits nothing',
+    offset => {
+      using editor = build();
+      update(editor, () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $item($t('head tail'), $body($p('note'))),
+            ),
+          );
+        $caretIn('head tail', offset);
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'expected a range selection');
+        selection.insertNodes([$p('one')]);
+      });
+      const text = offset === 4 ? 'headone tail' : 'head tailone';
+      expect(rootShape(editor)).toEqual([
+        ['list', ['listitem', text, ['listitem-body', ['paragraph', 'note']]]],
+      ]);
+    },
+  );
 
   test('pasting paragraphs alone in the item text is a paste of items, as before', () => {
     using editor = build();

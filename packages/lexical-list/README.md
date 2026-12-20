@@ -51,7 +51,8 @@ paragraph is removed), and Delete at the end of the item's text moves it into
 the body. A collaborator's concurrent typing on either side stays where it was
 typed. Inserting a block in the middle of the item's text, or pasting content
 that holds one (or any content, into an item that has a body), puts it at the
-start of the body and leaves the text whole.
+start of the body and leaves the text whole; into an item that has a body, a
+paste's first paragraph joins the text at the caret.
 
 In a check list the body is inside the item's `<li role="checkbox">`, whose
 children assistive technology treats as presentational, so a table there is

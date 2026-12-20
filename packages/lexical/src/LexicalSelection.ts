@@ -87,6 +87,7 @@ import {
 import {
   $isBlockContainer,
   INTERNAL_$getBlockHolderClass,
+  INTERNAL_isBlockHolderBody,
   INTERNAL_isInlineContent,
 } from './LexicalStructure';
 import {
@@ -1333,23 +1334,32 @@ export class RangeSelection implements BaseSelection {
     }
 
     // CASE 3c: the text of a holder that keeps blocks in a body (a list item
-    // with the list extension), and a paste that holds a block other than
-    // paragraphs or a holder that has a body. The first block's inline content, as when pasting into any
-    // block, joins the text at the caret; the other blocks go at the start
-    // of the body, and nothing in the text is split or moved (see
-    // INTERNAL_$insertBlocksIntoHolderBody), so a collaborator's concurrent
-    // typing in it stays where it was typed. At the start of the holder's
-    // text, and for content of the holder's own nested group (a list pasted
-    // into a list item), the paste is the one below.
-    if (
-      $isElementNode(firstBlock) &&
-      INTERNAL_$getBlockHolderClass(firstBlock) !== null
-    ) {
+    // with the list extension). Nothing in the text is split or moved, so a
+    // collaborator's concurrent typing in it stays where it was typed:
+    // - into a holder that has a body, the first block's inline content
+    //   joins the text at the caret (alone, that is all the paste does), and
+    //   the other blocks go at the start of the body;
+    // - into a holder without one, a paste that holds a block other than
+    //   paragraphs puts all its blocks in a new body and leaves the text as
+    //   it is (joining text to the line in the same update as its new body
+    //   would make a collaborative binding rewrite the text after the
+    //   caret); paragraphs alone are pasted as below, as items of their own.
+    // At the start of the holder's text, and for content of the holder's own
+    // nested group (a list pasted into a list item), the paste is the one
+    // below. See INTERNAL_$insertBlocksIntoHolderBody.
+    const bodyClass = $isElementNode(firstBlock)
+      ? INTERNAL_$getBlockHolderClass(firstBlock)
+      : null;
+    if ($isElementNode(firstBlock) && bodyClass !== null) {
       const blocksParent = $wrapInlineNodes(nodes);
       const nodeToSelect = blocksParent.getLastDescendant();
       const blocks = blocksParent.getChildren();
+      const hasBody = firstBlock
+        .getChildren()
+        .some(child => child instanceof bodyClass);
       const first = blocks[0];
       const joinsText =
+        hasBody &&
         $isElementNode(first) &&
         INTERNAL_$isBlock(first) &&
         !first.isShadowRoot() &&
@@ -1357,20 +1367,16 @@ export class RangeSelection implements BaseSelection {
         first.getChildren().every(INTERNAL_isInlineContent);
       const rest = joinsText ? blocks.slice(1) : blocks;
       const caret = $caretFromPoint(this.anchor, 'next');
-      // Paragraphs alone, into a holder without a body, are pasted as below
-      // (in a list item, as items of their own); a paste that holds another
-      // block (a table, a heading, a horizontal rule), or a paste into a
-      // holder that has a body, puts its blocks in the body. Checked before
-      // anything changes.
-      const bodyClass = INTERNAL_$getBlockHolderClass(firstBlock);
-      if (
-        (blocks.some(block => !$isParagraphNode(block)) ||
-          firstBlock
-            .getChildren()
-            .some(child => bodyClass !== null && child instanceof bodyClass)) &&
-        rest.length > 0 &&
-        INTERNAL_$canInsertBlocksIntoHolderBody(rest, caret)
-      ) {
+      // Checked before anything changes.
+      const intoBody =
+        (hasBody || blocks.some(block => !$isParagraphNode(block))) &&
+        (rest.length === 0 ||
+          INTERNAL_$canInsertBlocksIntoHolderBody(rest, caret));
+      if (intoBody && joinsText && rest.length === 0) {
+        this.insertNodes(first.getChildren());
+        return;
+      }
+      if (intoBody && rest.length > 0) {
         let insertCaret: PointCaret<'next'> = caret;
         if (joinsText) {
           const text = first.getChildren();
@@ -1469,9 +1475,16 @@ export class RangeSelection implements BaseSelection {
         $isElementNode(lastInsertedBlock) &&
         (insertedParagraph.canMergeWhenEmpty() ||
           INTERNAL_$isBlock(lastToInsert)) &&
-        // A split-off list item that holds its body keeps it: the body's
-        // blocks cannot go into the last inserted block.
-        insertedParagraph.getChildren().every(INTERNAL_isInlineContent)
+        // A split-off list item that holds its body keeps it, unless the
+        // last inserted block can hold that body too (a list item): the
+        // body's blocks cannot go into a paragraph or a table cell.
+        insertedParagraph
+          .getChildren()
+          .every(
+            child =>
+              INTERNAL_isInlineContent(child) ||
+              INTERNAL_isBlockHolderBody(lastInsertedBlock, child),
+          )
       ) {
         $appendAll(lastInsertedBlock, insertedParagraph.getChildren());
         insertedParagraph.remove();
