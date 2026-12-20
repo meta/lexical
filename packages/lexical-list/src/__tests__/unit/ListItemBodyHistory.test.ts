@@ -26,6 +26,7 @@ import {
   $getSelection,
   $isRangeSelection,
   defineExtension,
+  HISTORY_MERGE_TAG,
   type LexicalEditor,
   UNDO_COMMAND,
 } from 'lexical';
@@ -134,6 +135,36 @@ describe('undo after a block goes into a list item body', () => {
       ),
     ).toEqual(['text']);
     // A second Undo takes back the typing.
+    editor.dispatchCommand(UNDO_COMMAND, undefined);
+    expect(text(editor)).toBe('');
+  });
+
+  test('an insertion its caller asks to merge stays merged', () => {
+    using editor = build();
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append($createListNode('bullet').append($createListItemNode()));
+        $getRoot().selectEnd();
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'expected a range selection');
+        selection.insertText('Install');
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        $getRoot().getAllTextNodes()[0].select(7, 7);
+        $insertNodeToNearestRoot($createHorizontalRuleNode());
+      },
+      {discrete: true, tag: HISTORY_MERGE_TAG},
+    );
     editor.dispatchCommand(UNDO_COMMAND, undefined);
     expect(text(editor)).toBe('');
   });

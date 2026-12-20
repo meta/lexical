@@ -28,7 +28,7 @@ import {
   INTERNAL_isInlineContent,
 } from '../LexicalStructure';
 import {getActiveEditorState} from '../LexicalUpdates';
-import {HISTORY_PUSH_TAG} from '../LexicalUpdateTags';
+import {HISTORY_MERGE_TAG, HISTORY_PUSH_TAG} from '../LexicalUpdateTags';
 import {
   $addUpdateTag,
   $copyNode,
@@ -36,6 +36,7 @@ import {
   $getNodeByKey,
   $getNodeByKeyOrThrow,
   $getRoot,
+  $hasUpdateTag,
   $isRootOrShadowRoot,
   $isShadowRootNode,
   $removeFromParent,
@@ -1005,8 +1006,11 @@ export function INTERNAL_$insertBlocksIntoHolderBody(
   // An entry of its own in history: giving an item its first body changes
   // none of its text (its text node is dirty only because a sibling went in
   // after it), and an update whose only dirty leaf is an unchanged text node
-  // would otherwise be merged into the typing before it.
-  $addUpdateTag(HISTORY_PUSH_TAG);
+  // would otherwise be merged into the typing before it. An update its
+  // caller asks to merge stays merged.
+  if (!$hasUpdateTag(HISTORY_MERGE_TAG)) {
+    $addUpdateTag(HISTORY_PUSH_TAG);
+  }
   const last = blocks[blocks.length - 1];
   if (child instanceof bodyClass) {
     (child as ElementNode).splice(
