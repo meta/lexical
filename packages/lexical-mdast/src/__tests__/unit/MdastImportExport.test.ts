@@ -377,12 +377,30 @@ describe('@lexical/mdast import/export', () => {
       ['code', 'c'],
       ['quote', 'b'],
     ]);
-    expect(shapes('1. x\n2. a\n\n   ---\n\n   b\n3. y')).toEqual([
-      ['list 1', ['listitem', 'x'], ['listitem', 'a']],
-      'horizontalrule',
-      // The second list continues the numbering.
-      ['list 3', ['listitem', 'b'], ['listitem', 'y']],
-    ]);
+    expect(shapes('1. x\n2. a\n\n   ---\n\n   b\n3. y')).toEqual(
+      process.env.LEXICAL_LIST_ITEM_BLOCKS === '1'
+        ? // A list item that holds blocks (ListItemBlocksExtension) keeps
+          // the rule: nothing is lifted out.
+          [
+            [
+              'list 1',
+              ['listitem', ['paragraph', 'x']],
+              [
+                'listitem',
+                ['paragraph', 'a'],
+                'horizontalrule',
+                ['paragraph', 'b'],
+              ],
+              ['listitem', ['paragraph', 'y']],
+            ],
+          ]
+        : [
+            ['list 1', ['listitem', 'x'], ['listitem', 'a']],
+            'horizontalrule',
+            // The second list continues the numbering.
+            ['list 3', ['listitem', 'b'], ['listitem', 'y']],
+          ],
+    );
     // Paragraphs of one quote stay one quote, as without the extension.
     expect(shapes('> a\n>\n> b')).toEqual([['quote', 'a', 'linebreak', 'b']]);
   });

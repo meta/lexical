@@ -16,6 +16,9 @@ import {
 import {
   $createListItemNode,
   $createListNode,
+  $getListItemHead,
+  $isBlockListItemNode,
+  $isListItemContinuation,
   $isListItemNode,
   $isListNode,
   ListItemNode,
@@ -581,6 +584,107 @@ export function withListIndentColumns<T>(
 }
 
 /**
+ * Strips `column` columns of indentation from `line` (fewer where it has
+ * fewer), a tab counted as CommonMark counts it.
+ */
+export function stripColumns(line: string, column: number): string {
+  let at = 0;
+  let i = 0;
+  while (i < line.length && at < column) {
+    const char = line[i];
+    if (char === ' ') {
+      at++;
+    } else if (char === '\t') {
+      const next = at + LIST_INDENT_SIZE - (at % LIST_INDENT_SIZE);
+      if (next > column) {
+        // Part of the tab is left as spaces.
+        return ' '.repeat(next - column) + line.slice(i + 1);
+      }
+      at = next;
+    } else {
+      break;
+    }
+    i++;
+  }
+  return line.slice(i);
+}
+
+/**
+ * During an import into an editor whose list items hold blocks
+ * (`ListItemBlocksExtension`), the list item a line belongs to as a block
+ * of its own, and the column its content starts at: a line that is not a
+ * list line, indented at least to the content column of an open item (the
+ * deepest one it reaches), as CommonMark nests a block in a list item. A
+ * line indented under an item that its sublist follows belongs to that item
+ * after its sublist: it goes in a new item after the sublist's (see
+ * `$isListItemContinuation`), since a nested list is all the item that
+ * holds it holds. Null for any other line, and in an editor whose list
+ * items hold their text directly.
+ *
+ * @internal
+ */
+export function $listItemForIndentedLine(
+  rootNode: ElementNode,
+  lineText: string,
+): {item: ListItemNode; column: number} | null {
+  const columns = importListColumns;
+  if (
+    columns === null ||
+    columns.length === 0 ||
+    lineText.trim() === '' ||
+    UNORDERED_LIST_REGEX.test(lineText) ||
+    ORDERED_LIST_REGEX.test(lineText) ||
+    CHECK_LIST_REGEX.test(lineText)
+  ) {
+    return null;
+  }
+  const column = getColumn((lineText.match(/^[ \t]*/) || [''])[0]);
+  if (column < columns[0]) {
+    return null;
+  }
+  let top = rootNode.getLastChild();
+  if (importJoinsLooseLists) {
+    while (top !== null && isEmptyParagraph(top)) {
+      top = top.getPreviousSibling();
+    }
+  }
+  if (!$isListNode(top)) {
+    return null;
+  }
+  let list: ListNode = top;
+  let depth = 0;
+  for (;;) {
+    const last = list.getLastChild();
+    const nested = $isListItemNode(last) ? last.getFirstChild() : null;
+    if (
+      !$isListNode(nested) ||
+      depth + 1 >= columns.length ||
+      column < columns[depth + 1]
+    ) {
+      break;
+    }
+    list = nested;
+    depth++;
+  }
+  const last = list.getLastChild();
+  if (!$isListItemNode(last) || !$isBlockListItemNode(last)) {
+    return null;
+  }
+  if (!$isListNode(last.getFirstChild())) {
+    return {column: columns[depth], item: last};
+  }
+  // The item before the sublist's holds the line, after its sublist.
+  const before = last.getPreviousSibling();
+  if (!$isListItemNode(before) || $isListNode(before.getFirstChild())) {
+    return null;
+  }
+  const continuation = $createListItemNode(before.getChecked());
+  continuation.append($createParagraphNode());
+  last.insertAfter(continuation);
+  return {column: columns[depth], item: continuation};
+}
+
+/**
  * The indent `whitespaces` names given the levels open above it: the innermost
  * level whose content column it reaches, or 0 when it reaches none of them.
  */
@@ -784,15 +888,115 @@ function $retypeNestedList(
   }
 }
 
+/**
+ * Whether `node` or a node in it is selected: a list item's child is its
+ * text, or a block (its head among them, in a list item that holds blocks),
+ * which a selection of text within it does not select itself.
+ */
+function $holdsSelection(node: LexicalNode, selection: BaseSelection): boolean {
+  return (
+    node.isSelected(selection) ||
+    ($isElementNode(node) &&
+      !node.isInline() &&
+      node.getChildren().some(child => $holdsSelection(child, selection)))
+  );
+}
+
+/**
+ * Where the content of a list item starts after its marker, as CommonMark
+ * reads it: after the number or bullet and one space. A task item's `[ ] `
+ * is the start of its first paragraph (GFM), not part of the marker.
+ */
+function contentPrefixLength(prefix: string, listType: ListType): number {
+  return listType === 'check' ? prefix.length - '[ ] '.length : prefix.length;
+}
+
+/**
+ * The lines of `text`, Markdown of fenced code blocks only, without the
+ * blank lines between the blocks: a fence ends its block, so the blocks
+ * need none, and an import that keeps blank lines as content reads a block
+ * after a blank line as one after the list. Blank lines in a block are kept.
+ */
+function joinFencedCodeBlocks(text: string): string[] {
+  const lines: string[] = [];
+  let fence: string | null = null;
+  for (const line of text.split('\n')) {
+    if (fence === null) {
+      if (line === '') {
+        continue;
+      }
+      const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      fence = open ? open[1] : null;
+    } else {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (
+        close &&
+        close[1][0] === fence[0] &&
+        close[1].length >= fence.length
+      ) {
+        fence = null;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+/**
+ * The Markdown of the blocks a list item holds after its head (a list item
+ * that holds blocks, see `ListItemBlocksExtension`), written under the item,
+ * indented to `column`, where its content starts, as CommonMark nests a
+ * block in a list item; the import reads them back into the item. Code
+ * blocks only follow the item's line directly (a fence can interrupt a
+ * paragraph, and so the list stays tight); any other block follows a blank
+ * line, without which a paragraph would continue the item's text. Null when
+ * there is nothing to write.
+ */
+function $exportListItemBlocks(
+  listItemNode: ListItemNode,
+  column: number,
+  exportBlocks: ((node: ElementNode) => string) | undefined,
+  selection: BaseSelection | null | undefined,
+): string | null {
+  if (
+    exportBlocks === undefined ||
+    !$isBlockListItemNode(listItemNode) ||
+    listItemNode.getChildrenSize() < 2
+  ) {
+    return null;
+  }
+  const blocks = listItemNode.getChildren().slice(1);
+  if (selection && !blocks.some(block => $holdsSelection(block, selection))) {
+    return null;
+  }
+  // The export of the item's children leaves its head out: the head is the
+  // item's line.
+  const text = exportBlocks(listItemNode);
+  if (!text) {
+    return null;
+  }
+  const pad = ' '.repeat(column);
+  const indent = (lines: string[]) =>
+    lines.map(line => (line === '' ? line : pad + line)).join('\n');
+  return blocks.every($isCodeNode)
+    ? indent(joinFencedCodeBlocks(text))
+    : '\n' + indent(text.split('\n'));
+}
+
 const $listExport = (
   listNode: ListNode,
   exportChildren: (node: ElementNode) => string,
   depth: number,
   selection?: BaseSelection | null,
+  exportBlocks?: (node: ElementNode) => string,
 ): string => {
   const output = [];
   const children = listNode.getChildren();
   let index = 0;
+  // The column where the content of the last item written starts: an item
+  // after its sublist that holds what that item held after the sublist (see
+  // `$isListItemContinuation`) is written there.
+  let lastColumn = 0;
   for (const listItemNode of children) {
     if ($isListItemNode(listItemNode)) {
       if (listItemNode.getChildrenSize() === 1) {
@@ -803,6 +1007,7 @@ const $listExport = (
             exportChildren,
             depth + 1,
             selection,
+            exportBlocks,
           );
           if (nestedResult) {
             output.push(nestedResult);
@@ -813,9 +1018,25 @@ const $listExport = (
       // Skip unselected list items when selection is provided
       if (
         selection &&
-        !listItemNode.getChildren().some(child => child.isSelected(selection))
+        !listItemNode
+          .getChildren()
+          .some(child => $holdsSelection(child, selection))
       ) {
         continue;
+      }
+      if (index > 0 && $isListItemContinuation(listItemNode)) {
+        const blocks = $exportListItemBlocks(
+          listItemNode,
+          lastColumn,
+          exportBlocks,
+          selection,
+        );
+        if (blocks !== null) {
+          // After a blank line: right after the sublist's last item, a
+          // paragraph would continue that item's text.
+          output.push(blocks.startsWith('\n') ? blocks : '\n' + blocks);
+          continue;
+        }
       }
       const indent = ' '.repeat(depth * LIST_INDENT_SIZE);
       const listType = listNode.getListType();
@@ -826,11 +1047,22 @@ const $listExport = (
           : listType === 'check'
             ? `${listMarker} [${listItemNode.getChecked() ? 'x' : ' '}] `
             : listMarker + ' ';
-      let childrenText = exportChildren(listItemNode);
+      const head = $getListItemHead(listItemNode);
+      let childrenText = exportChildren(head || listItemNode);
       if (listType !== 'number') {
         childrenText = childrenText.replace(/^(\s{0,3}\d+)(\.\s)/, '$1\\$2');
       }
       output.push(indent + prefix + childrenText);
+      lastColumn = indent.length + contentPrefixLength(prefix, listType);
+      const blocks = $exportListItemBlocks(
+        listItemNode,
+        lastColumn,
+        exportBlocks,
+        selection,
+      );
+      if (blocks !== null) {
+        output.push(blocks);
+      }
       index++;
     }
   }
@@ -1249,9 +1481,9 @@ export const CODE: MultilineElementTransformer = {
 
 export const UNORDERED_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: UNORDERED_LIST_REGEX,
@@ -1262,9 +1494,9 @@ export const UNORDERED_LIST: ElementTransformer = {
 
 export const CHECK_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: CHECK_LIST_REGEX,
@@ -1275,9 +1507,9 @@ export const CHECK_LIST: ElementTransformer = {
 
 export const ORDERED_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: ORDERED_LIST_REGEX,
