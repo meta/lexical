@@ -1181,6 +1181,61 @@ describe('editing around a list item body', () => {
     });
   });
 
+  test('Backspace before a horizontal rule that opens the body of an item with no text puts the caret before the rule', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('keep')),
+            $item($body($createHorizontalRuleNode(), $p('rest'))),
+          ),
+        );
+      const body = $getRoot()
+        .getAllTextNodes()
+        .find(n => n.getTextContent() === 'rest')!
+        .getParentOrThrow()
+        .getParentOrThrow();
+      body.select(0, 0);
+    });
+    $backspace(editor);
+    update(editor, () => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      selection.insertText('X');
+    });
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .map(n => n.getTextContent()),
+      ),
+    ).toEqual(['keep', 'X', 'rest']);
+  });
+
+  test('Backspace at the start of a body that inline text follows (a shape concurrent edits leave) moves no text', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($body($p('note')), $t('after')),
+          ),
+        );
+      $caretIn('note', 0);
+    });
+    $backspace(editor);
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .map(n => n.getTextContent()),
+      ),
+    ).toEqual(['note', 'after']);
+  });
+
   test('Backspace at the start of the body after a line break that ends the item text leaves the body', () => {
     using editor = build();
     update(editor, () => {

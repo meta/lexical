@@ -613,10 +613,16 @@ export class ListItemNode extends ElementNode {
     if (listNode.getChildrenSize() === 0) {
       listNode.remove();
     }
+    const first = blocks[0];
     if (paragraph !== null) {
       paragraph.selectStart();
+    } else if ($isElementNode(first)) {
+      first.selectStart();
     } else {
-      blocks[0].selectStart();
+      // Before a block decorator (a horizontal rule): a point cannot be in
+      // it, and its selectStart would go to the end of the block before.
+      const index = first.getIndexWithinParent();
+      first.getParentOrThrow().select(index, index);
     }
 
     return true;

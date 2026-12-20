@@ -160,7 +160,8 @@ export class ListItemBodyNode extends ElementNode {
    * the block's text to the item's would move it across containers, and a
    * collaborator's concurrent typing in it would be lost. An empty first
    * paragraph, which holds no text, is removed (and an emptied body with it).
-   * In an item with no text, the body's first block is the item's first line,
+   * In an item with no text (nothing but its body), the body's first block is
+   * the item's first line,
    * and Backspace there does what it does at the start of any item
    * ({@link ListItemNode.collapseAtStart}).
    */
@@ -170,7 +171,7 @@ export class ListItemBodyNode extends ElementNode {
     if (!$isListItemNode(item) || first === null) {
       return false;
     }
-    if (this.getPreviousSibling() === null) {
+    if (item.getChildren().every(child => child instanceof ListItemBodyNode)) {
       // The item has no text: the body's first block is its first line, and
       // Backspace at its start does what it does at the start of any item.
       const selection = $getSelection();

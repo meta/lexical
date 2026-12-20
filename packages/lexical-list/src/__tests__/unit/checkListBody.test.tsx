@@ -63,13 +63,14 @@ describe('a check item with a body toggles from its first line only', () => {
     document.body.removeChild(container);
   });
 
-  function buildEditor(withBody: boolean) {
+  function buildEditor(withBody: boolean, withText = true) {
     const editor = buildEditorFromExtensions(
       defineExtension({
         $initialEditorState: () => {
-          const item = $createListItemNode(false).append(
-            $createTextNode('task'),
-          );
+          const item = $createListItemNode(false);
+          if (withText) {
+            item.append($createTextNode('task'));
+          }
           if (withBody) {
             item.append(
               $createListItemBodyNode().append(
@@ -136,6 +137,20 @@ describe('a check item with a body toggles from its first line only', () => {
   it('a click beside the body does not', () => {
     using editor = buildEditor(true);
     placeBody(20);
+    click(40);
+    expect(readChecked(editor)).toBe(false);
+  });
+
+  it('an item that holds only a body toggles from the first line of its body', () => {
+    using editor = buildEditor(true, false);
+    placeBody(0);
+    click(12);
+    expect(readChecked(editor)).toBe(true);
+  });
+
+  it('an item that holds only a body does not toggle from beside its later lines', () => {
+    using editor = buildEditor(true, false);
+    placeBody(0);
     click(40);
     expect(readChecked(editor)).toBe(false);
   });
