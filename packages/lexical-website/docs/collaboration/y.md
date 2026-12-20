@@ -1962,6 +1962,14 @@ not merge as a user might expect:
   boundary of an item's text and its body (Backspace at the start of the
   body, Delete at the end of the item's text, inserting a block in the item's
   text) move no text, so typing on either side is kept.
+- **A list item's first body, at the end of its text.** A body is stored in
+  the item's line, after its text. When one collaborator gives an item its
+  first body (inserting or pasting a block in the item's text) while another
+  types at the very end of that text, both insert at the same position, and
+  the typing can land after the body, depending on the two clients' ids. It
+  is kept, after the body's blocks. The same race at the start of a body's
+  first block, or of any paragraph a block is inserted before, can put the
+  typing in the new block.
 - **An emptied `QuoteContainerNode`.** Its transform gives an empty
   container a paragraph, on local edits only: two collaborators who each
   remove a different one of its last blocks at once leave it empty (a read
