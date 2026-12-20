@@ -892,6 +892,34 @@ describe('edits at the boundary of an item and its body keep a collaborator’s 
     expect(text).toContain('foo?bar');
   });
 
+  test('a heading and a paragraph pasted in the middle of the item text, while collaborators type in the text after the caret and in the body', async () => {
+    const {peers, offline, sync} = await setup($labelAndBody('foobar'), {
+      ids: [3, 2, 1],
+    });
+    const [a, b, c] = peers;
+    offline();
+    a.update(() => {
+      const label = $label();
+      if ($isTextNode(label)) {
+        label.select(4, 4);
+      }
+      const selection = $getSelection();
+      if ($isRangeSelection(selection)) {
+        selection.insertNodes([
+          $createHeadingNode('h2').append($createTextNode('BLOCK')),
+          $createParagraphNode().append($createTextNode('pasted')),
+        ]);
+      }
+    });
+    b.update(() => $typeIn($label(), 7, '!'));
+    c.update(() => $typeIn($bodyText(0), 3, '?'));
+    await sync();
+    const text = a.read(() => $getRoot().getTextContent());
+    await expectConverged(peers);
+    expect(text).toContain('headBLOCK ta!il');
+    expect(text).toContain('foo?bar');
+  });
+
   test('a block inserted in the middle of item text inside a mark, while a collaborator types in the text after the caret', async () => {
     const {a, b, peers, offline, sync} = await setup(() =>
       $getRoot().append(

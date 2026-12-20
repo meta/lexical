@@ -666,6 +666,114 @@ describe('inserting a table into a list item', () => {
     ]);
   });
 
+  test('pasting a heading then a paragraph in the item text: the heading text joins it, the paragraph goes into the body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('head tail'), $body($p('note'))),
+          ),
+        );
+      $caretIn('head tail', 4);
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      selection.insertNodes([
+        $createHeadingNode('h2').append($t('BLOCK')),
+        $p('pasted'),
+      ]);
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'headBLOCK tail',
+          ['listitem-body', ['paragraph', 'pasted'], ['paragraph', 'note']],
+        ],
+      ],
+    ]);
+  });
+
+  test('pasting text that ends with a line break, then a heading, at the end of the item text before its body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('head tail'), $body($p('note'))),
+          ),
+        );
+      $caretIn('head tail', 9);
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      selection.insertNodes([
+        $createParagraphNode().append($t('pasted'), $createLineBreakNode()),
+        $createHeadingNode('h2').append($t('BLOCK')),
+      ]);
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          'head tailpasted',
+          'linebreak',
+          ['listitem-body', ['heading', 'BLOCK'], ['paragraph', 'note']],
+        ],
+      ],
+    ]);
+  });
+
+  test('pasting a table at the start of the item text splits the list before the item, which keeps its text and body', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $item($t('head tail'), $body($p('note'))),
+          ),
+        );
+      $caretIn('head tail', 0);
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      selection.insertNodes([$createTableNodeWithDimensions(1, 1, false)]);
+    });
+    expect(rootShape(editor)).toEqual([
+      TABLE_1X1,
+      [
+        'list',
+        ['listitem', 'head tail', ['listitem-body', ['paragraph', 'note']]],
+      ],
+    ]);
+  });
+
+  test('pasting a table then a paragraph in an item without a body adds no empty paragraph after them', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append($createListNode('bullet').append($item($t('a b'))));
+      $caretIn('a b', 1);
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected a range selection');
+      selection.insertNodes([
+        $p('P'),
+        $createTableNodeWithDimensions(1, 1, false),
+        $p('Q'),
+      ]);
+    });
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        ['listitem', 'aP b', ['listitem-body', TABLE_1X1, ['paragraph', 'Q']]],
+      ],
+    ]);
+  });
+
   test('pasting paragraphs alone in the item text is a paste of items, as before', () => {
     using editor = build();
     update(editor, () => {
@@ -1331,7 +1439,7 @@ describe('editing around a list item body', () => {
   });
 
   test.each([false, true])(
-    'pasting paragraphs into the item text (structure %s): the body goes after them, not into a paragraph',
+    'pasting paragraphs into the text of an item with a body (structure %s): the first joins the text, the others go at the start of the body',
     structure => {
       using editor = build({structure});
       update(editor, () => {
@@ -1342,10 +1450,15 @@ describe('editing around a list item body', () => {
         selection.insertNodes([$p('X'), $p('Y')]);
       });
       expect(rootShape(editor)).toEqual([
-        ['list', ['listitem', 'installX']],
-        ['paragraph', 'Y'],
-        TABLE_1X1,
-        ['list', ['listitem', 'run']],
+        [
+          'list',
+          [
+            'listitem',
+            'installX',
+            ['listitem-body', ['paragraph', 'Y'], TABLE_1X1],
+          ],
+          ['listitem', 'run'],
+        ],
       ]);
     },
   );

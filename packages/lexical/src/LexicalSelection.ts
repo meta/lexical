@@ -1334,7 +1334,7 @@ export class RangeSelection implements BaseSelection {
 
     // CASE 3c: the text of a holder that keeps blocks in a body (a list item
     // with the list extension), and a paste that holds a block other than
-    // paragraphs. The first block's inline content, as when pasting into any
+    // paragraphs or a holder that has a body. The first block's inline content, as when pasting into any
     // block, joins the text at the caret; the other blocks go at the start
     // of the body, and nothing in the text is split or moved (see
     // INTERNAL_$insertBlocksIntoHolderBody), so a collaborator's concurrent
@@ -1357,24 +1357,40 @@ export class RangeSelection implements BaseSelection {
         first.getChildren().every(INTERNAL_isInlineContent);
       const rest = joinsText ? blocks.slice(1) : blocks;
       const caret = $caretFromPoint(this.anchor, 'next');
-      // Paragraphs alone are pasted as below (in a list item, as items of
-      // their own); a paste that holds another block (a table, a heading, a
-      // horizontal rule) puts its blocks in the body. Checked before anything
-      // changes.
+      // Paragraphs alone, into a holder without a body, are pasted as below
+      // (in a list item, as items of their own); a paste that holds another
+      // block (a table, a heading, a horizontal rule), or a paste into a
+      // holder that has a body, puts its blocks in the body. Checked before
+      // anything changes.
+      const bodyClass = INTERNAL_$getBlockHolderClass(firstBlock);
       if (
-        rest.some(block => !$isParagraphNode(block)) &&
+        (blocks.some(block => !$isParagraphNode(block)) ||
+          firstBlock
+            .getChildren()
+            .some(child => bodyClass !== null && child instanceof bodyClass)) &&
+        rest.length > 0 &&
         INTERNAL_$canInsertBlocksIntoHolderBody(rest, caret)
       ) {
+        let insertCaret: PointCaret<'next'> = caret;
         if (joinsText) {
-          this.insertNodes(first.getChildren());
+          const text = first.getChildren();
+          this.insertNodes(text);
+          // After the text just inserted (not where the selection went: past
+          // a line break or a decorator it moves on into the body).
+          insertCaret = $getSiblingCaret(text[text.length - 1], 'next');
         }
-        const selection = $getSelection();
-        const insertCaret = $isRangeSelection(selection)
-          ? $caretFromPoint(selection.anchor, 'next')
-          : caret;
+        const lastBlock = rest[rest.length - 1];
         const inserted = INTERNAL_$insertBlocksIntoHolderBody(
           rest,
           insertCaret,
+          // A last block of text takes the caret; after a table or a rule
+          // an empty paragraph does.
+          !(
+            $isElementNode(lastBlock) &&
+            INTERNAL_$isBlock(lastBlock) &&
+            !lastBlock.isShadowRoot() &&
+            lastBlock.getChildren().every(INTERNAL_isInlineContent)
+          ),
         );
         if (inserted !== null) {
           if (nodeToSelect !== null && nodeToSelect.isAttached()) {
@@ -1452,7 +1468,10 @@ export class RangeSelection implements BaseSelection {
       if (
         $isElementNode(lastInsertedBlock) &&
         (insertedParagraph.canMergeWhenEmpty() ||
-          INTERNAL_$isBlock(lastToInsert))
+          INTERNAL_$isBlock(lastToInsert)) &&
+        // A split-off list item that holds its body keeps it: the body's
+        // blocks cannot go into the last inserted block.
+        insertedParagraph.getChildren().every(INTERNAL_isInlineContent)
       ) {
         $appendAll(lastInsertedBlock, insertedParagraph.getChildren());
         insertedParagraph.remove();

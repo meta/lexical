@@ -910,7 +910,8 @@ const lastBlockGivenToBody = new WeakMap<object, Map<NodeKey, NodeKey>>();
  * a move between containers in a collaborative document, which a
  * collaborator's concurrent edit of that text does not follow. After a body
  * (the end of the holder), the blocks go at the end of that body, followed
- * by an empty paragraph. Nothing is done at the start of the holder's text
+ * by an empty paragraph. Without `landing` (a paste whose last block takes
+ * the caret), no empty paragraph is added. Nothing is done at the start of the holder's text
  * (an empty holder included), where a body would have no text before it,
  * where the holder holds a block other than its body (a list item that wraps
  * a nested list), or for an inline node, a node that needs a parent of its
@@ -991,6 +992,7 @@ function $planHolderBodyInsertion(
 export function INTERNAL_$insertBlocksIntoHolderBody(
   blocks: readonly LexicalNode[],
   caret: PointCaret<'next'>,
+  landing: boolean = true,
 ): LexicalNode | null {
   const plan = $planHolderBodyInsertion(blocks, caret);
   if (plan === null) {
@@ -1000,10 +1002,11 @@ export function INTERNAL_$insertBlocksIntoHolderBody(
   const child: LexicalNode = plan.child;
   const last = blocks[blocks.length - 1];
   if (child instanceof bodyClass) {
-    (child as ElementNode).splice((child as ElementNode).getChildrenSize(), 0, [
-      ...blocks,
-      $createParagraphNode(),
-    ]);
+    (child as ElementNode).splice(
+      (child as ElementNode).getChildrenSize(),
+      0,
+      landing ? [...blocks, $createParagraphNode()] : [...blocks],
+    );
     return last.getLatest();
   }
   let end: LexicalNode = child;
@@ -1019,7 +1022,9 @@ export function INTERNAL_$insertBlocksIntoHolderBody(
   } else {
     body = $create(bodyClass);
     end.insertAfter(body, false);
-    body.append($createParagraphNode());
+    if (landing) {
+      body.append($createParagraphNode());
+    }
   }
   const state = getActiveEditorState();
   let given = lastBlockGivenToBody.get(state);
