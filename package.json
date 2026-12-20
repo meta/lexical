@@ -97,6 +97,7 @@
     "lint": "eslint ./",
     "lint:fix": "eslint ./ --fix",
     "prettier": "prettier --list-different .",
+    "eval": "node scripts/evals/run.mjs",
     "ci-check": "npm-run-all --parallel tsc tsc-test tsc-scripts tsc-extension tsc-website flow prettier lint check-changesets",
     "prettier:fix": "prettier --write .",
     "prepare-ci": "pnpm run build-playground-dev",
@@ -213,7 +214,7 @@
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.70.1",
-    "vite": "^8.3.3",
+    "vite": "^8.3.8",
     "vitest": "^5.0.1",
     "y-websocket": "^2.1.0"
   },

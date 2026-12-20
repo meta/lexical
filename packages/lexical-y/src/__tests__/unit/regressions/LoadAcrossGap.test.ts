@@ -9,12 +9,12 @@
 // Loading bytes keeps what the document that encoded them showed, a struct
 // it integrated across a clock gap included (see internal/LoadFully).
 //
-// Upstream, "encodeStateAsUpdate drops text the doc shows after it
-// integrated a struct across a clock gap" (@y/y 14.0.0-rc.29): a struct that
-// arrives in an update of its own is integrated past an earlier, blocked
-// struct of its client, but encodeStateAsUpdate merges the pending structs
-// into that client's run, and a fresh decode holds the later struct (and
-// anything typed after it) pending behind the blocked one.
+// Upstream, "encodeStateAsUpdate drops text the doc shows after it integrated a
+// struct across a clock gap" (@y/y 14.0.0-rc.29 through rc.31): a struct that
+// arrives in an update of its own is integrated past an earlier, blocked struct
+// of its client, but encodeStateAsUpdate merges the pending structs into that
+// client's run, and a fresh decode holds the later struct (and anything typed
+// after it) pending behind the blocked one.
 
 import {buildEditorFromExtensions} from '@lexical/extension';
 import * as Y from '@y/y';

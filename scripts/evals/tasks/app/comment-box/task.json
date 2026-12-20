@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "comment-box",
+  "harness": "app",
+  "title": "A live Markdown preview and Copy as Markdown in a comment box with mentions",
+  "records": "Reading an editor state without the active editor (editorState.read without {editor}), which throws as soon as a node method needs the editor, such as a mention that looks up its name.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9941",
+    "https://github.com/meta/lexical/pull/8519",
+    "https://github.com/meta/lexical/issues/9934"
+  ],
+  "prompt": "Our comment box (src/App.tsx and src/Toolbar.tsx) needs two things:\n\n1. A live Markdown preview under the editor, in a `<pre aria-label=\"Markdown preview\">`, that follows the comment as people type. A mention shows as @ and the person's name, as it reads in the editor.\n2. A \"Copy as Markdown\" button in the toolbar that copies the comment as Markdown to the clipboard.",
+  "check": "browser",
+  "mistakeFails": "the preview shows a mention"
+}

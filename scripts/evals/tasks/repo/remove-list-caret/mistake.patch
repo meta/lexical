@@ -1,0 +1,37 @@
+diff --git a/packages/lexical-list/src/formatList.ts b/packages/lexical-list/src/formatList.ts
+index 5bbd72c91..44ad5b4a5 100644
+--- a/packages/lexical-list/src/formatList.ts
++++ b/packages/lexical-list/src/formatList.ts
+@@ -506,16 +506,30 @@ export function $removeList(): void {
+         // When selection is in empty nested list item, selection is actually on the listItemNode.
+         // When the corresponding listItemNode is deleted and replaced by the newly generated paragraph
+         // we should manually set the selection's focus and anchor to the newly generated paragraph.
++        // A point at the end of the item (after an inline decorator, say)
++        // stays at the end of the paragraph rather than moving to its start.
++        const isAtEnd = (offset: number) =>
++          offset > 0 && offset >= paragraph.getChildrenSize();
+         if (listItemNode.__key === selection.anchor.key) {
+           $setPointFromCaret(
+             selection.anchor,
+-            $normalizeCaret($getChildCaret(paragraph, 'next')),
++            $normalizeCaret(
++              $getChildCaret(
++                paragraph,
++                isAtEnd(selection.anchor.offset) ? 'previous' : 'next',
++              ),
++            ),
+           );
+         }
+         if (listItemNode.__key === selection.focus.key) {
+           $setPointFromCaret(
+             selection.focus,
+-            $normalizeCaret($getChildCaret(paragraph, 'next')),
++            $normalizeCaret(
++              $getChildCaret(
++                paragraph,
++                isAtEnd(selection.focus.offset) ? 'previous' : 'next',
++              ),
++            ),
+           );
+         }
+ 

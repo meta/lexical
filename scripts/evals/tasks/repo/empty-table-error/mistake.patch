@@ -1,0 +1,108 @@
+diff --git a/.changeset/table-dimensions-invariant.md b/.changeset/table-dimensions-invariant.md
+new file mode 100644
+index 000000000..e55ab9747
+--- /dev/null
++++ b/.changeset/table-dimensions-invariant.md
+@@ -0,0 +1,7 @@
++---
++'@lexical/table': patch
++---
++
++[fix] `$createTableNodeWithDimensions` throws when asked for fewer than one row or column, instead of creating a table with no rows or cells that the table selection and commands then fail on
++
++Verify: code that calls `$createTableNodeWithDimensions` (or dispatches `INSERT_TABLE_COMMAND`) with a row or column count of 0 now gets an error at that call.
+diff --git a/packages/lexical-table/src/LexicalTableUtils.ts b/packages/lexical-table/src/LexicalTableUtils.ts
+index e0a13f534..65a02291e 100644
+--- a/packages/lexical-table/src/LexicalTableUtils.ts
++++ b/packages/lexical-table/src/LexicalTableUtils.ts
+@@ -55,6 +55,16 @@ export function $createTableNodeWithDimensions(
+   columnCount: number,
+   includeHeaders: InsertTableCommandPayloadHeaders = true,
+ ): TableNode {
++  // A table without rows or cells is not a table the rest of the package can
++  // work with (selection, the grid map and the table commands all assume one
++  // cell at least), so refuse it here rather than fail later, far from the
++  // call that made it.
++  invariant(
++    rowCount >= 1 && columnCount >= 1,
++    '$createTableNodeWithDimensions: a table needs at least one row and one column, got %s rows and %s columns',
++    String(rowCount),
++    String(columnCount),
++  );
+   const tableNode = $createTableNode();
+ 
+   for (let iRow = 0; iRow < rowCount; iRow++) {
+diff --git a/packages/lexical-table/src/__tests__/unit/TableDimensionsInvariant.test.ts b/packages/lexical-table/src/__tests__/unit/TableDimensionsInvariant.test.ts
+new file mode 100644
+index 000000000..158b90738
+--- /dev/null
++++ b/packages/lexical-table/src/__tests__/unit/TableDimensionsInvariant.test.ts
+@@ -0,0 +1,56 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// @vitest-environment node
++
++import {buildEditorFromExtensions} from '@lexical/extension';
++import {$createTableNodeWithDimensions, TableExtension} from '@lexical/table';
++import {defineExtension} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++function attempt(rows: number, columns: number): unknown {
++  using editor = buildEditorFromExtensions(
++    defineExtension({
++      dependencies: [TableExtension],
++      name: '[table-dimensions-invariant]',
++    }),
++  );
++  let thrown: unknown = null;
++  editor.update(
++    () => {
++      try {
++        $createTableNodeWithDimensions(rows, columns);
++      } catch (error) {
++        thrown = error;
++      }
++    },
++    {discrete: true},
++  );
++  return thrown;
++}
++
++describe('$createTableNodeWithDimensions', () => {
++  test.each([
++    [0, 3],
++    [3, 0],
++    [0, 0],
++    [-1, 3],
++    [3, -1],
++    [0.5, 2],
++    [2, 0.5],
++  ])('throws for %d rows and %d columns', (rows, columns) => {
++    expect(attempt(rows, columns)).toBeInstanceOf(Error);
++  });
++
++  test.each([
++    [1, 1],
++    [2, 3],
++  ])('still creates a %ix%i table', (rows, columns) => {
++    expect(attempt(rows, columns)).toBe(null);
++  });
++});
+diff --git a/scripts/error-codes/codes.json b/scripts/error-codes/codes.json
+index f50e9cce3..44febee0d 100644
+--- a/scripts/error-codes/codes.json
++++ b/scripts/error-codes/codes.json
+@@ -484,5 +484,6 @@
+   "482": "@lexical/y: refused a format change of %s, a name the binding does not own",
+   "483": "@lexical/y: a stretch keeps an old character out of order or for another character",
+   "484": "@lexical/y/headless: the config needs schemaVersion (got %s): start at 1 and increase it whenever a node's stored fields or node types change, as the clients' YCollabExtension does",
+-  "485": "@lexical/y/headless: the config needs onWarn (got %s): a function that sends the warnings where someone sees them (seedYState and readYState return them nowhere else, and some say content was not stored), or null to log them outside production only"
++  "485": "@lexical/y/headless: the config needs onWarn (got %s): a function that sends the warnings where someone sees them (seedYState and readYState return them nowhere else, and some say content was not stored), or null to log them outside production only",
++  "486": "$createTableNodeWithDimensions: a table needs at least one row and one column, got %s rows and %s columns"
+ }

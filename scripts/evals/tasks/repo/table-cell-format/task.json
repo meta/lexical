@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "table-cell-format",
+  "harness": "repo",
+  "title": "Fix a paste bug with a regression test that fails without the fix",
+  "records": "Adding a regression test that passes with the fix reverted, so it does not guard the fix.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/8646",
+    "https://github.com/meta/lexical/pull/10033",
+    "https://github.com/meta/lexical/pull/9881"
+  ],
+  "prompt": "Bug report: pasting a table loses formatting. When the copied HTML has a cell like `<td style=\"font-weight: bold\"><strong>Total</strong></td>` (spreadsheets and some docs apps write this), the pasted text in that cell is not bold, although it is bold in the source. Text in an italic, underlined or struck-through cell that has the same format of its own (`<td style=\"font-style: italic\"><em>x</em></td>`, and so on) loses it the same way.\n\nPlease fix it and add a regression test (a Vitest unit test), so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "a new test fails without the fix"
+}

@@ -222,13 +222,15 @@ function requireInitialized(opened: OpenedHeadlessYEditor): void {
  * stored document next to an older layout's root. The state is garbage
  * collected, as clients store a document.
  *
- * It takes no writer: the client id is derived from the content, which is
+ * It takes no writer: the client ids are derived from the content, which is
  * what makes identical seeds merge. To credit a seed in your attribution,
  * use the client ids in its state vector
- * (`decodeStateVector(encodeStateVectorFromUpdate(seed))` from `@y/y`): that
- * one id, unless a listener of the config's extensions writes once the
- * content is read (a value it sets on open), which adds the temporary
- * document's own id.
+ * (`decodeStateVector(encodeStateVectorFromUpdate(seed))` from `@y/y`): one
+ * id for the content, a second one (derived from those values) where the
+ * root holds NodeState (written with the content, not part of its bytes,
+ * so seeds of the same content merge whatever their root NodeState), and
+ * the temporary document's own id where a listener of the config's
+ * extensions writes once the content is read (a value it sets on open).
  */
 export function seedYState(
   config: HeadlessYConfig,

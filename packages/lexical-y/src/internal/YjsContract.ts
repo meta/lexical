@@ -256,6 +256,9 @@ export function yjsMembers() {
       getItem: (s: StructStore) => isFunction(s.getItem),
       pendingDs: (s: StructStore) => isSet(s.pendingDs),
       pendingStructs: (s: StructStore) => isSet(s.pendingStructs),
+      // A seed's id leaves the root's NodeState out of the state vector
+      // (D142), which it builds as Yjs does, skipped ranges included.
+      skips: (s: StructStore) => isObject(s.skips),
     },
     // The gap repair (LoadFully) reads a pending update in format V2.
     'StructStore.pendingStructs': {
@@ -271,6 +274,8 @@ export function yjsMembers() {
       origin: (tr: Transaction) => isSet(tr.origin),
     },
     UndoManager: {
+      // A history handed to another binding (UndoHistory#attach, detach).
+      addTrackedOrigin: (u: UndoManager) => isFunction(u.addTrackedOrigin),
       canRedo: (u: UndoManager) => isFunction(u.canRedo),
       canUndo: (u: UndoManager) => isFunction(u.canUndo),
       captureTimeout: (u: UndoManager) => typeof u.captureTimeout === 'number',
@@ -285,6 +290,8 @@ export function yjsMembers() {
       redo: (u: UndoManager) => isFunction(u.redo),
       redoStack: (u: UndoManager) => Array.isArray(u.redoStack),
       redoing: (u: UndoManager) => u.redoing === false,
+      removeTrackedOrigin: (u: UndoManager) =>
+        isFunction(u.removeTrackedOrigin),
       stopCapturing: (u: UndoManager) => isFunction(u.stopCapturing),
       undo: (u: UndoManager) => isFunction(u.undo),
       undoStack: (u: UndoManager) => Array.isArray(u.undoStack),
@@ -317,6 +324,8 @@ export function yjsMembers() {
       structs: (u: DecodedUpdate) => Array.isArray(u.structs),
     },
     decodeUpdateV2: {
+      // A seed's id leaves pending deletes of root NodeState out (D142).
+      ds: (u: DecodedUpdateV2) => isObject(u.ds),
       structs: (u: DecodedUpdateV2) => Array.isArray(u.structs),
     },
   };
@@ -517,7 +526,7 @@ export function probeYjs(y: YjsExports = yjsExports()): string[] {
  * converging, byte for byte, with one that got every update once the
  * missing ones arrive. Upstream: "encodeStateAsUpdate drops text the doc
  * shows after it integrated a struct across a clock gap" (@y/y
- * 14.0.0-rc.29; yjs/yjs#824).
+ * 14.0.0-rc.29 through rc.31; yjs/yjs#824).
  *
  * Feature detection (D114): a @y/y that integrates the batched struct
  * itself (yjs/yjs#827) no longer needs the repair. That is not a contract

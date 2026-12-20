@@ -29,13 +29,14 @@ import {
   $isNodeSelection,
   $isRangeSelection,
   $setSelection,
+  createEditor,
   DecoratorNode,
   defineExtension,
   type LexicalEditor,
   REDO_COMMAND,
   UNDO_COMMAND,
 } from 'lexical';
-import {describe, expect, test} from 'vitest';
+import {describe, expect, onTestFinished, test} from 'vitest';
 
 import {createYDoc, YBinding, YCollabExtension} from '../../..';
 
@@ -200,6 +201,39 @@ describe('ProdUndoNodeSelection: undo of a step that started from a node selecti
     editor.dispatchCommand(REDO_COMMAND, undefined);
     expect(shape(editor)).toEqual(typed);
     editor.dispatchCommand(UNDO_COMMAND, undefined);
+    expect(shape(editor).selection).toBe('node:prod-chip');
+  });
+
+  test('a new editor adopting the history restores the selection on each undo', () => {
+    const first = openY(seed());
+    selectChipAndType(first);
+    const {binding} = getExtensionDependencyFromEditor(
+      first,
+      YCollabExtension,
+    ).output;
+    const handle = binding.detachUndo()!;
+    binding.dispose();
+
+    const editor = createEditor({nodes: NODES});
+    const next = new YBinding(editor, binding.doc, {
+      onStatus: null,
+      schemaVersion: 1,
+      undo: {adopt: handle},
+    });
+    onTestFinished(next.start());
+    next.initialize();
+    editor.update(
+      () => {
+        $getRoot().getAllTextNodes()[0].select(3, 3);
+      },
+      {discrete: true},
+    );
+    const typed = shape(editor);
+    next.undo();
+    expect(shape(editor).selection).toBe('node:prod-chip');
+    next.redo();
+    expect(shape(editor)).toEqual(typed);
+    next.undo();
     expect(shape(editor).selection).toBe('node:prod-chip');
   });
 });
