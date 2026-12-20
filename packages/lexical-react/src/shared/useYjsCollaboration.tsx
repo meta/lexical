@@ -16,10 +16,12 @@ import {
   CONNECTED_COMMAND,
   createBindingV2__EXPERIMENTAL,
   createUndoManager,
+  destroyBinding__EXPERIMENTAL,
   DIFF_VERSIONS_COMMAND__EXPERIMENTAL,
   type ExcludedProperties,
   initLocalState,
   type Provider,
+  registerBinding__EXPERIMENTAL,
   removeCursorHighlightRule,
   renderSnapshot__EXPERIMENTAL,
   setLocalStateFocus,
@@ -249,6 +251,14 @@ export function useYjsCollaborationV2__EXPERIMENTAL(
       docMap.delete(id);
     };
   }, [doc, docMap, id]);
+
+  // What the binding registers on the editor (the gate on blocks in list
+  // items) lives with the mount: torn down on unmount, set up again on a
+  // remount before the editor's next update.
+  useEffect(() => {
+    registerBinding__EXPERIMENTAL(binding);
+    return () => destroyBinding__EXPERIMENTAL(binding);
+  }, [binding]);
 
   const onBootstrap = useCallback(() => {
     const {root} = binding;
