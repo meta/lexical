@@ -28,7 +28,9 @@ import {
   INTERNAL_isInlineContent,
 } from '../LexicalStructure';
 import {getActiveEditorState} from '../LexicalUpdates';
+import {HISTORY_PUSH_TAG} from '../LexicalUpdateTags';
 import {
+  $addUpdateTag,
   $copyNode,
   $create,
   $getNodeByKey,
@@ -1000,6 +1002,11 @@ export function INTERNAL_$insertBlocksIntoHolderBody(
   }
   const {bodyClass} = plan;
   const child: LexicalNode = plan.child;
+  // An entry of its own in history: giving an item its first body changes
+  // none of its text (its text node is dirty only because a sibling went in
+  // after it), and an update whose only dirty leaf is an unchanged text node
+  // would otherwise be merged into the typing before it.
+  $addUpdateTag(HISTORY_PUSH_TAG);
   const last = blocks[blocks.length - 1];
   if (child instanceof bodyClass) {
     (child as ElementNode).splice(
