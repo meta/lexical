@@ -892,7 +892,11 @@ const EVENT_TYPES = new Set([
   'turn.started',
 ]);
 
-/** The items `codex exec --json` prints, as of 0.177. */
+/**
+ * The items `codex exec --json` prints, as of 0.177. A `tool_call` is a call
+ * of a tool by name only (`{"type": "tool_call", "tool": "exec"}` for a
+ * code-mode cell, in 0.177.4): its arguments are in the rollout.
+ */
 const ITEM_TYPES = new Set([
   'agent_message',
   'collab_tool_call',
@@ -902,6 +906,7 @@ const ITEM_TYPES = new Set([
   'mcp_tool_call',
   'reasoning',
   'todo_list',
+  'tool_call',
   'web_search',
 ]);
 
@@ -970,9 +975,10 @@ function addedLines(diff) {
  * The printed events (`events`), which the harness holds, give the thread,
  * how it ended, and what Codex showed: an event or item of a type the
  * harness does not know, events Codex dropped, a missing rollout, or a
- * rollout that lacks a command, file change, message or turn Codex printed
- * is a harness error. Any model activity they show counts as reaching the
- * model, and the tokens used are kept whether or not the turn ended.
+ * rollout that lacks a command, file change, message, tool call or turn
+ * Codex printed is a harness error. Any model activity they show counts as
+ * reaching the model, and the tokens used are kept whether or not the turn
+ * ended.
  * @param {{events: string[], rollout: string[], model: string, workspace: string}} given
  * @returns {{lines: string[], problem: string | null}}
  */
@@ -1198,6 +1204,8 @@ export function codexTranscript({events, rollout, model, workspace}) {
   const printedChanges = [];
   /** @type {string[]} */
   const printedMessages = [];
+  /** @type {string[]} */
+  const printedTools = [];
   let printedTurns = 0;
   /** @type {{id: string, tool: string}[]} */
   const printedRefused = [];
@@ -1256,6 +1264,8 @@ export function codexTranscript({events, rollout, model, workspace}) {
         printedMessages.push(final);
       } else if (type === 'command_execution') {
         printedCommands.push(String(item.command ?? ''));
+      } else if (type === 'tool_call') {
+        printedTools.push(String(item.tool ?? ''));
       } else if (type === 'file_change') {
         for (const change of Array.isArray(item.changes) ? item.changes : []) {
           printedChanges.push(String((change && change.path) ?? ''));
@@ -1294,6 +1304,8 @@ export function codexTranscript({events, rollout, model, workspace}) {
   const rolloutChanges = [];
   /** @type {string[]} */
   const rolloutMessages = [];
+  /** @type {string[]} */
+  const rolloutTools = [];
   let rolloutTurns = 0;
   rollout.forEach((line, index) => {
     const entry = parse(line);
@@ -1468,6 +1480,7 @@ export function codexTranscript({events, rollout, model, workspace}) {
       thought();
     } else if (type === 'function_call' || type === 'custom_tool_call') {
       const name = String(payload.name ?? '');
+      rolloutTools.push(name);
       const qualified = payload.namespace
         ? `${String(payload.namespace)}.${name}`
         : name;
@@ -1554,6 +1567,7 @@ export function codexTranscript({events, rollout, model, workspace}) {
     );
     missing('file change', printedChanges, rolloutChanges);
     missing('message', printedMessages, rolloutMessages);
+    missing('tool call', printedTools, rolloutTools);
     if (printedTurns > rolloutTurns) {
       harnessError(
         `the Codex rollout has ${rolloutTurns} completed turns, and Codex printed ${printedTurns}`,
