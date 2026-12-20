@@ -444,12 +444,6 @@ export function mergeNestedListsAtSeam(
 }
 
 /**
- * Searches for the nearest ancestral ListNode and removes it. If selection is an empty ListItemNode
- * it will remove the whole list, including the ListItemNode. For each ListItemNode in the ListNode,
- * removeList will also generate new ParagraphNodes in the removed ListNode's place. Any child node
- * inside a ListItemNode will be appended to the new ParagraphNodes.
- */
-/**
  * The list item `node` is in, within its own root or shadow root: a node in
  * a list item's body or a table cell is in that scope, not in the list
  * around it.
@@ -467,6 +461,12 @@ function $getListItemInScope(node: LexicalNode): ListItemNode | null {
   return null;
 }
 
+/**
+ * Searches for the nearest ancestral ListNode and removes it. If selection is an empty ListItemNode
+ * it will remove the whole list, including the ListItemNode. For each ListItemNode in the ListNode,
+ * removeList will also generate new ParagraphNodes in the removed ListNode's place. Any child node
+ * inside a ListItemNode will be appended to the new ParagraphNodes.
+ */
 export function $removeList(): void {
   const selection = $getSelection();
 

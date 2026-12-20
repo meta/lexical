@@ -62,7 +62,9 @@ Every editor that reads a document with a body needs this node, a
 collaborator on `@lexical/yjs` included. To keep the old document shape while
 those readers upgrade, build the list feature without the body instead of
 depending on `ListExtension` (which `CheckListExtension` depends on): register
-`ListNode` and `ListItemNode`, call `registerList(editor)` (with
+`ListNode` and `ListItemNode`, call
+`registerList(editor, {restoreNumbering})` (`restoreNumbering` is what
+`ListExtension`'s `shouldPreserveNumbering` sets; with
 `registerListStrictIndentTransform(editor)` for strict indent and
 `registerCheckList(editor)` for check lists), and for HTML import add
 `configExtension(DOMImportExtension, {rules: ListImportRules})`.

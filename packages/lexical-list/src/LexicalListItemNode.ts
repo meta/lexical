@@ -17,11 +17,11 @@ import {
   $getSiblingCaret,
   $getState,
   $insertNodeToNearestRootAtCaret,
+  $isBlockFullySelected,
   $isElementNode,
   $isParagraphNode,
   $isRangeSelection,
   $isRootOrShadowRoot,
-  $isTextNode,
   $rewindSiblingCaret,
   $setDirectionFromDOM,
   $setFormatFromDOM,
@@ -755,25 +755,9 @@ export class ListItemNode extends ElementNode {
     }
     // With a body, the text of the item and of a selection across it differ
     // in their line breaks between blocks; the item is whole when the
-    // selection runs from the start of its first leaf to the end of its last.
-    const [start, end] = selection.isBackward()
-      ? [selection.focus, selection.anchor]
-      : [selection.anchor, selection.focus];
-    const first = this.getFirstDescendant();
-    const last = this.getLastDescendant();
-    return (
-      first !== null &&
-      last !== null &&
-      start.key === first.getKey() &&
-      start.offset === 0 &&
-      end.key === last.getKey() &&
-      end.offset ===
-        ($isElementNode(last)
-          ? last.getChildrenSize()
-          : $isTextNode(last)
-            ? last.getTextContentSize()
-            : 1)
-    );
+    // selection covers it from its first position to its last (an element
+    // point beside a decorator that starts or ends it included).
+    return $isBlockFullySelected(this, selection);
   }
 
   isParentRequired(): true {

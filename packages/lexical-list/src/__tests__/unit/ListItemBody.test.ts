@@ -7,6 +7,7 @@
  */
 
 import {
+  $createHorizontalRuleNode,
   buildEditorFromExtensions,
   getExtensionDependencyFromEditor,
   HorizontalRuleExtension,
@@ -258,6 +259,24 @@ describe('ListItemBodyNode', () => {
       });
     },
   );
+
+  test('copying one whole item whose body ends with a horizontal rule keeps the list item', () => {
+    using editor = build();
+    update(editor, () => {
+      const item = $item(
+        $t('Install'),
+        $body($p('note'), $createHorizontalRuleNode()),
+      );
+      $getRoot().clear().append($createListNode('bullet').append(item));
+      const body = item.getLastChildOrThrow() as ElementNode;
+      const selection = $getRoot().getAllTextNodes()[0].select(0, 0);
+      // The end of the rule: an element point after it, in the body.
+      selection.focus.set(body.getKey(), body.getChildrenSize(), 'element');
+      const html = $generateHtmlFromNodes(editor, selection);
+      expect(html).toContain('<li');
+      expect(html).toContain('<hr');
+    });
+  });
 
   test("only the body has text content of its own: list items keep ElementNode's", () => {
     expect(ListItemNode.prototype.getTextContent).toBe(

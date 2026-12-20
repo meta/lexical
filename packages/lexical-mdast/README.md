@@ -47,8 +47,9 @@ CommonMark features:
 
 A list item's blocks after its text (a code block, a table, a heading, more
 paragraphs) are read into its body (`ListItemBodyNode`) and written back under
-the item. An item keeps its text, then its body, then its sublist: a block that
-follows the sublist in the Markdown is read into the body, before the sublist.
+the item. Blocks and sublists keep their order: when a block follows a sublist
+in the Markdown, everything from the first sublist on is read into the body, in
+order (and the item is written back loose, with blank lines between them).
 
 GFM features:
 

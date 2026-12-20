@@ -106,8 +106,10 @@ export interface ListItemBodyNode {
  * `<li>text<table>…</table></li>`.
  *
  * Editing follows from being a shadow root: Enter splits the block the caret
- * is in, and Backspace at the start of its first block joins that block's
- * text to the item's (see {@link ListItemBodyNode.collapseAtStart}).
+ * is in. At the boundary with the item's text no text moves: Backspace at
+ * the start of its first block moves the caret to the end of the item's text
+ * (see {@link ListItemBodyNode.collapseAtStart}), and Delete at the end of the
+ * item's text moves it to the body's start.
  *
  * @experimental
  * @noInheritDoc
