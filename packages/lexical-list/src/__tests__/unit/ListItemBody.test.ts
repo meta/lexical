@@ -971,6 +971,19 @@ describe('inserting a table into a list item', () => {
 });
 
 /** Backspace at the caret, as the rich text handler runs it. */
+function $withDOM(editor: LexicalEditor, fn: () => void): void {
+  const root = document.createElement('div');
+  root.contentEditable = 'true';
+  document.body.append(root);
+  editor.setRootElement(root);
+  try {
+    fn();
+  } finally {
+    editor.setRootElement(null);
+    root.remove();
+  }
+}
+
 function $backspace(editor: LexicalEditor): void {
   // Deleting a character reads the DOM selection's window.
   const root = document.createElement('div');
@@ -1235,6 +1248,48 @@ describe('editing around a list item body', () => {
       ),
     ).toEqual(['note', 'after']);
   });
+
+  test.each([
+    [
+      'a body that inline text follows',
+      () => $item($body($p('note')), $t('after')),
+    ],
+    [
+      'the second of two bodies (a shape concurrent edits leave)',
+      () => $item($body($p('first')), $body($p('note'))),
+    ],
+  ])(
+    'the Backspace command at the start of %s moves no text and keeps the list',
+    (_name, $build) => {
+      using editor = build();
+      update(editor, () => {
+        $getRoot().clear().append($createListNode('bullet').append($build()));
+      });
+      const before = editor.read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .map(n => n.getTextContent()),
+      );
+      $withDOM(editor, () => {
+        update(editor, () => $caretIn('note', 0));
+        editor.dispatchCommand(DELETE_CHARACTER_COMMAND, true);
+      });
+      expect(
+        editor.read(() =>
+          $getRoot()
+            .getAllTextNodes()
+            .map(n => n.getTextContent()),
+        ),
+      ).toEqual(before);
+      expect(
+        editor.read(() =>
+          $getRoot()
+            .getChildren()
+            .map(n => n.getType()),
+        ),
+      ).toEqual(['list']);
+    },
+  );
 
   test('Backspace at the start of the body after a line break that ends the item text leaves the body', () => {
     using editor = build();

@@ -171,7 +171,10 @@ export class ListItemBodyNode extends ElementNode {
     if (!$isListItemNode(item) || first === null) {
       return false;
     }
-    if (item.getChildren().every(child => child instanceof ListItemBodyNode)) {
+    if (
+      this.getPreviousSibling() === null &&
+      item.getChildren().every(child => child instanceof ListItemBodyNode)
+    ) {
       // The item has no text: the body's first block is its first line, and
       // Backspace at its start does what it does at the start of any item.
       const selection = $getSelection();

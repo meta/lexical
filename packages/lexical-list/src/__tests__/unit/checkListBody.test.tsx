@@ -155,6 +155,23 @@ describe('a check item with a body toggles from its first line only', () => {
     expect(readChecked(editor)).toBe(false);
   });
 
+  it('a tap beside the body does not toggle the item either', () => {
+    using editor = buildEditor(true);
+    placeBody(20);
+    const li = rootElement.querySelector('li');
+    invariant(li !== null, 'No <li>');
+    li.dispatchEvent(
+      new PointerEvent('pointerup', {
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY: 44,
+        pointerType: 'touch',
+      }),
+    );
+    expect(readChecked(editor)).toBe(false);
+  });
+
   it('without a body, a click anywhere in the strip toggles it, as before', () => {
     using editor = buildEditor(false);
     click(40);

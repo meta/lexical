@@ -465,7 +465,7 @@ function handleCheckItemEvent(
         bodyTop,
         rect.top + getLineHeight(target),
       );
-      if (clientY / zoom >= firstLineBottom + clickAreaPadding) {
+      if (clientY / zoom >= firstLineBottom) {
         return;
       }
     }

@@ -35,6 +35,7 @@ import {
   $removeList,
   updateChildrenListItemValue,
 } from './formatList';
+import {$isListItemBodyNode} from './LexicalListItemBodyNode';
 import {$isListItemNode, ListItemNode} from './LexicalListItemNode';
 import {$isListNode, ListNode} from './LexicalListNode';
 import {$getListDepth} from './utils';
@@ -73,6 +74,11 @@ function $getListItemAtCollapsedStart(
   let current: LexicalNode = anchor.getNode();
   while (!$isListItemNode(current)) {
     if (current.getPreviousSibling() !== null) {
+      return null;
+    }
+    if ($isListItemBodyNode(current)) {
+      // At the start of a body: the body decides (see
+      // ListItemBodyNode.collapseAtStart), on every Backspace path.
       return null;
     }
     const parent = current.getParent();
