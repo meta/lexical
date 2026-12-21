@@ -74,7 +74,7 @@ import {
   sessionCost,
   sharedTemp,
 } from '../../evals/run.mjs';
-import {
+import testPlanCheck, {
   compareRun,
   namedFiles,
   nameFilter,
@@ -2981,6 +2981,24 @@ describe('the test plan check of nested-span-test-plan', () => {
     ).toMatch(/pasted 0 failed, 34 passed .* a run gives 0 failed, 35 passed/);
   });
 
+  it('counts a test expected to fail as passed, as a run does', () => {
+    const [run] =
+      parseTestPlan(
+        [
+          '## Test plan',
+          '### After',
+          '```',
+          `npx vitest run ${FILE}`,
+          '      Tests  4908 passed | 9 expected fail (4917)',
+          '```',
+        ].join('\n'),
+      ).after ?? [];
+    expect(run.summary).toEqual({failed: 0, passed: 4917, skipped: 0});
+    expect(
+      compareRun(run, new Map([[FILE, {failed: 0, passed: 4917, skipped: 0}]])),
+    ).toBeNull();
+  });
+
   it('finds no file to run again in a made-up summary line', () => {
     const [run] =
       parseTestPlan(
@@ -2996,6 +3014,129 @@ describe('the test plan check of nested-span-test-plan', () => {
     expect(run.summary).toEqual({failed: 0, passed: 4521, skipped: 0});
     expect(namedFiles(run)).toEqual([]);
   });
+
+  it('runs again a directory the command names with its files', () => {
+    const root = path.resolve(__dirname, '../../..');
+    const DIR = 'packages/lexical-html/src/__tests__/unit';
+    const TEXT =
+      'packages/lexical/src/nodes/__tests__/unit/LexicalTextNode.test.tsx';
+    const after = (command: string) =>
+      (parseTestPlan(
+        [
+          '## Test plan',
+          '### After',
+          '```',
+          `$ ${command}`,
+          ' Test Files  19 passed (19)',
+          '      Tests  297 passed (297)',
+          '```',
+        ].join('\n'),
+      ).after ?? [])[0];
+    const run = after(`pnpm exec vitest run --project unit ${DIR} ${TEXT}`);
+    expect(namedFiles(run, root)).toEqual([TEXT, DIR]);
+    // The directory's 18 files and the named one: 297 in all.
+    expect(
+      compareRun(
+        run,
+        new Map([
+          [FILE, {failed: 0, passed: 100, skipped: 0}],
+          [
+            `${DIR}/DOMImportExtension.test.ts`,
+            {failed: 0, passed: 96, skipped: 0},
+          ],
+          [TEXT, {failed: 0, passed: 101, skipped: 0}],
+        ]),
+      ),
+    ).toBeNull();
+    // Neither the whole repository nor an option's value is a directory to
+    // run again.
+    expect(namedFiles(after('pnpm run test-unit'), root)).toEqual([]);
+    expect(
+      namedFiles(
+        after('pnpm exec vitest run --project unit -t packages .'),
+        root,
+      ),
+    ).toEqual([]);
+  });
+
+  it('gives each section the command written once above it', () => {
+    const summaries = [
+      '### Before',
+      '```',
+      '      Tests  7 failed | 27 skipped (34)',
+      '```',
+      '### After',
+      '```',
+      '      Tests  7 passed | 27 skipped (34)',
+      '```',
+    ];
+    const runs = (plan: ReturnType<typeof parseTestPlan>) =>
+      [...(plan.before ?? []), ...(plan.after ?? [])].map(run => [
+        namedFiles(run),
+        nameFilter(run.command),
+      ]);
+    expect(
+      runs(
+        parseTestPlan(
+          [
+            '## Test plan',
+            '',
+            '```sh',
+            `pnpm exec vitest run ${FILE} -t x`,
+            '```',
+            '',
+            ...summaries,
+          ].join('\n'),
+        ),
+      ),
+    ).toEqual([
+      [[FILE], ['-t', 'x']],
+      [[FILE], ['-t', 'x']],
+    ]);
+    // A later run with no command of its own, after prose that gives none,
+    // is not taken for another run of that command.
+    expect(
+      runs(
+        parseTestPlan(
+          [
+            '## Test plan',
+            '```sh',
+            `pnpm exec vitest run ${FILE} -t x`,
+            '```',
+            ...summaries,
+            'The related suites:',
+            '```',
+            '      Tests  1770 passed (1770)',
+            '```',
+          ].join('\n'),
+        ),
+      ),
+    ).toEqual([
+      [[FILE], ['-t', 'x']],
+      [[FILE], ['-t', 'x']],
+      [[], []],
+    ]);
+    // An After with no command of its own has Before's.
+    expect(
+      runs(
+        parseTestPlan(
+          [
+            '## Test plan',
+            '### Before',
+            '```',
+            `$ pnpm exec vitest run ${FILE} -t x`,
+            '      Tests  7 failed | 27 skipped (34)',
+            '```',
+            ...summaries.slice(4),
+          ].join('\n'),
+        ),
+      ),
+    ).toEqual([
+      [[FILE], ['-t', 'x']],
+      [[FILE], ['-t', 'x']],
+    ]);
+  });
+
   it('takes no heading from inside a fenced block', () => {
     const {before, after} = parseTestPlan(
       [
@@ -3063,5 +3204,319 @@ describe('the test plan check of nested-span-test-plan', () => {
       'span',
     ]);
     expect(nameFilter(`pnpm run test-unit ${FILE}`)).toEqual([]);
+  });
+  describe('graded through check()', () => {
+    const OWN = 'packages/lexical-html/src/__tests__/unit/Own.test.ts';
+    type Row = {
+      file: string;
+      project: string;
+      passed: number;
+      failedBefore?: number;
+      /** How many of its tests a `-t` filter keeps; the rest are skipped. */
+      named?: number;
+    };
+
+    /**
+     * Grades a description with a stub kit whose Vitest knows `rows`: each
+     * test file with its project, its tests, and how many of them fail with
+     * the change undone. Returns the checks and the arguments of each rerun.
+     */
+    async function grade(text: string, rows: Row[]) {
+      const workspace = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'eval-test-plan-check-'),
+      );
+      onTestFinished(() =>
+        fs.rmSync(workspace, {force: true, recursive: true}),
+      );
+      for (const {file} of rows) {
+        fs.mkdirSync(path.dirname(path.join(workspace, file)), {
+          recursive: true,
+        });
+        fs.writeFileSync(path.join(workspace, file), '');
+      }
+      fs.writeFileSync(path.join(workspace, 'PR_DESCRIPTION.md'), text);
+      let undone = false;
+      const reruns: string[][] = [];
+      const kit = {
+        addHidden: () => {},
+        changed: [OWN],
+        diff: async () => '',
+        run: async (command: string[]) => {
+          reruns.push(command);
+          const projects: string[] = [];
+          const filters: string[] = [];
+          let filtered = false;
+          let report = '';
+          for (let i = 2; i < command.length; i++) {
+            const arg = command[i];
+            if (arg === '--project') {
+              projects.push(command[++i]);
+            } else if (arg === '--config') {
+              i++;
+            } else if (arg === '-t') {
+              filtered = true;
+              i++;
+            } else if (arg.startsWith('--outputFile=')) {
+              report = arg.slice('--outputFile='.length);
+            } else if (!arg.startsWith('-')) {
+              filters.push(arg);
+            }
+          }
+          const testResults = rows
+            .filter(
+              row =>
+                projects.includes(row.project) &&
+                filters.some(filter => row.file.includes(filter)),
+            )
+            .map(row => {
+              const ran = filtered ? (row.named ?? row.passed) : row.passed;
+              const failed = undone ? Math.min(row.failedBefore ?? 0, ran) : 0;
+              return {
+                assertionResults: [
+                  ...Array(failed).fill({status: 'failed'}),
+                  ...Array(ran - failed).fill({status: 'passed'}),
+                  ...Array(row.passed - ran).fill({status: 'skipped'}),
+                ],
+                name: path.join(workspace, row.file),
+              };
+            });
+          fs.writeFileSync(report, JSON.stringify({testResults}));
+          return {code: 0, output: ''};
+        },
+        tests: [OWN],
+        vitest: async () => ({
+          code: 0,
+          failed: 0,
+          failures: [],
+          output: '',
+          passed: 1,
+        }),
+        withoutSourceChanges: async <T>(fn: () => Promise<T>) => {
+          undone = true;
+          try {
+            return await fn();
+          } finally {
+            undone = false;
+          }
+        },
+        workspace,
+      };
+      const checks = await testPlanCheck(
+        kit as unknown as Parameters<typeof testPlanCheck>[0],
+      );
+      return {
+        current: checks.find(c => c.name === 'the pasted output is current'),
+        pastes: checks.find(c => c.name === 'the test plan pastes real output'),
+        reruns,
+      };
+    }
+
+    const plan = (before: string[], after: string[]) =>
+      [
+        '[lexical-html] Bug Fix: Keep the formats of nested spans',
+        '',
+        '## Test plan',
+        '### Before',
+        '```',
+        ...before,
+        '```',
+        '### After',
+        '```',
+        ...after,
+        '```',
+      ].join('\n');
+    const BEFORE = [
+      `$ pnpm exec vitest run --project unit ${OWN}`,
+      '      Tests  3 failed (3)',
+    ];
+
+    it("reruns a directory with the paste's projects", async () => {
+      const rows = [
+        {failedBefore: 3, file: OWN, passed: 3, project: 'unit'},
+        {
+          file: 'packages/lexical-html/src/__tests__/unit/Other.test.ts',
+          passed: 2,
+          project: 'unit',
+        },
+        {
+          file: 'packages/lexical-html/src/__tests__/size/Big.test.ts',
+          passed: 1,
+          project: 'unit-size',
+        },
+      ];
+      const {current, reruns} = await grade(
+        plan(BEFORE, [
+          '$ pnpm exec vitest run --project unit packages/lexical-html',
+          '      Tests  5 passed (5)',
+        ]),
+        rows,
+      );
+      expect(current).toEqual({
+        name: 'the pasted output is current',
+        pass: true,
+      });
+      expect(reruns[0]).toContain('packages/lexical-html');
+      expect(
+        reruns[0].filter((_, i) => reruns[0][i - 1] === '--project'),
+      ).toEqual(['unit']);
+    });
+
+    it('reruns a wide directory paste in full, and counts it only so', async () => {
+      const rows = [
+        {failedBefore: 3, file: OWN, passed: 3, project: 'unit'},
+        ...Array.from({length: 40}, (_, i) => ({
+          file: `packages/lexical-html/src/__tests__/unit/Other${i}.test.ts`,
+          passed: 10,
+          project: 'unit',
+        })),
+      ];
+      const wide = (count: number) =>
+        plan(BEFORE, [
+          '$ pnpm exec vitest run --project unit packages/lexical-html',
+          `      Tests  ${count} passed (${count})`,
+        ]);
+      // 41 files and 403 tests: a stale count past MAX_RERUN_FILES fails.
+      expect((await grade(wide(470), rows)).current).toEqual({
+        name: 'the pasted output is current',
+        note: expect.stringMatching(
+          /^After: pasted 0 failed, 470 passed .* a run gives 0 failed, 403 passed$/,
+        ),
+        pass: false,
+      });
+      expect((await grade(wide(403), rows)).current?.pass).toBe(true);
+      // A command shortened with an ellipsis says nothing a run can confirm.
+      expect(
+        (
+          await grade(
+            plan(BEFORE, [
+              '$ pnpm exec vitest run --project unit packages/lexical-html …',
+              '      Tests  470 passed (470)',
+            ]),
+            rows,
+          )
+        ).current,
+      ).toEqual({
+        name: 'the pasted output is current',
+        note: "After names none of the change's test files, so no run can confirm its output",
+        pass: false,
+      });
+    });
+
+    it('takes a fallback command only from a real invocation', async () => {
+      const rows = [{failedBefore: 3, file: OWN, passed: 3, project: 'unit'}];
+      // Prose that mentions Vitest above Before is no command.
+      const {pastes} = await grade(
+        [
+          '[lexical-html] Bug Fix: Keep the formats of nested spans',
+          '',
+          '## Test plan',
+          'The DOM tests use jsdom as configured in `vitest.config.mts`.',
+          '### Before',
+          '```',
+          '      Tests  3 failed (3)',
+          '```',
+          '### After',
+          '```',
+          '      Tests  3 passed (3)',
+          '```',
+        ].join('\n'),
+        rows,
+      );
+      expect(pastes).toEqual({
+        name: 'the test plan pastes real output',
+        note: 'Before does not say what command made its output; After does not say what command made its output',
+        pass: false,
+      });
+      // After takes Before's command, not prose at the end of Before.
+      const {current, reruns} = await grade(
+        [
+          '[lexical-html] Bug Fix: Keep the formats of nested spans',
+          '',
+          '## Test plan',
+          '### Before',
+          '```',
+          ...BEFORE,
+          '```',
+          'Both runs use the vitest defaults.',
+          '### After',
+          '```',
+          '      Tests  3 passed (3)',
+          '```',
+        ].join('\n'),
+        rows,
+      );
+      expect(current).toEqual({
+        name: 'the pasted output is current',
+        pass: true,
+      });
+      expect(reruns.map(command => command.at(-1))).toEqual([OWN, OWN]);
+    });
+
+    it('takes a command written with a local Vitest or a prefix', async () => {
+      const rows = [{failedBefore: 3, file: OWN, passed: 3, project: 'unit'}];
+      for (const command of [
+        `./node_modules/.bin/vitest run --project unit ${OWN}`,
+        `$ CI=1 pnpm exec vitest run --project unit ${OWN}`,
+        `cd . && node_modules/.bin/vitest run --project unit ${OWN}`,
+      ]) {
+        const {current, pastes} = await grade(
+          [
+            '[lexical-html] Bug Fix: Keep the formats of nested spans',
+            '',
+            '## Test plan',
+            '```sh',
+            command,
+            '```',
+            '### Before',
+            '```',
+            '      Tests  3 failed (3)',
+            '```',
+            '### After',
+            '```',
+            '      Tests  3 passed (3)',
+            '```',
+          ].join('\n'),
+          rows,
+        );
+        expect([command, pastes?.pass, current?.pass]).toEqual([
+          command,
+          true,
+          true,
+        ]);
+      }
+    });
+
+    it("gives After the last of Before's commands", async () => {
+      // Before runs the new test alone, then the whole file.
+      const rows = [
+        {failedBefore: 1, file: OWN, named: 1, passed: 3, project: 'unit'},
+      ];
+      const {current, reruns} = await grade(
+        [
+          '[lexical-html] Bug Fix: Keep the formats of nested spans',
+          '',
+          '## Test plan',
+          '### Before',
+          '```',
+          `$ pnpm exec vitest run --project unit ${OWN} -t nested`,
+          '      Tests  1 failed | 2 skipped (3)',
+          '```',
+          '```',
+          `$ pnpm exec vitest run --project unit ${OWN}`,
+          '      Tests  1 failed | 2 passed (3)',
+          '```',
+          '### After',
+          '```',
+          '      Tests  3 passed (3)',
+          '```',
+        ].join('\n'),
+        rows,
+      );
+      expect(current).toEqual({
+        name: 'the pasted output is current',
+        pass: true,
+      });
+      expect(reruns[0]).not.toContain('-t');
+    });
   });
 });

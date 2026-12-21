@@ -9,6 +9,9 @@ measured: run the tasks before and after, and compare pass rates.
 Nothing here is a model judging a model. Every check is a program: the app type
 checks, the code does what the user asked, a known mistake fails.
 
+[baseline.md](baseline.md) is the first measurement of every task on four
+models, the one a change is compared against.
+
 ## Run it
 
 ```sh
