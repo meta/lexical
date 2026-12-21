@@ -101,13 +101,18 @@ or create the file by hand:
   behavior) adds a `Verify:` paragraph saying what to test; it is then listed
   under "Behavior changes". Reviewers add it when it is missing.
 
-When a pull request changes a published package's source without a
-changeset, the Changesets workflow reports the file to add (for now as a
-warning). Changes with no effect on people who use Lexical (tests, the
-website, the playground, examples, tooling) need none; when CI asks for one
-anyway, a maintainer can add the `skip-changeset` label. Maintainers can
-also add the changeset for you.
-`pnpm run check-changesets` validates changesets locally, and
+The Changesets workflow fails if your pull request changes a published
+package's source, Flow types or consumer-facing `package.json` fields without
+naming that package in a changeset. The job summary links to a prefilled
+changeset on your branch. Edit the summary before committing it.
+
+Tests, the website, the playground, examples and tooling need no changeset.
+If the check flags a change that has no effect on users, ask a maintainer
+for the `skip-changeset` label. Maintainers can also add a changeset for you.
+
+`pnpm run check-changesets` validates changeset files locally. To check
+coverage for committed changes too, run
+`pnpm run check-changesets -- --base origin/main`.
 `pnpm run changelog` previews the next CHANGELOG.md entry. The full format is
 in [.changeset/README.md](./.changeset/README.md).
 
