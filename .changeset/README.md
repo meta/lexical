@@ -193,17 +193,16 @@ Any entry other than `breaking` that has a `Verify:` paragraph is listed under
 Every user-facing change needs one. Tests, the website, the playground,
 examples and tooling need none.
 
-CI checks this: when a pull request changes a published package's `src/`
-(tests, benchmarks and mocks excluded), its Flow types, or the
-consumer-facing fields of its `package.json`, and no changeset in the pull
-request names that package, the Changesets workflow reports the file to add.
-Deleting a published package needs a `[breaking]` changeset that names it.
-For now the workflow only reports (in the job summary and as an annotation)
-and does not fail; a malformed changeset always fails `pnpm run ci-check`.
+The Changesets workflow fails if a pull request changes a published
+package's `src/` (tests, benchmarks and mocks excluded), its Flow types or
+consumer-facing fields of its `package.json` without adding or updating a
+changeset that names that package. Deleting a published package needs a
+`[breaking]` changeset that names it.
 
 When a change has no effect on people who use Lexical, a maintainer can add
-the `skip-changeset` label to the pull request instead. Maintainers can also
-add the changeset on behalf of a contributor.
+the `skip-changeset` label to the pull request instead. The label skips only
+coverage. Malformed changesets still fail `pnpm run ci-check`. Maintainers
+can also add the changeset on behalf of a contributor.
 
 `pnpm run check-changesets` validates the pending changesets locally, and
 `pnpm run changelog` previews the CHANGELOG.md block they would produce.

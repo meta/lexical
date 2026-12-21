@@ -18,11 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # `warn` reports missing changesets in the job summary and as annotations
-  # (with a prefilled "add changeset" link) without failing; `error` fails the
-  # check. Stays `warn` until the `skip-changeset` label exists; see
-  # "Changesets" in the maintainers guide.
-  CHANGESET_COVERAGE: warn
+  CHANGESET_COVERAGE: error
 
 jobs:
   changesets:
