@@ -7,7 +7,12 @@
  */
 
 import {buildEditorFromExtensions, DecoratorTextNode} from '@lexical/extension';
-import {RichTextExtension} from '@lexical/rich-text';
+import {
+  $createListItemNode,
+  $createListNode,
+  ListExtension,
+} from '@lexical/list';
+import {$createHeadingNode, RichTextExtension} from '@lexical/rich-text';
 import {
   $createTableCellNode,
   $createTableNode,
@@ -156,7 +161,7 @@ describe('FORMAT_TEXT_COMMAND over selected table cells', () => {
           editor.setRootElement(container);
           return () => document.body.removeChild(container);
         },
-        dependencies: [RichTextExtension, TableExtension],
+        dependencies: [RichTextExtension, TableExtension, ListExtension],
         name: 'table-selection-has-format-host',
       }),
     );
@@ -198,6 +203,56 @@ describe('FORMAT_TEXT_COMMAND over selected table cells', () => {
 
     editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
     expect(readBold()).toEqual([true, true]);
+  });
+
+  function expectBoldToggle(
+    firstChild: (textNode: LexicalNode) => LexicalNode,
+  ) {
+    using editor = buildTableEditor();
+
+    editor.update(
+      () => {
+        const rowNode = $createTableRowNode();
+        const tableNode = $createTableNode().append(rowNode);
+        $getRoot().clear().append(tableNode);
+        const cells = ['one', 'two'].map((text, index) => {
+          const textNode =
+            index === 0
+              ? $createTextNode(text).setFormat('bold')
+              : $createTextNode(text);
+          const cellNode = $createTableCellNode().append(firstChild(textNode));
+          rowNode.append(cellNode);
+          return cellNode;
+        });
+        $setSelection($createTableSelectionFrom(tableNode, cells[0], cells[1]));
+      },
+      {discrete: true},
+    );
+
+    const readBold = () =>
+      editor.read(() =>
+        $getRoot()
+          .getAllTextNodes()
+          .map(node => node.hasFormat('bold')),
+      );
+
+    expect(readBold()).toEqual([true, false]);
+
+    editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
+    expect(readBold()).toEqual([false, false]);
+
+    editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
+    expect(readBold()).toEqual([true, true]);
+  }
+
+  test('toggles bold off and back on for cells that start with a heading', () => {
+    expectBoldToggle(textNode => $createHeadingNode('h1').append(textNode));
+  });
+
+  test('toggles bold off and back on for cells that start with a list', () => {
+    expectBoldToggle(textNode =>
+      $createListNode('bullet').append($createListItemNode().append(textNode)),
+    );
   });
 
   test('toggles bold off and on for a cell selection after a range formats across the table', () => {
