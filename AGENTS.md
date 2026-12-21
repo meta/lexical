@@ -56,7 +56,7 @@ package's tests.
 | `lint`, `lint:fix` | ESLint on all files; with autofix |
 | `prettier`, `prettier:fix` | Check formatting; rewrite it |
 | `flow` | Full foreground Flow check (does not reuse a server) |
-| `lint-flow` | Check that each public package's `.js.flow` files declare the exports its TypeScript sources do |
+| `lint-flow` | Check that each public package's `.js.flow` files declare the exports its TypeScript sources do (skips `@lexical/eslint-plugin`) |
 | `tsc` | TypeScript compiler; `tsc-test`, `tsc-scripts` and `tsc-website` check tests, scripts and the website |
 | `changeset:new`, `check-changesets`, `changelog` | Create a changeset; validate them; preview the next CHANGELOG.md entry |
 | `ci-check` | `tsc`, `tsc-test`, `tsc-scripts`, `tsc-extension`, `tsc-website`, `flow`, `prettier`, `lint` and `check-changesets`; runs no tests |
@@ -78,7 +78,7 @@ long timeout or run it in the background instead of abandoning it.
 | Module-scope code, exports or entry points | `pnpm run test-unit scripts/__tests__/unit/treeShakingSource.test.ts`; `pnpm run test-integration` for the published builds (delete stale `npm/*.tgz` first) |
 | Code that walks or spreads document-sized input | A size test under `__tests__/size/`, run by `pnpm run test-unit` |
 | Playground behavior | `pnpm run start`, then `pnpm run test-e2e-chromium <spec>` |
-| Collaboration | `pnpm run start`, then `pnpm run test-e2e-collab-chromium`; for collab Y, `pnpm run start:y`, then `pnpm run test-e2e-collab-y-chromium` |
+| Collaboration | `pnpm run start`, then `pnpm run test-e2e-collab-chromium` (v1) and `pnpm run test-e2e-collab-v2-chromium` (v2); for collab Y, `pnpm run start:y`, then `pnpm run test-e2e-collab-y-chromium` |
 | A changeset | `pnpm run check-changesets`; `pnpm run changelog` |
 | Website docs | `pnpm run tsc-website`; `pnpm run build-docs` builds the whole site |
 | `scripts/` | `pnpm run test-unit scripts/__tests__/unit/<file>`; `pnpm run tsc-scripts` |
@@ -98,7 +98,8 @@ one, why, and what covers the gap. Never present an unrun check as passing.
    reverted) and passing after. Re-run and re-paste after every change. State
    what you could not run and why.
 4. **Add the changeset** when a published package's behavior, API, types or
-   Flow types change, listing every package whose source changed.
+   Flow types change, listing each affected published npm package, never a
+   private one such as the playground.
 5. **Check the staged files.** Only files for this task. Never commit
    `scripts/error-codes/codes.json`: that edit is not yours to make. Revert it
    to `main` and never `git add` it.
@@ -155,7 +156,8 @@ user-facing version, in sync with this section.
 
 - **`$` functions** (`$getRoot()`, `$getSelection()`, node methods) run only
   inside `editor.update(...)`, `editor.read(...)`, node transforms and command
-  handlers, of the editor they belong to.
+  handlers, of the editor they belong to. The context is synchronous: after
+  an `await`, enter a new `editor.update()` or `editor.read()`.
 - **Updates are double-buffered:** `editor.update()` works on a clone of the
   current state and batches synchronous updates before reconciling. Nodes are
   frozen after reconciliation; node methods call `getWritable()` for you.
