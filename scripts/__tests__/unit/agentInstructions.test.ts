@@ -7,7 +7,7 @@
  */
 
 import {execFileSync} from 'node:child_process';
-import {lstatSync, readFileSync, realpathSync} from 'node:fs';
+import {lstatSync, readFileSync} from 'node:fs';
 import {posix} from 'node:path';
 import {expect, test} from 'vitest';
 
@@ -74,44 +74,28 @@ test('the root and every nested instruction path fit their budgets', () => {
   checkBudgets(guides);
 });
 
-test('the guide and discovery link point to the same custom nodes skill', () => {
-  const skill = '.agents/skills/custom-nodes/SKILL.md';
-  const link = '.claude/skills/custom-nodes';
-  expect(lstatSync(skill).isFile()).toBe(true);
-  expect(readFileSync('AGENTS.md', 'utf8')).toContain(`](${skill})`);
-
-  // Git for Windows can check out a symlink as a file containing its target.
-  if (process.platform === 'win32' && lstatSync(link).isFile()) {
-    expect(readFileSync(link, 'utf8')).toBe(
-      '../../.agents/skills/custom-nodes',
-    );
-  } else {
-    expect(realpathSync(`${link}/SKILL.md`)).toBe(realpathSync(skill));
-  }
-});
-
 test('the root fits at the limit with LF or CRLF, but not one byte over', () => {
-  const text = 'a'.repeat(22_043);
+  const text = 'a'.repeat(ROOT_BYTES - 1);
   const guides = new Map([['AGENTS.md', `${text}\n`]]);
   expect(() => checkBudgets(guides)).not.toThrow();
   guides.set('AGENTS.md', `${text}\r\n`);
   expect(() => checkBudgets(guides)).not.toThrow();
   guides.set('AGENTS.md', `${text}!\r\n`);
   expect(() => checkBudgets(guides)).toThrow(
-    'AGENTS.md: 22045 bytes (limit 22044)',
+    `AGENTS.md: ${ROOT_BYTES + 1} bytes (limit ${ROOT_BYTES})`,
   );
 });
 
 test('32 KiB includes raw ancestor bytes and separators, but no siblings', () => {
   const leaf = 'a/src/nodes/AGENTS.md';
   const guides = new Map([
-    ['AGENTS.md', 'a'.repeat(22_042) + '\r\n'],
+    ['AGENTS.md', 'a'.repeat(998) + '\r\n'],
     ['a/AGENTS.md', 'b'.repeat(1000)],
     ['b/AGENTS.md', 'c'.repeat(1000)],
-    [leaf, 'd'.repeat(9720)],
+    [leaf, 'd'.repeat(30_764)],
   ]);
   expect(() => checkBudgets(guides)).not.toThrow();
-  guides.set(leaf, 'd'.repeat(9721));
+  guides.set(leaf, 'd'.repeat(30_765));
   expect(() => checkBudgets(guides)).toThrow(
     `AGENTS.md + a/AGENTS.md + ${leaf}: 32769 bytes (limit 32768)`,
   );

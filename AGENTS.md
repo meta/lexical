@@ -259,9 +259,9 @@ via `getWritable()` so mutations clone rather than change a frozen snapshot.
 
 ## Custom nodes
 
-Read the [custom nodes skill](.agents/skills/custom-nodes/SKILL.md) before
-creating or changing a node class, its schema, cloning, JSON or HTML
-conversion, rendering or registration.
+Declare plain fields with `withField` in a module-scope
+[schema](packages/lexical-website/docs/serialization/serialization.md).
+Test a later edit: a clone can drop undeclared fields.
 
 ## Shadow DOM and iframe realm safety
 
