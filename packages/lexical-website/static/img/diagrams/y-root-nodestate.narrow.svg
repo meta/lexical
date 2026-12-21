@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 444" width="350" height="444" role="img" aria-labelledby="title desc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, Cantarell, 'Noto Sans', sans-serif">
+<title id="title">Root NodeState, stored as attributes of the root type</title>
+<desc id="desc">In the editor, $setState on the root node sets document-level values, such as a title and a set of tags. @lexical/y stores them on the root type, lexical-y, as attributes beside the binding's own records (lexical-y:4, lexical-y-schema:1 and the k: storage kinds): one attribute per key, s:title, and for a set-valued state one per member, s:tags followed by U+001F and the member. Each attribute merges on its own. The content, text with its ¶ markers and nested nodes, is the root's sequence.</desc>
+<style>
+.group{fill:#f5f6f7;stroke:#d4d8de}
+.inner{fill:none;stroke-dasharray:4 4}
+.box{fill:#ffffff;stroke:#d4d8de}
+.box.accent{fill:#e6f2ff;stroke:#067aff}
+.rim{fill:none;stroke:#d4d8de}
+.group-title{font-size:12.5px;font-weight:600;fill:#525860;paint-order:stroke;stroke:#f5f6f7;stroke-width:6px;stroke-linejoin:round}
+.title{font-size:13px;font-weight:600;fill:#1c1e21}
+.title.accent{fill:#0a5fc2}
+.line{font-size:12px;fill:#525860}
+.edge{fill:none;stroke:#8d949e;stroke-width:1.4}
+.edge.dashed{stroke-dasharray:5 4}
+.head{fill:#8d949e}
+.edge-label{font-size:11.5px;font-weight:500;fill:#0a5fc2;paint-order:stroke;stroke:#ffffff;stroke-width:5px;stroke-linejoin:round}
+.edge-label.inside{stroke:#f5f6f7}
+</style>
+<defs><marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head" fill="#8d949e" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="box" x="0" y="0" width="350" height="52" rx="8"/>
+<text class="title" x="12" y="22">In the editor</text>
+<text class="line" x="12" y="40">$setState($getRoot(), titleState, 'Q3')</text>
+<rect class="group" x="0" y="94" width="350" height="350" rx="12"/>
+<rect class="box accent" x="14" y="130" width="322" height="88" rx="8"/>
+<text class="title accent" x="26" y="152">Root NodeState</text>
+<text class="line" x="26" y="170">s:title: &quot;Q3&quot;</text>
+<text class="line" x="26" y="187">s:tags\u001furgent: true</text>
+<text class="line" x="26" y="204">s:tags\u001fdraft: true</text>
+<rect class="box" x="14" y="232" width="322" height="88" rx="8"/>
+<text class="title" x="26" y="254">Records</text>
+<text class="line" x="26" y="272">lexical-y:4: true</text>
+<text class="line" x="26" y="289">lexical-y-schema:1: true</text>
+<text class="line" x="26" y="306">k:heading: &quot;line&quot;, …</text>
+<rect class="box" x="14" y="334" width="322" height="96" rx="8"/>
+<text class="title" x="26" y="356">Content</text>
+<text class="line" x="26" y="374">the root’s sequence: text, ¶ markers</text>
+<text class="line" x="26" y="391">and nodes, in order</text>
+<text class="line" x="26" y="408">Plan¶ Ship the beta¶ …</text>
+<path class="edge" d="M175 52 L175 92" marker-end="url(#head)"/>
+<text class="edge-label" x="183" y="76">one attribute per key</text>
+<text class="group-title" x="14" y="116">The root type, lexical-y</text>
+</svg>

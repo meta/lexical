@@ -2,6 +2,8 @@
 sidebar_position: 2
 ---
 
+import Diagram from '@site/src/components/Diagram';
+
 # Yjs 14 (`@lexical/y`)
 
 :::warning Experimental
@@ -738,18 +740,8 @@ _A link: the characters carry its URL._
 tables, rows and cells, decorators, custom containers. An element holds its
 own sequence.
 
-NodeState on the root (`$setState($getRoot(), …)`, where Lexical keeps
-document-level values such as a title) is stored on the root itself, one
-attribute per key, and reaches every client, a fresh load and a server's
-headless read. Each key merges on its own: two collaborators who set
-different keys at once both keep theirs, and when they set the same key,
-one value wins on every client. A set-valued state (`arraySetValue`) merges
-by member, as on any node. A key holding one object (or one JSON string)
-is one value: two collaborators who change different entries of it at once
-keep one of the two. Where collaborators edit entries independently (a list
-of options, say), use a set-valued state or one key per entry. Keep values
-that belong to one client (its own view settings, say) out of root
-NodeState: every collaborator gets them.
+NodeState on the root, the document's own metadata, is stored on the root
+itself (see [Document metadata on the root](#document-metadata-on-the-root)).
 
 ```mermaid
 block-beta
@@ -816,6 +808,80 @@ JSON, which stores the replacement's own type, and bump `schemaVersion` so
 older clients stop writing. The stored names are
 specified in the
 [package README](https://github.com/meta/lexical/tree/main/packages/lexical-y#wire-format-layout-1).
+
+### Document metadata on the root
+
+NodeState on the root node (`$setState($getRoot(), …)`) is where Lexical
+keeps document-level values, such as a title. `@lexical/y` stores it on the
+root type, as attributes beside the binding's own records: one attribute per
+key, and a set-valued state one per member. So it reaches every client, a
+fresh load, a seed and a server's headless read, and an undo of the change
+that set it removes it on every client.
+
+<Diagram name="y-root-nodestate" alt="In the editor, $setState on the root node sets document-level values, such as a title and a set of tags. @lexical/y stores them on the root type, lexical-y, as attributes beside the binding's own records (lexical-y:4, lexical-y-schema:1 and the k: storage kinds): one attribute per key, s:title, and for a set-valued state one per member, s:tags followed by U+001F and the member. Each attribute merges on its own. The content, text with its ¶ markers and nested nodes, is the root's sequence." />
+
+- **Each key merges on its own.** Two collaborators who set different keys
+  at once both keep theirs; when they set the same key, one value wins on
+  every client. A set-valued state (`arraySetValue`) merges by member, as on
+  any node.
+- **A key holding one object is one value.** Two collaborators who change
+  different entries of one object (or one JSON string) at once keep one of
+  the two objects. Where entries are edited independently (a list of
+  options, say), use a set-valued state or one key per entry.
+- **Every collaborator gets it.** Keep values that belong to one client (its
+  view settings, a local draft flag) out of root NodeState: put them in the
+  provider's awareness state or in your own storage.
+- **The offline layer does not replay it.** Its report and replay compare
+  top-level blocks, so a root NodeState change in edits that did not sync is
+  neither reported nor replayed (see
+  [Limits of the offline layer](#limits-of-the-offline-layer)).
+
+**Moving from a channel of your own.** Releases before root NodeState was
+stored left it on the editor that set it, so apps that share document
+metadata built their own channel for it (a Yjs map next to the root, a
+field in their database). Older releases ignore and keep the root's `s:`
+attributes, so documents need no migration, but the app does:
+
+1. **Remove the channel** rather than keep it beside the binding. A value
+   it applies in an update tagged `COLLABORATION_TAG` is never written to
+   the document, and one it applies otherwise is written again by every
+   client that receives it.
+2. **Raise `schemaVersion`** in the release that drops the channel, so
+   builds that still write only the channel open documents read only (see
+   [Versioning your schema](#versioning-your-schema)).
+3. **Copy the values the channel stored** into each stored document once,
+   on the server:
+
+   ```ts
+   import {createYWriter, editYState} from '@lexical/y/headless';
+   import {$getRoot, $getState, $setState, createState} from 'lexical';
+
+   const titleState = createState('title', {
+     parse: value => (typeof value === 'string' ? value : ''),
+   });
+   const writer = createYWriter('metadata-backfill');
+
+   const {state: next, update} = editYState(
+     stored,
+     config,
+     () => {
+       // Only where the document has none: a title set since then stays.
+       if ($getState($getRoot(), titleState) === '') {
+         $setState($getRoot(), titleState, titleFromYourChannel);
+       }
+     },
+     {writer},
+   );
+   if (update !== null) {
+     // Store `next` with a compare-and-set, and send `update` to the room.
+   }
+   ```
+
+4. **Upgrade every client before you rely on it**, or have your provider
+   deliver each update whole and in order: a client of an older release
+   that receives a seed's root NodeState before the seed itself, and then
+   initializes, writes its initial content again (see
+   "A partial update at initialization" in [Limits](#limits)).
 
 ## Wire format
 
