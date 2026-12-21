@@ -259,38 +259,9 @@ via `getWritable()` so mutations clone rather than change a frozen snapshot.
 
 ## Custom nodes
 
-1. Extend `TextNode`, `ElementNode` or `DecoratorNode`. Make construction with
-   no arguments work. In `$config()` return
-   `this.config('type', {extends: BaseNode, json: schema})`. Define
-   `const schema = nodeSchema<YourNode>()({...})` **above the class** at
-   module scope. Inlining it in `$config()` can silently disable TypeScript
-   checking of the class.
-2. Declare every inherent property in the [schema](packages/lexical-website/docs/serialization/serialization.md).
-   For a verbatim field use `withField(stringValue(), {field: '__name'})` and
-   initialize it as an own property (`__name: string = '';`). Use
-   `withAccessors` only when not a plain field. Ad hoc data belongs in
-   NodeState (`createState`), which clones automatically.
-3. Let `$config` derive `clone`, `importJSON`, `exportJSON` and `updateFromJSON`.
-   A field omitted from the schema can disappear on the next writable clone.
-   Test a **later update**, not just creation. For a built-in schema change,
-   regenerate specialized implementations with `pnpm run generate-node-json`.
-4. Override [afterCloneFrom](packages/lexical-website/docs/concepts/node-cloning.md)
-   only for storage neither schema nor NodeState covers. An accessor backed by
-   one field can name it (`setter: {field: '__ids', method: 'setIDs'}` in
-   `MarkNode`). An override must call `super.afterCloneFrom(prevNode)` first
-   and copy **every** field of the class, including schema fields. Lexical
-   doesn't augment a class's own override.
-5. Implement `createDOM()` and `updateDOM()`, plus `decorate()` for a
-   `DecoratorNode`. Keep `exportDOM()` on the class if the default isn't enough.
-   For [HTML import](packages/lexical-website/docs/serialization/dom-import.md)
-   prefer `defineImportRule` rules in the providing extension's dependencies:
-   `CoreImportExtension` and `configExtension(DOMImportExtension, {rules})`.
-   See [ListImportRules](packages/lexical-list/src/ListImportExtension.ts).
-   These only apply to editors routing HTML through that pipeline. `importDOM()`
-   is legacy, with deprecation planned but not yet in effect.
-6. Register via `nodes: () => [YourNode]` in an extension or via editor config.
-   Export `$createYourNode()` using `$create(YourNode)` and setters, and a
-   `$isYourNode()` guard.
+Read the [custom nodes skill](.agents/skills/custom-nodes/SKILL.md) before
+creating or changing a node class, its schema, cloning, JSON or HTML
+conversion, rendering or registration.
 
 ## Shadow DOM and iframe realm safety
 
@@ -384,6 +355,6 @@ www (`--www`) gets CommonJS output. Package discovery and metadata live in
 Add a rule for an observed mistake. Put procedures in a skill. Don't repeat
 feedback a tool already gives. Link to details rather than expanding the root.
 Keep `CLAUDE.md` pointing here. The [budget test](scripts/__tests__/unit/agentInstructions.test.ts)
-allows 30,324 UTF-8 bytes at the root (about 7,581 tokens at four bytes each)
+allows 22,044 UTF-8 bytes at the root (about 5,511 tokens at four bytes each)
 and 32 KiB per root-to-directory path, counting each `AGENTS.md` once with
 `\n\n` between guides.
