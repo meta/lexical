@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import {writeLlmsFiles} from './llms.mjs';
 import {MARKDOWN_NAMESPACE, relativeMarkdownPath} from './markdownPath.mjs';
 
 const SITE_ALIAS = '@site';
@@ -32,7 +33,10 @@ function stripLeadingMdxStatements(body) {
     }
     break;
   }
-  return lines.slice(index).join('\n');
+  return {
+    body: lines.slice(index).join('\n'),
+    imports: lines.slice(0, index).join('\n'),
+  };
 }
 
 /**
@@ -46,6 +50,8 @@ const copyPageButtonPlugin = async function (context) {
   const {siteDir, siteConfig} = context;
   const {baseUrl, url: siteUrl} = siteConfig;
   const outputRoot = path.join(siteDir, 'static', MARKDOWN_NAMESPACE);
+  const pages = new Map();
+  let latest;
 
   const resolveSource = source => {
     if (source.startsWith(SITE_ALIAS)) {
@@ -69,6 +75,10 @@ const copyPageButtonPlugin = async function (context) {
 
       const normalizedSiteUrl = String(siteUrl || '').replace(/\/$/, '');
 
+      pages.clear();
+      latest =
+        docsContent.default &&
+        docsContent.default.loadedVersions.find(version => version.isLast);
       for (const instance of Object.values(docsContent)) {
         const loadedVersions = (instance && instance.loadedVersions) || [];
         for (const version of loadedVersions) {
@@ -82,8 +92,9 @@ const copyPageButtonPlugin = async function (context) {
             }
 
             let body = stripFrontMatter(raw);
+            let imports = '';
             if (sourcePath.endsWith('.mdx')) {
-              body = stripLeadingMdxStatements(body);
+              ({body, imports} = stripLeadingMdxStatements(body));
             }
             body = body.trim();
 
@@ -98,12 +109,40 @@ const copyPageButtonPlugin = async function (context) {
             );
             fs.mkdirSync(path.dirname(outputPath), {recursive: true});
             fs.writeFileSync(outputPath, `${header}${body}\n`);
+
+            // The error decoder is interactive only, with no article to copy.
+            if (
+              version === latest &&
+              !doc.draft &&
+              !doc.unlisted &&
+              doc.id !== 'error'
+            ) {
+              pages.set(doc.id, {
+                body,
+                imports,
+                sourcePath,
+                title: doc.title,
+                url: pageUrl,
+              });
+            }
           }
         }
       }
     },
 
     name: 'copy-page-button',
+
+    postBuild({outDir}) {
+      if (latest) {
+        writeLlmsFiles({
+          outDir,
+          pages,
+          resolveSource,
+          siteConfig,
+          version: latest,
+        });
+      }
+    },
   };
 };
 

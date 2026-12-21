@@ -12,6 +12,13 @@
 // is a bundler dependency, so editing it also refreshes the documentation.
 module.exports = function exampleSource(source) {
   const {region} = this.getOptions();
+  const text = extractRegion(source, region, this.resourcePath);
+  return `export default ${JSON.stringify(text)};`;
+};
+
+// The Markdown export needs the same snippet without the JS module wrapper.
+module.exports.extractRegion = extractRegion;
+function extractRegion(source, region, resourcePath) {
   const lines = source.split(/\r?\n/);
   const marker = /^\s*(?:\/\/|\/\*|<!--)\s*\[(\/?)docs:([a-z0-9-]+)\]/;
   const starts = [];
@@ -24,7 +31,7 @@ module.exports = function exampleSource(source) {
   }
   if (starts.length !== 1 || ends.length !== 1 || starts[0] >= ends[0]) {
     throw new Error(
-      `Expected one complete [docs:${region}] region in ${this.resourcePath}`,
+      `Expected one complete [docs:${region}] region in ${resourcePath}`,
     );
   }
   const selected = lines
@@ -32,14 +39,13 @@ module.exports = function exampleSource(source) {
     .filter(line => !marker.test(line));
   const nonempty = selected.filter(line => line.trim());
   if (nonempty.length === 0) {
-    throw new Error(`Empty [docs:${region}] region in ${this.resourcePath}`);
+    throw new Error(`Empty [docs:${region}] region in ${resourcePath}`);
   }
   const indent = Math.min(
     ...nonempty.map(line => line.match(/^\s*/)[0].length),
   );
-  const text = selected
+  return selected
     .map(line => line.slice(indent))
     .join('\n')
     .trim();
-  return `export default ${JSON.stringify(text)};`;
-};
+}
