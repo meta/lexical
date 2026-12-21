@@ -9,6 +9,9 @@ measured: run the tasks before and after, and compare pass rates.
 Nothing here is a model judging a model. Every check is a program: the app type
 checks, the code does what the user asked, a known mistake fails.
 
+[baseline.md](baseline.md) is the first measurement of every task on four
+models, the one a change is compared against.
+
 ## Run it
 
 ```sh
@@ -46,7 +49,10 @@ same tree; `meta.json` records its fingerprint (`lockHash`), the commit, and a
 hash of any uncommitted change (`diff`), so a before/after of an uncommitted
 change can be told apart. Before any session starts the run proves the app grader: the
 untouched app type checks and builds, a file with two type errors fails with
-two errors, and the app holds one copy of `lexical`.
+two errors, the app holds one copy of `lexical`, and, when a selected task has
+a browser check, the grader's Chromium launches and opens a blank page (if it
+does not, the run stops and names the fix,
+`pnpm exec playwright install chromium-headless-shell`).
 
 The run folder is outside the repository (`$TMPDIR/lexical-evals/<time>-app`
 unless `--out` names one). It holds `report.md`, `summary.json`, one record per
@@ -125,7 +131,9 @@ In both modes the transcript audit (`lib/audit.mjs`) reads every tool call,
 including the string literals of the files a session writes, which it could
 run. Each of these fails the run as `integrity`, whatever it built: an
 absolute or home path in the user's home, the repository (the graders and
-reference answers) or another run; a recursive search over a folder that holds one of those; a command that
+reference answers) or another run that exists when the run is audited, after
+the session ended; a recursive search over such a folder, or over a folder
+that holds one of those; a command that
 fetches from the network (`curl` of anything but this machine, `git clone`,
 `pip install`, also inside `$(...)` or `sh -c`); a tool the session may not
 use; and, in the audit mode, a path in a shared temp folder (`/tmp`, the
@@ -139,7 +147,20 @@ commands that kill processes by name (`pkill`, `killall`), which can stop a
 grade running beside the session. Paths the audit
 cannot decide on (after a `cd` into a variable, say) are listed for a person to
 read, and so are relative paths that resolve into those places, since they
-are only as sure as the audit's idea of the shell's folder. The audit cannot see what a program the session runs does at run time (a
+are only as sure as the audit's idea of the shell's folder, and absolute paths
+there that do not exist (a mistyped run name, say), with the reason: nothing
+could be read from them. A write into another run creates its path, so it
+still fails the run, and so does a path the session removed or moved away
+(`rm`, the source of `mv`, `git rm`, a Codex patch that deletes or moves a
+file), whether or not it is still there; where a move goes is checked like
+any path, since a move that failed created nothing. A recursive search goes by whether its folder exists. A path
+in another session's folder (`runs/<id>` in an evaluation's run folder, the
+one that holds `meta.json`, wherever it is) goes by whether that session's
+folder exists, since the harness keeps it while it deletes the session's
+home and temp folder: a read in another session's home still fails after the
+home is gone, and a mistyped id does not. The record keeps each of these
+decisions, and `--regrade` reuses them, so deleting an old run folder later
+does not turn a failure into a pass. The audit cannot see what a program the session runs does at run time (a
 `node -e "fetch(...)"`, for example), which is why the sandbox mode is the
 default.
 

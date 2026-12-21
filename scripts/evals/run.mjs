@@ -472,8 +472,9 @@ function freshRunDir(out, label) {
 
 /**
  * @typedef {object} Harness
- * @property {(runDir: string, build: boolean) => Promise<{base: string, [key: string]: unknown}>} stage
- *   makes the base every workspace is copied from, and checks it
+ * @property {(runDir: string, build: boolean, tasks: import('./lib/tasks.mjs').Task[]) => Promise<{base: string, [key: string]: unknown}>} stage
+ *   makes the base every workspace is copied from, and checks it for the
+ *   tasks that will run
  * @property {(base: string, task: import('./lib/tasks.mjs').Task, workspace: string) => Promise<Map<string, string> | null>} start
  *   makes a task's workspace; returns what an app workspace started with
  * @property {(task: import('./lib/tasks.mjs').Task, part: 'reference' | 'mistake', workspace: string) => Promise<void>} answer
@@ -504,13 +505,13 @@ const HARNESSES = {
     },
     grade: given => gradeApp(given),
     sessionEnv: () => ({}),
-    stage: async (runDir, build) => {
+    stage: async (runDir, build, tasks) => {
       const tarballs = await packLexical({
         build,
         dest: path.join(runDir, 'tarballs'),
         log,
       });
-      const prepared = await prepareAppBase({log, runDir, tarballs});
+      const prepared = await prepareAppBase({log, runDir, tarballs, tasks});
       log('app base ready; its controls passed');
       return prepared;
     },
@@ -587,7 +588,7 @@ async function selfTest(options) {
   const tasks = selectTasks(loadTasks(options.harness), options.tasks);
   const runDir = freshRunDir(options.out, `${options.harness}-self-test`);
   const harness = HARNESSES[options.harness];
-  const {base} = await harness.stage(runDir, options.build);
+  const {base} = await harness.stage(runDir, options.build, tasks);
   /** @type {{task: string, case: string, problem: string}[]} */
   const problems = [];
   for (const task of tasks) {
@@ -867,6 +868,10 @@ async function judge({
   // session must not touch it.
   const codex = isCodexModel(String(record.model));
   record.audit = auditTranscript(lines, {
+    // A regrade keeps the existence decisions of the first audit: a folder
+    // deleted since then does not turn a violation into a pass.
+    existence:
+      record.audit && record.audit.existence ? record.audit.existence : {},
     home: path.join(runRoot, 'home'),
     localBins: installedPrograms(base),
     ownRoots: [runRoot],
@@ -980,7 +985,7 @@ async function evaluate(options) {
     }
   }
   const harness = HARNESSES[options.harness];
-  const {base, ...staged} = await harness.stage(runDir, options.build);
+  const {base, ...staged} = await harness.stage(runDir, options.build, tasks);
   const meta = {
     agents,
     budgetUsd,
