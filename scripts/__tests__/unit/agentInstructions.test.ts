@@ -11,7 +11,7 @@ import {lstatSync, readFileSync} from 'node:fs';
 import {posix} from 'node:path';
 import {expect, test} from 'vitest';
 
-const ROOT_BYTES = 22_044; // 5,511 estimated tokens at four UTF-8 bytes each.
+const ROOT_BYTES = 20_100;
 const PATH_BYTES = 32 * 1024;
 const SEPARATOR_BYTES = Buffer.byteLength('\n\n');
 
@@ -46,7 +46,7 @@ function checkBudgets(guides: ReadonlyMap<string, string>) {
   }
 }
 
-test('the root and every nested instruction path fit their budgets', () => {
+test('each guide has a local CLAUDE.md pointer and fits its budgets', () => {
   // Include new guides before staging, but not ignored trees (node_modules)
   // or CLAUDE.md pointers back to the same content.
   const files = execFileSync(
@@ -68,6 +68,8 @@ test('the root and every nested instruction path fit their budgets', () => {
     const stat = lstatSync(file, {throwIfNoEntry: false});
     if (stat?.isFile()) {
       guides.set(file, readFileSync(file, 'utf8'));
+      const pointer = posix.join(posix.dirname(file), 'CLAUDE.md');
+      expect(readFileSync(pointer, 'utf8').trim(), pointer).toBe('@AGENTS.md');
     }
   }
   expect(guides.has('AGENTS.md'), 'Missing root AGENTS.md').toBe(true);
