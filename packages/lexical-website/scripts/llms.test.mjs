@@ -49,13 +49,14 @@ test('the built site serves a short index and the full documentation', async t =
     index.matchAll(/^- \[.+?\]\(([^)]+)\)/gm),
     match => match[1],
   );
-  assert.ok(links.includes('https://lexical.dev/llms-full.txt'));
+  const indexed = new Set(links);
+  assert.ok(indexed.has('https://lexical.dev/llms-full.txt'));
   assert.ok(
-    links.includes('https://lexical.dev/docs/getting-started/quick-start'),
+    indexed.has('https://lexical.dev/docs/getting-started/quick-start'),
   );
-  assert.ok(links.includes('https://lexical.dev/docs/serialization/'));
-  assert.ok(!links.includes('https://lexical.dev/docs/api/modules/lexical'));
-  assert.ok(!links.includes('https://lexical.dev/docs/collaboration/y'));
+  assert.ok(indexed.has('https://lexical.dev/docs/serialization/'));
+  assert.ok(!indexed.has('https://lexical.dev/docs/api/modules/lexical'));
+  assert.ok(!indexed.has('https://lexical.dev/docs/collaboration/y'));
   for (const link of links) {
     assert.ok(
       docs.has(link) || link === 'https://lexical.dev/llms-full.txt',
