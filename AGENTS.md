@@ -1,524 +1,389 @@
 # Lexical Agent Guide
 
-This file provides detailed guidance for AI agents and automated tools working with the Lexical codebase.
-
-## Build, Test, and Development Commands
-
-### Building
-- `pnpm run build` - Build all packages in development mode
-- `pnpm run build-prod` - Clean and build all packages in production mode
-- `pnpm run build-release` - Build production release (minifies errors that have a code in `scripts/error-codes/codes.json`; add `LEXICAL_EXTRACT_CODES=true` to also assign new codes)
-- `pnpm run build-types` - Build TypeScript type definitions and validate them
-
-### Testing
-- `pnpm run test-unit` - Run all unit tests (Vitest, Node/jsdom)
-- `pnpm run test-unit-watch` - Run unit tests in watch mode
-- `pnpm run test-browser` - Run browser-mode unit tests (Vitest + Playwright, real browser)
-- `pnpm run test-browser-watch` - Run browser-mode tests in watch mode
-- `pnpm run test-e2e-chromium` - Run E2E tests in Chromium (requires dev server running)
-- `pnpm run test-e2e-firefox` - Run E2E tests in Firefox
-- `pnpm run test-e2e-webkit` - Run E2E tests in WebKit
-- `pnpm run debug-test-e2e-chromium` - Run E2E tests in debug mode (headed)
-- `pnpm run debug-test-unit` - Debug unit tests with inspector
-
-For E2E testing workflow:
-1. Start the dev server: `pnpm run start` (or `pnpm run dev` if you don't need collab)
-2. In another terminal: `pnpm run test-e2e-chromium`
-
-### Development Servers
-- `pnpm run start` - Start playground dev server + collab server (http://localhost:3000)
-- `pnpm run dev` - Start only the playground dev server (no collab)
-- `pnpm run start:website` - Start Docusaurus website (http://localhost:3001)
-- `pnpm run collab` - Start collab server on localhost:1234 (collab v1/v2, `@lexical/yjs`)
-- `pnpm run collab:y` - Start the Yjs 14 collab server on localhost:1235 (collab Y, the experimental `@lexical/y`; open the playground with `?isCollab=true&useCollabY=true`)
-- `pnpm run start:y` - Start playground dev server + the Yjs 14 collab server
-- `pnpm run test-e2e-collab-y-chromium` - Run the collab Y E2E specs (`Collaboration.spec.mjs`, `CollabY*.spec.mjs`; needs `pnpm run start:y`)
-
-### Code Quality
-- `pnpm run lint` - Run ESLint on all files
-- `pnpm run lint:fix` - Auto-fix lint issues
-- `pnpm run prettier` - Check code formatting
-- `pnpm run prettier:fix` - Auto-fix formatting issues
-- `pnpm run flow` - Run a full foreground Flow check (does not reuse a server)
-- `pnpm run tsc` - Run TypeScript compiler
-- `pnpm run ci-check` - Run all checks (TypeScript, Flow, Prettier, ESLint)
-
-**Never commit changes to `scripts/error-codes/codes.json`.**
-That edit is not yours to make — revert it to the state of
-`main` before staging, and never `git add` the file.
-
-### Searching and refactoring
-
-Prefer **ast-grep** over line-oriented regex (`grep`/`sed`) for anything
-structural — matching or rewriting imports, call sites, JSX, type
-annotations, etc. Regexes miss multi-line forms (a symbol on its own line
-inside a multi-line `import { ... }` block) and produce false positives
-(`IS_APPLE` matching inside `IS_APPLE_WEBKIT`); ast-grep matches the syntax
-tree, so it does neither.
-
-It isn't a dependency, so run it via npx (the CLI binary is `ast-grep`, not
-the shadow-utils `sg` that may be on `PATH`):
-
-```sh
-# Find every import of something from '@lexical/utils' (ts and tsx are
-# separate grammars, so pass -l for each; add --json=compact to post-process)
-npx --package @ast-grep/cli ast-grep run \
-  -p "import { \$\$\$NAMES } from '@lexical/utils'" -l ts packages
-```
-
-Metavariables (`$NAME`, `$$$LIST`) capture nodes for reporting or rewriting
-with `--rewrite`. Reach for it whenever a change spans many files and must be
-precise — e.g. moving symbols that `@lexical/utils` merely re-exports back to
-a direct `lexical` import.
-
-### Extension source imports
-
-Import from the `@lexical/extension` barrel across package boundaries. Within
-`packages/lexical-extension`, use relative imports and re-exports. Do not
-manually rewrite these source imports to `@lexical/extension/*`: ESLint
-enforces the source convention, and `@lexical/compiler`'s `subpathImports`
-pass rewrites them in all published package builds, including www. Public
-sibling entries stay external so shared modules such as signals retain one
-instance. Helpers with only one owning entry live under `src/internal` and
-are bundled into that entry, without exposing additional public subpaths.
-Downstream users may import either the barrel or public subpaths.
-
-### Tree-shaking annotations
-
-Module-scope calls to the side-effect-free factories (`defineExtension`,
-`configExtension`, `safeCast`, `createCommand`, `createState`,
-`defineImportRule`, etc.) need a `/* @__PURE__ */` annotation so bundlers
-can drop unused definitions from application bundles. **Do not write those
-annotations by hand** — they are injected at build time by
-`@lexical/compiler` (`packages/lexical-compiler`), which
-runs as a Rollup plugin in `scripts/build.mjs` for the published bundles
-and as a Vite plugin in `scripts/vite/lexicalMonorepoPlugin.ts` for
-everything the monorepo builds from source. The published package is also
-what consumers add to their own build when they compile Lexical from its
-`source` export condition rather than from `dist`.
-
-A hand-written annotation on one of these calls is a lint error
-(`@lexical/internal/no-pure-annotation`), and the rule is autofixable, so a
-branch written before the transform existed migrates with
-`pnpm run lint:fix`. Annotations on anything else — a third-party factory, or
-a call inside a function body, where the build never injects one — are left
-alone.
-
-When adding a new factory of this kind, annotate its definition with
-`@__NO_SIDE_EFFECTS__`. That alone is enough for calls in the same package to
-be annotated; add its name to `PURE_FACTORY_FUNCTIONS` in
-`packages/lexical-compiler/src/LexicalCompiler.mjs` so that
-calls in code that imports it by package name are too. An object whose
-methods build values and touch nothing else (like `@lexical/html`'s `sel`) is
-marked `@lexical-pure-namespace` instead, so that `sel.tag('p')` is annotated
-the way a factory call is.
-
-The build runs with `strict`, which fails on a call inside one of these
-definitions that nothing has established is side-effect free — such a call
-pins the definition into every bundle that imports the module, however well
-annotated the definition itself is. If it stops you, either make the call
-lazy (a `nodes: () => [...]` callback is not evaluated at module scope), or
-declare the function side-effect free so its calls are annotated too. A
-third-party factory that cannot be declared is annotated by hand at the call
-site, which is what the remaining hand-written annotations in the tree are.
-
-Factory calls are not the only module-scope statements that pin a module.
-esbuild and webpack keep, as a side effect, any property read at module scope
-(`navigator.userAgent`, `Date.now`, `SomeExtension.name`), any call or `new`
-they were not told is pure (`new RegExp(...)`, `Object.freeze(...)`,
-`[...].join(',')`), an array or object spread, an `in` test, a `try`
-statement, a mutation (`table.push(...)`, `Klass.static = ...`), a class with
-a computed member (`[SOME_SYMBOL]?: number` — write `declare` on it), and an
-IIFE — together with everything the statement references. One
-`LexicalEditor.version = ...` after the class kept nearly all of `lexical` in
-a bundle that imported only `createCommand` (#9120). Move such work into a
-function declared `@__NO_SIDE_EFFECTS__` and call it at module scope, so the
-build annotates the call; annotate a call to a builtin or to a third-party
-function (`/* @__PURE__ */ forwardRef(...)`) by hand. Two tests enforce this
-by bundling a bare `import 'pkg'` of every entry with esbuild and requiring
-that nothing is retained: `scripts/__tests__/unit/treeShakingSource.test.ts`
-on the sources (runs with `pnpm run test-unit`) and
-`scripts/__tests__/integration/tree-shaking.test.mjs` on the published
-builds. A failure prints the retained code; its first statement is usually
-the culprit.
-
-A factory whose body is a trivial expression over its own arguments (like
-`safeCast`, `defineExtension`, or `configExtension`) is additionally marked
-`@lexical-inline <form>` and listed in that file's `INLINE_FACTORIES`: the
-build replaces calls to it with the expression it would have returned, which
-needs no annotation at all. **The body of a marked function is reproduced by
-the build**, so keep it trivial — `packages/lexical-compiler`'s unit
-tests compare what the transform emits against what the real function returns
-and will fail if the two drift apart.
-
-## High-Level Architecture
-
-### Core Concepts
-
-Lexical is built around several key architectural concepts that work together:
-
-**Editor Instance** - Created via `createEditor()`, wires everything together. Manages the EditorState, registers listeners/commands/transforms, and handles DOM reconciliation.
-
-**EditorState** - Immutable data model representing the editor content. Contains:
-- A node tree (hierarchical structure of LexicalNodes)
-- A selection object (current cursor/selection state)
-- Fully serializable to/from JSON
-
-**`$` Functions Convention** - Functions prefixed with `$` (e.g., `$getRoot()`, `$getSelection()`) can ONLY be called within:
-- `editor.update(() => {...})` - for mutations
-- `editor.read(() => {...})` - for read-only access
-- Node transforms and command handlers (which have implicit update context)
-
-This is similar to React hooks' restrictions but enforces synchronous context instead of call order.
-
-**Double-Buffering Updates** - When `editor.update()` is called:
-1. Current EditorState is cloned as work-in-progress
-2. Mutations modify the work-in-progress state
-3. Multiple synchronous updates are batched
-4. DOM reconciler diffs and applies changes
-5. New immutable EditorState becomes current
-
-**Node Immutability & Keys** - All nodes are recursively frozen after reconciliation. Node methods automatically call `node.getWritable()` to create mutable clones. All versions of a logical node share the same runtime-only key, allowing node methods to always reference the latest version from the active EditorState.
-
-### Monorepo Structure
-
-This is a monorepo with packages in `packages/`:
-
-**Core Packages:**
-- `lexical` - Core framework (Editor, EditorState, base nodes, selection, updates)
-- `@lexical/react` - React bindings (LexicalComposer, plugins as components)
-- `@lexical/headless` - Headless editor for server-side/testing
-
-**Feature Packages** (extend core with nodes/commands/utilities):
-- `@lexical/rich-text` - Rich text editing (headings, quotes, etc.)
-- `@lexical/plain-text` - Plain text editing
-- `@lexical/extension` - Extend editor functionality
-- `@lexical/list` - List nodes (ordered/unordered/checklist)
-- `@lexical/table` - Table support
-- `@lexical/code` - Code block with syntax highlighting
-- `@lexical/link` - Link nodes and utilities
-- `@lexical/markdown` - Markdown import/export
-- `@lexical/html` - HTML serialization
-- `@lexical/history` - Undo/redo
-- `@lexical/yjs` - Real-time collaboration via Yjs
-- And many more...
-
-**Development Packages:**
-- `lexical-playground` - Full-featured demo application
-- `lexical-website` - Docusaurus documentation site
-
-### Key Architectural Patterns
-
-**Extensions** - Extensions should be used to add features and configuration
-to an editor. The set of extensions in an editor must be determined when the
-editor is created with `buildEditorFromExtensions`. Extensions with
-functionality that can be toggled on or off typically have a `disabled`
-configuration property and output signal that defaults to `false`. See the
-lexical-extension package and the supporting code in lexical for
-more examples and implementation details.
-
-```tsx
-export interface MyConfig {
-  disabled: boolean;
-}
-export const MyExtension = defineExtension({
-  build: (_editor, config, _state) => namedSignals(config),
-  config: safeCast<MyConfig>({ disabled: false }),
-  name: '@lexical/docs/My',
-  nodes: () => [MyNode],
-  register: (editor, _config, state) => {
-    const {disabled} = state.getOutput();
-    return effect(() => {
-      if (!disabled.value) {
-        return editor.registerUpdateListener(({editorState}) => {
-          // React to updates
-        });
-      }
-    })
-  },
-})
-```
-
-**Plugin System (React)** - Plugins are a legacy pattern for React components
-to hook into the editor lifecycle, extensions should be preferred for new code:
-```jsx
-function MyPlugin() {
-  const [editor] = useLexicalComposerContext();
-  useEffect(() => {
-    return editor.registerUpdateListener(({editorState}) => {
-      // React to updates
-    });
-  }, [editor]);
-  return null;
-}
-```
-
-**Command Pattern** - Commands are the primary communication mechanism:
-- Create with `createCommand()`
-- Dispatch with `editor.dispatchCommand(command, payload)`
-- Handle with `editor.registerCommand(command, handler, priority)`
-- Handlers propagate by priority until one stops propagation
-
-**Node Transforms** - Registered via `editor.registerNodeTransform(NodeClass, transform)`. Called automatically during updates when nodes of that type change. Have implicit update context.
-
-**Listeners** - All `editor.register*()` methods return cleanup functions for easy unsubscription.
-
-## Type System
-
-This codebase uses **both TypeScript and Flow**:
-- Source files are primarily TypeScript (`.ts`, `.tsx`)
-- Flow type definitions are generated in `packages/*/flow/` directories
-- Run `pnpm run flow` to check Flow types
-- Run `pnpm run tsc` to check TypeScript types
-- Both are checked in CI via `pnpm run ci-check`
-- Keep a statement under a `$FlowExpectedError` or `$FlowFixMe` suppression on
-  one line of at most 80 characters. Prettier ignores `.js.flow` here, but the
-  www sync (`scripts/www/transformFlowFileContents.mjs`) runs Prettier over
-  these files, and a statement it wraps moves the error off the line the
-  suppression covers — so the www copy fails Flow on an error that passes in
-  this repo.
-
-When adding/modifying APIs, types must be maintained for both systems.
-
-Put types in TypeScript, not in JSDoc. Write `@param name - description` and `@returns description`, without a `{type}` or `[optional]` bracket: TypeScript already states the type and whether the parameter is optional, and a second copy in the comment drifts out of date.
-
-## Backwards Compatibility
-
-**All changes MUST be backwards compatible.** Lexical is a widely-adopted OSS library, and breaking changes ripple out to every downstream consumer.
-
-- Do NOT remove or rename existing public APIs, exported functions, types, or `$` functions. Add new APIs alongside the old ones instead.
-- Do NOT change the signature, return type, or behavior of existing public APIs in ways that could break callers. Prefer additive, optional parameters.
-- Preserve the serialization format of `EditorState` and node JSON. Serialized content produced by older versions must continue to deserialize correctly.
-- If an API genuinely must change, deprecate the old one first (keep it working, document the replacement) rather than removing it outright.
-- A breaking change that cannot be avoided ships in a minor release with a `[breaking]` changeset whose `Migration:` paragraph tells callers what to change.
-- When in doubt, assume external code depends on the current behavior and keep it intact.
-
-## Dependencies: Lexical is a singleton within one app
-
-An application must resolve exactly one copy of `lexical`, and one copy of each
-`@lexical/*` package it uses. The active editor and editor state are
-module-scope variables in `LexicalUpdates.ts`, node registration and
-`instanceof LexicalNode` compare class references, and commands are object
-identities from `createCommand()` — none of which survive a second copy of the
-module. Two copies also mean two versions, which is API drift inside one editor.
-
-The boundary is the app, not the page: several self-contained apps, each with
-its own bundled Lexical, can coexist on one page (`isLexicalEditor` is an
-`instanceof` check precisely to support that). They just cannot interoperate —
-nodes, editors, `EditorState`s, selections and commands must never be passed
-across such a boundary, only serialized data.
-
-- Inside this monorepo, packages depend on siblings with `"lexical":
-  "workspace:*"`; `pnpm publish` rewrites that to the exact published version,
-  so every `@lexical/*` release pins the matching `lexical`. Keep that pattern
-  when adding a package — do not hand-write a version range.
-- A **library** published on top of Lexical (anything outside this repo that
-  imports `lexical` or `@lexical/*`) declares those packages in
-  `peerDependencies`, plus `devDependencies` for its own build and tests, never
-  in `dependencies`. Apps bring their own Lexical and own the version.
-- Code under `examples/` and `packages/lexical-playground` are applications, so
-  they depend on Lexical directly — that is correct and should stay.
-
-The user-facing version of this rule lives in
-`packages/lexical-website/docs/concepts/one-lexical-per-app.md`; keep the two in
-sync when either changes.
-
-## Important Development Notes
-
-### Reconciliation and Updates
-- `editor.read(...)`  or `editor.read('force-commit', ...)` flushes pending updates first, then provides consistent reconciled state
-- `editor.read('pending', ...)` reads the pending state (like `editor.update(...)`, but read-only)
-- `editor.read('latest', ...)` reads the latest consistent reconciled state
-- Inside `editor.update()`, you see pending state (transforms/reconciliation not yet run)
-- `editor.getEditorState().read()` always uses latest reconciled state, but prefer `editor.read('latest', ...)` in new code
-- Updates can be nested: `editor.update(() => editor.update(...))` is allowed but strongly discouraged
-- Do NOT nest updates in reads, or use a force-commit in an update
-
-### Node References
-Always access node properties/methods within read/update context. Nodes automatically resolve to their latest version via their key. Don't store node references across update boundaries.
-
-### Testing Strategy
-- **Unit tests** - Vitest, located in `packages/**/__tests__/unit/**/*.test.{ts,tsx}`.
-  Add `// @vitest-environment node` after the copyright header for tests that
-  only exercise editor state, headless behavior, or pure utilities. DOM tests
-  use jsdom with `vmThreads` on Node 24.9+, which reuses the jsdom implementation
-  while keeping each file's window and module graph isolated. Older Node
-  versions use isolated forks because their VM contexts cannot load jsdom's
-  `require(esm)` dependencies. Platform-mocked tests depend on module isolation.
-  Compiler tests run with `scripts-unit` in
-  ordinary Node workers because native build tools are not VM-realm-safe.
-  Use `DOMParser` to parse HTML in DOM tests and iframes for separate-window
-  tests. Reserve direct JSDOM construction for Node fixtures or CSSOM behavior
-  that jsdom's DOMParser lacks.
-- **Browser tests** - Vitest browser mode driven by the Playwright runner, located in
-  `packages/**/__tests__/browser/**/*.test.{ts,tsx}`. Use these for behavior that depends on
-  a real layout/selection engine instead of stubbing the missing jsdom functionality from
-  `vitest.setup.mts` (e.g. `Range.getBoundingClientRect`, the Selection API). Run with
-  `pnpm run test-browser`; the browser set is controlled by the `VITEST_BROWSER` env var
-  (comma-separated, default `chromium`). Prefer building editors with the extension APIs
-  (`buildEditorFromExtensions`, or `LexicalExtensionComposer`/`LexicalExtensionEditorComposer`
-  in React).
-  - **Do not use `using`/`Disposable` in browser tests (or any browser-facing code).**
-    Explicit Resource Management (`using`, `Symbol.dispose`, `Disposable`) is not supported
-    in WebKit/Safari yet, so the syntax throws a `SyntaxError` there. `using` is fine in unit
-    tests (jsdom/Node), but browser tests should clean up with
-    `onTestFinished(() => editor.dispose())` instead — `editor.dispose()` is a plain method
-    available on the result of `buildEditorFromExtensions`.
-- **Size tests** - Vitest, located in `packages/**/__tests__/size/**/*.test.ts`
-  (the `unit-size` project, part of `pnpm run test-unit` but not of the watch
-  script). They run in the `forks` pool, so each file runs on a child
-  process's main thread, whose argument limit (roughly 100,000 to 125,000 on
-  Node, depending on stack depth) is the one
-  production code runs under; a worker thread takes 4x that. Put a test here
-  when it needs a document past that limit (a list of content spread into a
-  call's arguments throws only there). Keep each file to one case so the
-  project runs them in parallel.
-- **E2E tests** - Playwright, located in `packages/lexical-playground/__tests__/e2e/**/*.spec.{ts,mjs}`
-- E2E tests require the playground dev server running
-- Use `pnpm run debug-test-e2e-chromium` to debug E2E tests with browser UI
-
-### Custom Nodes
-When creating custom nodes:
-1. Extend a base node class (TextNode, ElementNode, DecoratorNode). The
-   constructor must work with no arguments.
-2. Implement `$config()` with `this.config('type', {extends: BaseNode, json:
-   schema})`, where `schema` is built with `nodeSchema<YourNode>()({...})`
-   as a module-scope `const` above the class. Written inline in `$config()`,
-   it makes TypeScript skip checking the class without a diagnostic.
-   Declare every property inherent to the node in it, and declare each one
-   stored verbatim in a field with
-   `withField(stringValue(), {field: '__name'})`. Initialize that field in
-   the class (`__name: string = '';`) so it is an own property of a fresh
-   node. Use `withAccessors` only where a property is not a plain field.
-3. Do not hand-write `clone`, `importJSON`, `exportJSON` or
-   `updateFromJSON`: `$config` derives them from the schema, and it carries
-   every property declared with `withField` across a clone. A field missing
-   from the schema is not carried, so it is lost the first time a later
-   update clones the node; declare it with `withField` rather than writing
-   `afterCloneFrom`. Ad-hoc data that is not inherent to the node type
-   belongs in NodeState (`createState`), which clones on its own. Write
-   `afterCloneFrom` only for storage neither covers, such as a property
-   declared through accessors on both sides whose value is not one field
-   (one that is can name it: `setter: {field: '__ids', method: 'setIDs'}`
-   in `MarkNode`). Call `super.afterCloneFrom(prevNode)` first, and copy
-   every field of the class, schema fields included: Lexical does not add
-   to a class's own `afterCloneFrom`.
-4. Implement `createDOM()` and `updateDOM()` (and `decorate()` for a
-   DecoratorNode). Keep `exportDOM()` on the class when the default export
-   is not enough.
-5. For HTML import, prefer `defineImportRule` rules registered by the
-   extension that provides the node: list `CoreImportExtension` and
-   `configExtension(DOMImportExtension, {rules: [...]})` in its
-   `dependencies` (see `ListExtension`, and `ListImportRules` for the rules,
-   in `@lexical/list`). The rules only apply where the editor routes HTML
-   through the pipeline; see
-   `packages/lexical-website/docs/serialization/dom-import.md`.
-   `importDOM()`, which that page calls legacy, is not deprecated yet, but
-   its deprecation is planned.
-6. Register with an extension (`nodes: () => [YourNode]`) or editor config.
-7. Export a `$createYourNode()` factory built on `$create(YourNode)` and the
-   node's setters, and a `$isYourNode()` guard.
-
-The full schema reference is
-`packages/lexical-website/docs/serialization/serialization.md`; the cloning
-rules are in `packages/lexical-website/docs/concepts/node-cloning.md`.
-
-### Shadow DOM and iframe realm safety
-
-Lexical supports editors whose root element lives inside a Shadow DOM or an
-`<iframe>` document. The editor resolves its `window` and `document` from
-`rootElement.ownerDocument.defaultView`, so code that reaches for the **global**
-`window` or `document` will silently use the wrong realm when the editor crosses
-a frame boundary. Shadow DOM adds a second hazard: the browser **retargets**
-selection and focus reads to the shadow host, hiding the real nodes.
-
-Use the shadow/iframe-aware helpers exported from `lexical` instead of the raw
-browser globals:
-
-| Instead of | Use | Why |
+The person opening the PR is responsible for the whole change, including
+agent-written code, tests and claims about what passed.
+
+## Before you edit
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md), the [PR template](.github/pull_request_template.md)
+and any nested `AGENTS.md` that applies. Check `git status` for work that isn't
+yours. Find the public entry point, its callers and the nearest tests.
+
+1. **What happens to an app that upgrades and changes nothing?** Preserve its
+   defaults, even if the request doesn't mention compatibility. Make new
+   behavior opt-in: add an option that's off by default or a separate extension
+   the app must install. Test both an unchanged caller and one that opts in.
+   A bug fix that restores the existing contract should fix it by default,
+   not require a flag. If unsure which this is, check the docs, tests and
+   callers before changing what existing users get.
+2. **Where does it belong?** Extend the owning package's extension or
+   [define a new one](#extensions-and-react). React can use it directly.
+   Do not add a parallel legacy React plugin, even for a demo. Keep existing
+   plugins working.
+3. **What test would catch the mistake?** For a fix, run a new regression test
+   **before changing the implementation**. Assert the observable result, not
+   just that the code ran or didn't throw. Confirm the failure is the bug and
+   save the command and output for `### Before`. If the fix is already written,
+   run the test with just the fix removed, keeping unrelated work intact.
+
+Keep searches and scratch work in your checkout. Use a fresh, private directory
+for logs and fixtures, never shared temporary filenames or another session's
+files. Clean up only files and processes you created.
+
+## Before you submit
+
+1. Check [API and serialization compatibility](#public-apis-types-and-saved-content).
+   Update docs and both type systems for API changes. Add a [changeset](#changesets)
+   for each user-facing change.
+2. Get **independent review of agent-written changes in a fresh session**.
+   Give the reviewer the request and the diff, not the author's conclusions.
+   Verify each finding against the source or a reproduction before reporting
+   it. Resolve confirmed issues and review the resulting diff yourself.
+3. Finish all edits, code generation and auto-fixes **before** final checks.
+   Run ESLint fixes, then Prettier, on the files you changed. Inspect the
+   result, including staged and untracked files. **Never stage or commit
+   `scripts/error-codes/codes.json`**. Restore any changes your build made to
+   that file to the `main` version before staging; protect unrelated edits.
+4. Run the [applicable checks](#checks-and-commands) on the final diff, including
+   the same regression test, the affected suites and `pnpm run ci-check`.
+   Check `git diff --check` and `git diff --cached --check`. If a fix, formatter
+   or commit hook changes the diff, rerun the affected checks and refresh the
+   output. Report what failed or couldn't run and why.
+
+### Every commit and PR
+
+Read [.github/pull_request_template.md](.github/pull_request_template.md) and
+use its shape for **every commit message**, even a one-line fix, as well as the
+PR. Follow its comments; omit comments, placeholders and inapplicable sections.
+
+- **Subject:** `[Affected Packages] PR Type: title`. Use one bracket per
+  affected directory under `packages/`, e.g. `[lexical][lexical-react]`, or
+  `[*]` for repo-wide work. Types: Breaking change, Refactor, Feature, Bug Fix,
+  Documentation Update, Chore. Tests alone and tooling are Chore.
+- **`## Description`**: current behavior and what changes. Include `Closes #123`
+  only for a real issue. `## Changeset` is optional; the file is the record.
+- **`## Test plan`**: under `### Before` paste the command and actual failure
+  (including the relevant assertion); under `### After` paste the command and
+  actual passing output from the final change. Use verbatim excerpts, not a
+  summary, reconstructed output or an earlier run. For changes without a
+  failing test, show the real before/after evidence instead. Include screenshots
+  or recordings where useful. Under `### After` name any untested platform,
+  browser or skipped check and the reason. Never claim a check you didn't run.
+
+Keep commit messages, PR titles and bodies public: no session URLs or private
+links. Co-author trailers are fine. Keep session URL attribution off as in
+[the checked-in settings](.claude/settings.json), regardless of agent.
+
+## Checks and commands
+
+Run from the repo root after `pnpm install`. Start with a test file or path
+filter, then widen coverage. Combine rows when the change crosses boundaries.
+`pnpm run ci-check` runs TypeScript (including tests, scripts, devtools and
+website projects), Flow, Prettier, ESLint and changeset validation, **not the
+test suites**.
+
+| Change | Start with | Also check |
 | --- | --- | --- |
-| `window` | `element.ownerDocument.defaultView` or `getDefaultView(element)` (@internal) | Returns the window that owns the element |
-| `window.getSelection()` | `getDOMSelection(rootElement.ownerDocument.defaultView)` | Reads selection from the correct window |
-| `selection.getRangeAt(0)` | `getDOMSelectionRange(selection, rootElement)` | Unwraps retargeted shadow-DOM selection |
-| `document` in `createDOM`/`updateDOM`/`exportDOM` | `$getDocument()` | Returns the document that owns the editor root (falls back to `globalThis.document`) |
-| `document` elsewhere | `getRootOwnerDocument(rootElement)` or `element.ownerDocument` | Returns the document that owns a specific element |
-| `document.activeElement` | `getActiveElement(element)` / `getActiveElementDeep(document)` | Walks through shadow roots to find the real focused element |
-| `event.target` | `getComposedEventTarget(event)` | Returns the un-retargeted target for composed events |
-| `element.parentElement` | `getParentElement(element)` | Crosses shadow boundaries correctly |
-| `selection.anchorNode` / `focusNode` | `getDOMSelectionPoints(selection, rootElement)` | Returns un-retargeted boundary points |
+| Editor behavior, nodes or serialization | `pnpm run test-unit` with a file or package path, e.g. `pnpm run test-unit packages/lexical-list/` | Old inputs, round trips, later edits and large inputs |
+| Browser selection, layout, focus or events | `pnpm run test-browser` with the test path | Affected engines, iframe and shadow root where relevant |
+| Playground interaction or collaboration | Start the matching server below, then run the corresponding E2E command | Other affected browsers and collaboration modes |
+| Public API, export or type | `pnpm run tsc` and `pnpm run flow` | `pnpm run build-types` for emitted declarations; old callers and updated examples |
+| Module-scope code, factories or entry points | `pnpm run test-unit treeShakingSource.test.ts` | `pnpm run test-integration tree-shaking.test.mjs` for release bundles. Setup builds missing packages but can reuse stale tarballs in `npm/` |
+| Scripts or compiler | `pnpm exec vitest run --project scripts-unit` with a file filter | `pnpm run tsc-scripts` for script sources and compiler passes, not script unit tests |
+| Website or docs | `pnpm run start:website` (Docusaurus, port 3001) | Run and type-check changed examples against current exports; `pnpm run build-docs` for a site build |
+| Changeset | `pnpm run check-changesets` | `pnpm run changelog` to preview the entries |
+| `AGENTS.md` | `pnpm run test-unit agentInstructions.test.ts` | Read the full instruction path for conflicts |
 
-Two ESLint rules enforce the globals rows at lint time:
-- `no-restricted-syntax` (error) catches all `document.*` and `window.*` member access in library sources.
-- `@lexical/no-document-in-dom-methods` (error, with autofix) catches `document.*` specifically inside `createDOM`/`updateDOM`/`exportDOM` methods and autofixes to `$getDocument().*`.
+### Test runners and servers
 
-The remaining rows involve local variable properties that lint cannot reliably detect, so they must be caught in code review.
+- `pnpm run test-unit` runs Vitest `unit`, `unit-size` and `scripts-unit`.
+  `pnpm run test-unit-watch` omits `unit-size`. `pnpm run debug-test-unit`
+  starts Vitest with the debugger paused; pass `--project unit` and a file to
+  focus it. `pnpm run tsc-test` type-checks package tests.
+- `pnpm run test-browser` and `pnpm run test-browser-watch` run Vitest in real
+  browsers via Playwright. The default is Chromium. Set
+  `VITEST_BROWSER=chromium,firefox,webkit` for all three.
+- For Playwright E2E, keep `pnpm run dev` (playground only, port 3000) or
+  `pnpm run start` (playground plus `pnpm run collab`, `@lexical/yjs` v1/v2,
+  port 1234) running. In a second terminal run `pnpm run test-e2e-chromium`,
+  `pnpm run test-e2e-firefox` or `pnpm run test-e2e-webkit`. Use
+  `pnpm run debug-test-e2e-chromium` for headed debugging. For v1 or v2 use
+  `pnpm run test-e2e-collab-chromium` or `pnpm run test-e2e-collab-v2-chromium`.
+- For experimental `@lexical/y`, `pnpm run start:y` starts the playground and
+  `pnpm run collab:y` (Yjs 14, port 1235). Open `?isCollab=true&useCollabY=true`
+  or run `pnpm run test-e2e-collab-y-chromium` for `Collaboration.spec.mjs` and
+  `CollabY*.spec.mjs`.
 
-For full details on the browser platform APIs involved, see
-[Shadow DOM and iframes](packages/lexical-website/docs/concepts/shadow-dom.md).
+### Formatting, types and builds
 
-### Commits and Pull Requests
-Every commit message — not just PR bodies — must be written to the shape of
-`.github/pull_request_template.md`, so any commit can seed a PR directly
-without being rewritten. This applies to every commit you author, including
-one-line fixes; do not wait to be asked. Read the template rather than working
-from memory, and fill in its sections:
+- `pnpm exec eslint --fix <files>` then `pnpm exec prettier --write <files>`
+  limit writes to the paths supplied. `pnpm run lint:fix` and
+  `pnpm run prettier:fix` write repo-wide. `pnpm run lint` and
+  `pnpm run prettier` only check. The [pre-commit hook](.husky/pre-commit)
+  runs [automatic fixes](.lintstagedrc.mjs) on staged files.
+- `pnpm run flow` is a foreground full check, not a reused server. `pnpm run tsc`
+  checks TypeScript. `pnpm run build-types` emits and validates declarations.
+- `pnpm run build` builds development packages. `pnpm run build-prod` cleans
+  and builds production packages. `pnpm run build-release` makes a production
+  release build and minifies errors with existing codes. `LEXICAL_EXTRACT_CODES=true`
+  also assigns new codes; leave it unset for contributions.
 
-- **Subject line**: `[Affected Packages] PR Type: title`, where the packages are
-  the directory names under `packages/` that the diff touches and the type is
-  one of Breaking change / Refactor / Feature / Bug Fix / Documentation Update /
-  Chore. Test-only and tooling changes are `Chore`.
-- **`## Description`**: what the current behavior is and what this change makes
-  it do. Add `Closes #<issue>` only when there is a real issue number; drop the
-  line otherwise rather than leaving the template's placeholder behind.
-- **`## Test plan`** with `### Before` and `### After` subsections: the command
-  you ran, plus the actual failing output before and passing output after.
-  Paste real output — do not describe it. If a platform or browser in the
-  matrix could not be exercised, say so explicitly under `### After`.
+## Choosing a test
 
-Drop any template section that does not apply to the diff instead of carrying
-an empty heading, and treat the template's HTML comments as instructions to
-follow, not text to copy into the message.
+Put the test beside the affected package's tests. Exercise the public path the
+user takes. A useful assertion distinguishes a correct fix from a plausible
+wrong one: check the resulting selection as well as the text, for example.
 
-- **Changesets**: a changeset is required for user-facing changes (a
-  published package's behavior, API, types or shipped Flow types). Add it
-  in `.changeset/` with `pnpm run changeset:new` or by hand (format in
-  `.changeset/README.md`): frontmatter listing each affected npm package
-  with `patch` (or `minor` for `[breaking]`, never `major`), then
-  `[category] one-line summary` with category `breaking`, `deprecation`,
-  `feature`, `fix`, `perf`, `docs` or `chore`, and no PR number. A
-  `[breaking]` entry needs `Migration:` and `Detect:` (usually just the
-  affected symbol, import or CSS class; add `Codemod:` when useful). A
-  type signature change that can make existing call sites stop compiling
-  (overloads, generics, branded or narrowed types, including calls that
-  relied on an inferred type argument) is `[breaking]` even when it only
-  deprecates something; its `Detect:` names those call shapes and its
-  `Migration:` the replacement (see "Type signature changes" in
-  `.changeset/README.md`). A `[deprecation]` entry needs `Replacement:` and `Removal:` (`v0.NN`,
-  `no earlier than v0.NN`, or `not scheduled`). A non-breaking change that
-  alters observable output or behavior gets a `Verify:` paragraph saying what
-  to test (it renders under "Behavior changes"); add one when reviewing a fix
-  that changes output. No Markdown headings in the body. Add a
-  `PR: #123` line only when the changeset lands in a different PR than the
-  change. Validate with `pnpm run check-changesets`. Tests,
-  website, playground, examples and tooling need none. The changeset file is
-  the record, so the commit message's `## Changeset` section is optional.
+- **Unit** (`__tests__/unit/**/*.test.{ts,tsx}`): for editor state, headless
+  code and pure utilities put `// @vitest-environment node` after the copyright
+  header. DOM tests default to jsdom. Use `DOMParser` for HTML and iframes for
+  other windows; construct JSDOM directly only for Node fixtures or missing
+  CSSOM behavior. Preserve file isolation for platform mocks: Node 24.9+ uses
+  `vmThreads` with separate windows and module graphs, older Node uses forks
+  for jsdom's `require(esm)` dependencies. Compiler tests run with scripts in
+  ordinary Node workers because native build tools aren't VM-realm-safe.
+- **Size** (`__tests__/size/**/*.test.ts`): never spread an unbounded document
+  into function arguments. Exercise inputs beyond the argument limit in an
+  isolated fork on the main thread (roughly 100k to 125k arguments depending
+  on stack depth; workers can take about four times that). One case per file
+  lets the project run them in parallel.
+- **Browser** (`__tests__/browser/**/*.test.{ts,tsx}`): use a real layout or
+  selection engine instead of stubbing missing jsdom behavior. Build editors
+  with extensions. Clean up with `onTestFinished(() => editor.dispose())`.
+  Don't use `using`, `Disposable` or `Symbol.dispose` in browser tests or
+  browser-facing code: WebKit/Safari can't run it. `using` is fine in Node
+  and jsdom tests.
+- **E2E** (`packages/lexical-playground/__tests__/e2e/**/*.spec.{ts,mjs}`):
+  drive the running playground for end-to-end behavior.
 
-### Commit and PR Hygiene for Agents
-This is an open source project: never include agent-session URLs or other
-private/team-internal links (e.g. `https://claude.ai/code/session_...`) in
-commit messages, PR titles, or PR bodies. Those URLs are private to the
-person or team that ran the session and are meaningless or misleading to
-everyone else. Co-authorship attribution (e.g. `Co-Authored-By:`) is fine.
-For Claude Code this is enforced mechanically via `attribution.sessionUrl:
-false` in the checked-in `.claude/settings.json`; agents from other vendors
-should follow this rule as written.
+## Public APIs, types and saved content
 
-### Build System
-- Uses Rollup for bundling
-- Build script: `scripts/build.mjs`
-- Supports multiple build modes: development, production, www (Meta internal)
-- TypeScript source → compiled to ESM for npm (`dist/*.js` in the
-  `"type": "module"` packages; CommonJS consumers load it through
-  `require(esm)`, so the fork modules must stay free of top-level await) and
-  to CommonJS for www only (`--www`)
-- Package manager logic in `scripts/shared/packagesManager.mjs`
+Keep changes backwards compatible. Assume external callers rely on current
+signatures, return types and behavior even when no such caller is in this repo.
+
+- Never remove or rename an export, type or `$` function in place. Add the new
+  API alongside the old one or use optional parameters. Deprecate the old API
+  first, keep it working and document the replacement. Unavoidable breaks
+  require a minor release and a `[breaking]` [changeset](#changesets).
+- Preserve `EditorState` and node JSON formats. Test that older documents
+  still deserialize, not just that the new writer and reader agree.
+- Update TypeScript source, public exports, the corresponding shipped
+  `packages/*/flow/*.js.flow` declarations (including subpaths) and docs
+  together. A passing TypeScript check doesn't update Flow. Use node guards
+  rather than casts or suppressions. Put types in TypeScript, not JSDoc:
+  `@param name - description` and `@returns description`, without `{type}` or
+  `[optional]`.
+- Keep the statement below `$FlowExpectedError` or `$FlowFixMe` on **one line,
+  at most 80 characters**. Local Prettier ignores `.js.flow` but the
+  [www sync](scripts/www/transformFlowFileContents.mjs) formats it. Wrapping
+  moves the error off the line the suppression covers.
+
+### Changesets
+
+A change to published behavior, API, types (including Flow) or shipped docs
+needs a file in `.changeset/`. Tests, website, playground, examples and tooling
+alone don't. Use `pnpm run changeset:new -- --category fix --packages @lexical/list --summary "..."`
+with the actual category, npm names and summary, or follow the
+[changeset format](.changeset/README.md) by hand.
+
+List every affected npm package in frontmatter with `patch`, except `minor`
+for `[breaking]`, never `major`. Start the body with `[category] one-line summary`
+for someone upgrading. Categories: `breaking`, `deprecation`, `feature`, `fix`,
+`perf`, `docs`, `chore`. No Markdown headings or PR number. Only if the entry
+lands separately, add `PR: #123` under the summary.
+
+- **Observable non-breaking change** (including a fix): add `Verify:` saying
+  what output or behavior to check. Add it in review if missing.
+- **Breaking:** `Detect:` names affected symbols, imports, CSS classes or call
+  shapes; `Migration:` gives replacements. Add `Codemod:` when useful. A
+  signature change that can break type checking is breaking even if meant as
+  a deprecation. Check overload order, generics, branded or narrowed types and
+  inferred arguments. Identify calls that stop compiling and quote the error.
+- **Deprecation:** include `Replacement:` and `Removal:` (version,
+  `no earlier than v0.NN` or `not scheduled`). If also breaking, write a
+  separate breaking entry and include `Detect:` in both.
+
+## Extensions and React
+
+Choose the extension set when creating the editor with
+`buildEditorFromExtensions`. Use `defineExtension` for the feature,
+`configExtension` for overrides, `nodes: () => [...]` for nodes and `register`
+for behavior. Return the unregister function; combine several with
+`mergeRegister`. See [ListExtension](packages/lexical-list/src/LexicalListExtension.ts)
+for a configurable transform that's off by default.
+
+For runtime toggles, build output with `namedSignals(config)` and use `effect`
+in `register` to subscribe and return cleanup as signals change. A separately
+installed extension can default its `disabled` config and output signal to
+`false`: installing it is the opt-in. Within an existing extension, default
+the new option to the old behavior instead.
+
+In new React code, tests and examples use `LexicalExtensionComposer` with a
+stable extension, not deprecated `LexicalComposer`. If you own the editor,
+use `LexicalExtensionEditorComposer` with `ReactProviderExtension` and
+`ReactExtension` installed and dispose it yourself. For UI, see
+[React extension decorators and output components](packages/lexical-website/docs/extensions/react.md).
+Check examples against current signatures and required props, not an older
+plugin example.
+
+## Editor state and updates
+
+`createEditor()` manages a node tree and selection in `EditorState`. Updates
+work on a pending copy; synchronous updates can batch. Transforms run before
+reconciliation commits the next immutable state. Use `$` functions and access
+nodes only **synchronously** in a read, update, transform or command handler.
+After an `await`, enter a new context.
+
+| Intent | Use |
+| --- | --- |
+| Mutate pending state, before transforms and reconciliation | `editor.update(fn)` |
+| Inspect pending state without flushing, or current state if none | `editor.read('pending', fn)` |
+| Read the latest committed state without flushing | `editor.read('latest', fn)`; prefer this to `editor.getEditorState().read(fn)` |
+| Flush pending updates first, then read | `editor.read(fn)` or `editor.read('force-commit', fn)` |
+
+Don't update inside a read or force a commit inside an update. Nested updates
+are possible but strongly discouraged. Keep runtime-only keys, not node
+references, across updates. Resolve the key again in context and handle a
+missing node. Node versions share the key; read via `getLatest()` and write
+via `getWritable()` so mutations clone rather than change a frozen snapshot.
+
+- Create commands with `createCommand()`, send them with
+  `editor.dispatchCommand(command, payload)` and register with
+  `editor.registerCommand(command, handler, priority)`. Return `true` only
+  when handled: it stops propagation to remaining handlers.
+- `editor.registerNodeTransform(NodeClass, transform)` runs on dirty nodes of
+  that type. Guard mutations so transforms settle. Transforms and command
+  handlers already run in an update. Clean up `editor.register*` subscriptions.
+- A range's anchor need not be its start. Test both directions when an
+  operation should give the same result over the same content.
+
+## Custom nodes
+
+1. Extend `TextNode`, `ElementNode` or `DecoratorNode`. Make construction with
+   no arguments work. In `$config()` return
+   `this.config('type', {extends: BaseNode, json: schema})`. Define
+   `const schema = nodeSchema<YourNode>()({...})` **above the class** at
+   module scope. Inlining it in `$config()` can silently disable TypeScript
+   checking of the class.
+2. Declare every inherent property in the [schema](packages/lexical-website/docs/serialization/serialization.md).
+   For a verbatim field use `withField(stringValue(), {field: '__name'})` and
+   initialize it as an own property (`__name: string = '';`). Use
+   `withAccessors` only when not a plain field. Ad hoc data belongs in
+   NodeState (`createState`), which clones automatically.
+3. Let `$config` derive `clone`, `importJSON`, `exportJSON` and `updateFromJSON`.
+   A field omitted from the schema can disappear on the next writable clone.
+   Test a **later update**, not just creation. For a built-in schema change,
+   regenerate specialized implementations with `pnpm run generate-node-json`.
+4. Override [afterCloneFrom](packages/lexical-website/docs/concepts/node-cloning.md)
+   only for storage neither schema nor NodeState covers. An accessor backed by
+   one field can name it (`setter: {field: '__ids', method: 'setIDs'}` in
+   `MarkNode`). An override must call `super.afterCloneFrom(prevNode)` first
+   and copy **every** field of the class, including schema fields. Lexical
+   doesn't augment a class's own override.
+5. Implement `createDOM()` and `updateDOM()`, plus `decorate()` for a
+   `DecoratorNode`. Keep `exportDOM()` on the class if the default isn't enough.
+   For [HTML import](packages/lexical-website/docs/serialization/dom-import.md)
+   prefer `defineImportRule` rules in the providing extension's dependencies:
+   `CoreImportExtension` and `configExtension(DOMImportExtension, {rules})`.
+   See [ListImportRules](packages/lexical-list/src/ListImportExtension.ts).
+   These only apply to editors routing HTML through that pipeline. `importDOM()`
+   is legacy, with deprecation planned but not yet in effect.
+6. Register via `nodes: () => [YourNode]` in an extension or via editor config.
+   Export `$createYourNode()` using `$create(YourNode)` and setters, and a
+   `$isYourNode()` guard.
+
+## Shadow DOM and iframe realm safety
+
+Use the editor root's document and window, including for event listeners and
+portals. The globals can belong to another frame. Shadow DOM can retarget
+selection, focus and events to the host. Review local variables too: lint
+catches `window.*` and `document.*` in library sources and can fix document
+access in DOM methods, but not every retargeted read.
+
+| Instead of | Use |
+| --- | --- |
+| `window` | `element.ownerDocument.defaultView` or core's internal `getDefaultView(element)` |
+| `document` in `createDOM`, `updateDOM`, `exportDOM` | `$getDocument()` (falls back to `globalThis.document`) |
+| `document` elsewhere | `getRootOwnerDocument(rootElement)` or `element.ownerDocument` |
+| `event.target` | `getComposedEventTarget(event)` for composed events |
+| `instanceof Node` against the global constructor | `isDOMNode(value)` |
+| `element.parentElement` | `getParentElement(element)` |
+| `document.activeElement` | `getActiveElement(element)` or `getActiveElementDeep(element.ownerDocument)` |
+| `window.getSelection()` | `getDOMSelection(rootElement.ownerDocument.defaultView)` |
+| `selection.getRangeAt(0)` | `getDOMSelectionRange(selection, rootElement)` |
+| `selection.anchorNode` / `focusNode` and offsets | `getDOMSelectionPoints(selection, rootElement)` |
+
+See [Shadow DOM and iframes](packages/lexical-website/docs/concepts/shadow-dom.md)
+for the platform behavior and helpers from `lexical`.
+
+## Dependencies and imports
+
+Resolve **one copy of `lexical` and each `@lexical/*` package per app**.
+Module-local active state, class checks and command identity don't survive a
+second copy. Separate apps can coexist on a page; exchange only serialized
+data, never editors, nodes, states, selections or commands.
+
+- Use `workspace:*` for siblings here; publishing pins exact matching versions.
+  Outside this repo libraries use `peerDependencies` plus `devDependencies`,
+  never `dependencies`. Apps (including `examples/` and the playground) depend
+  directly on Lexical. Keep [one Lexical per app](packages/lexical-website/docs/concepts/one-lexical-per-app.md)
+  in sync with this rule.
+- Import `@lexical/extension` through its barrel across packages and use
+  relative imports and re-exports inside `packages/lexical-extension`. Don't
+  rewrite source to public subpaths. The compiler's `subpathImports` pass does
+  that for published builds including www. Public sibling entries stay external
+  so signals share one instance. Put single-entry helpers in `src/internal`
+  to bundle them privately. Consumers may use the barrel or public subpaths.
+- Prefer **ast-grep** for structural searches and refactors (imports, calls,
+  JSX, types). Run separately with `-l ts` and `-l tsx`. `$NAME` captures one
+  node, `$$$LIST` a sequence; use `--rewrite` to replace matches. Use the
+  `ast-grep` binary, not `sg`:
+
+  ```sh
+  npx --package @ast-grep/cli ast-grep run \
+    -p "import { \$\$\$NAMES } from '@lexical/utils'" -l ts packages
+  ```
+
+## Tree shaking and builds
+
+A bare import should retain nothing. The [source test](scripts/__tests__/unit/treeShakingSource.test.ts)
+checks individual modules and the [integration test](scripts/__tests__/integration/tree-shaking.test.mjs)
+checks published builds with esbuild. Inspect the first retained statement.
+A single eager read can keep everything it references.
+
+- Avoid module-scope property reads (`SomeExtension.name`), unmarked calls or
+  `new`, array/object spreads, `in`, `try`, mutations, computed class members
+  (use `declare` for type-only fields) and IIFEs. Make work lazy, e.g.
+  `nodes: () => [MyNode]`, or put pure initialization in a function declared
+  `@__NO_SIDE_EFFECTS__` and call it at module scope.
+- **Don't hand-write `/* @__PURE__ */` on Lexical factory calls** such as
+  `defineExtension`, `configExtension`, `safeCast`, `createCommand`, `createState`
+  and `defineImportRule`. `@lexical/compiler` annotates or inlines module-scope
+  calls in Rollup and [Vite](scripts/vite/lexicalMonorepoPlugin.ts). Consumers
+  compiling the `source` export can use the same compiler. `pnpm run lint:fix`
+  removes redundant annotations. The pass doesn't annotate calls inside
+  function bodies. For a genuinely pure builtin or third-party factory the
+  compiler can't mark, annotate the call by hand, e.g. `/* @__PURE__ */ forwardRef(...)`.
+- For a new pure factory, mark the definition `@__NO_SIDE_EFFECTS__` for local
+  calls and add its name to `PURE_FACTORY_FUNCTIONS` in the
+  [compiler pass](packages/lexical-compiler/src/passes/pureAnnotations.mjs)
+  for package imports. Use `@lexical-pure-namespace` for an object of pure
+  builders such as `sel`. Strict builds check nested calls too: defer unknown
+  calls or establish their purity. Don't mark side effects as pure.
+- For trivial expressions over arguments only, `@lexical-inline <form>` and
+  `INLINE_FACTORIES` must agree. The build reproduces the body; compiler tests
+  compare the emitted expression with the real return value.
+
+[Rollup](scripts/build.mjs) emits ESM in `dist/*.js` for npm. CommonJS users
+load it via `require(esm)`, so keep fork modules free of top-level await. Only
+www (`--www`) gets CommonJS output. Package discovery and metadata live in
+[packagesManager](scripts/shared/packagesManager.mjs).
+
+## Maintaining this guide
+
+Add a rule for an observed mistake. Put procedures in a skill. Don't repeat
+feedback a tool already gives. Link to details rather than expanding the root.
+Keep `CLAUDE.md` pointing here. The [budget test](scripts/__tests__/unit/agentInstructions.test.ts)
+allows 30,324 UTF-8 bytes at the root (about 7,581 tokens at four bytes each)
+and 32 KiB per root-to-directory path, counting each `AGENTS.md` once with
+`\n\n` between guides.
