@@ -67,8 +67,9 @@ A repo run copies the files of `HEAD` with no history and without the
 evaluation itself (`scripts/evals`, whose tasks hold the graders and the
 reference answers), and installs the dependencies from the lockfile. Each
 workspace is a clone of that copy with the task's `setup.patch` applied (a real
-fix reverted, for example), committed as the start. What the session leaves is
-what differs from that commit. A session's pnpm uses the store the base was
+fix reverted, for example), committed as the start. `origin/main` names that
+commit, though there is no remote. What the session leaves is what differs from
+it. A session's pnpm uses the store the base was
 installed from and runs `pnpm run` without checking or reinstalling the
 packages (offline, a reinstall would remove them). On macOS a clone of the whole repository takes
 seconds and no disk space; a repo run folder still holds many files, so delete

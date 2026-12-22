@@ -60,6 +60,7 @@ import {
   repoChanges,
   repoDiff,
   scrubMentions,
+  startRepoWorkspace,
 } from '../../evals/lib/stage-repo.mjs';
 import {loadTasks, renderPrompt} from '../../evals/lib/tasks.mjs';
 import {
@@ -1435,6 +1436,26 @@ describe('repo harness', () => {
       expect(fs.readFileSync(path.join(workspace, 'packages'), 'utf8')).toBe(
         'not a folder',
       );
+    } finally {
+      fs.rmSync(dir, {force: true, recursive: true});
+    }
+  }, 30_000);
+
+  it('starts a workspace whose origin/main is the start commit', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-start-'));
+    try {
+      const base = path.join(dir, 'base');
+      const workspace = path.join(dir, 'workspace');
+      fs.mkdirSync(base);
+      fs.writeFileSync(path.join(base, 'a.txt'), 'start');
+      const [task] = loadTasks('repo');
+      await startRepoWorkspace(base, {...task, setup: null}, workspace);
+      const git = (...args: string[]) =>
+        execFileSync('git', args, {cwd: workspace, encoding: 'utf8'}).trim();
+      // AGENTS.md has contributors compare a change with origin/main.
+      expect(git('rev-parse', 'origin/main')).toBe(git('rev-parse', 'HEAD'));
+      fs.writeFileSync(path.join(workspace, 'a.txt'), 'changed');
+      expect(git('diff', '--name-only', 'origin/main')).toBe('a.txt');
     } finally {
       fs.rmSync(dir, {force: true, recursive: true});
     }
