@@ -12,6 +12,7 @@ import fs from 'fs-extra';
 import * as tsMorph from 'ts-morph';
 import ts from 'typescript';
 
+import {isMain} from './changesets/repo.mjs';
 import {packagesManager} from './shared/packagesManager.mjs';
 
 /** @typedef {import('./shared/PackageMetadata.mjs').PackageMetadata} PackageMetadata */
@@ -71,7 +72,11 @@ function lintFlowTypes() {
  * @param {Set<string>} [seen] the files already walked, for the cycle guard
  * @returns {Map<string, FlowIdentifier>}
  */
-function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
+export function collectFlowExports(
+  flowAst,
+  resolve = () => null,
+  seen = new Set(),
+) {
   /** @type {Map<string, FlowIdentifier>} */
   const exportNames = new Map();
   /** @param {any} node an untyped flow-estree AST node */
@@ -105,10 +110,21 @@ function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
             sourceType: 'module',
           });
           for (const [name, id] of collectFlowExports(ast, resolve, seen)) {
-            exportNames.set(name, id);
+            // Only an explicit re-export can forward a default.
+            if (name !== 'default') {
+              exportNames.set(name, id);
+            }
           }
         }
         return;
+      }
+      if (
+        node.type === 'ExportDefaultDeclaration' ||
+        (node.type === 'DeclareExportDeclaration' && node.default)
+      ) {
+        exportNames.set('default', {loc: node.loc, name: 'default'});
+        // The local name or type annotation is not a named export.
+        throw flowParser.SimpleTraverser.Skip;
       }
       if (
         parent &&
@@ -260,4 +276,6 @@ function lintFlowTypesForPackage(
   return false;
 }
 
-lintFlowTypes();
+if (isMain(import.meta.url)) {
+  lintFlowTypes();
+}
