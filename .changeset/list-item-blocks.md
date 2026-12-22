@@ -27,3 +27,5 @@ Verify: an editor without `ListItemBlocksExtension` behaves as before, except in
 HTML import (the `DOMImportExtension` rules and the legacy `importDOM`) already put an `<li>`'s paragraphs on lines of their own and is unchanged by this.
 
 With the extension, the list commands, paste and HTML export behave as for inline items, and a table or code block in an item stays in it. A check item with blocks exports its checkbox as a control (`<span role="checkbox" aria-label>`), and both forms import back with their state, with or without the extension.
+
+With the extension, also check that formatting, list kind and check state are kept when editing items that hold only text: format a range across two items, press Enter then Delete between checked items, and paste a list into an empty bullet. Copying all the text of one checked item should keep the check, while copying a fragment should paste only the selected text.

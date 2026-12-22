@@ -319,8 +319,9 @@ export interface StaticNodeConfigValue<
    * `NodeStructureExtension` is registered.
    *
    * Tools that read the declarations may treat the head's content as the
-   * node's own line: `@lexical/y` stores the node as one line, the head's
-   * inline content followed by the other blocks.
+   * node's own line: `@lexical/y` stores the head's inline content as the
+   * node's line, and each other block after it as a line or node of its own
+   * that names the node.
    *
    * Inherited by subclasses that do not declare it.
    */

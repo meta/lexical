@@ -234,7 +234,10 @@ export const LIST_ITEM_BLOCKS_ATTR = '__listItemBlocks';
  * block moves out of the list, after the item). Plain items need no mark:
  * both kinds of client store them alike.
  *
- * The mark is a Yjs write; it is never removed by a client of this version.
+ * The mark is a Yjs write; it is never removed by a client of this version. In
+ * collab v2 a client of an earlier version removes it on its next edit, after
+ * which blocks added to items are again handled as above, so mark the document
+ * only once no such client can open it.
  *
  * @experimental
  */

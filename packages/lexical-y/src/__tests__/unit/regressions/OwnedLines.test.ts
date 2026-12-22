@@ -23,7 +23,12 @@ import {
 } from 'lexical';
 import {describe, expect, test} from 'vitest';
 
-import {readRequirements} from '../../../internal/Layouts';
+import {REQUIRE_PREFIX} from '../../../internal/constants';
+import {
+  OWNED_LINES,
+  OWNED_LINES_KEY,
+  readRequirements,
+} from '../../../internal/Layouts';
 import {createYServerLayoutUpgrade} from '../../../internal/LayoutUpgrade';
 import {checkYSession, describeYRoom} from '../../../server';
 import {
@@ -285,4 +290,8 @@ describe('who may open and seed it', () => {
     expect(checkYSession(needs, current)).toMatchObject({initialize: true});
     expect(checkYSession(needs, null).verdict).toBe('legacy');
   });
+});
+
+test('the key of the requirement, written whole, is its prefix and name', () => {
+  expect(OWNED_LINES_KEY).toBe(REQUIRE_PREFIX + OWNED_LINES);
 });

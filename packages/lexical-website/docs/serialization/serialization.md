@@ -745,10 +745,10 @@ class BlockListItemNode extends ListItemNode {
   `NodeStructureExtension`. It is valid only with `children: 'block'`.
 - The head stands for its holder in editing: inserting a block from inside it
   puts the block right after it, and from its start before the holder, rather
-  than splitting it; Backspace at the start of the block after it moves the
-  caret to its end, and Delete at its end moves the caret on, so no text
-  crosses that boundary; `$setBlocksType`, `$wrapNodes` and indenting act on
-  the holder; a paste of blocks keeps it whole; `insertParagraph` (Enter) in
+  than splitting it; Backspace at the start of the paragraph after it, and
+  Delete at its end, join the two paragraphs, while before another kind of
+  block, such as a table, the caret moves and no text does; `$setBlocksType`,
+  `$wrapNodes` and indenting act on the holder; a paste of blocks keeps it whole; `insertParagraph` (Enter) in
   it calls the holder's `insertNewAfter` with the selection in the head, so
   the holder splits (a list item gives a new item); a paste of blocks of the
   holder parent's type (a list into a list item) adds holders next to it, the
@@ -758,14 +758,13 @@ class BlockListItemNode extends ListItemNode {
   Backspace at the start of a block right after the holder, or Delete at the
   end of one right before it, joins the block with the holder's line as with
   any line when the holder holds only its head; next to a holder that holds
-  blocks after its head, no text moves into those blocks (a collaborative
-  binding would copy it between its stored containers): Backspace moves the
+  blocks after its head, no text moves into those blocks: Backspace moves the
   caret, and Delete at the end of a holder's last block joins the next
   holder's head and blocks to it as blocks. Tools read it as the holder's own
   line:
-  `@lexical/y` stores the holder as one line holding the head's inline content
-  and its other blocks after it, and `BlockIdExtension` identifies the holder
-  rather than its head.
+  `@lexical/y` stores the head's inline content as the holder's line, and each
+  other block after it as a line or node of its own that names the holder, and
+  `BlockIdExtension` identifies the holder rather than its head.
 
 Each key is inherited by subclasses that do not declare it. In development,
 the keys a class declares in its own `$config()` are checked when an editor
