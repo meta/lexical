@@ -7,11 +7,11 @@
  */
 
 import {execFileSync} from 'node:child_process';
-import {lstatSync, readFileSync} from 'node:fs';
+import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {posix} from 'node:path';
 import {expect, test} from 'vitest';
 
-const ROOT_BYTES = 20_100;
+const ROOT_BYTES = 10_000;
 const PATH_BYTES = 32 * 1024;
 const SEPARATOR_BYTES = Buffer.byteLength('\n\n');
 
@@ -46,10 +46,10 @@ function checkBudgets(guides: ReadonlyMap<string, string>) {
   }
 }
 
-test('each guide has a local CLAUDE.md pointer and fits its budgets', () => {
-  // Include new guides before staging, but not ignored trees (node_modules)
-  // or CLAUDE.md pointers back to the same content.
-  const files = execFileSync(
+// Include new files before staging, but skip ignored files and unstaged
+// deletions that are still in the index.
+function workingFiles(pattern: string) {
+  return execFileSync(
     'git',
     [
       'ls-files',
@@ -58,22 +58,46 @@ test('each guide has a local CLAUDE.md pointer and fits its budgets', () => {
       '--others',
       '--exclude-standard',
       '--',
-      ':(glob)**/AGENTS.md',
+      `:(glob)${pattern}`,
     ],
     {encoding: 'utf8'},
-  );
+  )
+    .split('\0')
+    .filter(file => file && lstatSync(file, {throwIfNoEntry: false})?.isFile());
+}
+
+test('each guide has a local CLAUDE.md pointer and fits its budgets', () => {
   const guides = new Map<string, string>();
-  for (const file of files.split('\0').filter(Boolean)) {
-    // An unstaged deletion is still in the index. Measure the working copy.
-    const stat = lstatSync(file, {throwIfNoEntry: false});
-    if (stat?.isFile()) {
-      guides.set(file, readFileSync(file, 'utf8'));
-      const pointer = posix.join(posix.dirname(file), 'CLAUDE.md');
-      expect(readFileSync(pointer, 'utf8').trim(), pointer).toBe('@AGENTS.md');
-    }
+  for (const file of workingFiles('**/AGENTS.md')) {
+    guides.set(file, readFileSync(file, 'utf8'));
+    const pointer = posix.join(posix.dirname(file), 'CLAUDE.md');
+    expect(readFileSync(pointer, 'utf8').trim(), pointer).toBe('@AGENTS.md');
   }
   expect(guides.has('AGENTS.md'), 'Missing root AGENTS.md').toBe(true);
   checkBudgets(guides);
+});
+
+test('the guide and both discovery paths agree on contributor workflows', () => {
+  const guide = readFileSync('AGENTS.md', 'utf8');
+  const skills = workingFiles('.agents/skills/*/SKILL.md');
+  const links = new Set(
+    Array.from(
+      guide.matchAll(/\]\((\.agents\/skills\/[^/\s]+\/SKILL\.md)\)/g),
+      match => match[1],
+    ),
+  );
+  expect(skills.length).toBeGreaterThan(0);
+  expect(links).toEqual(new Set(skills));
+  for (const skill of skills) {
+    const dir = posix.dirname(skill);
+    const link = `.claude/skills/${posix.basename(dir)}`;
+    // Git for Windows can check out a symlink as a file holding its target.
+    if (process.platform === 'win32' && lstatSync(link).isFile()) {
+      expect(readFileSync(link, 'utf8'), link).toBe(`../../${dir}`);
+    } else {
+      expect(realpathSync(`${link}/SKILL.md`)).toBe(realpathSync(skill));
+    }
+  }
 });
 
 test('the root fits at the limit with LF or CRLF, but not one byte over', () => {
