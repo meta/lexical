@@ -109,6 +109,7 @@
     "changelog:range": "node ./scripts/changesets/range.mjs",
     "changeset:new": "node ./scripts/changesets/new.mjs",
     "check-changesets": "node ./scripts/changesets/check.mjs",
+    "check-public-exports": "node ./scripts/changesets/check-public-exports.mjs",
     "increment-version": "node ./scripts/npm/increment-version.mjs",
     "update-changelog": "node ./scripts/changesets/release.mjs",
     "release-notes": "node ./scripts/changesets/release-notes.mjs",
