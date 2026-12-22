@@ -48,6 +48,7 @@ import {
 } from './LexicalConstants';
 import {cloneMap} from './LexicalGenMap';
 import {$isSlotChild, $isSlotHost, EMPTY_SLOTS} from './LexicalSlot';
+import {COLLABORATION_TAG, HISTORIC_TAG} from './LexicalUpdateTags';
 import {
   $createChildrenArray,
   $getDocument,
@@ -362,6 +363,9 @@ let activeEditor: LexicalEditor;
 let activeEditorNodes: RegisteredNodes;
 let treatAllNodesAsDirty = false;
 let activeEditorStateReadOnly = false;
+// Whether this update is tagged COLLABORATION_TAG or HISTORIC_TAG (see
+// reconcileTextFormat).
+let activeUpdateIsUnsynced = false;
 let activeMutationListeners: MutationListeners;
 let activeDirtyElements: Map<NodeKey, IntentionallyMarkedAsDirtyElement>;
 let activeDirtyLeaves: Set<NodeKey>;
@@ -1119,21 +1123,36 @@ function $reconcileElementTerminatingLineBreak(
   slot.setManagedLineBreak(nextLineBreak);
 }
 
+/**
+ * Copies the first text's format onto `element`, the format the element gives
+ * text typed into it. Not onto a block in an update tagged `COLLABORATION_TAG`
+ * or `HISTORIC_TAG`: such an update applies a change made elsewhere or replays
+ * one from history, and changes made in it are not shared, so the copy would
+ * leave this editor alone with a value that other editors and a fresh load of
+ * the same content do not have (#9568). The block keeps the value that update
+ * gave it, and the next update without these tags that changes it copies it
+ * again. An inline element still copies there: its values are not serialized
+ * while it holds text (see `ElementNode#shouldSerializeTextStyles`), so they
+ * come only from its text.
+ */
 function reconcileTextFormat(element: ElementNode): void {
   if (
     subTreeTextFormat != null &&
     subTreeTextFormat !== element.__textFormat &&
-    !activeEditorStateReadOnly
+    !activeEditorStateReadOnly &&
+    !(activeUpdateIsUnsynced && !element.isInline())
   ) {
     element.setTextFormat(subTreeTextFormat);
   }
 }
 
+/** Copies the first text's style onto `element`, as reconcileTextFormat. */
 function reconcileTextStyle(element: ElementNode): void {
   if (
     subTreeTextStyle != null &&
     subTreeTextStyle !== element.__textStyle &&
-    !activeEditorStateReadOnly
+    !activeEditorStateReadOnly &&
+    !(activeUpdateIsUnsynced && !element.isInline())
   ) {
     element.setTextStyle(subTreeTextStyle);
   }
@@ -2484,6 +2503,9 @@ export function $reconcileRoot(
   activePrevEditorState = prevEditorState;
   activeNextNodeMap = nextEditorState._nodeMap;
   activeEditorStateReadOnly = nextEditorState._readOnly;
+  activeUpdateIsUnsynced =
+    editor._updateTags.has(COLLABORATION_TAG) ||
+    editor._updateTags.has(HISTORIC_TAG);
   activePrevKeyToDOMMap = cloneMap(editor._keyToDOMMap);
   activeDirtyChildrenByParent = $buildDirtyChildrenByParent();
   activeMovedSlotContainers = new Map();
