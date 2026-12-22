@@ -329,11 +329,16 @@ function changedRange(root, base, head) {
       '--end-of-options',
       `${ref}^{commit}`,
     ]).trim();
-  const from = git(root, [
-    'merge-base',
-    commit(base),
-    commit(head || 'HEAD'),
-  ]).trim();
+  const ends = [commit(head || 'HEAD')];
+  if (!head) {
+    // In an uncommitted merge, the files already have the other side's changes.
+    try {
+      ends.push(commit('MERGE_HEAD'));
+    } catch {
+      // No merge in progress.
+    }
+  }
+  const from = git(root, ['merge-base', commit(base), ...ends]).trim();
   const to = head ? commit(head) : undefined;
   // --numstat rather than --name-only: in CI's blobless clone it makes Git
   // fetch every changed file at once, before snapshot() reads them one by one.

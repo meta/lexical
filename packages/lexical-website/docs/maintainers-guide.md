@@ -245,7 +245,9 @@ a release.
 
 ### pnpm run ci-check
 
-Run Flow, TypeScript, Prettier and ESLint, and validate changeset files.
+Run Flow, TypeScript, Prettier and ESLint, validate changeset files, and check
+for removed or mismatched public exports. That last check compares with your local
+copy of `main`, so fetch it first.
 The [Changesets workflow](#changesets) checks coverage separately.
 
 ### pnpm run flow
