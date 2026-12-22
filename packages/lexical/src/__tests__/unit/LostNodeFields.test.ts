@@ -13,7 +13,9 @@ import {
   $create,
   $createParagraphNode,
   $getRoot,
+  $setState,
   createEditor,
+  createState,
   DecoratorNode,
   type Klass,
   type LexicalNode,
@@ -225,27 +227,78 @@ describe('a node field that nothing copies to the next version', () => {
     expect(warnings[0]).toContain('lost the value of __tone in');
   });
 
-  test('gives advice for a cache that keeps the declared fields', () => {
-    const schema = nodeSchema<CacheNode>()({
+  test('says how to keep a value and how to cache one', () => {
+    const [warning] = edit(undeclared('advice'), 'loud').warnings;
+    expect(warning).toContain('To keep it and save it to JSON');
+    expect(warning).toContain(
+      'copies every field of the class, including those in the schema',
+    );
+    expect(warning).toContain('use a WeakMap keyed by the node');
+  });
+
+  test('gives advice that works', () => {
+    const cache = new WeakMap<LexicalNode, string>();
+    const moodState = createState('mood', {parse: stringValue('none')});
+    const schema = nodeSchema<KeptNode>()({
       tone: withField(stringValue('none'), {field: '__tone'}),
     });
-    const caches: (null | string)[] = [];
-    class CacheNode extends TextNode {
+    class KeptNode extends TextNode {
       __tone: string = 'none';
-      cache: null | string = null;
       $config() {
-        return this.config('cache', {extends: TextNode, json: schema});
-      }
-      markDirty(): void {
-        this.getLatest().cache = 'filled';
-        super.markDirty();
-        caches.push(this.getLatest().cache);
+        return this.config('kept', {extends: TextNode, json: schema});
       }
     }
-    expect(edit(CacheNode, 'loud')).toEqual({tone: 'loud', warnings: []});
-    expect(caches).toEqual([null, null]);
-    const [warning] = edit(undeclared('advice'), 'loud').warnings;
-    expect(warning).toContain('name it without the __ prefix');
+    // One more field, kept without saving it. The schema's copying is replaced.
+    class DraftNode extends TextNode {
+      __tone: string = 'none';
+      __draft: string = '';
+      $config() {
+        return this.config('draft', {
+          extends: TextNode,
+          json: nodeSchema<DraftNode>()({
+            tone: withField(stringValue('none'), {field: '__tone'}),
+          }),
+        });
+      }
+      afterCloneFrom(prevNode: this): void {
+        super.afterCloneFrom(prevNode);
+        this.__tone = prevNode.__tone;
+        this.__draft = prevNode.__draft;
+      }
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    const editor = createEditor({nodes: [KeptNode, DraftNode]});
+    let kept: KeptNode;
+    let draft: DraftNode;
+    editor.update(
+      () => {
+        kept = $create(KeptNode);
+        kept.__tone = 'loud';
+        $setState(kept, moodState, 'happy');
+        draft = $create(DraftNode);
+        draft.__tone = 'loud';
+        draft.__draft = 'unsaved';
+        $getRoot().append($createParagraphNode().append(kept, draft));
+      },
+      {discrete: true},
+    );
+    editor.read(() => cache.set(kept.getLatest(), 'filled'));
+    editor.update(() => {
+      kept.markDirty();
+      draft.markDirty();
+    });
+    editor.read(() => {
+      expect(cache.has(kept.getLatest())).toBe(false);
+      expect(kept.getLatest().exportJSON()).toMatchObject({
+        $: {mood: 'happy'},
+        tone: 'loud',
+      });
+      expect(draft.getLatest().__draft).toBe('unsaved');
+      expect(draft.getLatest().exportJSON()).toMatchObject({tone: 'loud'});
+      expect(draft.getLatest().exportJSON()).not.toHaveProperty('draft');
+    });
+    expect(warn).not.toHaveBeenCalled();
   });
 
   test("is not reported for the root's text cache", () => {

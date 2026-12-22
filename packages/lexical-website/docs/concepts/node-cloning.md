@@ -69,18 +69,36 @@ copied neither by the constructor nor by some `afterCloneFrom` reverts to its
 default on the node's next write.
 
 In development, Lexical logs a warning the first time this happens to a class
-that uses `$config()`. It checks fields whose names start with `__`. It skips a
-class that writes its own `clone`, and one that writes or inherits an
-`afterCloneFrom` from a custom node or `CodeNode`, since that code may reset a
-field on purpose. For a cache that should reset on every edit, use a field whose
-name doesn't start with `__`.
+that uses `$config()`. To keep the value, declare it in the node's schema or use
+NodeState. Both carry it across edits and save it to JSON, as
+[shown below](#when-you-dont-need-it).
 
-With `@lexical/yjs`, also exclude that field, or its value is sent to other
-clients. Pass this to `CollaborationPlugin`, with an entry for each subclass too:
+The warning only covers fields whose names start with `__`. It skips a class that
+writes its own `clone`, and one that writes or inherits an `afterCloneFrom` from a
+custom node or `CodeNode`, since that code may reset a field on purpose.
 
-```tsx
-excludedProperties={new Map([[CacheNode, new Set(['cache'])]])}
+For a cache that should reset when the node changes, use a `WeakMap` keyed by the
+node instead of a field. An edit makes a new version of the node, which has no
+entry yet:
+
+```ts
+const wordCounts = new WeakMap<TextNode, number>();
+
+function $getWordCount(node: TextNode): number {
+  const latest = node.getLatest();
+  let count = wordCounts.get(latest);
+  if (count === undefined) {
+    count = latest.getTextContent().split(/\s+/).filter(Boolean).length;
+    wordCounts.set(latest, count);
+  }
+  return count;
+}
 ```
+
+Call it in `editor.read(fn)`, not in an update or `editor.read('pending', fn)`.
+Until an update is committed, more writes reuse the same version. A change inside
+a child doesn't always make a new version of its parent, so only cache what comes
+from the node itself.
 
 ### When you don't need it
 
@@ -120,7 +138,8 @@ methods (see
 [Carrying properties across a clone](../serialization/serialization.md#carrying-properties-across-a-clone)),
 or any property of a node written without a schema. Always call
 `super.afterCloneFrom(prevNode)` first so the inherited properties and
-NodeState are still carried:
+NodeState are still carried. Your method replaces the copying that the schema
+does, so copy every property of the class, including the ones in its schema:
 
 ```ts
 class MyCustomNode extends ElementNode {

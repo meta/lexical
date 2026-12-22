@@ -363,8 +363,8 @@ does not carry reverts to its constructor default there. Development builds
 [log a warning](../concepts/node-cloning.md#what-is-afterclonefrom) the first
 time that happens to a class; production is silent. Declaring a property as a
 field says where it is stored, which is also where `afterCloneFrom` comes from:
-a class that declares only fields needs none at all, and one that declares some
-gets those carried without writing them out again.
+a class that declares only fields needs none at all. One you write replaces it,
+so copy every property of the class there, including the declared ones.
 
 ```ts
 const calloutSchema = nodeSchema<CalloutNode>()({
