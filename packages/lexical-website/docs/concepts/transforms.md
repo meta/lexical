@@ -95,6 +95,17 @@ find a fixed point where no more transforms are required.
 
 A node will be marked as dirty on any (or most) modifications done to it, its children, or siblings in certain cases.
 
+The boolean value in `dirtyElements` distinguishes two cases:
+
+- `true`: The element itself was intentionally marked dirty.
+- `false`: The element was marked dirty because one of its descendants was dirty.
+
+The `RootNode` is an exception: in every update not made with `skipTransforms`, whether or not any transform is registered, it is reported as `true` even when only a descendant changed (see the `RootNode` note further down this page).
+
+The value is the one from the last transform pass that dirtied the element, so an element marked dirty directly can still be reported `false` when a later transform changed only one of its descendants.
+
+This distinction drives the transform heuristic: element transforms run only for `true` entries. The value does not determine reconciliation; both `true` and `false` entries are reconciled. Update listeners also receive this map, making it useful when inspecting an update. See [Dirty Nodes](#dirty-nodes) for more details.
+
 ## Preconditions
 
 Preconditions are fundamental for transforms to prevent them from running multiple times and ultimately causing an infinite loop.
