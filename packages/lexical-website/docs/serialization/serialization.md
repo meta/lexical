@@ -565,7 +565,7 @@ holds current versions. This matters only for a node reference you kept across
 a mutation and then exported by hand.
 
 
-### Node structure: `inline`, `children`, `mergeAdjacent`, `derived` {#node-structure}
+### Node structure: `inline`, `children`, `head`, `mergeAdjacent`, `derived` {#node-structure}
 
 :::warning Experimental
 
@@ -717,6 +717,54 @@ class CalloutNode extends ElementNode {
   }
 }
 ```
+
+A class that holds blocks may also declare its **head**, the block that
+holds the line it leads with, as a list item that holds blocks leads with its
+text in a paragraph:
+
+```ts
+class BlockListItemNode extends ListItemNode {
+  $config() {
+    return this.config('listitem', {
+      children: 'block',
+      extends: ListItemNode,
+      head: {klass: ParagraphNode, unlessOnly: [ListNode]},
+    });
+  }
+  isShadowRoot() {
+    return true;
+  }
+}
+```
+
+- `head: {klass, unlessOnly?}`: the node's first child is a node of `klass`
+  (a subclass counts). An empty node gets an empty head, and one whose first
+  child is another block gets an empty head before it, unless the node's only
+  child is one of `unlessOnly` (a list item that only nests a list). Core
+  adds the head in the same update as the change, with or without
+  `NodeStructureExtension`. It is valid only with `children: 'block'`.
+- The head stands for its holder in editing: inserting a block from inside it
+  puts the block right after it, and from its start before the holder, rather
+  than splitting it; Backspace at the start of the paragraph after it, and
+  Delete at its end, join the two paragraphs, while before another kind of
+  block, such as a table, the caret moves and no text does; `$setBlocksType`,
+  `$wrapNodes` and indenting act on the holder; a paste of blocks keeps it whole; `insertParagraph` (Enter) in
+  it calls the holder's `insertNewAfter` with the selection in the head, so
+  the holder splits (a list item gives a new item); a paste of blocks of the
+  holder parent's type (a list into a list item) adds holders next to it, the
+  holder keeping its content after the caret. A range deletion merges heads
+  as lines, except into the head of a holder that keeps blocks after it,
+  whose rest stays its line.
+  Backspace at the start of a block right after the holder, or Delete at the
+  end of one right before it, joins the block with the holder's line as with
+  any line when the holder holds only its head; next to a holder that holds
+  blocks after its head, no text moves into those blocks: Backspace moves the
+  caret, and Delete at the end of a holder's last block joins the next
+  holder's head and blocks to it as blocks. Tools read it as the holder's own
+  line:
+  `@lexical/y` stores the head's inline content as the holder's line, and each
+  other block after it as a line or node of its own that names the holder, and
+  `BlockIdExtension` identifies the holder rather than its head.
 
 Each key is inherited by subclasses that do not declare it. In development,
 the keys a class declares in its own `$config()` are checked when an editor

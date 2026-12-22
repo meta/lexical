@@ -40,7 +40,10 @@ import {$createLinkNode, $isAutoLinkNode, $isLinkNode} from '@lexical/link';
 import {
   $createListItemNode,
   $createListNode,
+  $getListItemHead,
   $getTaskListItemChecked,
+  $isBlockListItemNode,
+  $isListItemContinuation,
   $isListItemNode,
   $isListNode,
   $setTaskListItemChecked,
@@ -336,10 +339,54 @@ export const $importList: MdastImportHandler<List> = (node, ctx) => {
   return list;
 };
 
+/**
+ * A `listItem` read into a list item that holds blocks (`BlockListItemNode`,
+ * see `ListItemBlocksExtension`): its blocks in order, the first paragraph
+ * its head (an empty head is put before a first block of another kind). A
+ * nested list is all the item that holds it holds, so each goes in an item
+ * of its own, and the blocks after one in a new item after it, which keeps
+ * the item's checked state (see `$isListItemContinuation`; the export writes
+ * them back after the sublist).
+ */
+function $importBlockListItem(
+  item: ListItemNode,
+  node: ListItem,
+  ctx: Parameters<MdastImportHandler<ListItem>>[1],
+): ListItemNode[] {
+  const items: ListItemNode[] = [item];
+  let current: ListItemNode | null = item;
+  for (const child of node.children) {
+    if (child.type === 'list') {
+      items.push($append($createListItemNode(), ctx.importNode(child)));
+      current = null;
+      continue;
+    }
+    if (current === null) {
+      // An empty head: the blocks are the item's after its sublist, written
+      // back there (see `$isListItemContinuation`), not an item's text.
+      current = $append($createListItemNode(item.getChecked()), [
+        $createParagraphNode(),
+      ]);
+      items.push(current);
+    }
+    $append(current, ctx.importNode(child));
+  }
+  for (const each of items) {
+    const first = each.getFirstChild();
+    if (first === null || (!$isParagraphNode(first) && !$isListNode(first))) {
+      $prepend(each, [$createParagraphNode()]);
+    }
+  }
+  return items;
+}
+
 export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
   const item = $createListItemNode(
     typeof node.checked === 'boolean' ? node.checked : undefined,
   );
+  if ($isBlockListItemNode(item)) {
+    return $importBlockListItem(item, node, ctx);
+  }
   const extraItems: ListItemNode[] = [];
   for (const child of node.children) {
     if (child.type === 'list') {
@@ -648,12 +695,37 @@ function $exportListNode(node: ListNode, ctx: MdastExportContext): List {
       }
       continue;
     }
+    if (
+      previousItem !== null &&
+      $isListItemContinuation(child) &&
+      previousItem.children.some(block => block.type === 'list')
+    ) {
+      // What the item before the sublist held after it: written back there.
+      // A block after a sublist needs the blank line of a loose item before
+      // it: in a tight one a table or a paragraph right after the sublist
+      // would be read as more of the sublist's last item.
+      previousItem.children.push(
+        ...ctx.exportBlocks(child.getChildren().slice(1)),
+      );
+      previousItem.spread = true;
+      continue;
+    }
+    const head = $getListItemHead(child);
     const item: ListItem = {
       // Defined for every item of a check list, and for a task item of a
       // bullet or number list.
       checked: $getTaskListItemChecked(child) ?? null,
-      children: ctx.exportBlocks(child),
-      spread: false,
+      // An empty head before blocks is left out: the item's first block is
+      // written on its line, and read back after an empty head.
+      children: ctx.exportBlocks(
+        head !== null && head.isEmpty() && head.getNextSibling() !== null
+          ? child.getChildren().slice(1)
+          : child,
+      ),
+      // Paragraphs of an item that holds blocks are separate paragraphs.
+      spread:
+        $isBlockListItemNode(child) &&
+        child.getChildren().filter($isParagraphNode).length > 1,
       type: 'listItem',
     };
     list.children.push(item);

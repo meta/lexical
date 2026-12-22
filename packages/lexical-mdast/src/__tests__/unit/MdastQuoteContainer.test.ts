@@ -13,6 +13,7 @@ import {
   buildEditorFromExtensions,
   type LexicalEditorWithDispose,
 } from '@lexical/extension';
+import {$isListItemHead} from '@lexical/list';
 import {
   $createQuoteContainerNode,
   QuoteContainerReplacementExtension,
@@ -50,7 +51,16 @@ function createEditor(
   );
 }
 
+/**
+ * The tree, `type(children)`. The head of a list item that holds blocks
+ * (`ListItemBlocksExtension`, every list item when the suite runs with
+ * LEXICAL_LIST_ITEM_BLOCKS=1) is described by its children: it is the
+ * item's line, which an item without blocks holds directly.
+ */
 function $describe(node: LexicalNode): string {
+  if ($isListItemHead(node)) {
+    return node.getChildren().map($describe).join(' ');
+  }
   return $isElementNode(node)
     ? `${node.getType()}(${node.getChildren().map($describe).join(' ')})`
     : JSON.stringify(node.getTextContent());

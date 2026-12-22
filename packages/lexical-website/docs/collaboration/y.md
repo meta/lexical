@@ -817,6 +817,33 @@ older clients stop writing. The stored names are
 specified in the
 [package README](https://github.com/meta/lexical/tree/main/packages/lexical-y#wire-format-layout-1).
 
+### Lists whose items hold blocks
+
+With `ListItemBlocksExtension` (`@lexical/list`), every list item of the
+editor is a `BlockListItemNode`: its text in a head paragraph, then any
+blocks it holds (more paragraphs, a table, a code block, a quote),
+`li > paragraph block*`. A list item without extra blocks is stored as
+before, so a document needs no migration:
+
+- The item and its first paragraph are one line, whose marker carries the
+  item's fields (type, indent, checked, alignment, direction, block id).
+  Each block after it is a line or node of its own, stored right after the
+  item, that names the item it belongs to. `describeStorage` shows
+  `listitem: line` and `list: group`, as for items without blocks.
+- The first extra block written in a document records that it needs a reader
+  of such blocks. An older release, or an editor without the extension, then
+  opens the document read only and changes nothing. A document whose items
+  hold only text stays editable in all of them. Register the extension in
+  every client before any of them adds a block to an item.
+- The item owns its line's fields: alignment, direction and NodeState set on
+  the head move to the item, and every reader shows the head as a plain
+  paragraph with the item's text format and style.
+- Tab, Enter in the head, list type changes, removing the list and joining an
+  item into the one before it write markers alone: what collaborators type in
+  the item's blocks is kept.
+- A block whose item a collaborator deleted at the same time shows as a block
+  of its own. Undoing the delete puts it back in the item.
+
 ## Wire format
 
 The Yjs content under the binding's root is private to the binding: the
@@ -1926,6 +1953,15 @@ not merge as a user might expect:
   such text when it is itself a pending insertion, and ordinary text typed
   in Editing mode is deleted when the deletion is accepted. There is no way
   yet to declare a key that does not extend over concurrent insertions.
+- **Concurrent edits of list items that hold blocks.** A paragraph added to
+  an item that a collaborator deletes at the same time shows outside the list
+  until the delete is undone. Merging two items into one line while a
+  collaborator adds a paragraph to the second can join their text outside the
+  list. A block moved to an earlier place is written again there: what a
+  collaborator types in it at the same time stays as a paragraph of its own,
+  and what they type in a table, or a quote that holds blocks, while it is
+  moved in either direction is lost. A list item cannot
+  start with a table or a heading: it gets an empty first paragraph.
 - **A shadow-root quote's paragraphs.** `$createQuoteNode({shadowRoot:
   true})` declares inline content, so it is stored as one line, its
   paragraphs as nodes inside that line. Enter in one of them writes the

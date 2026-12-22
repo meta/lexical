@@ -23,6 +23,7 @@ import {
   type LexicalEditor,
   type LexicalNode,
   NODE_STATE_KEY,
+  type NodeHeadConfig,
   ParagraphNode,
   TEXT_TYPE_TO_FORMAT,
   type TextNode,
@@ -313,10 +314,126 @@ function isGroupShape(klass: Klass<LexicalNode>): boolean {
 const subclassOf = (k: Klass<LexicalNode>, base: Klass<LexicalNode>) =>
   k === base || k.prototype instanceof base;
 
-/** Children that make a block a line: inline content, plus its own groups. */
+const blockShadowRoots = new WeakMap<Klass<LexicalNode>, boolean>();
+
+/**
+ * Whether every node of `klass` holds blocks as a shadow root: it declares
+ * `children: 'block'` and its `isShadowRoot()` is true of a node of it
+ * whatever its fields (a list item that holds blocks, a table cell).
+ */
+export function isBlockShadowRootClass(klass: Klass<LexicalNode>): boolean {
+  let result = blockShadowRoots.get(klass);
+  if (result === undefined) {
+    result = false;
+    if (
+      isElementKlass(klass) &&
+      getDeclaredNodeStructure(klass).children === 'block'
+    ) {
+      try {
+        result =
+          (klass.prototype as ElementNode).isShadowRoot.call(
+            Object.create(klass.prototype),
+          ) === true;
+      } catch (_e) {
+        result = false;
+      }
+    }
+    blockShadowRoots.set(klass, result);
+  }
+  return result;
+}
+
+/**
+ * The head a class of blocks declares (`$config`'s `head`), where it makes
+ * the class a head line: a block that always holds blocks as a shadow root
+ * (`children: 'block'`), whose first child is a node of a line class (a
+ * paragraph). Such a node is stored as its head's line, and each block after
+ * its head as a unit beside it that names it (D149).
+ */
+export function headOf(klass: Klass<LexicalNode>): NodeHeadConfig | null {
+  const d = getDeclaredNodeStructure(klass);
+  if (
+    d.head === undefined ||
+    d.children !== 'block' ||
+    isInlineKlass(klass) ||
+    !isBlockShadowRootClass(klass) ||
+    deriveStorageKind(d.head.klass) !== 'line'
+  ) {
+    return null;
+  }
+  return d.head;
+}
+
+/** Whether a class is a head line (see headOf). */
+export function isHeadLineClass(klass: Klass<LexicalNode>): boolean {
+  return headOf(klass) !== null;
+}
+
+/** Whether `node` is a head line (an item that holds blocks). */
+declare const HEAD_LINE: unique symbol;
+/** A node of a head line class (see headOf); a type of its own, so that a
+ * test that fails narrows nothing. */
+export type HeadLine = ElementNode & {readonly [HEAD_LINE]: true};
+
+export function $isHeadLine(
+  node: LexicalNode | null | undefined,
+): node is HeadLine {
+  return (
+    node !== null &&
+    node !== undefined &&
+    $isElementNode(node) &&
+    isHeadLineClass(klassOf(node))
+  );
+}
+
+/**
+ * Whether `node` is the head of a head line: its first child, of the class
+ * its `head` declares.
+ */
+export function $isHeadOf(node: LexicalNode | null): boolean {
+  if (node === null || node.getPreviousSibling() !== null) {
+    return false;
+  }
+  const parent = node.getParent();
+  if (parent === null) {
+    return false;
+  }
+  const head = headOf(klassOf(parent));
+  return head !== null && node instanceof head.klass;
+}
+
+/**
+ * Whether `klass` is a class of the items `spec` declares: one of them, or
+ * a subclass of one that keeps its type (a same-type node replacement, as
+ * `BlockListItemNode` is of `ListItemNode`).
+ */
+export function isGroupItemClass(
+  items: readonly Klass<LexicalNode>[],
+  klass: Klass<LexicalNode>,
+): boolean {
+  return items.some(i => sameItemClass(klass, i));
+}
+
+/** Whether `klass` is `item` or a subclass of it of the same type. */
+export function sameItemClass(
+  klass: Klass<LexicalNode>,
+  item: Klass<LexicalNode>,
+): boolean {
+  return (
+    klass === item ||
+    (klass.prototype instanceof item &&
+      getStaticNodeConfig(klass).ownNodeType ===
+        getStaticNodeConfig(item).ownNodeType)
+  );
+}
+
+/**
+ * Children that make a block a line: inline content (a head line's is its
+ * head's), plus its own groups.
+ */
 function lineChildren(klass: Klass<LexicalNode>): boolean {
   const children = getDeclaredNodeStructure(klass).children;
-  if (children === 'inline') {
+  if (children === 'inline' || isHeadLineClass(klass)) {
     return true;
   }
   if (!Array.isArray(children) || !children.includes('inline')) {
@@ -736,7 +853,7 @@ export function $isGroup(node: LexicalNode | null): node is ElementNode {
     return false;
   }
   for (; c !== null; c = c.getNextSibling()) {
-    if (!spec.items.includes(klassOf(c)) || !$isLine(c)) {
+    if (!isGroupItemClass(spec.items, klassOf(c)) || !$isLine(c)) {
       return false;
     }
   }

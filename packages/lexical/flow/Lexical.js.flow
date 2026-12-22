@@ -378,6 +378,7 @@ export type EditorThemeClasses = {
     listitem?: EditorThemeClassName,
     listitemChecked?: EditorThemeClassName,
     listitemUnchecked?: EditorThemeClassName,
+    listitemCheckbox?: EditorThemeClassName,
     nested?: {
       list?: EditorThemeClassName,
       listitem?: EditorThemeClassName,
@@ -2354,9 +2355,15 @@ export interface StaticNodeConfigValue<
   readonly slots?: ReadonlyArray<string>;
   readonly inline?: boolean;
   readonly children?: NodeChildrenConfig;
+  readonly head?: NodeHeadConfig;
   readonly mergeAdjacent?: MergeAdjacentConfig | false;
   readonly extends?: Class<LexicalNode>;
 }
+
+export type NodeHeadConfig = {
+  readonly klass: Class<ElementNode>,
+  readonly unlessOnly?: ReadonlyArray<Class<LexicalNode>>,
+};
 
 export type NodeChildrenConfig =
   | 'inline'
@@ -2370,11 +2377,13 @@ export type MergeAdjacentConfig = {
 export type DeclaredNodeStructure = {
   readonly inline?: boolean,
   readonly children?: NodeChildrenConfig,
+  readonly head?: NodeHeadConfig,
   readonly mergeAdjacent?: MergeAdjacentConfig,
   readonly derived: ReadonlySet<string>,
   readonly declaredBy: {
     readonly inline?: Class<LexicalNode>,
     readonly children?: Class<LexicalNode>,
+    readonly head?: Class<LexicalNode>,
     readonly mergeAdjacent?: Class<LexicalNode>,
   },
 };

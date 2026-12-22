@@ -30,6 +30,7 @@ import {
   GROUP_FIELD_PREFIX,
   GROUP_KEY,
   type GroupSpec,
+  isGroupItemClass,
   klassOf,
   LEVEL_KEY,
   OUTER_KEY,
@@ -435,7 +436,7 @@ export function $dropLevelId(
       let w = node.getParent(), g = w === null ? null : w.getParent();
       w !== null &&
       g !== null &&
-      spec.items.includes(klassOf(w)) &&
+      isGroupItemClass(spec.items, klassOf(w)) &&
       getGroupSpec(klassOf(g)) === spec;
       w = g.getParent(), g = w === null ? null : w.getParent()
     ) {
@@ -1549,7 +1550,11 @@ function $storedIdNow(state: State, node: LexicalNode): unknown {
   const spec = ginfo === undefined ? null : getGroupSpec(ginfo.klass);
   const t = attrs[TYPE_KEY];
   const info = nodes.get(typeof t === 'string' ? t : 'paragraph');
-  if (spec === null || info === undefined || !spec.items.includes(info.klass)) {
+  if (
+    spec === null ||
+    info === undefined ||
+    !isGroupItemClass(spec.items, info.klass)
+  ) {
     return undefined;
   }
   const lv = attrs[LEVEL_KEY];
