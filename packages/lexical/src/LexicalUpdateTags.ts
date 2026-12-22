@@ -12,8 +12,8 @@
  */
 
 /**
- * Marks a history update (undo/redo). The reconciler preserves the restored
- * block textFormat and textStyle even when the first text node differs.
+ * Marks a history update (undo/redo). On its own this tag does not change
+ * how the reconciler derives a block's textFormat and textStyle.
  */
 export const HISTORIC_TAG = 'historic';
 

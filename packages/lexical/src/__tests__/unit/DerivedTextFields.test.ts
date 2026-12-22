@@ -128,9 +128,12 @@ describe('derived textFormat and textStyle of an element', () => {
     return editor;
   }
 
-  test.each([HISTORIC_TAG, COLLABORATION_TAG])(
-    '%s preserves the paragraph fields while the link takes its text fields',
-    tag => {
+  test.each([
+    {paragraph: [0, ''], tag: COLLABORATION_TAG},
+    {paragraph: [2, 'color: blue'], tag: HISTORIC_TAG},
+  ])(
+    '$tag updates the link fields but only collaboration preserves the paragraph fields',
+    ({paragraph, tag}) => {
       const editor = setup();
       editor.update(
         () => {
@@ -147,7 +150,7 @@ describe('derived textFormat and textStyle of an element', () => {
         },
         {discrete: true, tag},
       );
-      expect(editor.read($firstParagraphTextFields)).toEqual([0, '']);
+      expect(editor.read($firstParagraphTextFields)).toEqual(paragraph);
       const linkFields = editor.read('latest', () => {
         const link = $assertNodeType(
           $firstParagraph().getFirstChild(),
@@ -167,7 +170,7 @@ describe('derived textFormat and textStyle of an element', () => {
     },
   );
 
-  test('emptying a paragraph after a historic edit keeps its earlier fields', () => {
+  test('emptying a paragraph after a remote edit keeps its earlier fields', () => {
     const editor = setup();
     editor.update(() => $firstText().setTextContent('edited'), {
       discrete: true,
@@ -177,13 +180,13 @@ describe('derived textFormat and textStyle of an element', () => {
       () => {
         $firstText().setFormat(0).setStyle('');
       },
-      {discrete: true, tag: HISTORIC_TAG},
+      {discrete: true, tag: COLLABORATION_TAG},
     );
     editor.update(() => $firstParagraph().clear(), {discrete: true});
     expect(editor.read($firstParagraphTextFields)).toEqual([1, 'color: red']);
   });
 
-  test('undo and redo restore the paragraph fields saved with each edit', () => {
+  test('plain editor undo and redo derive the fields from the restored text', () => {
     const editor = setup();
     onTestFinished(registerHistory(editor, createEmptyHistoryState(), 0));
     editor.update(
@@ -196,17 +199,17 @@ describe('derived textFormat and textStyle of an element', () => {
       {discrete: true},
     );
     expect(editor.read($firstParagraphTextFields)).toEqual([0, '']);
-    editor.update(() => $firstText().setTextContent('bold!'), {
-      discrete: true,
-      tag: HISTORY_PUSH_TAG,
-    });
-    expect(editor.read($firstParagraphTextFields)).toEqual([1, 'color: red']);
+    editor.update(
+      () => {
+        $firstText().setFormat('italic').setStyle('color: blue');
+      },
+      {discrete: true, tag: HISTORY_PUSH_TAG},
+    );
+    expect(editor.read($firstParagraphTextFields)).toEqual([2, 'color: blue']);
     editor.dispatchCommand(UNDO_COMMAND, undefined);
-    expect(editor.read(() => $firstText().getTextContent())).toBe('bold');
-    expect(editor.read($firstParagraphTextFields)).toEqual([0, '']);
-    editor.dispatchCommand(REDO_COMMAND, undefined);
-    expect(editor.read(() => $firstText().getTextContent())).toBe('bold!');
     expect(editor.read($firstParagraphTextFields)).toEqual([1, 'color: red']);
+    editor.dispatchCommand(REDO_COMMAND, undefined);
+    expect(editor.read($firstParagraphTextFields)).toEqual([2, 'color: blue']);
   });
 
   test('a full reconcile changes no element that the update did not change', () => {

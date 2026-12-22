@@ -64,10 +64,12 @@ describe.each([false, true])(
           $getRoot().getAllTextNodes()[0].setFormat('bold');
         });
         const editor = second.getEditor();
+        let markedAsRemote: boolean | undefined;
         const removeListener = editor.registerCommand(
           SELECTION_CHANGE_COMMAND,
           () => {
             if ($hasUpdateTag(tag)) {
+              markedAsRemote = $hasUpdateTag(COLLABORATION_TAG);
               // Local content edits must run after the remote/undo commit, in
               // an update that participates in Yjs synchronization normally.
               $onUpdate(() => editor.update(edit));
@@ -86,6 +88,8 @@ describe.each([false, true])(
             });
           }
         });
+        // Listeners that ignore peer edits must still see local undo.
+        expect(markedAsRemote).toBe(origin === 'remote');
         expect(edit).toHaveBeenCalledTimes(1);
         expect(
           editor.read(() => $getRoot().getAllTextNodes()[0].hasFormat('bold')),

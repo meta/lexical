@@ -13,7 +13,7 @@
 // collaborators who typed at the start of the same block offline each held
 // the first text's value after the merge, while the document held one of
 // their two writes and a fresh reader showed that one. The reconciler no
-// longer copies them in an update tagged COLLABORATION_TAG or HISTORIC_TAG.
+// longer copies them in the binding's reads, tagged COLLABORATION_TAG.
 
 import {$isLinkNode} from '@lexical/link';
 import {$isListNode} from '@lexical/list';
@@ -179,8 +179,8 @@ describe('a rendered block keeps the textFormat and textStyle the document has',
     await expectBlockFields(t);
   });
 
-  // Registering a transform runs an update with neither COLLABORATION_TAG
-  // nor HISTORIC_TAG. The reconciler copies the first text's values, but
+  // Registering a transform runs an update without COLLABORATION_TAG.
+  // The reconciler copies the first text's values, but
   // the binding leaves them unwritten (D21, Writer#keepsStored, #9568).
   test.fails.each(FIELDS)(
     'paragraph, $name: registering a transform after concurrent typing',

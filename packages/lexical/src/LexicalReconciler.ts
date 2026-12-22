@@ -48,7 +48,7 @@ import {
 } from './LexicalConstants';
 import {cloneMap} from './LexicalGenMap';
 import {$isSlotChild, $isSlotHost, EMPTY_SLOTS} from './LexicalSlot';
-import {COLLABORATION_TAG, HISTORIC_TAG} from './LexicalUpdateTags';
+import {COLLABORATION_TAG} from './LexicalUpdateTags';
 import {
   $createChildrenArray,
   $getDocument,
@@ -64,6 +64,10 @@ import {
 } from './LexicalUtils';
 
 const __DEV__ = process.env.NODE_ENV !== 'production';
+
+// Private tag shared with SyncEditorStates. HISTORIC_TAG alone also marks
+// ordinary undo/redo, which must still derive these fields from the text.
+const PRESERVE_BLOCK_TEXT_FIELDS_TAG = 'lexical-preserve-block-text-fields';
 
 type IntentionallyMarkedAsDirtyElement = boolean;
 
@@ -363,9 +367,7 @@ let activeEditor: LexicalEditor;
 let activeEditorNodes: RegisteredNodes;
 let treatAllNodesAsDirty = false;
 let activeEditorStateReadOnly = false;
-// Whether this update is tagged COLLABORATION_TAG or HISTORIC_TAG (see
-// reconcileTextFormat).
-let activeUpdateIsUnsynced = false;
+let preserveBlockTextFields = false;
 let activeMutationListeners: MutationListeners;
 let activeDirtyElements: Map<NodeKey, IntentionallyMarkedAsDirtyElement>;
 let activeDirtyLeaves: Set<NodeKey>;
@@ -1124,19 +1126,17 @@ function $reconcileElementTerminatingLineBreak(
 }
 
 /**
- * A block keeps the values supplied by a `COLLABORATION_TAG` or `HISTORIC_TAG`
- * update. Copying from the first text node could overwrite a restored value
- * or leave this editor with a change that never reaches other editors (#9568).
- * Copying resumes on the next edit to the block without either tag that leaves
- * text in it. Inline elements still copy in tagged updates because serialization
- * omits their values while they hold text (see `ElementNode#shouldSerializeTextStyles`).
+ * A remote change or collaborative undo/redo supplies the block's values.
+ * Copying from the first text node would leave this editor with a change
+ * the binding doesn't write back (#9568). Inline elements still copy because
+ * `@lexical/y` doesn't store their values while they hold text (D82).
  */
 function reconcileTextFormat(element: ElementNode): void {
   if (
     subTreeTextFormat != null &&
     subTreeTextFormat !== element.__textFormat &&
     !activeEditorStateReadOnly &&
-    !(activeUpdateIsUnsynced && !element.isInline())
+    (!preserveBlockTextFields || element.isInline())
   ) {
     element.setTextFormat(subTreeTextFormat);
   }
@@ -1148,7 +1148,7 @@ function reconcileTextStyle(element: ElementNode): void {
     subTreeTextStyle != null &&
     subTreeTextStyle !== element.__textStyle &&
     !activeEditorStateReadOnly &&
-    !(activeUpdateIsUnsynced && !element.isInline())
+    (!preserveBlockTextFields || element.isInline())
   ) {
     element.setTextStyle(subTreeTextStyle);
   }
@@ -2499,9 +2499,9 @@ export function $reconcileRoot(
   activePrevEditorState = prevEditorState;
   activeNextNodeMap = nextEditorState._nodeMap;
   activeEditorStateReadOnly = nextEditorState._readOnly;
-  activeUpdateIsUnsynced =
+  preserveBlockTextFields =
     editor._updateTags.has(COLLABORATION_TAG) ||
-    editor._updateTags.has(HISTORIC_TAG);
+    editor._updateTags.has(PRESERVE_BLOCK_TEXT_FIELDS_TAG);
   activePrevKeyToDOMMap = cloneMap(editor._keyToDOMMap);
   activeDirtyChildrenByParent = $buildDirtyChildrenByParent();
   activeMovedSlotContainers = new Map();
