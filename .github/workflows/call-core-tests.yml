@@ -48,7 +48,7 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
       # HEAD is the PR merged into its base, and HEAD^1 is that base.
-      - name: Check public export removals
+      - name: Check public exports
         if: github.event_name == 'pull_request'
         run: pnpm run check-public-exports --base HEAD^1
       - uses: ./.github/actions/setup-playwright

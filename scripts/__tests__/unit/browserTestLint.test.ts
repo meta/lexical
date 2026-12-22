@@ -8,7 +8,10 @@
 
 import {ESLint} from 'eslint';
 import {readFileSync} from 'node:fs';
-import {expect, test} from 'vitest';
+import {expect, test, vi} from 'vitest';
+
+// The first case loads the whole ESLint config, which is slow on a busy machine.
+vi.setConfig({testTimeout: 60_000});
 
 const eslint = new ESLint();
 const header = readFileSync('scripts/www/headerTemplate.js', 'utf8');

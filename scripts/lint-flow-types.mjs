@@ -67,15 +67,18 @@ function lintFlowTypes() {
  * re-export a package this one does not own.
  *
  * @param {any} flowAst the untyped flow-parser AST of a .flow file
- * @param {(specifier: string) => string | null} resolve the .js.flow path a
- *   specifier names, or null where there is none to read
+ * @param {(specifier: string, from: string) => string | null} resolve the
+ *   .js.flow path a specifier in file `from` names, or null where there is none
+ *   to read
  * @param {Set<string>} [seen] the files already walked, for the cycle guard
+ * @param {(file: string) => string} [read] reads a resolved .js.flow file
  * @returns {Map<string, FlowIdentifier>}
  */
 export function collectFlowExports(
   flowAst,
   resolve = () => null,
   seen = new Set(),
+  read = file => fs.readFileSync(file, 'utf-8'),
 ) {
   /** @type {Map<string, FlowIdentifier>} */
   const exportNames = new Map();
@@ -99,17 +102,31 @@ export function collectFlowExports(
      * @param {any} parent the untyped parent AST node, if any
      */
     enter: (node, parent) => {
-      if (node.type === 'ExportAllDeclaration' && node.source) {
-        const from = resolve(node.source.value);
+      if (
+        (node.type === 'ExportAllDeclaration' ||
+          node.type === 'DeclareExportAllDeclaration') &&
+        node.source
+      ) {
+        if (node.exported) {
+          // `export * as name`
+          exportId(node.exported);
+          return;
+        }
+        const from = resolve(node.source.value, node.loc.source);
         if (from !== null && !seen.has(from)) {
           seen.add(from);
-          const ast = flowParser.parse(fs.readFileSync(from, 'utf-8'), {
+          const ast = flowParser.parse(read(from), {
             enableExperimentalComponentSyntax: true,
             flow: 'all',
             sourceFilename: from,
             sourceType: 'module',
           });
-          for (const [name, id] of collectFlowExports(ast, resolve, seen)) {
+          for (const [name, id] of collectFlowExports(
+            ast,
+            resolve,
+            seen,
+            read,
+          )) {
             // Only an explicit re-export can forward a default.
             if (name !== 'default') {
               exportNames.set(name, id);
@@ -142,7 +159,10 @@ export function collectFlowExports(
               // debugger;
             }
           }
-        } else if (node.type === 'ExportSpecifier') {
+        } else if (
+          node.type === 'ExportSpecifier' ||
+          node.type === 'ExportNamespaceSpecifier'
+        ) {
           if (!exportId(node.exported)) {
             // debugger;
           }

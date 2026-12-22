@@ -7,10 +7,12 @@
  */
 // @ts-check
 
+import * as flowParser from 'flow-parser';
 import {execFileSync} from 'node:child_process';
 import {posix} from 'node:path';
 import ts from 'typescript';
 
+import {collectFlowExports} from '../lint-flow-types.mjs';
 import {parseStrict} from './cli.mjs';
 import {parseChangesetFile, parseEntry, validateChangeset} from './entry.mjs';
 import {git, isChangesetFile, isMain, ROOT} from './repo.mjs';
@@ -42,6 +44,7 @@ function snapshot(root, rev) {
       /^packages\/[^/]+\/package\.json$/.test(file) ||
       (/^packages\/[^/]+\/src\/.*\.[cm]?[jt]sx?$/.test(file) &&
         !/\/__(?:tests|mocks|bench)__\//.test(file)) ||
+      /^packages\/[^/]+\/flow\/[^/]+\.js\.flow$/.test(file) ||
       (posix.dirname(file) === '.changeset' &&
         isChangesetFile(posix.basename(file)))
     ) {
@@ -156,12 +159,104 @@ function publicAPI(files) {
 }
 
 /**
+ * Names that TypeScript and Flow don't both export, as messages. The keys leave
+ * out the Flow file, so renaming it doesn't make an old mismatch look new.
+ * @param {Map<string, string>} files
+ */
+function flowMismatches(files) {
+  /** @type {Map<string, string>} */
+  const flowFiles = new Map();
+  for (const [file, text] of files) {
+    if (/^packages\/[^/]+\/package\.json$/.test(file)) {
+      const manifest = JSON.parse(text);
+      // Its Flow file is an empty placeholder.
+      if (manifest.name === '@lexical/eslint-plugin') {
+        continue;
+      }
+      for (const [key, entry] of Object.entries(manifest.exports || {})) {
+        if (!key.endsWith('.js') && entry && entry.default) {
+          flowFiles.set(
+            manifest.name + key.slice(1),
+            `${posix.dirname(file)}/flow/${posix.basename(entry.default)}.flow`,
+          );
+        }
+      }
+    }
+  }
+  const read = (/** @type {string} */ file) => files.get(file) || '';
+  /** @type {Map<string, string>} */
+  const mismatches = new Map();
+  for (const entries of publicAPI(files).values()) {
+    for (const [name, symbols] of entries) {
+      const file = flowFiles.get(name);
+      if (!file) {
+        continue;
+      }
+      const flow = collectFlowExports(
+        flowParser.parse(read(file), {
+          enableExperimentalComponentSyntax: true,
+          flow: 'all',
+          sourceFilename: file,
+          sourceType: 'module',
+        }),
+        (specifier, from) =>
+          specifier.startsWith('.')
+            ? posix
+                .join(posix.dirname(from), specifier)
+                .replace(/(?:\.js(?:\.flow)?)?$/, '.js.flow')
+            : flowFiles.get(specifier) || null,
+        new Set([file]),
+        read,
+      );
+      for (const symbol of symbols) {
+        if (!flow.has(symbol)) {
+          mismatches.set(
+            `${name} missing ${symbol}`,
+            `${symbol} is missing from ${file}`,
+          );
+        }
+      }
+      for (const symbol of flow.keys()) {
+        if (!symbols.has(symbol) && !symbol.startsWith('INTERNAL_')) {
+          mismatches.set(
+            `${name} extra ${symbol}`,
+            `${symbol} is in ${file} but ${name} doesn't export it`,
+          );
+        }
+      }
+    }
+  }
+  return mismatches;
+}
+
+/**
+ * Names this change leaves in only one of the TypeScript and Flow exports.
+ * Mismatches that were there before don't count.
  * @param {string} root
  * @param {string} base
  * @param {string} head
- * @returns {string[]} unannounced removals
+ * @returns {string[]}
  */
-export function checkPublicExports(root, base, head) {
+export function checkFlowExports(root, base, head) {
+  const range = changedRange(root, base, head);
+  if (!range) {
+    return [];
+  }
+  const before = flowMismatches(snapshot(root, range.from));
+  const after = flowMismatches(snapshot(root, range.to));
+  return [...after]
+    .filter(([key]) => !before.has(key))
+    .map(([, message]) => message)
+    .sort();
+}
+
+/**
+ * The commits to compare, or null if no published export can have changed.
+ * @param {string} root
+ * @param {string} base
+ * @param {string} head
+ */
+function changedRange(root, base, head) {
   /** @param {string} ref */
   const commit = ref =>
     git(root, [
@@ -188,12 +283,28 @@ export function checkPublicExports(root, base, head) {
   if (
     !changed
       .split('\0')
-      .some(row => /\tpackages\/[^/]+\/(?:package\.json$|src\/)/.test(row))
+      .some(row =>
+        /\tpackages\/[^/]+\/(?:package\.json$|src\/|flow\/)/.test(row),
+      )
   ) {
+    return null;
+  }
+  return {from, to};
+}
+
+/**
+ * @param {string} root
+ * @param {string} base
+ * @param {string} head
+ * @returns {string[]} unannounced removals
+ */
+export function checkPublicExports(root, base, head) {
+  const range = changedRange(root, base, head);
+  if (!range) {
     return [];
   }
-  const before = snapshot(root, from);
-  const after = snapshot(root, to);
+  const before = snapshot(root, range.from);
+  const after = snapshot(root, range.to);
   const previous = publicAPI(before);
   const current = publicAPI(after);
   const allPackages = new Set(current.keys());
@@ -263,18 +374,27 @@ if (isMain(import.meta.url)) {
     process.exitCode = 2;
   } else {
     const {root, base, head} = args.values;
-    const problems = checkPublicExports(root, base, head);
-    if (problems.length) {
+    const removed = checkPublicExports(root, base, head);
+    if (removed.length) {
       console.error('Removed public exports without a breaking changeset:');
-      for (const problem of problems) {
-        console.error(`  ${problem}`);
-      }
+      removed.forEach(problem => console.error(`  ${problem}`));
       console.error(
         'Keep the old export as a deprecated alias, or add a [breaking] changeset for that package that has each name alone in backticks, like `oldName`. See "Removing public exports" in .changeset/README.md.',
       );
       process.exitCode = 1;
     } else {
       console.log('No unannounced public export removals.');
+    }
+    const mismatched = checkFlowExports(root, base, head);
+    if (mismatched.length) {
+      console.error('This change leaves TypeScript and Flow out of step:');
+      mismatched.forEach(problem => console.error(`  ${problem}`));
+      console.error(
+        'Flow declarations are written by hand. Update the .js.flow file to export the same names as TypeScript.',
+      );
+      process.exitCode = 1;
+    } else {
+      console.log('No new differences between TypeScript and Flow exports.');
     }
   }
 }
