@@ -3514,7 +3514,7 @@ export function warnLostFields(prevNode: LexicalNode, node: LexicalNode): void {
   if (lost.length > 0) {
     record.checksLostFields = false;
     console.warn(
-      `${klass.name} (type ${klass.getType()}) lost the value of ${lost.join(', ')} in an edit, because nothing copies it to the new version of the node. Declare it in the $config() schema with withField, keep it in NodeState, or copy it in afterCloneFrom. If it should reset on every edit, write an afterCloneFrom that calls super and copies the other fields of the class. See https://lexical.dev/docs/concepts/node-cloning`,
+      `${klass.name} (type ${klass.getType()}) lost the value of ${lost.join(', ')} in an edit, because nothing copies it to the new version of the node. Declare it in the $config() schema with withField, keep it in NodeState, or copy it in afterCloneFrom. If it should reset on every edit, like a cache, name it without the __ prefix. See https://lexical.dev/docs/concepts/node-cloning`,
     );
   }
 }

@@ -71,10 +71,10 @@ default on the node's next write.
 In development, Lexical logs a warning the first time this happens to a class
 that uses `$config()`. It checks fields whose names start with `__`. It skips a
 class that writes its own `clone`, and one that writes or inherits an
-`afterCloneFrom` from a custom node, since that code may reset a field on
-purpose. For a cache that should reset on every edit, write an `afterCloneFrom`
-that calls `super` and copies the other fields of the class, including the ones
-in its schema.
+`afterCloneFrom` from a custom node or `CodeNode`, since that code may reset a
+field on purpose. For a cache that should reset on every edit, use a field whose
+name doesn't start with `__`. With `@lexical/yjs`, also list it in
+`excludedProperties`, or its value is sent to other clients.
 
 ### When you don't need it
 

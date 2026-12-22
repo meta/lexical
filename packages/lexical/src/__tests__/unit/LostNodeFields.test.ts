@@ -226,24 +226,26 @@ describe('a node field that nothing copies to the next version', () => {
   });
 
   test('gives advice for a cache that keeps the declared fields', () => {
-    // An afterCloneFrom replaces the copying that the schema implies.
     const schema = nodeSchema<CacheNode>()({
       tone: withField(stringValue('none'), {field: '__tone'}),
     });
+    const caches: (null | string)[] = [];
     class CacheNode extends TextNode {
       __tone: string = 'none';
-      __cache: null | string = null;
+      cache: null | string = null;
       $config() {
         return this.config('cache', {extends: TextNode, json: schema});
       }
-      afterCloneFrom(prevNode: this): void {
-        super.afterCloneFrom(prevNode);
-        this.__tone = prevNode.__tone;
+      markDirty(): void {
+        this.getLatest().cache = 'filled';
+        super.markDirty();
+        caches.push(this.getLatest().cache);
       }
     }
     expect(edit(CacheNode, 'loud')).toEqual({tone: 'loud', warnings: []});
+    expect(caches).toEqual([null, null]);
     const [warning] = edit(undeclared('advice'), 'loud').warnings;
-    expect(warning).toContain('calls super and copies the other fields');
+    expect(warning).toContain('name it without the __ prefix');
   });
 
   test("is not reported for the root's text cache", () => {

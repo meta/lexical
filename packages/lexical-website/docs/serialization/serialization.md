@@ -359,8 +359,9 @@ parsing and example generation in tests.
 #### Carrying properties across a clone
 
 A node is cloned on the first write of every update, and a property the clone
-does not carry reverts to its constructor default there. Silently, since the
-field still exists and still holds a valid value. Declaring a property as a
+does not carry reverts to its constructor default there. Development builds
+[log a warning](../concepts/node-cloning.md#what-is-afterclonefrom) the first
+time that happens to a class; production is silent. Declaring a property as a
 field says where it is stored, which is also where `afterCloneFrom` comes from:
 a class that declares only fields needs none at all, and one that declares some
 gets those carried without writing them out again.
