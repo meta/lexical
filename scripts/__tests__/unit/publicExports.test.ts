@@ -10,9 +10,15 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {expect, it, onTestFinished} from 'vitest';
+import {describe, expect, it, onTestFinished, vi} from 'vitest';
 
-import {checkPublicExports} from '../../changesets/check-public-exports.mjs';
+import {
+  checkFlowExports,
+  checkPublicExports,
+} from '../../changesets/check-public-exports.mjs';
+
+// Each case makes several Git commits, which is slow on a busy machine.
+vi.setConfig({testTimeout: 60_000});
 
 const breaking = `---
 'lexical': minor
@@ -214,4 +220,113 @@ it('ignores private packages and internal names, but follows public re-exports',
   write(api, 'export const newName = 1;');
   write('.changeset/replacement.md', breaking);
   expect(checkPublicExports(root, base, commit())).toEqual(['facade: oldName']);
+});
+
+describe('checkFlowExports', () => {
+  const flow = 'packages/lexical/flow/Lexical.js.flow';
+
+  function flowFixture() {
+    const f = fixture();
+    const entry = {default: './dist/Lexical.js', source: './src/index.ts'};
+    f.manifest('lexical', {'.': entry});
+    f.write(f.api, 'export const shared = 1, old = 1;');
+    // `old` is missing from Flow before the change under test.
+    f.write(flow, 'declare export const shared: number;');
+    return {...f, base: f.commit()};
+  }
+
+  it('reports a new export or type that Flow lacks, not an old gap', () => {
+    const {api, base, commit, root, write} = flowFixture();
+    write(
+      api,
+      'export const shared = 1, old = 1, added = 1; export type T = 1;',
+    );
+    expect(checkFlowExports(root, base, commit())).toEqual([
+      `T is missing from ${flow}`,
+      `added is missing from ${flow}`,
+    ]);
+    write(
+      flow,
+      'declare export const shared: number; declare export const added: number; export type T = 1;',
+    );
+    expect(checkFlowExports(root, base, commit())).toEqual([]);
+  });
+
+  it('reports a name only Flow still has, and a change to Flow alone', () => {
+    const {api, base, commit, root, write} = flowFixture();
+    write(api, 'export const old = 1;');
+    expect(checkFlowExports(root, base, commit())).toEqual([
+      `shared is in ${flow} but lexical doesn't export it`,
+    ]);
+    write(api, 'export const shared = 1, old = 1;');
+    write(flow, 'declare export const renamed: number;');
+    expect(checkFlowExports(root, base, commit())).toEqual([
+      `renamed is in ${flow} but lexical doesn't export it`,
+      `shared is missing from ${flow}`,
+    ]);
+  });
+
+  it('follows export * between Flow files, across packages', () => {
+    const {api, base, commit, manifest, root, write} = flowFixture();
+    const entry = {default: './dist/Facade.js', source: './src/index.ts'};
+    manifest('facade', {'.': entry});
+    write('packages/facade/src/index.ts', "export {shared} from 'lexical';");
+    write(
+      'packages/facade/flow/Facade.js.flow',
+      "declare export * from 'lexical';",
+    );
+    write(api, 'export const shared = 1, old = 1;');
+    expect(checkFlowExports(root, base, commit())).toEqual([]);
+  });
+
+  it('keeps an old gap old when its Flow file is renamed', () => {
+    const {base, commit, git, manifest, root} = flowFixture();
+    const renamed = flow.replace('Lexical.js', 'Renamed.js');
+    const entry = {default: './dist/Renamed.js', source: './src/index.ts'};
+    manifest('lexical', {'.': entry});
+    git('mv', flow, renamed);
+    expect(checkFlowExports(root, base, commit())).toEqual([]);
+    // A new import path with the same gap is new. Its .js alias isn't counted.
+    manifest('lexical', {'.': entry, './sub': entry, './sub.js': entry});
+    expect(checkFlowExports(root, base, commit())).toEqual([
+      `old is missing from ${renamed}`,
+    ]);
+  });
+
+  it('reads namespace exports and relative paths in Flow files', () => {
+    const {api, base, commit, root, write} = flowFixture();
+    write('packages/lexical/src/more.ts', 'export const more = 1;');
+    write(
+      api,
+      "export const shared = 1, old = 1; export * from './more'; export * as ns from './more'; export * as dns from './more';",
+    );
+    write(
+      'packages/lexical/flow/More.js.flow',
+      'declare export const more: number;',
+    );
+    write(
+      flow,
+      "declare export const shared: number; export * from './More'; export * as ns from './More'; declare export * as dns from './More';",
+    );
+    expect(checkFlowExports(root, base, commit())).toEqual([]);
+    write(
+      flow,
+      "declare export const shared: number; export * from './More.js'; export * as ns from './More'; declare export * as dns from './More';",
+    );
+    expect(checkFlowExports(root, base, commit())).toEqual([]);
+  });
+
+  it('skips internal names and the ESLint plugin', () => {
+    const {api, base, commit, manifest, root, write} = flowFixture();
+    write(
+      flow,
+      'declare export const shared: number; declare export const INTERNAL_x: number;',
+    );
+    write(api, 'export const shared = 1, old = 1, INTERNAL_y = 1;');
+    const entry = {default: './dist/Plugin.js', source: './src/index.ts'};
+    manifest('@lexical/eslint-plugin', {'.': entry});
+    write('packages/lexical-eslint-plugin/src/index.ts', 'export const a = 1;');
+    write('packages/lexical-eslint-plugin/flow/Plugin.js.flow', '');
+    expect(checkFlowExports(root, base, commit())).toEqual([]);
+  });
 });

@@ -224,6 +224,10 @@ and defaults, at each `package.json` source entry, including subpaths and
 `INTERNAL_` names, and can't see names forwarded with `export *` from a package
 outside this repository. The `skip-changeset` label doesn't bypass it.
 
+The same command fails if the change leaves a name exported in only one of
+TypeScript and the package's `flow/*.js.flow` files. Differences that were
+already there don't count.
+
 This is a name check, not a compatibility proof. Review changes to signatures,
 members, type versus value exports, runtime behavior and build conditions
 separately. The Changesets workflow handles deletion of an entire package.
