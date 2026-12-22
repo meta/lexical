@@ -217,6 +217,20 @@ export class ListItemNode extends ElementNode {
           if (parent.getListType() === 'check') {
             $adoptTaskListItem(node);
           }
+          // An item that only wraps a nested list has no number of its own
+          // (see updateChildrenListItemValue). An edit inside the item that
+          // adds or removes that list does not mark the list itself, so
+          // renumber the list when the item starts or stops wrapping one.
+          const nodeMap = $getEditor().getEditorState()._nodeMap;
+          const previous = nodeMap.get(node.getKey());
+          if (
+            $isListItemNode(previous) &&
+            $isListNode(
+              previous.__first === null ? null : nodeMap.get(previous.__first),
+            ) !== $isListNode(node.getFirstChild())
+          ) {
+            parent.markDirty();
+          }
         } else if (parent) {
           const newParent = node.createParentElementNode();
           invariant(
