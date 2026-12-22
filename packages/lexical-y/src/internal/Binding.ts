@@ -1103,11 +1103,9 @@ const MAX_PENDING_COMMITS = 16;
 const MAX_REGISTRATION_RUNS = 100;
 
 /**
- * Fields Lexical derives as it renders a commit (see $writeReadEdits): the
- * root's text, and the text format and style an element takes from the
- * first text in it (LexicalReconciler's reconcileTextFormat), which depend
- * on what the editor rendered before. An element with no text in it keeps
- * the ones set on it. `hasText`: whether there is text in the node.
+ * Fields $writeReadEdits treats as derived (D111). While an element holds
+ * text, the comparison ignores its text format and style even though only
+ * inline elements copy them from the first text node during a remote read.
  */
 function isDerivedField(
   node: LexicalNode,

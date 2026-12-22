@@ -1124,16 +1124,12 @@ function $reconcileElementTerminatingLineBreak(
 }
 
 /**
- * Copies the first text's format onto `element`, the format the element gives
- * text typed into it. Not onto a block in an update tagged `COLLABORATION_TAG`
- * or `HISTORIC_TAG`: such an update applies a change made elsewhere or replays
- * one from history, and changes made in it are not shared, so the copy would
- * leave this editor alone with a value that other editors and a fresh load of
- * the same content do not have (#9568). The block keeps the value that update
- * gave it, and the next update without these tags that changes it copies it
- * again. An inline element still copies there: its values are not serialized
- * while it holds text (see `ElementNode#shouldSerializeTextStyles`), so they
- * come only from its text.
+ * A block keeps the values supplied by a `COLLABORATION_TAG` or `HISTORIC_TAG`
+ * update. Copying from the first text node could overwrite a restored value
+ * or leave this editor with a change that never reaches other editors (#9568).
+ * Copying resumes on the next edit to the block without either tag that leaves
+ * text in it. Inline elements still copy in tagged updates because serialization
+ * omits their values while they hold text (see `ElementNode#shouldSerializeTextStyles`).
  */
 function reconcileTextFormat(element: ElementNode): void {
   if (

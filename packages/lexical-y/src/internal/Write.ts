@@ -263,13 +263,11 @@ function $runsWithNeighbour(node: TextNode): boolean {
 }
 
 /**
- * Whether a text node is below element `el`, at any depth. Its textFormat
- * and textStyle are then derived: Lexical's reconciler sets them from the
- * first text it renders under the element, on each client that renders it.
+ * Whether a text node is below element `el`, at any depth. The writer then
+ * treats its textFormat and textStyle as derived (see Writer#keepsStored).
  * Otherwise (empty, or holding only inline decorators or line breaks) they
  * are its own, stored: no client derives them, and Lexical sets them where
- * a delete empties the element (from the text removed). See
- * Writer#keepsStored.
+ * a delete empties the element (from the text removed).
  */
 export function $holdsText(el: ElementNode): boolean {
   for (let c = el.getFirstChild(); c !== null; c = c.getNextSibling()) {
@@ -5889,11 +5887,12 @@ export class Writer {
   /**
    * Whether this write leaves attribute `key` as stored although the editor
    * has another value: a follow-up (no one's edit) does not write an
-   * element's textFormat/textStyle where they are derived, which Lexical's
-   * reconciler does from the first text it renders under the element on
-   * each client (see isTextFieldKey, $holdsText); a user's edit of that
-   * line writes them. Where no text is below the element (`storedText`: a
-   * line or stored node, empty or holding only inline decorators or line
+   * element's textFormat/textStyle where it holds text (see isTextFieldKey,
+   * $holdsText). The reconciler can copy them from the first text node
+   * when a transform is registered, even though blocks skip that copy on
+   * remote changes and undo/redo (#9568). A user's edit of that line writes
+   * them. Where no text is below the element (`storedText`: a line or
+   * stored node, empty or holding only inline decorators or line
    * breaks) they are its own, and a follow-up writes them as any update
    * does (a follow-up that sets them, or a delete that empties the element,
    * which sets them from the text removed). Why: the author otherwise kept

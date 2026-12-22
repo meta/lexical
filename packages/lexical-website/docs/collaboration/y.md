@@ -2532,6 +2532,11 @@ reproduces it:
   text inside it offline while a collaborator's write removes the item that
   ended it (a delete no longer does: it keeps every format item it leaves):
   [#9564](https://github.com/meta/lexical/issues/9564).
+- After concurrent typing at the start of a block, registering a transform
+  can make one editor copy the first text node's format and style onto
+  the block. The binding leaves the stored values unchanged,
+  so that editor can disagree with a fresh load on `textFormat` and `textStyle`
+  ([#9568](https://github.com/meta/lexical/issues/9568)).
 - Turning a paragraph inside a container that is itself inside a
   container (both not shadow roots) into a list removes the outer
   container and makes no list, in every `@lexical/y` editor (it runs

@@ -6,21 +6,22 @@
  *
  */
 
-// An element's textFormat and textStyle (what new text typed into it gets)
-// are synced like any other element property. The reconciler copies the
-// element's first text's format and style onto it after every update, also
-// in an update that applies a remote change or an undo, which the binding
-// does not write back. Each editor then held a value the others and the
-// shared document did not have, and a fresh load showed yet another (#9568).
+// The reconciler used to copy the first text's format and style onto the
+// block during a remote change or an undo. The binding does not write these
+// updates back, so rendered editors could disagree with a fresh load (#9568).
 
+import {
+  $createListItemNode,
+  $createListNode,
+  $isListNode,
+  ListItemNode,
+  ListNode,
+} from '@lexical/list';
 import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
-  $getSelection,
   $isElementNode,
-  $isRangeSelection,
-  CLEAR_HISTORY_COMMAND,
   type ElementNode,
   type LexicalEditor,
   type TextFormatType,
@@ -39,6 +40,8 @@ import {
 } from '../utils';
 
 type Fields = [textFormat: number, textStyle: string];
+type Formatting = {format?: TextFormatType; style?: string};
+const nodes = [ListNode, ListItemNode];
 
 function firstBlockFields(editor: LexicalEditor): Fields {
   return editor.read(() => {
@@ -49,7 +52,8 @@ function firstBlockFields(editor: LexicalEditor): Fields {
 
 /** The first block, an element in every case here. */
 function $firstBlock(): ElementNode {
-  const block = $getRoot().getFirstChild();
+  const first = $getRoot().getFirstChild();
+  const block = $isListNode(first) ? first.getFirstChild() : first;
   if (!$isElementNode(block)) {
     throw new Error('Expected an element');
   }
@@ -57,16 +61,8 @@ function $firstBlock(): ElementNode {
 }
 
 /** Types `text` at the start of the first block with a format or style on. */
-function $typeAtStart(
-  text: string,
-  apply: {format?: TextFormatType; style?: string},
-): void {
-  const block = $firstBlock();
-  block.selectStart();
-  const selection = $getSelection();
-  if (!$isRangeSelection(selection)) {
-    throw new Error('Expected a range selection');
-  }
+function $typeAtStart(text: string, apply: Formatting): void {
+  const selection = $firstBlock().selectStart();
   if (apply.format !== undefined) {
     selection.formatText(apply.format);
   }
@@ -114,7 +110,7 @@ describe.each([[false], [true]])(
     async function freshFields(from: Client): Promise<Fields> {
       const fresh = connector.createClient(`fresh-${clients.length}`);
       clients.push(fresh);
-      fresh.start(container, undefined, {shouldBootstrapEditor: false});
+      fresh.start(container, undefined, {nodes, shouldBootstrapEditor: false});
       await Promise.resolve().then();
       // The provider delivers the stored document after the editor mounts.
       await waitForReact(() => {
@@ -127,29 +123,40 @@ describe.each([[false], [true]])(
       return firstBlockFields(fresh.getEditor());
     }
 
-    async function startPair(): Promise<[Client, Client]> {
+    async function startPair({
+      list,
+      initial,
+    }: {list?: boolean; initial?: Formatting} = {}): Promise<[Client, Client]> {
       // Both join before either writes, so each receives every update.
       const a = connector.createClient('a');
       const b = connector.createClient('b');
       clients.push(a, b);
-      a.start(container);
-      b.start(container);
+      a.start(container, undefined, {nodes});
+      b.start(container, undefined, {nodes, shouldBootstrapEditor: false});
       await Promise.resolve().then();
       await waitForReact(() => {
         a.update(() => {
+          const text = $createTextNode('text');
+          if (initial?.style) {
+            text.setStyle(initial.style);
+          }
+          if (initial?.format) {
+            text.setFormat(initial.format);
+          }
           $getRoot()
             .clear()
-            .append($createParagraphNode().append($createTextNode('text')));
+            .append(
+              list
+                ? $createListNode('number').append(
+                    $createListItemNode().append(text),
+                  )
+                : $createParagraphNode().append(text),
+            );
         });
       });
       expect(b.getEditor().read(() => $getRoot().getTextContent())).toBe(
         'text',
       );
-      // An undo then takes back only what a test does after this.
-      await waitForReact(() => {
-        a.getEditor().dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-        b.getEditor().dispatchCommand(CLEAR_HISTORY_COMMAND, undefined);
-      });
       return [a, b];
     }
 
@@ -181,32 +188,62 @@ describe.each([[false], [true]])(
       expect(await freshFields(a), 'fresh load, emptied').toEqual(emptied);
     }
 
+    async function typeConcurrently(
+      [a, b]: [Client, Client],
+      aFields: Formatting,
+      bFields: Formatting,
+    ) {
+      disconnectClients([a, b]);
+      await waitForReact(() => {
+        a.update(() => $typeAtStart('X', aFields));
+        b.update(() => $typeAtStart('Y', bFields));
+      });
+      await waitForReact(() => connectClients([a, b]));
+      expect(a.getEditor().read(() => $getRoot().getTextContent())).toMatch(
+        /^(XY|YX)text$/,
+      );
+    }
+
     it.each(CASES)(
       '$name: concurrent typing at the start of a block',
       async ({a: aFields, b: bFields}) => {
         const [a, b] = await startPair();
-        disconnectClients([a, b]);
-        await waitForReact(() => {
-          a.update(() => $typeAtStart('X', aFields));
-          b.update(() => $typeAtStart('Y', bFields));
-        });
-        await waitForReact(() => connectClients([a, b]));
-        expect(a.getEditor().read(() => $getRoot().getTextContent())).toMatch(
-          /^(XY|YX)text$/,
-        );
+        await typeConcurrently([a, b], aFields, bFields);
         await expectConverged(a, b, b);
       },
     );
+
+    it('applies the remote font size to the receiving list marker', async () => {
+      const [a, b] = await startPair({list: true});
+      const small = {style: 'font-size: 20px;'};
+      const large = {style: 'font-size: 30px;'};
+      await typeConcurrently([a, b], small, large);
+      const stored = await freshFields(a);
+      expect([small.style, large.style]).toContain(stored[1]);
+      // Only the peer receiving a different style updates its marker DOM.
+      // The local copy runs after the DOM update, so its marker can lag.
+      const receiver = stored[1] === small.style ? b : a;
+      const marker = receiver.getContainer().querySelector('li')!.style;
+      const size = marker.getPropertyValue('--listitem-marker-font-size');
+      expect(`font-size: ${size};`).toBe(stored[1]);
+      expect(firstBlockFields(a.getEditor())).toEqual(stored);
+      expect(firstBlockFields(b.getEditor())).toEqual(stored);
+    });
 
     // B types before the block's text, then A types before B's with the same
     // format. A's text gives the block the value it already has, so A writes
     // nothing. B's undo takes back B's text and B's write of the field, so
     // the document's value is again the one from before B typed, while the
-    // first text is A's. (v1 is left out: its undo of B's text here also
-    // removes A's and the block's own text, whatever the fields do.)
-    it.runIf(useCollabV2).each(CASES)('$name: undo', async ({b: fields}) => {
-      const [a, b] = await startPair();
+    // first text is A's.
+    it.each(CASES)('$name: undo', async ({b: fields}) => {
+      // In v1, insert into an existing run. Undoing a newly created run
+      // can also remove A's text and the original text (see #6614).
+      const [a, b] = await startPair({
+        initial: useCollabV2 ? undefined : fields,
+      });
+      expect(firstBlockFields(b.getEditor())).toEqual([0, '']);
       await waitForReact(() => b.update(() => $typeAtStart('Y', fields)));
+      expect(firstBlockFields(b.getEditor())).not.toEqual([0, '']);
       await waitForReact(() => a.update(() => $typeAtStart('X', fields)));
       await waitForReact(() => {
         b.getEditor().dispatchCommand(UNDO_COMMAND, undefined);
@@ -214,6 +251,7 @@ describe.each([[false], [true]])(
       expect(a.getEditor().read(() => $getRoot().getTextContent())).toBe(
         'Xtext',
       );
+      expect(firstBlockFields(b.getEditor())).toEqual([0, '']);
       await expectConverged(a, b, a);
     });
   },

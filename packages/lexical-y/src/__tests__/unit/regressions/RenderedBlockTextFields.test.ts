@@ -15,15 +15,11 @@
 // their two writes and a fresh reader showed that one. The reconciler no
 // longer copies them in an update tagged COLLABORATION_TAG or HISTORIC_TAG.
 
-import {$createLinkNode, $isLinkNode} from '@lexical/link';
-import {$createHeadingNode, $createQuoteNode} from '@lexical/rich-text';
+import {$isLinkNode} from '@lexical/link';
+import {$isListNode} from '@lexical/list';
 import {
-  $createParagraphNode,
-  $createTextNode,
   $getRoot,
-  $getSelection,
   $isElementNode,
-  $isRangeSelection,
   $isTextNode,
   type ElementNode,
   ParagraphNode,
@@ -31,9 +27,9 @@ import {
 } from 'lexical';
 import {describe, expect, onTestFinished, test} from 'vitest';
 
+import {shape} from '../../catalog/nodes';
 import {
   expectConverged,
-  freshReader,
   type Peer,
   type Setup,
   setup,
@@ -51,9 +47,10 @@ function render(peer: Peer): void {
   });
 }
 
-/** The first block, an element in every case here. */
+/** The first editable block, including the first item of a list. */
 function $firstBlock(): ElementNode {
-  const block = $getRoot().getFirstChild();
+  const first = $getRoot().getFirstChild();
+  const block = $isListNode(first) ? first.getFirstChild() : first;
   if (!$isElementNode(block)) {
     throw new Error('Expected an element');
   }
@@ -67,16 +64,11 @@ function fields(peer: Peer): [textFormat: number, textStyle: string] {
   });
 }
 
+type Formatting = {format?: TextFormatType; style?: string};
+
 /** Types `text` at the start of the first block with a format or style on. */
-function $typeAtStart(
-  text: string,
-  apply: {format?: TextFormatType; style?: string},
-): void {
-  $firstBlock().selectStart();
-  const selection = $getSelection();
-  if (!$isRangeSelection(selection)) {
-    throw new Error('Expected a range selection');
-  }
+function $typeAtStart(text: string, apply: Formatting): void {
+  const selection = $firstBlock().selectStart();
   if (apply.format !== undefined) {
     selection.formatText(apply.format);
   }
@@ -86,11 +78,8 @@ function $typeAtStart(
   selection.insertText(text);
 }
 
-const BLOCKS = [
-  {$create: () => $createParagraphNode(), block: 'paragraph'},
-  {$create: () => $createHeadingNode('h2'), block: 'heading'},
-  {$create: () => $createQuoteNode(), block: 'quote'},
-] as const;
+const PARAGRAPH = 'paragraph/indented-aligned';
+const BLOCKS = [PARAGRAPH, 'heading/h2', 'quote/text', 'list/number'];
 
 const FIELDS = [
   {a: {format: 'strikethrough'}, b: {format: 'bold'}, name: 'textFormat'},
@@ -101,95 +90,106 @@ const FIELDS = [
   },
 ] as const;
 
-const CASES = BLOCKS.flatMap(block => FIELDS.map(f => ({...block, ...f})));
+const CASES = BLOCKS.flatMap(block => FIELDS.map(f => ({block, ...f})));
 
-/** Two rendered peers on one document whose first block holds "text". */
-async function start($create: () => ElementNode): Promise<Setup> {
-  const t = await setup(() =>
-    $getRoot().append($create().append($createTextNode('text'))),
-  );
+async function start(name = PARAGRAPH): Promise<Setup> {
+  const t = await setup(() => $getRoot().append(shape(name).$block()));
   onTestFinished(() => t.peers.forEach(p => p.stop()));
   render(t.a);
   render(t.b);
   return t;
 }
 
+// JSON can hide the block's own values. For example, a paragraph exports
+// its first text child's format and style, so compare the nodes directly.
+async function expectBlockFields(t: Setup): Promise<void> {
+  const fresh = await expectConverged(t.peers);
+  onTestFinished(fresh.stop);
+  expect(fields(t.b)).toEqual(fields(t.a));
+  expect(fields(fresh)).toEqual(fields(t.a));
+}
+
 /** A and B type at the start of the block offline, then sync. */
 async function typeConcurrently(
   t: Setup,
-  aFields: (typeof FIELDS)[number]['a'],
-  bFields: (typeof FIELDS)[number]['b'],
+  aFields: Formatting,
+  bFields: Formatting,
 ): Promise<void> {
+  const original = t.a.read(() => $firstBlock().getTextContent());
   t.offline();
   t.a.update(() => $typeAtStart('X', aFields));
   t.b.update(() => $typeAtStart('Y', bFields));
   await t.sync();
-  expect(t.a.read(() => $getRoot().getTextContent())).toMatch(/^(XY|YX)text$/);
+  expect(['XY' + original, 'YX' + original]).toContain(
+    t.a.read(() => $firstBlock().getTextContent()),
+  );
 }
 
 describe('a rendered block keeps the textFormat and textStyle the document has', () => {
   test.each(CASES)(
     '$block, $name: concurrent typing at the start of the block',
-    async ({$create, a: aFields, b: bFields}) => {
-      const t = await start($create);
-      const {a, b} = t;
+    async ({block, a: aFields, b: bFields}) => {
+      const t = await start(block);
       await typeConcurrently(t, aFields, bFields);
-      expect(fields(b)).toEqual(fields(a));
-      // Exported JSON leaves these out while the block holds text, so
-      // expectConverged does not compare them: compare them here.
-      expect(fields(await freshReader(a))).toEqual(fields(a));
-      await expectConverged([a, b]);
+      await expectBlockFields(t);
 
       // With no text left, the block shows its stored value and nothing
       // else: a value an editor holds alone becomes visible here.
-      b.update(() => $firstBlock().clear());
+      t.b.update(() => $firstBlock().clear());
       await t.sync();
-      expect(fields(b)).toEqual(fields(a));
-      expect(fields(await freshReader(a))).toEqual(fields(a));
-      await expectConverged([a, b]);
+      await expectBlockFields(t);
     },
   );
+
+  test('applies the remote font size to the receiving list marker', async () => {
+    const t = await start('list/number');
+    await typeConcurrently(
+      t,
+      {style: 'font-size: 20px;'},
+      {style: 'font-size: 30px;'},
+    );
+    // With the harness's client IDs B's write wins, so A updates its marker.
+    const item = t.a.editor.getRootElement()!.querySelector('li')!;
+    expect(item.style.getPropertyValue('--listitem-marker-font-size')).toBe(
+      '30px',
+    );
+    await expectBlockFields(t);
+    expect(fields(t.a)).toEqual([0, 'font-size: 30px;']);
+  });
 
   // A guard, not a regression: this converges on main too. B types before
   // the block's text, then A types before B's with the same format, which
   // gives the block the value it already has. B's undo (a read the binding
   // tags COLLABORATION_TAG) takes back B's text while the first text is A's.
   test.each(FIELDS)('paragraph, $name: undo', async ({b: bFields}) => {
-    const t = await start($createParagraphNode);
+    const t = await start();
     const {a, b} = t;
+    const original = a.read(() => $firstBlock().getTextContent());
     b.update(() => $typeAtStart('Y', bFields));
     await t.sync();
     a.update(() => $typeAtStart('X', bFields));
     await t.sync();
     b.undo();
     await t.sync();
-    expect(a.read(() => $getRoot().getTextContent())).toBe('Xtext');
-    expect(fields(b)).toEqual(fields(a));
-    expect(fields(await freshReader(a))).toEqual(fields(a));
-    await expectConverged([a, b]);
+    expect(a.read(() => $firstBlock().getTextContent())).toBe('X' + original);
+    await expectBlockFields(t);
 
     a.update(() => $firstBlock().clear());
     await t.sync();
-    expect(fields(b)).toEqual(fields(a));
-    expect(fields(await freshReader(a))).toEqual(fields(a));
-    await expectConverged([a, b]);
+    await expectBlockFields(t);
   });
 
-  // Not covered (#9568): an update the binding makes that is not a read
-  // carries no tag, such as the one that runs a transform an app registers
-  // while the document is open. The reconciler copies the first text's values
-  // there, and the binding does not write them (D21, Writer#keepsStored), so
-  // that editor alone holds them again.
+  // Registering a transform runs an update with neither COLLABORATION_TAG
+  // nor HISTORIC_TAG. The reconciler copies the first text's values, but
+  // the binding leaves them unwritten (D21, Writer#keepsStored, #9568).
   test.fails.each(FIELDS)(
-    'paragraph, $name: an untagged follow-up after concurrent typing',
+    'paragraph, $name: registering a transform after concurrent typing',
     async ({a: aFields, b: bFields}) => {
-      const t = await start($createParagraphNode);
-      const {a, b} = t;
+      const t = await start();
       await typeConcurrently(t, aFields, bFields);
-      onTestFinished(a.editor.registerNodeTransform(ParagraphNode, () => {}));
+      onTestFinished(t.a.editor.registerNodeTransform(ParagraphNode, () => {}));
       await t.sync();
-      expect(fields(b)).toEqual(fields(a));
-      expect(fields(await freshReader(a))).toEqual(fields(a));
+      await expectBlockFields(t);
     },
   );
 
@@ -197,15 +197,11 @@ describe('a rendered block keeps the textFormat and textStyle the document has',
   // or a mark's textFormat and textStyle while it holds text (D82), so every
   // rendered client copies them from the text, as before.
   test('a link keeps the textFormat and textStyle of its text on every client', async () => {
-    const t = await start(() =>
-      $createParagraphNode().append(
-        $createLinkNode('https://lexical.dev').append($createTextNode('link')),
-      ),
-    );
+    const t = await start('link/text');
     const {a, b} = t;
     const $link = () => {
-      const link = $firstBlock().getFirstChild();
-      if (!$isLinkNode(link)) {
+      const link = $firstBlock().getChildren().find($isLinkNode);
+      if (!link) {
         throw new Error('Expected a link');
       }
       return link;
