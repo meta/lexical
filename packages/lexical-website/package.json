@@ -60,14 +60,14 @@
   },
   "devDependencies": {
     "@docusaurus/module-type-aliases": "^3.10.2",
-    "@tailwindcss/postcss": "^4.3.3",
+    "@tailwindcss/postcss": "^4.3.5",
     "buffer": "^6.0.3",
     "cross-env": "^10.1.0",
     "prettier-plugin-tailwindcss": "^0.8.1",
-    "tailwindcss": "^4.3.3",
+    "tailwindcss": "^4.3.5",
     "typedoc": "^0.28.20",
     "typescript": "^6.0.3",
-    "webpack": "^5.111.1"
+    "webpack": "^5.113.0"
   },
   "browserslist": {
     "production": [
