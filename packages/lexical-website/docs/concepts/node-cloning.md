@@ -73,8 +73,14 @@ that uses `$config()`. It checks fields whose names start with `__`. It skips a
 class that writes its own `clone`, and one that writes or inherits an
 `afterCloneFrom` from a custom node or `CodeNode`, since that code may reset a
 field on purpose. For a cache that should reset on every edit, use a field whose
-name doesn't start with `__`. With `@lexical/yjs`, also list it in
-`excludedProperties`, or its value is sent to other clients.
+name doesn't start with `__`.
+
+With `@lexical/yjs`, also exclude that field, or its value is sent to other
+clients. Pass this to `CollaborationPlugin`, with an entry for each subclass too:
+
+```tsx
+excludedProperties={new Map([[CacheNode, new Set(['cache'])]])}
+```
 
 ### When you don't need it
 
