@@ -151,6 +151,15 @@ function findFirstMatch(
 
 const PUNCTUATION_OR_SPACE = /[.,;\s]/;
 
+type TextNodePredicate = (node: TextNode) => boolean;
+
+function isExcludedTextNode(
+  node: TextNode,
+  excludeTextNodes: TextNodePredicate[],
+): boolean {
+  return excludeTextNodes.some(pred => pred(node));
+}
+
 function isSeparator(char: string, separatorRegex: RegExp): boolean {
   return separatorRegex.test(char);
 }
@@ -363,6 +372,7 @@ function $handleLinkCreation(
   matchers: LinkMatcher[],
   onChange: ChangeHandler,
   separatorRegex: RegExp,
+  excludeTextNodes: TextNodePredicate[],
 ): void {
   // Early return if any node is already part of an AutoLinkNode (idempotency check)
   for (const node of nodes) {
@@ -407,7 +417,11 @@ function $handleLinkCreation(
           break;
         }
       }
-      if (alreadyLinked) {
+      // Skip a match that touches a text node excluded by excludeTextNodes
+      if (
+        alreadyLinked ||
+        matchingNodes.some(node => isExcludedTextNode(node, excludeTextNodes))
+      ) {
         invalidMatchEnd += matchEnd;
         text = text.substring(matchEnd);
         continue;
@@ -439,13 +453,18 @@ function handleLinkEdit(
   matchers: LinkMatcher[],
   onChange: ChangeHandler,
   separatorRegex: RegExp,
+  excludeTextNodes: TextNodePredicate[],
 ): void {
-  // Check children are simple text
+  // Check children are simple text and not excluded
   const children = linkNode.getChildren();
   const childrenLength = children.length;
   for (let i = 0; i < childrenLength; i++) {
     const child = children[i];
-    if (!$isTextNode(child) || !child.isSimpleText()) {
+    if (
+      !$isTextNode(child) ||
+      !child.isSimpleText() ||
+      isExcludedTextNode(child, excludeTextNodes)
+    ) {
       replaceWithChildren(linkNode);
       onChange(null, linkNode.getURL());
       return;
@@ -507,6 +526,7 @@ function handleBadNeighbors(
   matchers: LinkMatcher[],
   onChange: ChangeHandler,
   separatorRegex: RegExp,
+  excludeTextNodes: TextNodePredicate[],
 ): void {
   const parent = textNode.getParent();
   const previousSibling = textNode.getPreviousSibling();
@@ -542,8 +562,21 @@ function handleBadNeighbors(
         const combinedText = previousSibling.getTextContent() + text;
         const match = findFirstMatch(combinedText, matchers);
         if (match !== null && match.text === combinedText) {
+          if (isExcludedTextNode(textNode, excludeTextNodes)) {
+            // The combined match touches an excluded text node, so it is
+            // not linked
+            replaceWithChildren(previousSibling);
+            onChange(null, previousSibling.getURL());
+            return;
+          }
           previousSibling.append(textNode);
-          handleLinkEdit(previousSibling, matchers, onChange, separatorRegex);
+          handleLinkEdit(
+            previousSibling,
+            matchers,
+            onChange,
+            separatorRegex,
+            excludeTextNodes,
+          );
           onChange(null, previousSibling.getURL());
         }
       }
@@ -601,6 +634,14 @@ function getTextNodesToMatch(textNode: TextNode): TextNode[] {
 export interface AutoLinkConfig {
   changeHandlers: ChangeHandler[];
   excludeParents: ((parent: ElementNode) => boolean)[];
+  /**
+   * Predicates for text nodes that must not be auto-linked, the text-level
+   * counterpart of `excludeParents`. A match that touches a text node for
+   * which any predicate returns true is not linked, and matching continues
+   * after it. For example, `[node => node.hasFormat('code')]` leaves inline
+   * code alone. Defaults to `[]`.
+   */
+  excludeTextNodes?: ((node: TextNode) => boolean)[];
   matchers: LinkMatcher[];
   /**
    * The regular expression used to determine whether surrounding
@@ -613,6 +654,7 @@ export interface AutoLinkConfig {
 const defaultConfig: AutoLinkConfig = {
   changeHandlers: [],
   excludeParents: [],
+  excludeTextNodes: [],
   matchers: [],
   separatorRegex: PUNCTUATION_OR_SPACE,
 };
@@ -626,6 +668,7 @@ export function registerAutoLink(
     matchers,
     changeHandlers,
     excludeParents,
+    excludeTextNodes = [],
     separatorRegex = PUNCTUATION_OR_SPACE,
   } = config;
   const onChange: ChangeHandler = (url, prevUrl) => {
@@ -638,7 +681,13 @@ export function registerAutoLink(
       const parent = textNode.getParentOrThrow();
       const previous = textNode.getPreviousSibling();
       if ($isAutoLinkNode(parent)) {
-        handleLinkEdit(parent, matchers, onChange, separatorRegex);
+        handleLinkEdit(
+          parent,
+          matchers,
+          onChange,
+          separatorRegex,
+          excludeTextNodes,
+        );
       } else if (
         !$isLinkNode(parent) &&
         !excludeParents.some(pred => pred(parent))
@@ -654,10 +703,17 @@ export function registerAutoLink(
             matchers,
             onChange,
             separatorRegex,
+            excludeTextNodes,
           );
         }
 
-        handleBadNeighbors(textNode, matchers, onChange, separatorRegex);
+        handleBadNeighbors(
+          textNode,
+          matchers,
+          onChange,
+          separatorRegex,
+          excludeTextNodes,
+        );
       }
     }),
     editor.registerCommand(
@@ -692,18 +748,23 @@ export function registerAutoLink(
  * balancing) and {@link autoLinkEmailMatcher} (email addresses). To build
  * a custom matcher from a RegExp, see {@link createLinkMatcherWithRegExp}.
  *
- * The given `matchers` and `changeHandlers` will be merged by
- * concatenating the configured arrays.
+ * The given `matchers`, `changeHandlers`, `excludeParents` and
+ * `excludeTextNodes` will be merged by concatenating the configured arrays.
  */
 export const AutoLinkExtension = defineExtension({
   config: defaultConfig,
   dependencies: [AutoLinkAnnounceExtension, LinkExtension],
   mergeConfig(config, overrides) {
     const merged = shallowMergeConfig(config, overrides);
-    for (const k of ['matchers', 'changeHandlers', 'excludeParents'] as const) {
+    for (const k of [
+      'matchers',
+      'changeHandlers',
+      'excludeParents',
+      'excludeTextNodes',
+    ] as const) {
       const v = overrides[k];
       if (Array.isArray(v)) {
-        (merged[k] as unknown[]) = [...config[k], ...v];
+        (merged[k] as unknown[]) = [...(config[k] || []), ...v];
       }
     }
     return merged;
