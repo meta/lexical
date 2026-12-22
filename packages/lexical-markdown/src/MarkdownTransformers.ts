@@ -16,8 +16,10 @@ import {
 import {
   $createListItemNode,
   $createListNode,
+  $isBlockListItem,
   $isListItemNode,
   $isListNode,
+  $isWrapperListItemNode,
   ListItemNode,
   ListNode,
   type ListType,
@@ -789,12 +791,47 @@ const $listExport = (
   exportChildren: (node: ElementNode) => string,
   depth: number,
   selection?: BaseSelection | null,
+  exportBlocks?: (node: ElementNode) => string,
 ): string => {
   const output = [];
   const children = listNode.getChildren();
   let index = 0;
+  // The column the previous item's content starts at, where a block item it
+  // owns is written.
+  let contentColumn: number | null = null;
   for (const listItemNode of children) {
     if ($isListItemNode(listItemNode)) {
+      // A block item (a table or code block the item before it holds, see
+      // ListConfig.blockItemTypes in @lexical/list) is written under that
+      // item, indented to its content, as Markdown nests a block in an item.
+      if (
+        exportBlocks !== undefined &&
+        contentColumn !== null &&
+        $isBlockListItem(listItemNode)
+      ) {
+        if (
+          selection &&
+          !listItemNode.getChildren().some(child => child.isSelected(selection))
+        ) {
+          continue;
+        }
+        // Only a code block is read back from under its item (the CODE
+        // transformer); any other block (a table) is written at the margin,
+        // between the items, where the import reads it as a block of its
+        // own, as it was before block items.
+        if (!$isCodeNode(listItemNode.getFirstChild())) {
+          output.push('\n' + exportBlocks(listItemNode) + '\n');
+          continue;
+        }
+        const pad = ' '.repeat(contentColumn);
+        output.push(
+          exportBlocks(listItemNode)
+            .split('\n')
+            .map(line => (line === '' ? line : pad + line))
+            .join('\n'),
+        );
+        continue;
+      }
       if (listItemNode.getChildrenSize() === 1) {
         const firstChild = listItemNode.getFirstChild();
         if ($isListNode(firstChild)) {
@@ -803,6 +840,7 @@ const $listExport = (
             exportChildren,
             depth + 1,
             selection,
+            exportBlocks,
           );
           if (nestedResult) {
             output.push(nestedResult);
@@ -831,6 +869,7 @@ const $listExport = (
         childrenText = childrenText.replace(/^(\s{0,3}\d+)(\.\s)/, '$1\\$2');
       }
       output.push(indent + prefix + childrenText);
+      contentColumn = indent.length + $contentPrefixLength(listNode, index);
       index++;
     }
   }
@@ -1053,6 +1092,99 @@ function $getSelectedCodeTextContent(
     : node.getTextContent();
 }
 
+/**
+ * The column where the content of `list`'s last item starts, as `$listExport`
+ * writes it at `depth`, or null when the list has no item of its own.
+ */
+function $lastItemContentColumn(list: ListNode, depth: number): number | null {
+  let count = 0;
+  let last: ListItemNode | null = null;
+  for (const child of list.getChildren()) {
+    if ($isListItemNode(child) && !$isWrapperListItemNode(child)) {
+      last = child;
+      count++;
+    }
+  }
+  if (last === null) {
+    return null;
+  }
+  return depth * LIST_INDENT_SIZE + $contentPrefixLength(list, count - 1);
+}
+
+/**
+ * Where an item's content starts after its marker, as CommonMark reads a list
+ * item: after the number or bullet and one space. A task item's `[ ] ` is the
+ * start of its first paragraph (GFM), not part of the marker. `index` is the
+ * item's position among the list's items (a number's width depends on it).
+ */
+function $contentPrefixLength(list: ListNode, index: number): number {
+  const listType = list.getListType();
+  if (listType === 'number') {
+    const n = list.getStart() + index;
+    return `${n}. `.length;
+  }
+  return ($getState(list, listMarkerState) + ' ').length;
+}
+
+/**
+ * On import, a block indented under a list's last item (as `$listExport`
+ * writes a block item, see ListConfig.blockItemTypes in @lexical/list) goes
+ * back into that list as a block item of that item. As CommonMark reads a
+ * list item, a line belongs to the item when it is indented at least to the
+ * item's content column (the columns the import placed the list's own lines
+ * by); the deepest nested item it reaches owns it. Only a block directly
+ * under the item is read back: one after a blank line follows the list.
+ * Returns false (and changes nothing) where there is no such item, or the
+ * editor's lists do not keep that kind of block.
+ */
+function $appendAsBlockItem(
+  rootNode: ElementNode,
+  block: LexicalNode,
+  column: number,
+): boolean {
+  const top = rootNode.getLastChild();
+  if (!$isListNode(top)) {
+    return false;
+  }
+  // The content columns of the levels this import left open, as the list
+  // lines themselves were placed by (two spaces under `- a`, three under
+  // `1. a`); outside an import, or for a list it did not place, the columns
+  // `$listExport` writes.
+  const open = importListColumns;
+  const columnOf = (list: ListNode, depth: number): number | null =>
+    open !== null && depth < open.length
+      ? open[depth]
+      : $lastItemContentColumn(list, depth);
+  const first = columnOf(top, 0);
+  if (first === null || column < first) {
+    return false;
+  }
+  let list: ListNode = top;
+  for (let depth = 1; ; depth++) {
+    const last: LexicalNode | null = list.getLastChild();
+    const nested: LexicalNode | null = $isListItemNode(last)
+      ? last.getFirstChild()
+      : null;
+    if (!$isListNode(nested)) {
+      break;
+    }
+    const nestedColumn = columnOf(nested, depth);
+    if (nestedColumn === null || column < nestedColumn) {
+      break;
+    }
+    list = nested;
+  }
+  // splice, not append: ListItemNode.append unwraps a paragraph.
+  const item = $createListItemNode();
+  item.splice(0, 0, [block]);
+  if (!$isBlockListItem(item)) {
+    block.remove();
+    return false;
+  }
+  list.append(item);
+  return true;
+}
+
 export const CODE: MultilineElementTransformer = {
   dependencies: [CodeNode],
   export: (node: LexicalNode, _exportChildren, selection) => {
@@ -1233,7 +1365,17 @@ export const CODE: MultilineElementTransformer = {
       // list, not spread: a block can hold more nodes than a call takes
       // arguments.
       codeBlockNode.splice(0, 0, $generateNodesFromRawText(code));
-      rootNode.append(codeBlockNode);
+      if (!(
+        isImport &&
+        $appendAsBlockItem(
+          rootNode,
+          codeBlockNode,
+          // The fence's column, a tab counted as CommonMark counts it.
+          getColumn(startMatch[1] ? startMatch[1].slice(0, fenceIndent) : ''),
+        )
+      )) {
+        rootNode.append(codeBlockNode);
+      }
     } else if (children) {
       if (!isImport && $isUnreplaceableBlock(rootNode)) {
         return false;
@@ -1249,9 +1391,9 @@ export const CODE: MultilineElementTransformer = {
 
 export const UNORDERED_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: UNORDERED_LIST_REGEX,
@@ -1262,9 +1404,9 @@ export const UNORDERED_LIST: ElementTransformer = {
 
 export const CHECK_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: CHECK_LIST_REGEX,
@@ -1275,9 +1417,9 @@ export const CHECK_LIST: ElementTransformer = {
 
 export const ORDERED_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: ORDERED_LIST_REGEX,

@@ -41,6 +41,7 @@ import {
   $createListItemNode,
   $createListNode,
   $getTaskListItemChecked,
+  $isBlockListItem,
   $isListItemNode,
   $isListNode,
   $setTaskListItemChecked,
@@ -346,6 +347,19 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
       // A nested list is represented in Lexical as a ListItemNode whose only
       // child is the nested ListNode, appended as a sibling of this item.
       extraItems.push($append($createListItemNode(), ctx.importNode(child)));
+    } else if (extraItems.length > 0 && child.type !== 'paragraph') {
+      // After a nested list, a block the item may hold as a block item (a
+      // table, a code block: ListConfig.blockItemTypes) stays after that
+      // list, in the order written (CommonMark keeps an item's blocks in
+      // order); any other content goes into the item, as before.
+      const imported = ctx.importNode(child);
+      const blockItem = $append($createListItemNode(), imported);
+      if (imported.length === 1 && $isBlockListItem(blockItem)) {
+        extraItems.push(blockItem);
+      } else {
+        $append(item, blockItem.getChildren());
+        blockItem.remove();
+      }
     } else if (child.type === 'paragraph') {
       const last = item.getLastChild();
       if (last !== null && $breakAfter(last)) {
@@ -355,6 +369,29 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
     } else {
       $append(item, ctx.importNode(child));
     }
+  }
+  // An item that opens with a block it may hold as a block item (a table, a
+  // code block: ListConfig.blockItemTypes) keeps its own number: an empty
+  // item, then the block item, as `2. - a` keeps an empty item before its
+  // nested list. What follows the block in the item starts the next item.
+  const first = item.getFirstChild();
+  if (first !== null && !$isParagraphNode(first) && $isBlockLevelNode(first)) {
+    // The splice helpers, not ListItemNode.append, which unwraps a
+    // paragraph into the item.
+    const blockItem = $append($createListItemNode(), [first]);
+    if ($isBlockListItem(blockItem)) {
+      const empty = $createListItemNode(
+        typeof node.checked === 'boolean' ? node.checked : undefined,
+      );
+      return [
+        empty,
+        blockItem,
+        ...(item.isEmpty() ? [] : [item]),
+        ...extraItems,
+      ];
+    }
+    // Not a block item: back where it was.
+    $prepend(item, [first]);
   }
   return [item, ...extraItems];
 };
@@ -646,6 +683,12 @@ function $exportListNode(node: ListNode, ctx: MdastExportContext): List {
           type: 'listItem',
         });
       }
+      continue;
+    }
+    // A block item (a table or code block an item held, see
+    // `$isBlockListItem`) belongs to the item before it, as it was written.
+    if (previousItem && $isBlockListItem(child)) {
+      previousItem.children.push(...ctx.exportBlocks(child));
       continue;
     }
     const item: ListItem = {

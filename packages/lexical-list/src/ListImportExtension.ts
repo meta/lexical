@@ -16,9 +16,11 @@ import {
   sel,
 } from '@lexical/html';
 import {
+  $copyNode,
   $createLineBreakNode,
   $getEditor,
   $isElementNode,
+  $isLineBreakNode,
   $isParagraphNode,
   $setDirectionFromDOM,
   $setFormatFromDOM,
@@ -32,6 +34,7 @@ import {
   type ListItemNode,
 } from './LexicalListItemNode';
 import {$createListNode, $isListNode, type ListNode} from './LexicalListNode';
+import {$canBeBlockListItemChild} from './utils';
 
 /**
  * Mirrors the legacy `isDomChecklist` heuristic from
@@ -63,12 +66,48 @@ function $normalizeListChildren(
     if ($isListItemNode(child)) {
       out.push(child);
       const innerChildren = child.getChildren();
-      if (innerChildren.length > 1) {
+      if (
+        innerChildren.length === 1 &&
+        $canBeBlockListItemChild(innerChildren[0])
+      ) {
+        // An <li> holding only a block keeps its number: an empty item, then
+        // the block item, as the Markdown import does.
+        out.pop();
+        out.push($copyNode(child), child);
+      } else if (innerChildren.length > 1) {
+        // A block the item may hold as a block item (a table, a code block:
+        // ListConfig.blockItemTypes) splits it where it stands: the block in
+        // an item of its own, what follows it in a copy of the item.
+        const made: ListItemNode[] = [child];
+        let tail: ListItemNode | null = null;
+        let split = false;
         for (const inner of innerChildren) {
           if ($isListNode(inner)) {
-            out.push(listNode.createListItemNode().append(inner));
+            made.push(listNode.createListItemNode().append(inner));
+          } else if ($canBeBlockListItemChild(inner)) {
+            made.push(listNode.createListItemNode().append(inner));
+            tail = null;
+            split = true;
+          } else if (tail !== null) {
+            tail.append(inner);
+          } else if (split) {
+            tail = $copyNode(child).append(inner);
+            made.push(tail);
           }
         }
+        if (split) {
+          // The line breaks the flattening put beside each block.
+          for (const item of made) {
+            for (const edge of [item.getFirstChild(), item.getLastChild()]) {
+              if ($isLineBreakNode(edge) && item.getChildrenSize() > 1) {
+                edge.remove();
+              }
+            }
+          }
+        }
+        // An item that opened with the block is left empty and stays, so the
+        // block keeps the item's number, as the Markdown import does.
+        out.push(...made.slice(1));
       }
     } else {
       out.push(listNode.createListItemNode().append(child));
@@ -159,7 +198,9 @@ function $liftFormatFromSingleParagraph(
  */
 function $flattenListItemBlocks(children: LexicalNode[]): LexicalNode[] {
   const $isBoundary = (node: LexicalNode): boolean =>
-    $isBlockLevel(node) && !$isListNode(node);
+    $isBlockLevel(node) &&
+    !$isListNode(node) &&
+    !$canBeBlockListItemChild(node);
   if (!children.some($isBoundary)) {
     return children;
   }

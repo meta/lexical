@@ -16,6 +16,7 @@ import {
   $findMatchingParent,
   $getChildCaretAtIndex,
   $getEditor,
+  $getNodeByKey,
   $getSelection,
   $getSlotHost,
   $isBlockContainer,
@@ -49,7 +50,9 @@ import {
   $getAllListItems,
   $getNewListStart,
   $getTopListNode,
+  $isBlockListItem,
   $isNestedListNode,
+  $isWrapperListItemNode,
   $removeHighestEmptyListParent,
 } from './utils';
 
@@ -475,11 +478,20 @@ export function $removeList(): void {
       if ($getSlotHost(listNode) !== null) {
         continue;
       }
-      let insertionPoint: ListNode | ParagraphNode = listNode;
+      let insertionPoint: LexicalNode = listNode;
 
       const listItems = $getAllListItems(listNode);
 
       for (const listItemNode of listItems) {
+        // A block item's block (a table, a code block) stands on its own,
+        // not inside a paragraph.
+        if ($isBlockListItem(listItemNode)) {
+          const block = listItemNode.getFirstChildOrThrow();
+          insertionPoint.insertAfter(block);
+          insertionPoint = block;
+          listItemNode.remove();
+          continue;
+        }
         const paragraph = $createParagraphNode()
           .setTextStyle(selection.style)
           .setTextFormat(selection.format);
@@ -545,7 +557,7 @@ export function updateChildrenListItemValue(list: ListNode): void {
       if (isNotChecklist && child.getLatest().__checked != null) {
         child.setChecked(undefined);
       }
-      if (!$isListNode(child.getFirstChild())) {
+      if (!$isWrapperListItemNode(child)) {
         value++;
       }
     }
@@ -574,6 +586,15 @@ export function mergeNextSiblingListIfSameType(list: ListNode): void {
  * @param listItemNode - The ListItemNode to be indented.
  */
 export function $handleIndent(listItemNode: ListItemNode): void {
+  // A block item moves with the item it belongs to (an indent of a range
+  // indents that item too), never on its own.
+  if ($isWrapperListItemNode(listItemNode)) {
+    return;
+  }
+  $moveWithBlockItems(listItemNode, () => $indentItem(listItemNode));
+}
+
+function $indentItem(listItemNode: ListItemNode): void {
   // go through each node and decide where to move it.
   const removed = new Set<NodeKey>();
 
@@ -644,12 +665,66 @@ export function $handleIndent(listItemNode: ListItemNode): void {
 }
 
 /**
+ * Runs `$move` (an indent or outdent of `listItemNode`) with the block items
+ * that follow the item (see `$isBlockListItem`), which belong to it, taken
+ * out first and put back after it where it lands.
+ */
+function $moveWithBlockItems(
+  listItemNode: ListItemNode,
+  $move: () => void,
+): void {
+  const owned: ListItemNode[] = [];
+  if (!$isBlockListItem(listItemNode)) {
+    for (
+      let next = listItemNode.getNextSibling();
+      $isListItemNode(next) && $isBlockListItem(next);
+      next = next.getNextSibling()
+    ) {
+      owned.push(next);
+    }
+  }
+  // Taking the block items out moves a selection point in one of them onto
+  // the item before it: keep the points, to put them back after.
+  const selection = $getSelection();
+  const points = $isRangeSelection(selection)
+    ? [selection.anchor, selection.focus].map(
+        point => [point.key, point.offset, point.type] as const,
+      )
+    : null;
+  for (const item of owned) {
+    item.remove(true);
+  }
+  $move();
+  let after: ListItemNode = listItemNode;
+  for (const item of owned) {
+    after.insertAfter(item);
+    after = item;
+  }
+  const now = $getSelection();
+  if (points !== null && owned.length > 0 && $isRangeSelection(now)) {
+    const [[aKey, aOffset, aType], [fKey, fOffset, fType]] = points;
+    if ($getNodeByKey(aKey) !== null && $getNodeByKey(fKey) !== null) {
+      now.anchor.set(aKey, aOffset, aType);
+      now.focus.set(fKey, fOffset, fType);
+    }
+  }
+}
+
+/**
  * Removes an indent by removing an empty ListNode/ListItemNode chain. An indented ListItemNode
  * has a great grandparent node of type ListNode, which is where the ListItemNode will reside
  * within as a child.
  * @param listItemNode - The ListItemNode to remove the indent (outdent).
  */
 export function $handleOutdent(listItemNode: ListItemNode): void {
+  // As for an indent: a block item moves with the item it belongs to.
+  if ($isBlockListItem(listItemNode)) {
+    return;
+  }
+  $moveWithBlockItems(listItemNode, () => $outdentItem(listItemNode));
+}
+
+function $outdentItem(listItemNode: ListItemNode): void {
   // go through each node and decide where to move it.
 
   if ($isNestedListNode(listItemNode)) {

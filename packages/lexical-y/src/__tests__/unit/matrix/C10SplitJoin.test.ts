@@ -35,6 +35,7 @@
 //
 // MATRIX_FULL=1 runs 40 seeds per target (default 3).
 
+import {$isBlockListItem} from '@lexical/list';
 import * as Y from '@y/y';
 import {
   $createRangeSelection,
@@ -42,6 +43,7 @@ import {
   $getSlot,
   $getSlotNames,
   $isElementNode,
+  $isRootNode,
   $isTextNode,
   $setSelection,
   DecoratorNode,
@@ -570,6 +572,25 @@ describe('C10: no line class is stored as a node of its own in a sequence', () =
       });
       const [a] = peers;
       const kinds = describeStorage(a.editor, a.yBinding!);
+      // A line class held only as a list's block item (a code block, see
+      // ListConfig.blockItemTypes) is kept in its item by the structure, so
+      // it is stored there as a node of its own, as a table in an item is.
+      const blockItemOnly = a.editor.read(() => {
+        const inItem = new Set<string>();
+        const elsewhere = new Set<string>();
+        const visit = (n: LexicalNode) => {
+          if ($isElementNode(n)) {
+            if (!$isRootNode(n)) {
+              ($isBlockListItem(n.getParent()) ? inItem : elsewhere).add(
+                n.getType(),
+              );
+            }
+            n.getChildren().forEach(visit);
+          }
+        };
+        visit($getRoot());
+        return new Set([...inItem].filter(t => !elsewhere.has(t)));
+      });
       const found: string[] = [];
       const walk = (node: Y.Node, where: string) => {
         for (const child of node.toArray()) {
@@ -578,7 +599,11 @@ describe('C10: no line class is stored as a node of its own in a sequence', () =
           }
           const name = child.name ?? '';
           const m = /^[bi]:(.*)$/.exec(name);
-          if (m !== null && kinds[m[1]] === 'line') {
+          if (
+            m !== null &&
+            kinds[m[1]] === 'line' &&
+            !blockItemOnly.has(m[1])
+          ) {
             found.push(`${where} > ${name}`);
           }
           walk(child, `${where} > ${name}`);

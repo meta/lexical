@@ -79,6 +79,8 @@ const VARIANTS: Variant[] = [
   {config: {composing: 'yes'}, name: 'IME composing'},
   {config: {onError: 'log'}, name: 'onError logs, a transform throws'},
   {config: {schemaVersion: 'newer'}, name: 'newer reader', schemaVersion: 2},
+  // The setting every room written before ListConfig.blockItemTypes uses.
+  {config: {listBlockItems: 'off'}, name: 'list block items off'},
 ];
 
 function $texts(): TextNode[] {
@@ -250,6 +252,14 @@ const MODES: BindMode[] = ['binding', 'extension'];
 describe('C1 over marks, batching, IME, onError and schema versions', () => {
   VARIANTS.forEach((variant, v) => {
     DOCS.forEach((shapes, i) => {
+      // A block item is a shape only an editor with the option makes: with it
+      // off, the normalization lifts the block out of its list.
+      if (
+        variant.config.listBlockItems === 'off' &&
+        shapes.some(s => s.name === 'list/number-block-items')
+      ) {
+        return;
+      }
       for (const mode of MODES) {
         const dom = (i + v) % 2 === 0 ? 'jsdom' : 'headless';
         const config = {
