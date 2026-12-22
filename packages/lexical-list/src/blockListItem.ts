@@ -108,25 +108,23 @@ export function $getListItemOfLine(
 /**
  * The fields of a head that the item owns (see `BlockListItemNode`): set on
  * the head, they are moved to the item; the head itself keeps the defaults.
+ *
+ * Normalized, a head holds no alignment, direction or NodeState of its own,
+ * so any it holds was set on it since: it replaces the item's. Its text
+ * format and style are the item's: one that differs from what the head held
+ * in the last committed state was set on the head, and the item takes it;
+ * otherwise the head takes the item's. (The dirty nodes of the transform
+ * pass cannot tell: the item's transform runs in a pass after the head's.)
  */
 function $syncHeadFields(item: ListItemNode, head: ParagraphNode): void {
-  const editor = $getEditor();
-  const headChanged = !editor.getEditorState()._nodeMap.has(head.getKey())
-    ? false
-    : editor._dirtyLeaves.has(head.getKey()) ||
-      editor._dirtyElements.has(head.getKey());
   const h = head.getLatest();
   const i = item.getLatest();
   if (h.__format !== 0) {
-    if (headChanged || i.__format === 0) {
-      item.setFormat(head.getFormatType());
-    }
+    item.setFormat(head.getFormatType());
     head.setFormat('');
   }
   if (h.__dir !== null) {
-    if (headChanged || i.__dir === null) {
-      item.setDirection(head.getDirection());
-    }
+    item.setDirection(head.getDirection());
     head.setDirection(null);
   }
   if (h.__indent !== 0) {
@@ -134,8 +132,15 @@ function $syncHeadFields(item: ListItemNode, head: ParagraphNode): void {
   }
   // NodeState set on the head is the item's (a collaborative binding stores
   // the head as the item's line, which has no state of its own).
-  INTERNAL_$moveNodeState(head, item);
+  INTERNAL_$moveNodeState(head, item, true);
   if (h.__textFormat !== i.__textFormat || h.__textStyle !== i.__textStyle) {
+    const committed = $getEditor()
+      .getEditorState()
+      ._nodeMap.get(head.getKey()) as ParagraphNode | undefined;
+    const headChanged =
+      committed !== undefined &&
+      (committed.__textFormat !== h.__textFormat ||
+        committed.__textStyle !== h.__textStyle);
     if (headChanged) {
       item.setTextFormat(h.__textFormat).setTextStyle(h.__textStyle);
     } else {

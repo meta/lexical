@@ -17,18 +17,27 @@ import {
   $createListItemNode,
   $createListNode,
   $getListItemHead,
+  $handleListInsertParagraph,
   $isListItemNode,
   $isListNode,
+  $removeList,
   type ListItemNode,
 } from '@lexical/list';
-import {$createQuoteNode, $isQuoteNode} from '@lexical/rich-text';
+import {
+  $createHeadingNode,
+  $createQuoteNode,
+  $isQuoteNode,
+} from '@lexical/rich-text';
+import {$setBlocksType} from '@lexical/selection';
 import {allowListItemBlocks__EXPERIMENTAL} from '@lexical/yjs';
 import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
   $isElementNode,
   $isParagraphNode,
+  type ElementNode,
   type LexicalNode,
   type TextNode,
 } from 'lexical';
@@ -98,6 +107,25 @@ function seedList(peer: Peer, texts: string[]): void {
 function sharedOf(version: 1 | 2, list: string): string {
   return version === 1 ? list : `root(${list})`;
 }
+
+/** How many times `part` occurs in `text`. */
+function occurrences(text: string, part: string): number {
+  return text.split(part).length - 1;
+}
+
+/**
+ * The races of the list item blocks gate (a line of an item that a client
+ * without the extension wrote after a block, joined or moved by a block-item
+ * client in an unmarked document) that lose or duplicate what was typed:
+ * a move copies the line, since Yjs has no move (a join replaces the block
+ * with a line break in place).
+ */
+const GATE_COPY_LOSSES: Record<string, string> = {
+  'v2 move and type 10,11':
+    'v2 loses the typing (the line is re-created outside the list)',
+  'v2 move and type 11,10':
+    'v2 loses the typing (the line is re-created outside the list)',
+};
 
 const ORDERS = [
   ['b', 'c'],
@@ -187,63 +215,110 @@ for (const version of [1, 2] as const) {
         expect(structured.localYjsUpdates).toBe(0);
       });
 
-      // A limit (see HeadHolderGate.ts): the join or move copies the line,
-      // so a concurrent edit of it is displaced, lost or duplicated; the
-      // clients still converge.
-      for (const edit of ['both join', 'join and type', 'move and type']) {
+      test('the join replaces the block with a line break in place: undo and redo restore it', () => {
+        const {b, net, old} = textAfterBlock();
+        b.update(() => {
+          $item('a').getChildren().find($isQuoteNode)!.remove();
+        });
+        net.sync();
+        expect(old.describe()).toBe('list(listitem("a" br "b"))');
+        b.undo();
+        net.sync();
+        expect(b.describe()).toBe(
+          'list(listitem(paragraph("a") quote("q") paragraph("b")))',
+        );
+        expect(old.describe()).toBe('list(listitem("a" quote("q") "b"))');
+        b.redo();
+        net.sync();
+        expect(b.describe()).toBe('list(listitem(paragraph("a" br "b")))');
+        expect(old.describe()).toBe('list(listitem("a" br "b"))');
+        const fresh = net.add('f', {blocks: true});
+        net.sync();
+        expect(fresh.describe()).toBe(b.describe());
+        expect(fresh.localYjsUpdates).toBe(0);
+        expect(old.reactiveYjsUpdates).toBe(0);
+        expect(b.reactiveYjsUpdates).toBe(0);
+      });
+
+      // A join replaces the block with a line break in place; a move copies
+      // the line (see HeadHolderGate.ts). Each test asserts that what was
+      // typed (or the line itself) is there exactly once, and a join that
+      // the typing stays in place; the combinations that lose it are marked
+      // `test.fails`, with the loss named in GATE_COPY_LOSSES.
+      for (const edit of [
+        'both join',
+        'join and type',
+        'move and type',
+      ] as const) {
         for (const ids of [
           [10, 11],
           [11, 10],
         ]) {
-          test(`a concurrent edit of a line that is joined or moved converges (${edit}, ids ${ids})`, () => {
-            const net = createNetwork(version);
-            const old = net.add('o');
-            seedList(old, ['a']);
-            old.update(() =>
-              $item('a').append(
-                $createQuoteNode().append($createTextNode('q')),
-                $createTextNode('bee'),
-              ),
-            );
-            const b = net.add('b', {blocks: true, clientID: ids[0]});
-            const c = net.add('c', {blocks: true, clientID: ids[1]});
-            net.sync();
-            for (const peer of net.peers) {
-              peer.online = false;
-            }
-            const $removeQuote = () =>
-              $item('a').getChildren().find($isQuoteNode)!.remove();
-            const $type = () => $text('bee').select(3, 3).insertText('!');
-            if (edit === 'both join') {
-              b.update($removeQuote);
-              c.update($removeQuote);
-            } else if (edit === 'join and type') {
-              b.update($removeQuote);
-              c.update($type);
-            } else {
-              b.update(() => {
-                const line = $item('a').getLastChildOrThrow();
-                if ($isParagraphNode(line)) {
-                  line.setFormat('center');
-                }
-              });
-              c.update($type);
-            }
-            for (const peer of net.peers) {
-              peer.online = true;
-            }
-            net.sync();
-            expect(c.describe()).toBe(b.describe());
-            expect(c.shared()).toBe(b.shared());
-            expect(old.shared()).toBe(b.shared());
-            const freshBlocks = net.add('d', {blocks: true});
-            const freshInline = net.add('e');
-            net.sync();
-            expect(freshBlocks.describe()).toBe(b.describe());
-            expect(freshInline.describe()).toBe(old.describe());
-            expect(freshBlocks.localYjsUpdates).toBe(0);
-            expect(freshInline.localYjsUpdates).toBe(0);
-          });
+          const loss = GATE_COPY_LOSSES[`v${version} ${edit} ${ids}`];
+          (loss === undefined ? test : test.fails)(
+            `a concurrent edit of a line that is joined or moved is kept once (${edit}, ids ${ids})${loss === undefined ? '' : `: fails, ${loss}`}`,
+            () => {
+              const net = createNetwork(version);
+              const old = net.add('o');
+              seedList(old, ['a']);
+              old.update(() =>
+                $item('a').append(
+                  $createQuoteNode().append($createTextNode('q')),
+                  $createTextNode('bee'),
+                ),
+              );
+              const b = net.add('b', {blocks: true, clientID: ids[0]});
+              const c = net.add('c', {blocks: true, clientID: ids[1]});
+              net.sync();
+              for (const peer of net.peers) {
+                peer.online = false;
+              }
+              const $removeQuote = () =>
+                $item('a').getChildren().find($isQuoteNode)!.remove();
+              const $type = () => $text('bee').select(2, 2).insertText('!');
+              if (edit === 'both join') {
+                b.update($removeQuote);
+                c.update($removeQuote);
+              } else if (edit === 'join and type') {
+                b.update($removeQuote);
+                c.update($type);
+              } else {
+                b.update(() => {
+                  const line = $item('a').getLastChildOrThrow();
+                  if ($isParagraphNode(line)) {
+                    line.setFormat('center');
+                  }
+                });
+                c.update($type);
+              }
+              for (const peer of net.peers) {
+                peer.online = true;
+              }
+              net.sync();
+              // The clients converge, whatever is kept.
+              expect(c.describe()).toBe(b.describe());
+              expect(c.shared()).toBe(b.shared());
+              expect(old.shared()).toBe(b.shared());
+              const freshBlocks = net.add('d', {blocks: true});
+              const freshInline = net.add('e');
+              net.sync();
+              expect(freshBlocks.describe()).toBe(b.describe());
+              expect(freshInline.describe()).toBe(old.describe());
+              expect(freshBlocks.localYjsUpdates).toBe(0);
+              expect(freshInline.localYjsUpdates).toBe(0);
+              // Kept exactly once: the line, and what was typed in it.
+              const text = b.editor.read(() => $getRoot().getTextContent());
+              if (edit !== 'both join') {
+                expect(occurrences(text, '!')).toBe(1);
+              }
+              expect(occurrences(text.replace('!', ''), 'bee')).toBe(1);
+              if (edit === 'join and type') {
+                // A join replaces the block with a line break in place, so
+                // the typing stays where it was typed.
+                expect(text).toContain('a\nbe!e');
+              }
+            },
+          );
         }
       }
 
@@ -393,5 +468,150 @@ for (const version of [1, 2] as const) {
       expect(b.describe()).toBe(expected);
       expect(net.peers[1].describe()).toBe(expected);
     });
+  });
+}
+
+// Races on an item's blocks in a marked document, compared with @lexical/y.
+// Each test asserts that what the collaborator typed or added is there exactly
+// once after the clients converge; the races that lose it are marked
+// `test.fails`, with the loss named. Yjs has no move: a block that leaves its
+// item (the item turned into other blocks) is re-created, and typing in a
+// block a peer removes is lost (delete wins).
+type BlockRace = {
+  $a: () => void;
+  $b: () => void;
+  $blocks: () => ElementNode[];
+  /** What the collaborator typed or added, as text, to be there once. */
+  kept: string;
+  /** How the race loses it, when it does (the test is `test.fails`). */
+  loss?: string;
+};
+
+const $blockItem = (head: string, ...blocks: ElementNode[]): ListItemNode =>
+  $createListItemNode().splice(0, 0, [
+    $createParagraphNode().append($createTextNode(head)),
+    ...blocks,
+  ]);
+
+/** The second item of the first list. */
+function $second(): ListItemNode {
+  const list = $getRoot().getFirstChildOrThrow();
+  const item = $isElementNode(list) ? list.getChildAtIndex(1) : null;
+  if (!$isListItemNode(item)) {
+    throw new Error('Expected a second item');
+  }
+  return item;
+}
+
+function $blockOfSecond(): ElementNode {
+  const block = $second().getChildAtIndex(1);
+  if (!$isElementNode(block)) {
+    throw new Error('Expected a block');
+  }
+  return block;
+}
+
+const BLOCK_RACES: Record<string, () => BlockRace> = {
+  '$removeList while a peer types in a block of the item': () => ({
+    $a: () => {
+      $getListItemHead($second())!.select(2, 2);
+      $removeList();
+    },
+    $b: () => $text('foobar').select(3, 3).insertText('!'),
+    $blocks: () => [$createParagraphNode().append($createTextNode('foobar'))],
+    kept: 'foo!bar',
+    loss: 'the block is re-created outside the list, without the typing',
+  }),
+  'Enter in an empty last block (out of the item) while a peer types in it':
+    () => ({
+      $a: () => {
+        $blockOfSecond().selectStart();
+        $handleListInsertParagraph();
+      },
+      $b: () => $blockOfSecond().append($createTextNode('!')),
+      $blocks: () => [$createParagraphNode()],
+      kept: '!',
+      loss: 'the block is removed (delete wins), with the typing in it',
+    }),
+  "a heading for the item's text while a peer types in a block of it": () => ({
+    $a: () => {
+      $getListItemHead($second())!.select(2, 2);
+      $setBlocksType($getSelection(), () => $createHeadingNode('h1'));
+    },
+    $b: () => $text('foobar').select(3, 3).insertText('!'),
+    $blocks: () => [$createParagraphNode().append($createTextNode('foobar'))],
+    kept: 'foo!bar',
+    loss: 'the block is re-created outside the list, without the typing',
+  }),
+  'removing an empty last block (as Backspace in it does) while a peer types in it':
+    () => ({
+      $a: () => {
+        const block = $blockOfSecond();
+        $getListItemHead($second())!.selectEnd();
+        block.remove();
+      },
+      $b: () => $blockOfSecond().append($createTextNode('!')),
+      $blocks: () => [$createParagraphNode()],
+      kept: '!',
+      loss: 'the block is removed (delete wins), with the typing in it',
+    }),
+  'removing the last block while a peer adds a heading': () => ({
+    $a: () => $blockOfSecond().remove(),
+    $b: () =>
+      $second().append(
+        $createHeadingNode('h2').append($createTextNode('PEER')),
+      ),
+    $blocks: () => [$createParagraphNode().append($createTextNode('foobar'))],
+    kept: 'PEER',
+  }),
+};
+
+for (const version of [1, 2] as const) {
+  describe(`collab v${version}: races on an item's blocks (marked document)`, () => {
+    for (const [name, race] of Object.entries(BLOCK_RACES)) {
+      for (const ids of [
+        [1, 2],
+        [2, 1],
+      ]) {
+        const {loss} = race();
+        (loss === undefined ? test : test.fails)(
+          `${name} keeps it (ids ${ids})${loss === undefined ? '' : `: fails, ${loss}`}`,
+          () => {
+            const {$a, $b, $blocks, kept} = race();
+            const net = createNetwork(version);
+            const a = net.add('a', {blocks: true, clientID: ids[0]});
+            allowListItemBlocks__EXPERIMENTAL(a.sharedRoot);
+            a.update(() => {
+              $getRoot()
+                .clear()
+                .append(
+                  $createListNode('bullet').append(
+                    $blockItem('first'),
+                    $blockItem('head', ...$blocks()),
+                  ),
+                );
+            });
+            const b = net.add('b', {blocks: true, clientID: ids[1]});
+            net.sync();
+            a.online = false;
+            b.online = false;
+            a.update($a);
+            b.update($b);
+            a.online = true;
+            b.online = true;
+            net.sync();
+            // The clients converge, whatever is kept.
+            expect(b.describe()).toBe(a.describe());
+            const fresh = net.add('f', {blocks: true});
+            net.sync();
+            expect(fresh.describe()).toBe(a.describe());
+            expect(fresh.localYjsUpdates).toBe(0);
+            // Kept exactly once.
+            const text = a.editor.read(() => $getRoot().getTextContent());
+            expect(occurrences(text, kept)).toBe(1);
+          },
+        );
+      }
+    }
   });
 }

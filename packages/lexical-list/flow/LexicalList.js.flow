@@ -128,6 +128,8 @@ declare export function $removeList(): void;
 declare export var INSERT_UNORDERED_LIST_COMMAND: LexicalCommand<void>;
 declare export var INSERT_ORDERED_LIST_COMMAND: LexicalCommand<void>;
 declare export var INSERT_CHECK_LIST_COMMAND: LexicalCommand<void>;
+/** @experimental */
+declare export var INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND: LexicalCommand<void>;
 declare export var REMOVE_LIST_COMMAND: LexicalCommand<void>;
 
 export type SerializedListItemNode = SerializedElementNode & {

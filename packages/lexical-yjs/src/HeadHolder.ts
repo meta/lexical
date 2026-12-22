@@ -39,6 +39,14 @@
  * cannot store. Two flat lines are never adjacent: they would read back as
  * one. In a document not marked for blocks in items, the gate
  * (HeadHolderGate.ts) keeps a line from being stored as a block.
+ *
+ * Unsafe under concurrent edits (Yjs has no move): turning an item that
+ * holds blocks into other blocks ($removeList, $setBlocksType on its head)
+ * re-creates its head and blocks outside the list, so what a peer types in
+ * them at the same moment is lost. Typing in a block a peer removes (Enter
+ * or Backspace in an empty last block) is lost too (delete wins). A holder
+ * is never removed because its blocks are, so blocks a peer adds to it
+ * concurrently are kept.
  */
 
 import type {BaseBinding} from './Bindings';
@@ -170,6 +178,29 @@ export function $isPlainLine(node: ElementNode): boolean {
     (unknown === undefined || Object.keys(unknown).length === 0) &&
     known.size === 0
   );
+}
+
+/**
+ * Give `head`, a flat head of `holder`, the holder's text format and style,
+ * which a holder of a head owns (see HeadHolder.ts).
+ */
+export function $mirrorHolderTextFormat(
+  holder: ElementNode,
+  head: ElementNode | null,
+): void {
+  if (head === null) {
+    return;
+  }
+  const {__textFormat, __textStyle} = holder.getLatest();
+  const latest = head.getLatest();
+  if (
+    latest.__textFormat !== __textFormat ||
+    latest.__textStyle !== __textStyle
+  ) {
+    const writable = head.getWritable();
+    writable.__textFormat = __textFormat;
+    writable.__textStyle = __textStyle;
+  }
 }
 
 /** Whether `node` is an element of the head's type. */

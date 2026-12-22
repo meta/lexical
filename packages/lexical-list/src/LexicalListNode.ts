@@ -50,7 +50,10 @@ import {
 } from './formatList';
 import {GENERATED_LIST} from './LexicalListGeneratedJSON';
 import {$adoptTaskListItem, ListItemNode} from './LexicalListItemNode';
-import {$normalizeImportedListItems} from './listItemImport';
+import {
+  $normalizeImportedListItems,
+  getListItemCheckedFromDOM,
+} from './listItemImport';
 import {$getListDepth} from './utils';
 
 function $structureMerges(list: ListNode): boolean {
@@ -432,7 +435,10 @@ function isDomChecklist(domNode: HTMLElement) {
   }
   // if children are checklist items, the node is a checklist ul. Applicable for googledoc checklist pasting.
   for (const child of domNode.childNodes) {
-    if (isHTMLElement(child) && child.hasAttribute('aria-checked')) {
+    if (
+      isHTMLElement(child) &&
+      getListItemCheckedFromDOM(child) !== undefined
+    ) {
       return true;
     }
   }

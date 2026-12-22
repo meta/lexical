@@ -9,17 +9,35 @@
 import {effect, namedSignals} from '@lexical/extension';
 import {CoreImportExtension, DOMImportExtension} from '@lexical/html';
 import {
+  $addUpdateTag,
+  $findMatchingParent,
   $getNodeByKey,
+  $getSelection,
+  $hasUpdateTag,
   $isElementNode,
+  $isNodeSelection,
+  $isParagraphNode,
+  $isRangeSelection,
+  COMMAND_PRIORITY_LOW,
   configExtension,
+  createCommand,
   defineExtension,
+  type ElementNode,
+  FORMAT_ELEMENT_COMMAND,
+  HISTORY_MERGE_TAG,
+  HISTORY_PUSH_TAG,
+  type LexicalCommand,
   type LexicalEditor,
   mergeRegister,
   type NodeKey,
   safeCast,
 } from 'lexical';
 
-import {getCheckboxControl} from './blockListItem';
+import {
+  $isBlockListItemNode,
+  $isListItemHead,
+  getCheckboxControl,
+} from './blockListItem';
 import {registerCheckList} from './checkList';
 import {
   $createBlockListItemNode,
@@ -100,6 +118,17 @@ export const CheckListExtension = defineExtension({
 });
 
 /**
+ * Insert an empty paragraph after the current paragraph in the same list
+ * item and move the caret into it. {@link ListItemBlocksExtension} handles
+ * this only for a collapsed selection in a paragraph directly under the
+ * item (its head or a later paragraph). The paragraph is never split.
+ *
+ * @experimental
+ */
+export const INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND: LexicalCommand<void> =
+  createCommand('INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND');
+
+/**
  * Makes every list item of the editor a {@link BlockListItemNode}, one that
  * holds blocks: its text in a paragraph, its head, then any blocks the item
  * holds (more paragraphs, a table, a code block, a quote):
@@ -114,8 +143,9 @@ export const CheckListExtension = defineExtension({
  * JSON saved afterwards holds that paragraph; an editor without this
  * extension reads it as it reads any paragraph in a list item.
  *
- * Collaboration: `@lexical/y` stores these items exactly as it stores a list
- * item's text and blocks, so rooms need no migration. `@lexical/yjs` (collab
+ * Collaboration: `@lexical/y` stores an item without extra blocks as it stores
+ * any list item, so rooms need no migration; once an item holds a block,
+ * clients without this extension open the room read only. `@lexical/yjs` (collab
  * v1 and v2) stores an item's head paragraph as the item's own content, as it
  * stores the text of an item without this extension, so plain items are
  * stored alike by both kinds of client and existing documents open without a
@@ -139,8 +169,41 @@ export const ListItemBlocksExtension = defineExtension({
       withKlass: BlockListItemNode,
     },
   ],
-  register: editor => registerCheckboxLabels(editor),
+  register: editor =>
+    mergeRegister(
+      registerCheckboxLabels(editor),
+      registerHeadAlignment(editor),
+      editor.registerCommand(
+        INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND,
+        (_, fromEditor) =>
+          fromEditor === editor && $insertParagraphInListItem(),
+        COMMAND_PRIORITY_LOW,
+      ),
+    ),
 });
+
+function $insertParagraphInListItem(): boolean {
+  const selection = $getSelection();
+  if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
+    return false;
+  }
+  // Stop at the nearest shadow root: a paragraph in a table cell belongs
+  // to the cell, not to the item containing the table.
+  const paragraph = selection.anchor.getNode().getTopLevelElement();
+  if (
+    !$isParagraphNode(paragraph) ||
+    !$isBlockListItemNode(paragraph.getParent())
+  ) {
+    return false;
+  }
+  // As for other blocks inserted after a head, an unchanged dirty text
+  // node must not merge this insertion into the preceding typing.
+  if (!$hasUpdateTag(HISTORY_MERGE_TAG)) {
+    $addUpdateTag(HISTORY_PUSH_TAG);
+  }
+  paragraph.insertNewAfter(selection, false).selectStart();
+  return true;
+}
 
 /**
  * Names the checkbox control of each check item that holds blocks by its
@@ -180,5 +243,36 @@ export function registerCheckboxLabels(editor: LexicalEditor): () => void {
       }
     },
     {skipInitialization: false},
+  );
+}
+
+/**
+ * The alignment of an item that holds blocks is the item's: alignment set on
+ * its head moves to the item (its transform), and `FORMAT_ELEMENT_COMMAND`
+ * with the selection in a head also sets it on the item, so that clearing it
+ * (`''`, which leaves the head as it is) clears the item's. The command goes
+ * on to the handler that sets it on the blocks, as without blocks.
+ */
+function registerHeadAlignment(editor: LexicalEditor): () => void {
+  return editor.registerCommand(
+    FORMAT_ELEMENT_COMMAND,
+    format => {
+      const selection = $getSelection();
+      if (!$isRangeSelection(selection) && !$isNodeSelection(selection)) {
+        return false;
+      }
+      for (const node of selection.getNodes()) {
+        const block = $findMatchingParent(
+          node,
+          (parent): parent is ElementNode =>
+            $isElementNode(parent) && !parent.isInline(),
+        );
+        if ($isListItemHead(block)) {
+          (block.getParentOrThrow() as ElementNode).setFormat(format);
+        }
+      }
+      return false;
+    },
+    COMMAND_PRIORITY_LOW,
   );
 }

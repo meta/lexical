@@ -17,6 +17,7 @@ import {
 import invariant from '@lexical/internal/invariant';
 import {
   applyUpdate,
+  ContentAny,
   ContentFormat,
   ContentString,
   ContentType,
@@ -132,6 +133,9 @@ import {
   epochRecordIn,
   isGateKey,
   onYMigrationEpoch,
+  OWNED_LINES,
+  OWNED_LINES_KEY,
+  OWNED_LINES_TYPE_PREFIX,
   readRequirements,
   requirementsIn,
   type RootAttrs,
@@ -153,18 +157,20 @@ import {
 import {
   $isGroupNode,
   $isHeadLine,
+  $isHeadOf,
   $isWrapper,
   $nodeAttrs,
   $rootStateAttrs,
   $rootStateDifference,
   $setTextFields,
   type Attrs,
-  bodyTypeOf,
   canonicalJSON,
   canStoreAs,
   deriveStorageKind,
   getGroupSpec,
+  GROUP_KEY,
   identityOf,
+  isGroupItemClass,
   isHeadLineClass,
   isMergeableText,
   LAYOUT_PREFIX,
@@ -213,8 +219,9 @@ import {
 } from './Slots';
 import {
   type CS,
-  isBodyKey,
+  HEAD_ID,
   isEndItem,
+  markerName,
   nameOf,
   Roles,
   State,
@@ -336,6 +343,7 @@ class BindingUndoManager extends UndoManager {
     admits: () => boolean,
     options: ConstructorParameters<typeof UndoManager>[1],
     captures: () => boolean = () => true,
+    namesItems: () => boolean = () => false,
   ) {
     super(scope, {
       ...options,
@@ -344,6 +352,7 @@ class BindingUndoManager extends UndoManager {
       captureTransaction: tr => !refusedHistory.has(tr) && captures(),
     });
     undoAdmits.set(this, admits);
+    undoNamesItems.set(this, namesItems);
     undoSteps.set(this, {redo: () => super.redo(), undo: () => super.undo()});
   }
   undo(): ReturnType<UndoManager['undo']> {
@@ -402,6 +411,9 @@ function gatedStep(
       let threw = true;
       try {
         result = undo ? steps.undo() : steps.redo();
+        if (result !== null && undoNamesItems.get(um)!()) {
+          keepRestoredNames(um, tr, result);
+        }
         threw = false;
       } finally {
         // Development builds: a step that wrote (it popped an item, or threw
@@ -452,6 +464,68 @@ function gatedStep(
     um.currStackItem = currStackItem;
   }
   return result;
+}
+
+/**
+ * An item Yjs restores has a new marker, with a new id. A block a
+ * collaborator added to it names the old id (see markerName), and may arrive
+ * only later. So the restored marker keeps the old id as its name, in the
+ * same step. Only in an editor whose items can hold blocks.
+ */
+function keepRestoredNames(
+  um: BindingUndoManager,
+  tr: Transaction,
+  step: UndoManager['undoStack'][number],
+): void {
+  iterateStructsByIdSet(tr, step.deletes, old => {
+    if (
+      !(old instanceof Item) ||
+      old.redone === null ||
+      nameOf(old) !== MARKER
+    ) {
+      return;
+    }
+    const restored = um.doc.store.getItem(old.redone);
+    if (
+      !(restored instanceof Item) ||
+      restored.deleted ||
+      nameOf(restored) !== MARKER ||
+      !tr.insertSet.hasId(restored.id) ||
+      typeOf(restored).getAttr(GROUP_KEY) === undefined ||
+      typeOf(restored).getAttr(HEAD_ID) !== undefined
+    ) {
+      return;
+    }
+    typeOf(restored).setAttr(HEAD_ID, markerName(old));
+  });
+  // An item's name is first written with its first block. Undoing that block
+  // takes the name away: harmless where it is the marker's own id, but a
+  // restored marker has another id, and other blocks may name the old one.
+  const names: [YNode, string][] = [];
+  iterateStructsByIdSet(tr, tr.deleteSet, gone => {
+    if (
+      gone instanceof Item &&
+      gone.parentSub === HEAD_ID &&
+      gone.content instanceof ContentAny
+    ) {
+      const marker = gone.parent as YNode;
+      const name: unknown = gone.content.arr[0];
+      const item = marker._item;
+      if (
+        typeof name === 'string' &&
+        item !== null &&
+        !item.deleted &&
+        name !== markerName(item)
+      ) {
+        names.push([marker, name]);
+      }
+    }
+  });
+  for (const [marker, name] of names) {
+    if (marker.getAttr(HEAD_ID) === undefined) {
+      marker.setAttr(HEAD_ID, name);
+    }
+  }
 }
 
 /**
@@ -517,6 +591,7 @@ function sameSchemaRecords(a: SchemaRecords, b: SchemaRecords): boolean {
  * against the records as they are (see Binding.admitsIn).
  */
 const undoAdmits = new WeakMap<BindingUndoManager, () => boolean>();
+const undoNamesItems = new WeakMap<BindingUndoManager, () => boolean>();
 
 /** Codes of the warnings that can say why the binding is read only. */
 const READ_ONLY_CAUSE_CODES: ReadonlySet<string> = new Set([
@@ -625,6 +700,7 @@ type UndoOwner = {
   readonly origin: object;
   readonly admits: () => boolean;
   readonly keptByUndo: (item: Item) => boolean;
+  readonly namesItems: () => boolean;
   readonly cursor: (fromStep: boolean) => YCursor | null;
 };
 
@@ -668,6 +744,7 @@ class UndoHistory {
       // with an origin or in a scope the app added to the UndoManager: that
       // would clear the redo stack the next owner goes on with.
       () => this.owner !== null,
+      () => this.owner !== null && this.owner.namesItems(),
     );
     this.um = um;
     undoHistories.set(um, this);
@@ -2971,6 +3048,7 @@ export class YBinding {
         admits: () => this.writesEdits() && this.admitsIn(null),
         cursor: fromStep => (fromStep ? this.undoneCursor : this.writeCursor),
         keptByUndo: item => this.isKeptByUndo(item),
+        namesItems: () => this.blockItemTypes().length > 0,
         origin: this,
       });
       this.undoHistory = history;
@@ -4263,7 +4341,6 @@ export class YBinding {
   ): void {
     const nodeMap = editorState._nodeMap;
     const seen = new Set<string>();
-    const state = this.state;
     const record = (type: string, pin: Pin) => {
       if (seen.has(type) || pins.has(type)) {
         return;
@@ -4284,11 +4361,9 @@ export class YBinding {
       if (
         holder !== undefined &&
         isHeadLineClass(holder.constructor as Klass<LexicalNode>) &&
-        ((holder as ElementNode).__first === node.__key ||
-          state.runParas.has(node.__key))
+        (holder as ElementNode).__first === node.__key
       ) {
-        // A head line's head or a run after a body: stored as the line's
-        // own content (D149).
+        // A head line's head: stored as the line's own content (D149).
         return;
       }
       const klass = node.constructor as Klass<LexicalNode>;
@@ -4299,11 +4374,6 @@ export class YBinding {
           ? {by: identityOf(klass), kind}
           : {kind},
       );
-      if (isHeadLineClass(klass) && (node as ElementNode).__size > 1) {
-        // A head line with blocks stores them in a body, which records its
-        // kind as layout 4 records a list item's body (D145).
-        record(bodyTypeOf(node.getType()), {kind: 'nested'});
-      }
     };
     withPins(this._pins, () => {
       if (keys === null) {
@@ -4371,8 +4441,13 @@ export class YBinding {
         {...malformed, reason: 'malformed', supported: LAYOUT_VERSION},
       );
       this.setStatus('readonly');
-    } else if (readRequirements(this._root).unknown.length > 0) {
-      const features = readRequirements(this._root).unknown;
+    } else if (
+      readRequirements(this._root).unknown.length > 0 ||
+      this.missingLineCodec()
+    ) {
+      const features = this.missingLineCodec()
+        ? [OWNED_LINES]
+        : readRequirements(this._root).unknown;
       this.warn(
         UNSUPPORTED_LAYOUT_WARNING,
         `the document requires ${features.join(', ')}, which this version does not support, so this editor is read only: upgrade the binding on every client of the document`,
@@ -4551,6 +4626,9 @@ export class YBinding {
    * the document is not read again.
    */
   private readsRecordedLayout(): boolean {
+    if (this.missingLineCodec()) {
+      return false;
+    }
     if (this._status !== 'active') {
       return false;
     }
@@ -4634,24 +4712,6 @@ export class YBinding {
       Math.random() >= (this.options.selfCheckSample ?? 1)
     ) {
       return;
-    }
-    // A body of a head line is checked with the container that holds its
-    // line (no node of the editor is the body, D149).
-    if ([...rebuilt].some(cs => isBodyKey(cs.key))) {
-      const lines = new Set<CS>();
-      for (const cs of rebuilt) {
-        if (!isBodyKey(cs.key)) {
-          lines.add(cs);
-          continue;
-        }
-        const owner = this.state.bodyOwner.get(cs.key);
-        const unit =
-          owner === undefined ? undefined : this.state.unitByKey.get(owner);
-        if (unit !== undefined) {
-          lines.add(unit.cs);
-        }
-      }
-      rebuilt = lines;
     }
     const editorState = this._editor.getEditorState();
     const problems: string[] = [];
@@ -4903,6 +4963,45 @@ export class YBinding {
     );
   }
 
+  /** See blockItemTypes: an editor's node classes do not change. */
+  private blockItems: readonly string[] | null = null;
+
+  /** The types of this editor's list items that can hold blocks. */
+  private blockItemTypes(): readonly string[] {
+    if (this.blockItems === null) {
+      const klasses = [...this._editor._nodes.values()].map(
+        info => info.replaceWithKlass ?? info.klass,
+      );
+      const specs = klasses.map(getGroupSpec);
+      this.blockItems = klasses
+        .filter(
+          klass =>
+            isHeadLineClass(klass) &&
+            specs.some(
+              spec => spec !== null && isGroupItemClass(spec.items, klass),
+            ),
+        )
+        .map(klass => klass.getType());
+    }
+    return this.blockItems;
+  }
+
+  /**
+   * Whether the document has items that hold blocks of a type whose items
+   * hold none in this editor (see OWNED_LINES_TYPE_PREFIX), or does not say
+   * of which types they are.
+   */
+  private missingLineCodec(): boolean {
+    if (this._root.getAttr(OWNED_LINES_KEY) !== true) {
+      return false;
+    }
+    const types = Object.keys(this._root.getAttrs())
+      .filter(key => key.startsWith(OWNED_LINES_TYPE_PREFIX))
+      .map(key => key.slice(OWNED_LINES_TYPE_PREFIX.length));
+    const own = this.blockItemTypes();
+    return types.length === 0 || !types.every(type => own.includes(type));
+  }
+
   /**
    * Whether the root's layout record, as it is now, is one this binding
    * writes: from the floor (MIN_LAYOUT) to LAYOUT_VERSION, well formed.
@@ -4914,6 +5013,9 @@ export class YBinding {
    * a write made then would be written to a document it does not admit.
    */
   private recordAdmits(): boolean {
+    if (this.missingLineCodec()) {
+      return false;
+    }
     const version = recordedLayout(this._root);
     return (
       version !== null &&
@@ -7137,15 +7239,10 @@ export class YBinding {
     if (owner === null) {
       return null;
     }
-    // A head or a run of a head line is its line's content (D149): the line
-    // is composed in.
-    const holder = owner.getParent();
-    if (
-      $isHeadLine(holder) &&
-      (owner.is(holder.getFirstChild()) ||
-        this.state.runParas.has(owner.getKey()))
-    ) {
-      owner = holder;
+    // The head of a head line is its line's content (D149): the line is
+    // composed in.
+    if ($isHeadOf(owner)) {
+      owner = owner.getParent()!;
     }
     const ownerKey = owner.getKey();
     const unit = this.state.unitByKey.get(ownerKey);
@@ -10685,7 +10782,9 @@ export class YBinding {
     if (
       item.parent === this._root &&
       typeof item.parentSub === 'string' &&
-      (item.parentSub.startsWith(LAYOUT_PREFIX) ||
+      (item.parentSub === OWNED_LINES_KEY ||
+        item.parentSub.startsWith(OWNED_LINES_TYPE_PREFIX) ||
+        item.parentSub.startsWith(LAYOUT_PREFIX) ||
         item.parentSub.startsWith(SCHEMA_PREFIX))
     ) {
       return true;
@@ -11456,7 +11555,7 @@ export class YBinding {
         ? null
         : $getNodeByKey(unit.key);
     return $isElementNode(line) && line.isAttached()
-      ? $pointAtAtom(line, offset, this.isShownRun, this.sameAtom)
+      ? $pointAtAtom(line, offset, this.isShownRun)
       : null;
   }
 
@@ -11475,11 +11574,16 @@ export class YBinding {
     } else if ($isElementNode(node)) {
       let el: ElementNode = node;
       let child = node.getChildAtIndex(point.offset);
-      // On a head line, before its head or a run: at the start of that
-      // paragraph, which holds the line's content (D149).
-      if ($isHeadLine(el) && child !== null && this.isShownRun(child)) {
-        el = child as ElementNode;
-        child = el.getFirstChild();
+      if ($isHeadLine(el)) {
+        // On a head line, beside its head: the start or the end of it, which
+        // holds the line's content (D149). Between its blocks: no position,
+        // as between blocks of the document.
+        const beside = child ?? el.getLastChild();
+        if (!$isHeadOf(beside)) {
+          return null;
+        }
+        el = beside as ElementNode;
+        child = child === null ? null : el.getFirstChild();
       }
       if (child === null) {
         // At the end of an element: the end of a line, or of the content of
@@ -11492,35 +11596,11 @@ export class YBinding {
           // emptyLinePositions). A range's start edge is not: moved before
           // what a collaborator types into the line, it would grow the range
           // over their text.
-          // An empty head (D149): at its line's start, as an empty line.
-          const holder = el.getParent();
-          const lineKey =
-            $isHeadLine(holder) && el.is(holder.getFirstChild())
-              ? holder.getKey()
-              : el.getKey();
-          const unit = state.unitByKey.get(lineKey);
+          // An empty head (D149) is an empty line.
+          const line = $isHeadOf(el) ? el.getParent()! : el;
+          const unit = state.unitByKey.get(line.getKey());
           if (unit === undefined || unit.end === null) {
             return null;
-          }
-          if (lineKey !== el.getKey() && !preferLeft) {
-            // A range's start edge in an empty head with blocks after it:
-            // before the line's first item (its first body), not at its
-            // marker, which is after the blocks.
-            const view = this.seer();
-            const left = unitLeftEnd(view, unit.cs.units, unit, state.hidden);
-            let first = left === null ? unit.cs.y._start : left.right;
-            while (
-              first !== null &&
-              shownLengthIn(view, first, state.hidden) === 0 &&
-              first !== unit.end
-            ) {
-              first = first.right;
-            }
-            if (first !== null && first !== unit.end) {
-              return relativePositionToJSON(
-                new RelativePosition(null, null, first.id, 0),
-              );
-            }
           }
           const json = relativePositionToJSON(
             new RelativePosition(null, null, unit.end.id, 0),
@@ -11541,13 +11621,12 @@ export class YBinding {
     if (parent === null) {
       return null;
     }
-    // A head or a run of a head line holds the line's own atoms (D149).
-    const holder = parent.getParent();
-    if ($isHeadLine(holder) && this.isShownRun(parent)) {
-      parent = holder;
+    // The head of a head line holds the line's own atoms (D149).
+    if ($isHeadOf(parent)) {
+      parent = parent.getParent()!;
     }
     owner = parent;
-    offset += $atomsBefore(parent, target, this.isShownRun, this.sameAtom);
+    offset += $atomsBefore(parent, target, this.isShownRun);
     const unit = state.unitByKey.get(owner.getKey());
     // A line without a marker (see Unit) ends where its container does, or
     // at the block node after it.
@@ -11728,7 +11807,7 @@ export class YBinding {
     }
     const owner = $getNodeByKey(key);
     return $isElementNode(owner)
-      ? $pointAtAtom(owner, offset, this.isShownRun, this.sameAtom)
+      ? $pointAtAtom(owner, offset, this.isShownRun)
       : null;
   }
 
@@ -11747,35 +11826,7 @@ export class YBinding {
       return false;
     }
     const parent = node.getParent();
-    if ($isHeadLine(parent)) {
-      // A head line's head and runs are its content; its other blocks are
-      // in its bodies (see sameAtom).
-      return (
-        node.is(parent.getFirstChild()) ||
-        this.state.runParas.has(node.getKey())
-      );
-    }
-    return parent !== null && parent.isShadowRoot();
-  };
-
-  /**
-   * Whether block `node` of a head line is stored in the same body as
-   * block `prev` right before it: the body is one atom of the line.
-   */
-  private readonly sameAtom = (
-    node: LexicalNode,
-    prev: LexicalNode | null,
-  ): boolean => {
-    if (prev === null) {
-      return false;
-    }
-    const body = this.state.bodyOf.get(node.getKey());
-    return (
-      body !== undefined &&
-      body === this.state.bodyOf.get(prev.getKey()) &&
-      !this.state.runParas.has(prev.getKey()) &&
-      $isHeadLine(node.getParent())
-    );
+    return parent !== null && parent.isShadowRoot() && !$isHeadLine(parent);
   };
 
   private $resolvePosition(
@@ -11925,7 +11976,7 @@ export class YBinding {
     if (!$isElementNode(owner)) {
       return null;
     }
-    return $pointAtAtom(owner, offset, this.isShownRun, this.sameAtom);
+    return $pointAtAtom(owner, offset, this.isShownRun);
   }
 }
 
@@ -12112,20 +12163,23 @@ function $wrapperOffsets(owner: ElementNode): Map<NodeKey, number> {
       }
     }
   };
-  visit(owner);
+  visit($contentOf(owner));
   return out;
+}
+
+/** The element that holds a line's stored content: a head line's head. */
+function $contentOf(line: ElementNode): ElementNode {
+  const head = $isHeadLine(line) ? line.getFirstChild() : null;
+  return $isHeadOf(head) ? (head as ElementNode) : line;
 }
 
 function $atomsBefore(
   owner: ElementNode,
   target: LexicalNode,
   isShownRun: (node: LexicalNode) => boolean = () => false,
-  sameAtom: (node: LexicalNode, prev: LexicalNode | null) => boolean = () =>
-    false,
 ): number {
   let n = 0;
   const visit = (el: ElementNode): boolean => {
-    let prev: LexicalNode | null = null;
     for (const c of el.getChildren()) {
       if (c.is(target)) {
         return true;
@@ -12134,14 +12188,13 @@ function $atomsBefore(
         if (visit(c as ElementNode)) {
           return true;
         }
-      } else if (!sameAtom(c, prev)) {
+      } else {
         n += $atomSize(c);
       }
-      prev = c;
     }
     return false;
   };
-  visit(owner);
+  visit($contentOf(owner));
   return n;
 }
 
@@ -12157,8 +12210,6 @@ function $pointAtAtom(
   owner: ElementNode,
   offset: number,
   isShownRun: (node: LexicalNode) => boolean,
-  sameAtom: (node: LexicalNode, prev: LexicalNode | null) => boolean = () =>
-    false,
 ): {key: NodeKey; offset: number; type: 'text' | 'element'} {
   let remaining = offset;
   let lastText = null as LexicalNode | null;
@@ -12169,23 +12220,13 @@ function $pointAtAtom(
     for (let i = 0; i < children.length; i++) {
       const c = children[i];
       if ($isWrapper(c) || isShownRun(c)) {
-        if (
-          remaining === 0 &&
-          !$isWrapper(c) &&
-          (c as ElementNode).getChildrenSize() === 0
-        ) {
-          // An empty head (or run) at this point: in it, not after it.
-          return {key: c.getKey(), offset: 0, type: 'element'};
-        }
         const r = visit(c as ElementNode);
         if (r !== null) {
           return r;
         }
         continue;
       }
-      const size = sameAtom(c, i > 0 ? children[i - 1] : null)
-        ? 0
-        : $atomSize(c);
+      const size = $atomSize(c);
       if ($isTextNode(c)) {
         lastText = c;
         if (remaining <= size) {
@@ -12198,7 +12239,8 @@ function $pointAtAtom(
     }
     return null;
   };
-  const found = visit(owner);
+  const content = $contentOf(owner);
+  const found = visit(content);
   if (found !== null) {
     return found;
   }
@@ -12207,8 +12249,8 @@ function $pointAtAtom(
     return {key: t.getKey(), offset: $atomSize(t), type: 'text'};
   }
   return {
-    key: owner.getKey(),
-    offset: owner.getChildrenSize(),
+    key: content.getKey(),
+    offset: content.getChildrenSize(),
     type: 'element',
   };
 }

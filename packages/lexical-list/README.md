@@ -55,6 +55,21 @@ a list after the head of an item is lifted into an item of its own.
 whether a paragraph is one, and `$isBlockListItemNode(node)` whether an item
 holds blocks.
 
+To add a paragraph without starting a new item, dispatch the command from
+`@lexical/list` in an editor with `ListItemBlocksExtension`:
+
+```ts
+editor.dispatchCommand(INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND, undefined);
+```
+
+With the caret in the head or a later paragraph directly under the item,
+the command inserts an empty paragraph immediately after it and moves the
+caret there. For example, with the caret at `ins|tall` before a table, the
+item now contains `install`, an empty paragraph, then the table. The command
+returns `false` without editing if text is selected or the caret is inside a
+nested block such as a table cell. It has no keyboard binding and does not
+change Enter or Shift+Enter.
+
 The head stands for the item:
 
 - Enter at the end of the head adds an item after the item (its blocks stay
@@ -70,13 +85,12 @@ The head stands for the item:
   alone leaves the list as a paragraph and the item keeps its blocks under an
   empty head. No block is moved out of an item, so a collaborator's typing in
   it is kept.
-- No text crosses the boundary between the head and the block after it:
-  Backspace at the start of that block moves the caret to the end of the head,
-  and Delete at the end of the head moves it into the block. Delete at the end
-  of an item's head joins the next item's text to it; at the end of its last
-  block, the next item's head and blocks join it as blocks. Backspace at the
-  start of a paragraph after a list whose last item holds blocks moves the
-  caret to the end of the item.
+- Backspace at the start of the paragraph after the head, and Delete at the
+  end of the head, join the two paragraphs. Before another kind of block the
+  caret moves and no text does. Delete at the end of an item's head joins the
+  next item's text to it; at the end of its last block, the next item's head
+  and blocks join it as blocks. Backspace at the start of a paragraph after a
+  list whose last item holds blocks moves the caret to the end of the item.
 - Pasting a list into an item adds its items next to the item, as in any
   list: a new item before it takes the text before the caret, and the item
   keeps the text after the caret and its blocks, joined by the last pasted
@@ -102,7 +116,12 @@ HTML, Markdown and mdast read and write these items:
 - HTML export writes a lone head as the item's own text (`<li>text</li>`,
   `<li></li>` when empty), the same HTML as an item without blocks, the head's
   `data-` attributes and direction on the `<li>`; an item with blocks is
-  `<li><p>text</p><table>…</table></li>`.
+  `<li><p>text</p><table>…</table></li>`. A check item with blocks exports its
+  checkbox as the editor shows it, a control of its own named by the item's
+  text (`<li><span role="checkbox" aria-checked="true" aria-label="text"></span><p>text</p>…</li>`),
+  so the `<li>` and its blocks keep their own semantics; a check item that
+  holds only its text writes `role` and `aria-checked` on the `<li>`, as an
+  item without blocks does. Both import back, with or without the extension.
 - HTML import (the `DOMImportExtension` rules, the legacy `importDOM`,
   clipboard paste and `WordListImportExtension`) keeps an `<li>`'s blocks: each
   run of text is a paragraph (whitespace, `<br>` and wrapping spans make none),
@@ -123,14 +142,22 @@ HTML, Markdown and mdast read and write these items:
   without blocks too: the HTML importers put the text after a nested list in an
   item after it, rather than before the nested list.
 
-Collaboration: `@lexical/y` stores these items exactly as it stores an
-inline item's text, its blocks inside the item's line, so a room needs no
-migration and inline and block clients read each other's plain items.
+Collaboration: `@lexical/y` stores an item without extra blocks as it stores
+an inline item, so a room needs no migration and inline and block clients share
+it. Once an item holds a block, clients that cannot read it open the room read
+only.
 `@lexical/yjs` (collab v1 and v2) stores an item's head as the item's own
 content too, so existing documents open without a write; it stores the blocks
 after a head only in a document marked with
 `allowListItemBlocks__EXPERIMENTAL(root)`, once every client registers the
 extension (see the collaboration documentation).
+
+Rollout: every editor that reads a document must register the extension
+before any editor writes items with blocks to it. JSON of such items, read by
+an editor without the extension (at this version), keeps each paragraph of an
+item as a line of its own and keeps other blocks in the item as they are,
+with a warning in development; older versions join an item's paragraphs into
+one line of text.
 
 Plan: block items are opt-in now. A later release will make them the default
 (a breaking change, with an opt-out for a release or more), and a release

@@ -115,9 +115,8 @@ import {
   withField,
 } from 'lexical';
 
-// Above the class, as every built-in node does. A class's *type* is in scope
-// before its definition, and writing it inline turns the check into a cycle.
-// See "Where to write the schema" below.
+// CounterNode is already in scope as a type. Define the schema once and
+// reuse it in $config(). See "Where to write the schema" below.
 const counterSchema = nodeSchema<CounterNode>()({
   // `withField` says where the property is stored, which is what lets the
   // export read it, the parse assign it, and a clone carry it across.
@@ -274,29 +273,39 @@ the decision to make it.
 
 #### Names are checked against the node
 
-`nodeSchema<MyNode>()` takes one type argument naming the node, and that is
-what lets every `field`, accessor `method` and `when` predicate be verified to
-exist. A name the node does not have is a compile error at the property that
-declares it, with the correction suggested:
+`nodeSchema<MyNode>()` tells TypeScript which node to check `field`, accessor
+`method` and `when` names against. For example, if you write `__langauge`
+instead of `__language` on `CodeNode`, TypeScript can suggest the correction:
 
 ```
-Type '"field:__langauge"' is not assignable to type '... | TaggedNamesOf<CodeNode> | ObligationsOf<CodeNode>'.
+Type '"field:__langauge"' is not assignable to type 'MemberOf<CodeNode>'.
   Did you mean '"field:__language"'?
 ```
 
+These name checks are specific to TypeScript. At runtime, Lexical checks that an
+accessor method like `getter: 'getCount'` exists when it registers the node. It
+checks two other names only in development: a `method` given alongside a `field`,
+also at registration, and the `field` itself, when it first imports or exports
+JSON for the class.
+
 ### Where to write the schema
 
-Above the class, as a module-scope `const`, which is what every built-in node
-does. Defining it inline with `$config` makes checking that class a cycle,
-which TypeScript resolves by switching the check off for it with no diagnostic.
-The same is true of a node member whose type is derived from the node's own
-`$config()`: an unannotated helper returning `this.$config()`, or one annotated
-`toJSON(): LexicalExportJSON<this>`.
+Prefer a module-scope `const` above the class, like `counterSchema`. Each call
+to `$config()` then reuses the same schema. TypeScript can catch a typo like
+`field: '__coutn'` instead of `field: '__count'` both here and in a schema
+written inline in `$config()`.
 
-The check is TypeScript-only. Under Flow, or from JavaScript, the same mistakes
-are caught when the editor registers the node. That is later, but still before
-any document is serialized, so nothing depends on the compile-time check being
-the only line of defense.
+Keep helper return types independent of the inferred return type of `$config()`.
+For example, `helper() { return this.$config(); }` creates a cycle: checking the
+schema requires the type of `helper`, which depends on the schema. An annotation
+like `toJSON(): LexicalExportJSON<this>` can introduce the same cycle. With a
+module-scope schema, TypeScript can then miss a misspelled field or accessor.
+With an inline schema, it can report a circular reference even when every name
+is correct.
+
+If the helper only needs to return a general configuration, give it an
+independent return type: `helper(): BaseStaticNodeConfig { return this.$config(); }`.
+Import `BaseStaticNodeConfig` as a type from `lexical`.
 
 A schema's default is compared by identity, which is right for the primitive
 domains. `arrayValue` and `objectValue` return a fresh value per parse, so they

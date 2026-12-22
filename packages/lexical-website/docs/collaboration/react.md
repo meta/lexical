@@ -315,16 +315,15 @@ extension existed, with no migration:
   alone. A line of the item's text that follows a block (see below) and could
   no longer be stored as one, because that block is removed or the line gets
   an alignment of its own, is handled the same way: it joins the item's
-  text, or moves out of the list. That join or move copies the line's text,
-  since Yjs has no move. So it is a limit when the line is edited at the
-  same time: two clients that both remove the block both join the line (v1
-  then holds the line twice, v2 two line breaks), and a collaborator's
-  typing in the line while it is joined or moved is displaced (in v1, after
-  a move, it stays in the item as a line of its own) or, in v2 for a move,
-  lost. This needs a document not marked for blocks in items that holds
-  text after a block in an item, which only clients without the
-  extension write, and an edit of that line at the same moment; the clients
-  always converge.
+  text, or moves out of the list. The join replaces the block with a line
+  break in place, so a collaborator's typing in the line at the same moment
+  is kept where it was typed (two clients that both remove the block leave
+  an extra line break). The move copies the line's text, since Yjs has no
+  move, so it is unsafe when anyone edits the line at the same moment:
+  typing in a line that is moved out of the list is lost in v2 (in v1 it is
+  left in the item as a line of its own). This needs a document not marked
+  for blocks in items that holds text after a block in an item, which only
+  clients without the extension write; the clients always converge.
 
 Mark a document once every client that opens it registers
 `ListItemBlocksExtension`. `root` is the binding's root shared type: the
@@ -361,6 +360,26 @@ paragraph of its own, so that it does not read back as that paragraph.
 In collab v1, text a collaborator types at the very end of an item's text
 while another adds the item's first block at that place can be ordered after
 the block. It is kept, as a line of the item after the block.
+
+Collab v1 and v2 have no move, which bounds what concurrent edits keep in
+items that hold blocks:
+
+- **Unsafe: turning an item that holds blocks into other blocks while a
+  collaborator edits its blocks.** Removing the list (`$removeList`) or
+  making the item's text a heading (`$setBlocksType`) re-creates the item's
+  text and every block after it outside the list, so whatever a collaborator
+  types in those blocks at the same moment is lost. Items without blocks
+  lose typing in their text the same way, but an item that holds blocks puts
+  far more content at risk.
+- **Removing a block loses typing in it (delete wins).** Enter or Backspace
+  in an item's empty last block removes that block, so a collaborator's
+  typing in it at the same moment is lost, as when any block is removed while
+  someone types in it.
+- **Removing an item's block keeps blocks a collaborator adds.** An item is
+  never removed because its blocks are, so a heading a collaborator appends
+  while another removes the item's last block is kept.
+
+The clients converge in every case.
 
 Why not convert the document instead: rewriting every item as
 `li > paragraph` would copy the text of items nobody edited (losing a peer's

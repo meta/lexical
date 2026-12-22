@@ -48,10 +48,6 @@ import {
   readYState,
   seedYState,
 } from '../../headless';
-import {
-  A_ITEM_REPLACEMENT,
-  TestListItemBodyNode,
-} from '../utils/listItemBlockNodes';
 import {type CatalogConfig, DEFAULT_CONFIG} from './configs';
 import {$appendShapes, CATALOG_NODES, type NodeShape} from './nodes';
 
@@ -95,21 +91,16 @@ export function catalogAppExtension(
     name: `catalog-app-${config.blockIds}-${config.marks || 'none'}-${
       config.listItems || 'inline'
     }`,
-    nodes: () =>
-      config.listItems === 'body'
-        ? [...CATALOG_NODES, A_ITEM_REPLACEMENT, TestListItemBodyNode]
-        : [...CATALOG_NODES],
+    nodes: () => [...CATALOG_NODES],
   });
 }
 
 /**
- * How the catalog app's list items hold blocks: inline items (the default),
- * A′ items (`blocks`: ListItemBlocksExtension's `BlockListItemNode`), or
- * meta/lexical#10141's body node (`body`, a test-only stand-in, see
- * listItemBlocks.ts). Not a configuration dimension: an editor's list items
- * are of one shape, and both store the same (D149).
+ * Whether the catalog app's list items can hold blocks (`blocks`:
+ * ListItemBlocksExtension) or hold inline content (the default). Not a
+ * configuration dimension: an editor's list items are of one shape.
  */
-export type CatalogListItems = {listItems?: 'inline' | 'blocks' | 'body'};
+export type CatalogListItems = {listItems?: 'inline' | 'blocks'};
 
 /** The headless config of the same app. */
 export function catalogHeadlessConfig(

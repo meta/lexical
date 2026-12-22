@@ -756,7 +756,7 @@ function $detach(node: LexicalNode): void {
  * every named value equal (strict or JSON equality for schema fields, the
  * state's `isEqual` for NodeState).
  */
-function $canMergeAdjacent(a: LexicalNode, b: LexicalNode): boolean {
+export function $canMergeAdjacent(a: LexicalNode, b: LexicalNode): boolean {
   if (
     a.constructor !== b.constructor ||
     !$isElementNode(a) ||

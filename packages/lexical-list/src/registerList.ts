@@ -24,6 +24,7 @@ import {
   type LexicalNode,
   mergeRegister,
   type NodeKey,
+  type ParagraphNode,
   type RangeSelection,
   TextNode,
 } from 'lexical';
@@ -110,6 +111,31 @@ function $isAtStartOfBlockAfterHead(selection: RangeSelection): boolean {
   return false;
 }
 
+/**
+ * A range can format the head without formatting its first run. Write the
+ * line's derived format to both nodes together, or the head transform will
+ * keep copying that range format back to the item.
+ */
+function $setLineFormat(
+  item: ListItemNode,
+  head: ParagraphNode | null,
+  format: number,
+  style: string,
+): void {
+  if (item.getTextStyle() !== style) {
+    item.setTextStyle(style);
+  }
+  if (item.getTextFormat() !== format) {
+    item.setTextFormat(format);
+  }
+  if (
+    head &&
+    (head.getTextFormat() !== format || head.getTextStyle() !== style)
+  ) {
+    head.setTextFormat(format).setTextStyle(style);
+  }
+}
+
 export function registerList(
   editor: LexicalEditor,
   options?: RegisterListOptions,
@@ -180,9 +206,9 @@ export function registerList(
           event.preventDefault();
           return true;
         }
-        // The start of the block after an item's head: no text crosses into
-        // the head (see RangeSelection.deleteCharacter), which the native
-        // deletion that follows the key on iOS would do.
+        // The start of the block after an item's head: joined to the head, or
+        // the caret moved (see RangeSelection.deleteCharacter), rather than
+        // by the native deletion that follows the key on iOS.
         if ($isAtStartOfBlockAfterHead(selection)) {
           selection.deleteCharacter(true);
           event.preventDefault();
@@ -219,30 +245,24 @@ export function registerList(
     ),
     editor.registerNodeTransform(ListItemNode, node => {
       // An item that holds blocks keeps its text in its head.
-      const firstChild = ($getListItemHead(node) || node).getFirstChild();
-      if (firstChild) {
-        if ($isTextNode(firstChild)) {
-          const style = firstChild.getStyle();
-          const format = firstChild.getFormat();
-          if (node.getTextStyle() !== style) {
-            node.setTextStyle(style);
-          }
-          if (node.getTextFormat() !== format) {
-            node.setTextFormat(format);
-          }
-        }
-      } else {
-        // If it's empty, check the selection
+      const head = $getListItemHead(node);
+      const firstChild = (head || node).getFirstChild();
+      if ($isTextNode(firstChild)) {
+        $setLineFormat(
+          node,
+          head,
+          firstChild.getFormat(),
+          firstChild.getStyle(),
+        );
+      } else if (firstChild === null) {
         const selection = $getSelection();
         if (
           $isRangeSelection(selection) &&
-          (selection.style !== node.getTextStyle() ||
-            selection.format !== node.getTextFormat()) &&
           selection.isCollapsed() &&
           (node.is(selection.anchor.getNode()) ||
-            selection.anchor.getNode().is($getListItemHead(node)))
+            selection.anchor.getNode().is(head))
         ) {
-          node.setTextStyle(selection.style).setTextFormat(selection.format);
+          $setLineFormat(node, head, selection.format, selection.style);
         }
       }
     }),

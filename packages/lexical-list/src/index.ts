@@ -39,6 +39,7 @@ export {BlockListItemNode} from './LexicalBlockListItemNode';
 export {
   type CheckListConfig,
   CheckListExtension,
+  INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND,
   type ListConfig,
   ListExtension,
   ListItemBlocksExtension,

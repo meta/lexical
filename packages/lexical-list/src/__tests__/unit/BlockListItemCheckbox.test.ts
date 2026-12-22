@@ -7,7 +7,7 @@
  */
 
 import {buildEditorFromExtensions, defineExtension} from '@lexical/extension';
-import {$generateHtmlFromNodes} from '@lexical/html';
+import {$generateHtmlFromNodes, $generateNodesFromDOM} from '@lexical/html';
 import {
   $createListItemNode,
   $createListNode,
@@ -23,6 +23,7 @@ import {
   $createTextNode,
   $getRoot,
   $getSelection,
+  $insertNodes,
   KEY_ARROW_DOWN_COMMAND,
   KEY_ARROW_LEFT_COMMAND,
   KEY_SPACE_COMMAND,
@@ -140,16 +141,125 @@ describe('the checkbox of an item that holds blocks is a control of its own', ()
     expect(editor.getRootElement()!.querySelector('li > span')).toBe(null);
   });
 
-  test('exported HTML keeps the check state on the <li>, without the control', () => {
+  test('exported HTML: an item with blocks keeps its checkbox a control named by its text; one with only text writes the check state on the <li>', () => {
     using editor = build();
     const html = editor.read(() => $generateHtmlFromNodes(editor, null));
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const lis = doc.querySelectorAll('li');
-    expect(lis[0].getAttribute('role')).toBe('checkbox');
-    expect(lis[0].getAttribute('aria-checked')).toBe('false');
+    // 'todo' holds a table: the <li> stays a list item.
+    expect(lis[0].hasAttribute('role')).toBe(false);
+    expect(lis[0].hasAttribute('aria-checked')).toBe(false);
+    const control = lis[0].firstElementChild!;
+    expect(control.outerHTML).toBe(
+      '<span role="checkbox" class="checkbox" aria-checked="false" aria-label="todo"></span>',
+    );
+    // 'done' holds only its text: the HTML of an item without blocks.
+    expect(lis[1].getAttribute('role')).toBe('checkbox');
     expect(lis[1].getAttribute('aria-checked')).toBe('true');
     expect(doc.querySelector('span[data-lexical-checkbox]')).toBe(null);
   });
+
+  test.each([true, false])(
+    'exported HTML imports back with its check states (extension: %s)',
+    blocks => {
+      using editor = build();
+      const html = editor.read(() => $generateHtmlFromNodes(editor, null));
+      using target = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            RichTextExtension,
+            CheckListExtension,
+            TableExtension,
+            ...(blocks ? [ListItemBlocksExtension] : []),
+          ],
+          name: 'import',
+          onError: e => {
+            throw e;
+          },
+        }),
+      );
+      target.update(
+        () => {
+          $getRoot().clear().select();
+          $insertNodes(
+            $generateNodesFromDOM(
+              target,
+              new DOMParser().parseFromString(html, 'text/html'),
+            ),
+          );
+        },
+        {discrete: true},
+      );
+      expect(
+        target.read(() =>
+          ($getRoot().getFirstChildOrThrow() as ListNode)
+            .getChildren()
+            .map(item => [
+              (item as ListItemNode).getChecked(),
+              item.getTextContent().trim(),
+            ]),
+        ),
+      ).toEqual([
+        [false, 'todo'],
+        [true, 'done'],
+      ]);
+      // The table stays in its item, and the control's name is no text.
+      expect(
+        target.read(() =>
+          (
+            (
+              $getRoot().getFirstChildOrThrow() as ListNode
+            ).getFirstChildOrThrow() as ListItemNode
+          )
+            .getChildren()
+            .map(child => child.getType()),
+        ),
+      ).toEqual(blocks ? ['paragraph', 'table'] : ['text', 'table']);
+    },
+  );
+
+  test.each([true, false])(
+    'an item that is only a checkbox control imports checked (extension: %s)',
+    blocks => {
+      using target = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            RichTextExtension,
+            CheckListExtension,
+            ...(blocks ? [ListItemBlocksExtension] : []),
+          ],
+          name: 'import-control',
+          onError: e => {
+            throw e;
+          },
+        }),
+      );
+      target.update(
+        () => {
+          $getRoot().clear().select();
+          $insertNodes(
+            $generateNodesFromDOM(
+              target,
+              new DOMParser().parseFromString(
+                '<ul><li><span role="checkbox" aria-checked="true"></span></li></ul>',
+                'text/html',
+              ),
+            ),
+          );
+        },
+        {discrete: true},
+      );
+      expect(
+        target.read(() => {
+          const list = $getRoot().getFirstChildOrThrow() as ListNode;
+          return [
+            list.getListType(),
+            (list.getFirstChildOrThrow() as ListItemNode).getChecked(),
+          ];
+        }),
+      ).toEqual(['check', true]);
+    },
+  );
 });
 
 test('the checkbox control is named by the item text (aria-labelledby its head)', () => {

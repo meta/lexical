@@ -8,15 +8,11 @@
 
 // @vitest-environment node
 
-// List items that hold blocks as `BlockListItemNode`s (A′: a head paragraph,
-// then blocks) are stored as layout 4 stores meta/lexical#10141's items (A):
-// the head's inline content is the item's line, and the blocks after it are
-// in bodies (`i:listitem-body`, `c: 'b'`) inside the line (D149). These are
-// the cases a first codec for them got wrong, each with two clients in both
-// client-id orders, the self-check on, and a fresh reader that must show
-// what both show (expectConverged). Rooms that hold a shape only A writes
-// (text after a body, two bodies in one item) are made by an A client (a
-// test-only stand-in for #10141's body node, see listItemBlocks.ts).
+// List items that hold blocks (`BlockListItemNode`: a head paragraph, then
+// blocks). The head's inline content is the item's line, and each block after
+// it is a line or node of the same sequence that names its item (D149). Each
+// case has two clients in both client-id orders, the self-check on, and a
+// fresh reader that must show what both show, with no write.
 
 import {$getBlockId} from '@lexical/extension';
 import {
@@ -25,11 +21,13 @@ import {
   $handleListInsertParagraph,
   $isListItemNode,
   $isListNode,
+  $removeList,
   type ListItemNode,
   type ListNode,
   registerList,
 } from '@lexical/list';
 import {$createHeadingNode} from '@lexical/rich-text';
+import {$setBlocksType} from '@lexical/selection';
 import * as Y from '@y/y';
 import {
   $createParagraphNode,
@@ -47,18 +45,13 @@ import {afterEach, beforeEach, describe, expect, test} from 'vitest';
 
 import {describeStorage} from '../../..';
 import {expectConverged, flush, type Peer, setup} from '../../utils/harness';
-import {
-  $createTestListItemBodyNode,
-  A_NODES,
-  BLOCK_ITEM_NODES,
-} from '../../utils/listItemBlocks';
+import {BLOCK_ITEM_NODES} from '../../utils/listItemBlocks';
 import {
   canonicalOf,
   openFresh,
   problemsOf,
-  shapeOf,
   storedJSON,
-} from '../../utils/listItemMix';
+} from '../../utils/listItemOps';
 
 const IDS: [number, number][] = [
   [1, 2],
@@ -69,10 +62,7 @@ const $p = (text: string) =>
   $createParagraphNode().append($createTextNode(text));
 const $h = (text: string) =>
   $createHeadingNode('h2').append($createTextNode(text));
-const $body = (...blocks: ElementNode[]) =>
-  $createTestListItemBodyNode().append(...blocks);
-
-/** An A′ item: a head holding `text`, then `blocks`. */
+/** An item: a head holding `text`, then `blocks`. */
 const $li = (text: string, ...blocks: ElementNode[]) =>
   $createListItemNode().splice(0, 0, [$p(text), ...blocks]);
 
@@ -91,66 +81,8 @@ const $textOf = (s: string) => {
 const $type = (target: string, at: number, text = '!') =>
   $textOf(target).select(at, at).insertText(text);
 
-/** The stored content of the item lines of the root (names and text). */
-function storedLine(peer: Peer, index: number): string[] {
-  const out: string[][] = [[]];
-  for (
-    let it = (peer.doc.get('lexical-y') as unknown as {_start: Y.Item | null})
-      ._start;
-    it !== null;
-    it = it.right
-  ) {
-    if (it.deleted) {
-      continue;
-    }
-    const c = it.content as unknown as {
-      str?: string;
-      type?: {name: string; toJSON: () => unknown};
-    };
-    if (c.str !== undefined) {
-      const line = out[out.length - 1];
-      const last = line[line.length - 1];
-      if (last !== undefined && last.startsWith('"')) {
-        line[line.length - 1] = JSON.stringify(JSON.parse(last) + c.str);
-      } else {
-        line.push(JSON.stringify(c.str));
-      }
-    } else if (c.type !== undefined && c.type.name === '¶') {
-      out.push([]);
-    } else if (c.type !== undefined) {
-      out[out.length - 1].push(
-        c.type.name +
-          JSON.stringify(c.type.toJSON()).replace(/"attrs":\{[^}]*\},?/g, ''),
-      );
-    }
-  }
-  return out[index];
-}
-
-/** How many `i:listitem-body` nodes each item line of the root holds. */
-function bodiesPerLine(peer: Peer): number[] {
-  const out = [0];
-  for (
-    let it = (peer.doc.get('lexical-y') as unknown as {_start: Y.Item | null})
-      ._start;
-    it !== null;
-    it = it.right
-  ) {
-    const c = it.content as unknown as {type?: {name: string}};
-    if (it.deleted || c.type === undefined) {
-      continue;
-    }
-    if (c.type.name === '¶') {
-      out.push(0);
-    } else if (c.type.name === 'i:listitem-body') {
-      out[out.length - 1]++;
-    }
-  }
-  return out.slice(0, -1);
-}
-
-/** The Yjs id of each body of the root's item lines, in order. */
-function bodyIds(peer: Peer): string[] {
+/** The Yjs id of each block of the root's items, in order. */
+function blockIds(peer: Peer): string[] {
   const out: string[] = [];
   for (
     let it = (peer.doc.get('lexical-y') as unknown as {_start: Y.Item | null})
@@ -158,11 +90,11 @@ function bodyIds(peer: Peer): string[] {
     it !== null;
     it = it.right
   ) {
-    const c = it.content as unknown as {type?: {name: string}};
+    const c = it.content as unknown as {type?: Y.Node};
     if (
       !it.deleted &&
       c.type !== undefined &&
-      c.type.name === 'i:listitem-body'
+      c.type.getAttr('owner') !== undefined
     ) {
       out.push(`${it.id.client}:${it.id.clock}`);
     }
@@ -172,29 +104,19 @@ function bodyIds(peer: Peer): string[] {
 
 const count = (s: string, sub: string) => s.split(sub).length - 1;
 
-/**
- * expectConverged for a room whose clients may be of either shape: the same
- * bytes, the same document read the same way (see $canonical), and a fresh
- * client of each shape that writes nothing and reads the same.
- */
+/** expectConverged, and a fresh client that writes nothing and reads the same. */
 async function expectSame(peers: Peer[]): Promise<string> {
-  const shapes = peers.map(p => shapeOf(p));
-  if (shapes.every(s => s === shapes[0])) {
-    await expectConverged(peers);
-  }
+  await expectConverged(peers);
   const want = canonicalOf(peers[0]);
   for (const p of peers) {
     expect(problemsOf(p)).toEqual([]);
-    expect(canonicalOf(p)).toBe(want);
     expect(storedJSON(p)).toBe(storedJSON(peers[0]));
   }
-  for (const shape of ['A', 'B'] as const) {
-    expect(await openFresh(peers[0], shape)).toEqual({
-      canonical: want,
-      problems: [],
-      writes: 0,
-    });
-  }
+  expect(await openFresh(peers[0])).toEqual({
+    canonical: want,
+    problems: [],
+    writes: 0,
+  });
   return want;
 }
 
@@ -204,7 +126,7 @@ async function expectSame(peers: Peer[]): Promise<string> {
  */
 let blockIdsInRooms = false;
 
-/** A room of two A′ clients. */
+/** A room of two clients. */
 function room(
   ids: [number, number],
   init: () => void,
@@ -217,21 +139,8 @@ function room(
   });
 }
 
-/** An A room: an item whose text is followed by a body and then more text. */
-const $textAfterBody = () =>
-  $getRoot().append(
-    $createListNode('bullet').append(
-      $createListItemNode().append($createTextNode('first')),
-      $createListItemNode().append(
-        $createTextNode('head'),
-        $body($h('BLOCK')),
-        $createTextNode('after text'),
-      ),
-    ),
-  );
-
-/** Open the state of `from` in A′ clients (`ids`), as a room they share. */
-function aPrimeRoom(from: Peer, ids: [number, number]) {
+/** Open the state of `from` in two clients whose items can hold blocks. */
+function openRoom(from: Peer, ids: [number, number]) {
   return setup(() => {}, {
     ids,
     peerNodes: [BLOCK_ITEM_NODES, BLOCK_ITEM_NODES],
@@ -240,48 +149,35 @@ function aPrimeRoom(from: Peer, ids: [number, number]) {
 }
 
 describe('storage: the same kinds and records as inline items', () => {
-  test('describeStorage shows a list item as a line and its list as a group, and no type of its own for a body', async () => {
+  test('describeStorage shows a list item as a line and its list as a group', async () => {
     const t = await room([1, 2], () =>
       $getRoot().append($createListNode('bullet').append($li('a', $p('b')))),
     );
     const kinds = describeStorage(t.a.editor, t.a.binding);
     expect(kinds.listitem).toBe('line');
     expect(kinds.list).toBe('group');
-    expect(kinds['listitem-body']).toBe(undefined);
-    expect(t.a.doc.get('lexical-y').getAttr('k:listitem-body')).toBe('nested');
   });
 
-  for (const [name, $init] of [
-    [
-      'a room of inline items',
-      () =>
-        $getRoot().append(
-          $createListNode('number').append(
-            $createListItemNode().append($createTextNode('one')),
-            $createListItemNode().append(
-              $createListNode('number').append(
-                $createListItemNode().append($createTextNode('nested')),
-              ),
+  test('a room of inline items opens with no write', async () => {
+    const seed = await setup(() =>
+      $getRoot().append(
+        $createListNode('number').append(
+          $createListItemNode().append($createTextNode('one')),
+          $createListItemNode().append(
+            $createListNode('number').append(
+              $createListItemNode().append($createTextNode('nested')),
             ),
           ),
         ),
-    ],
-    ['an A room with text after a body', $textAfterBody],
-    ['an A room with two bodies in an item', () => $twoBodies()],
-  ] as const) {
-    test(`${name} opens in an A′ client with no write`, async () => {
-      const seed = await setup($init, {
-        nodes: name.startsWith('a room of inline') ? undefined : A_NODES,
-      });
-      const sv = Y.encodeStateVector(seed.a.doc);
-      const t = await aPrimeRoom(seed.a, [3, 4]);
-      for (const p of t.peers) {
-        expect(Y.encodeStateVector(p.doc)).toEqual(sv);
-        expect(problemsOf(p)).toEqual([]);
-      }
-      await expectSame(t.peers);
-    });
-  }
+      ),
+    );
+    const sv = Y.encodeStateVector(seed.a.doc);
+    const t = await openRoom(seed.a, [3, 4]);
+    for (const p of t.peers) {
+      expect(Y.encodeStateVector(p.doc)).toEqual(sv);
+    }
+    await expectSame(t.peers);
+  });
 
   test('typing in a room of inline items writes the bytes an inline client writes', async () => {
     const $init = () =>
@@ -312,356 +208,19 @@ describe('storage: the same kinds and records as inline items', () => {
   });
 });
 
-describe('1. text after a body', () => {
-  test.each(IDS)(
-    'a race of a first block and typing at the end of the text leaves text after the body, edited in place (ids %o)',
-    async (...ids) => {
-      const t = await room(ids, () =>
-        $getRoot().append(
-          $createListNode('bullet').append($li('first'), $li('head tail')),
-        ),
-      );
-      t.offline();
-      t.a.update(() => $item(1).append($h('BLOCK')));
-      t.b.update(() => $type('head tail', 9));
-      await t.sync();
-      await expectSame(t.peers);
-      const desc = t.a.describe();
-      // Whichever order the race leaves, a paragraph, never text in the item.
-      expect(desc).toMatch(
-        /listitem\(paragraph\("head tail!?"\) heading\[h2\]\("BLOCK"\)( paragraph\("!"\))?\)/,
-      );
-      for (const [peer, ch] of [
-        [t.a, '1'],
-        [t.b, '2'],
-      ] as const) {
-        peer.update(() => {
-          const li = $item(1);
-          const last = li.getLastChildOrThrow() as ElementNode;
-          last.selectEnd();
-          const s = $getSelection();
-          if ($isRangeSelection(s)) {
-            s.insertText(ch);
-          }
-        });
-        await t.sync();
-        await expectSame(t.peers);
-      }
-      const text = t.a.read(() => $getRoot().getTextContent());
-      expect(count(text, '!')).toBe(1);
-      expect(count(text, '1')).toBe(1);
-      expect(count(text, '2')).toBe(1);
-      // The run is still the line's own text (no body was given it).
-      expect(bodiesPerLine(t.a)).toEqual([0, 1]);
-    },
-  );
-
-  for (const mixed of [false, true]) {
-    const who = mixed ? 'A and A′ clients' : 'two A′ clients';
-    test.each(IDS)(
-      `${who}: typing in the text after a body, by both at once, edits it in place (ids %o)`,
-      async (...ids) => {
-        const seed = await setup($textAfterBody, {ids, nodes: A_NODES});
-        const t = mixed
-          ? await setup($textAfterBody, {
-              ids,
-              peerNodes: [A_NODES, BLOCK_ITEM_NODES],
-            })
-          : await aPrimeRoom(seed.a, ids);
-        const before = storedLine(t.a, 1);
-        expect(before).toEqual([
-          '"head"',
-          expect.stringMatching(/^i:listitem-body/),
-          '"after text"',
-        ]);
-        t.offline();
-        t.a.update(() => $type('after text', 5, 'X'));
-        t.b.update(() => $type('after text', 6, 'Y'));
-        await t.sync();
-        await expectSame(t.peers);
-        expect(storedLine(t.a, 1)).toEqual([
-          '"head"',
-          expect.stringMatching(/^i:listitem-body/),
-          '"afterX Ytext"',
-        ]);
-        for (const p of t.peers) {
-          if (p.nodes === BLOCK_ITEM_NODES) {
-            expect(p.describe()).toBe(
-              'list[bullet](listitem(paragraph("first")) listitem(paragraph("head") heading[h2]("BLOCK") paragraph("afterX Ytext")))',
-            );
-          }
-        }
-      },
-    );
-
-    test.each(IDS)(
-      `${who}: a block added after the text after a body gets a body of its own there, the text not moved (ids %o)`,
-      async (...ids) => {
-        const seed = await setup($textAfterBody, {ids, nodes: A_NODES});
-        const t = mixed
-          ? await setup($textAfterBody, {
-              ids,
-              peerNodes: [A_NODES, BLOCK_ITEM_NODES],
-            })
-          : await aPrimeRoom(seed.a, ids);
-        const editor = mixed ? t.b : t.a;
-        const other = mixed ? t.a : t.b;
-        t.offline();
-        editor.update(() => $item(1).append($p('NEW')));
-        other.update(() => $type('after text', 5, 'X'));
-        await t.sync();
-        await expectSame(t.peers);
-        expect(storedLine(t.a, 1)).toEqual([
-          '"head"',
-          expect.stringMatching(/^i:listitem-body/),
-          '"afterX text"',
-          expect.stringMatching(/^i:listitem-body.*NEW/),
-        ]);
-        const text = t.a.read(() => $getRoot().getTextContent());
-        expect(count(text, 'after')).toBe(1);
-        expect(count(text, 'NEW')).toBe(1);
-      },
-    );
-
-    test.each(IDS)(
-      `${who}: Enter in the text after a body, while the other types in it (ids %o)`,
-      async (...ids) => {
-        const seed = await setup($textAfterBody, {ids, nodes: A_NODES});
-        const t = mixed
-          ? await setup($textAfterBody, {
-              ids,
-              peerNodes: [A_NODES, BLOCK_ITEM_NODES],
-            })
-          : await aPrimeRoom(seed.a, ids);
-        const editor = mixed ? t.b : t.a;
-        const other = mixed ? t.a : t.b;
-        t.offline();
-        editor.update(() => {
-          $textOf('after text').select(5, 5);
-          const s = $getSelection();
-          if ($isRangeSelection(s)) {
-            s.insertParagraph();
-          }
-        });
-        other.update(() => $type('after text', 2, 'X'));
-        await t.sync();
-        await expectSame(t.peers);
-        const text = t.a.read(() => $getRoot().getTextContent());
-        // The text before the caret stays where it is stored, with the
-        // typing in it; the text after it is a new block in a new body.
-        expect(count(text, 'afXter')).toBe(1);
-        expect(count(text, ' text')).toBe(1);
-      },
-    );
-
-    test.each(IDS)(
-      `${who}: removing the body before the text, while the other types in the text (ids %o)`,
-      async (...ids) => {
-        const seed = await setup($textAfterBody, {ids, nodes: A_NODES});
-        const t = mixed
-          ? await setup($textAfterBody, {
-              ids,
-              peerNodes: [A_NODES, BLOCK_ITEM_NODES],
-            })
-          : await aPrimeRoom(seed.a, ids);
-        const editor = mixed ? t.b : t.a;
-        const other = mixed ? t.a : t.b;
-        t.offline();
-        editor.update(() => $textOf('BLOCK').getParentOrThrow().remove());
-        other.update(() => $type('after text', 2, 'X'));
-        await t.sync();
-        await expectSame(t.peers);
-        const text = t.a.read(() => $getRoot().getTextContent());
-        expect(count(text, 'after') + count(text, 'afXter')).toBe(1);
-      },
-    );
-
-    test.each(IDS)(
-      `${who}: aligning the paragraph of the text after a body keeps the text once (ids %o)`,
-      async (...ids) => {
-        const seed = await setup($textAfterBody, {ids, nodes: A_NODES});
-        const t = mixed
-          ? await setup($textAfterBody, {
-              ids,
-              peerNodes: [A_NODES, BLOCK_ITEM_NODES],
-            })
-          : await aPrimeRoom(seed.a, ids);
-        const editor = mixed ? t.b : t.a;
-        t.offline();
-        editor.update(() =>
-          ($textOf('after text').getParentOrThrow() as ElementNode).setFormat(
-            'center',
-          ),
-        );
-        await t.sync();
-        await expectSame(t.peers);
-        const text = t.a.read(() => $getRoot().getTextContent());
-        expect(count(text, 'after text')).toBe(1);
-        expect(
-          editor.read(() =>
-            (
-              $textOf('after text').getParentOrThrow() as ElementNode
-            ).getFormatType(),
-          ),
-        ).toBe('center');
-      },
-    );
-  }
-});
-
-/** An A room: an item with two bodies (two clients each gave it one). */
-const $twoBodies = () =>
-  $getRoot().append(
-    $createListNode('bullet').append(
-      $createListItemNode().append($createTextNode('first')),
-      $createListItemNode().append(
-        $createTextNode('head'),
-        $body($p('one body')),
-        $body($p('two body')),
-      ),
-    ),
-  );
-
-const STRUCTURAL: [string, () => void][] = [
-  ['a block added at its end', () => $item(1).append($h('NEW'))],
-  [
-    'a block added between its bodies',
-    () => $textOf('one body').getParentOrThrow().insertAfter($h('NEW')),
-  ],
-  ['Tab', () => $item(1).setIndent(1)],
-  ['the list type changed', () => $list().setListType('number')],
-  [
-    'Enter at the end of its text',
-    () => {
-      $textOf('head').select(4, 4);
-      $handleListInsertParagraph();
-    },
-  ],
-  [
-    'Enter in the middle of its text',
-    () => {
-      $textOf('head').select(2, 2);
-      $handleListInsertParagraph();
-    },
-  ],
-  [
-    'Enter in the first body',
-    () => {
-      $textOf('one body').select(6, 6);
-      const s = $getSelection();
-      if ($isRangeSelection(s)) {
-        s.insertParagraph();
-      }
-    },
-  ],
-];
-
-describe('2. two bodies in one item', () => {
-  for (const mixed of [false, true]) {
-    for (const [name, $edit] of STRUCTURAL) {
-      for (const target of ['one body', 'two body']) {
-        test.each(IDS)(
-          `${mixed ? 'A and A′ clients' : 'two A′ clients'}: ${name} by the A′ client, while the other types in "${target}" (ids %o)`,
-          async (...ids) => {
-            const seed = await setup($twoBodies, {ids, nodes: A_NODES});
-            const t = mixed
-              ? await setup($twoBodies, {
-                  ids,
-                  peerNodes: [A_NODES, BLOCK_ITEM_NODES],
-                })
-              : await aPrimeRoom(seed.a, ids);
-            const editor = mixed ? t.b : t.a;
-            const other = mixed ? t.a : t.b;
-            const before = bodyIds(t.a);
-            expect(before.length).toBe(2);
-            t.offline();
-            editor.update($edit);
-            other.update(() => $type(target, 3, '!'));
-            await t.sync();
-            await expectSame(t.peers);
-            const text = t.a.read(() => $getRoot().getTextContent());
-            expect(count(text, '!')).toBe(1);
-            expect(text.replace(/\n/g, '')).toContain(
-              target.slice(0, 3) + '!' + target.slice(3, 6),
-            );
-            // Neither body was rewritten.
-            expect(bodyIds(t.a)).toEqual(before);
-          },
-        );
-      }
-    }
-  }
-});
-
-describe('2. a block of a body replaced by a new node keeps its body', () => {
-  // Enter at the start of a block makes a new node for its content, so the
-  // block no body stores any more sits where the body that stored it was:
-  // it stays in that body, never in the next one (a copy of it into the
-  // other body, which a collaborator making the same edit at once also
-  // makes, showed it twice). Found by the normalization fuzz (block items,
-  // seed 412).
-  for (const mixed of [false, true]) {
-    test.each(IDS)(
-      `${mixed ? 'A and A′ clients' : 'two A′ clients'}: Enter at the start of a block of the first of two bodies, by both at once (ids %o)`,
-      async (...ids) => {
-        const seed = await setup(
-          () =>
-            $getRoot().append(
-              $createListNode('bullet').append(
-                $createListItemNode().append($body($h('X')), $body($p('one'))),
-              ),
-            ),
-          {ids, nodes: A_NODES},
-        );
-        const t = mixed
-          ? await setup(() => {}, {
-              ids,
-              peerNodes: [A_NODES, BLOCK_ITEM_NODES],
-              state: Y.encodeStateAsUpdate(seed.a.doc),
-            })
-          : await aPrimeRoom(seed.a, ids);
-        const before = bodyIds(t.a);
-        expect(before.length).toBe(2);
-        const $enterAtX = () => {
-          $textOf('X').select(0, 0);
-          const s = $getSelection();
-          if ($isRangeSelection(s)) {
-            s.insertParagraph();
-          }
-        };
-        t.offline();
-        for (const p of t.peers) {
-          if (p.nodes === BLOCK_ITEM_NODES) {
-            p.update($enterAtX);
-          }
-        }
-        t.b.update(() => $item(0).splice(1, 0, [$p('NEW')]));
-        await t.sync();
-        await expectSame(t.peers);
-        const text = t.a.read(() => $getRoot().getTextContent());
-        expect(count(text, 'X')).toBe(1);
-        expect(count(text, 'NEW')).toBe(1);
-        expect(count(text, 'one')).toBe(1);
-        expect(bodiesPerLine(t.a)).toEqual([2]);
-      },
-    );
-  }
-});
-
 describe('3. the boundary of the head and the first block', () => {
   for (const [name, backward] of [
     ['Backspace at the start of the first block', true],
     ['forward Delete at the end of the head', false],
   ] as const) {
     test.each(IDS)(
-      `${name} moves the caret and writes nothing (ids %o)`,
+      `${name} joins the two paragraphs (ids %o)`,
       async (...ids) => {
         const t = await room(ids, () =>
           $getRoot().append(
             $createListNode('bullet').append($li('head tail', $p('body'))),
           ),
         );
-        const sv = Y.encodeStateVector(t.a.doc);
         t.a.update(() => {
           if (backward) {
             $textOf('body').select(0, 0);
@@ -674,66 +233,38 @@ describe('3. the boundary of the head and the first block', () => {
           }
         });
         await t.sync();
-        expect(Y.encodeStateVector(t.a.doc)).toEqual(sv);
         await expectSame(t.peers);
+        expect(t.a.describe()).toBe(
+          'list[bullet](listitem(paragraph("head tailbody")))',
+        );
       },
     );
   }
 
-  // A client that merges the first block into the item's text anyway (an
-  // app's own command, or another editor) moves that block's text: a delete
-  // and a copy (D48), as any join of two containers is.
-  for (const mixed of [false, true]) {
-    for (const target of ['head tail', 'body tail']) {
-      test.each(IDS)(
-        `${mixed ? 'A and A′ clients' : 'two A′ clients'}: a merge of the first block into the text, while the other types in "${target}" (ids %o)`,
-        async (...ids) => {
-          const t = await setup(
-            mixed
-              ? () =>
-                  $getRoot().append(
-                    $createListNode('bullet').append(
-                      $createListItemNode().append(
-                        $createTextNode('head tail'),
-                        $body($p('body tail')),
-                      ),
-                    ),
-                  )
-              : () =>
-                  $getRoot().append(
-                    $createListNode('bullet').append(
-                      $li('head tail', $p('body tail')),
-                    ),
-                  ),
-            {
-              ids,
-              peerNodes: mixed
-                ? [A_NODES, BLOCK_ITEM_NODES]
-                : [BLOCK_ITEM_NODES, BLOCK_ITEM_NODES],
-            },
-          );
-          const editor = t.b;
-          const other = t.a;
-          t.offline();
-          editor.update(() => {
-            const li = $item(0);
-            const head = li.getFirstChildOrThrow() as ElementNode;
-            const first = head.getNextSibling() as ElementNode;
-            head.append(...first.getChildren());
-            first.remove();
-          });
-          other.update(() => $type(target, 7));
-          await t.sync();
-          await expectSame(t.peers);
-          const text = t.a.read(() => $getRoot().getTextContent());
-          expect(count(text, 'body tail') + count(text, 'body ta!il')).toBe(1);
-          if (target === 'head tail') {
-            // Typing in the text it kept is kept.
-            expect(text).toContain('head ta!il');
-          }
-        },
-      );
-    }
+  // The same join as a tree edit, while a collaborator types.
+  for (const target of ['head tail', 'body tail']) {
+    test.each(IDS)(
+      `a merge of the first block into the text, while the other types in "${target}" (ids %o)`,
+      async (...ids) => {
+        const t = await room(ids, () =>
+          $getRoot().append(
+            $createListNode('bullet').append($li('head tail', $p('body tail'))),
+          ),
+        );
+        t.offline();
+        t.b.update(() => {
+          const head = $item(0).getFirstChildOrThrow() as ElementNode;
+          const first = head.getNextSibling() as ElementNode;
+          head.append(...first.getChildren());
+          first.remove();
+        });
+        t.a.update(() => $type(target, 7));
+        await t.sync();
+        await expectSame(t.peers);
+        const text = t.a.read(() => $getRoot().getTextContent());
+        expect(count(text, target.replace('tail', 'ta!il'))).toBe(1);
+      },
+    );
   }
 });
 
@@ -877,16 +408,16 @@ describe('5. block ids with BlockIdExtension: the item holds the id, its head no
   }
 });
 
-describe('6. a body keeps its stored node through a split and a join', () => {
+describe('6. blocks keep their stored nodes through a split and a join', () => {
   test.each(IDS)(
-    'Enter in the middle of the text of an item with a body: the item before takes the text, the body stays (ids %o)',
+    'Enter in the middle of the text of an item with a block: the item before takes the text, the block stays (ids %o)',
     async (...ids) => {
       const t = await room(ids, () =>
         $getRoot().append(
           $createListNode('bullet').append($li('head tail', $p('body tail'))),
         ),
       );
-      const before = bodyIds(t.a);
+      const before = blockIds(t.a);
       t.offline();
       t.a.update(() => {
         $textOf('head tail').select(4, 4);
@@ -895,7 +426,7 @@ describe('6. a body keeps its stored node through a split and a join', () => {
       t.b.update(() => $type('body tail', 7));
       await t.sync();
       await expectSame(t.peers);
-      expect(bodyIds(t.a)).toEqual(before);
+      expect(blockIds(t.a)).toEqual(before);
       expect(t.a.read(() => $getRoot().getTextContent())).toContain(
         'body ta!il',
       );
@@ -903,7 +434,7 @@ describe('6. a body keeps its stored node through a split and a join', () => {
   );
 
   test.each(IDS)(
-    'a join of an item with a body into the item before: both bodies keep their nodes, and typing in the joined one is kept (ids %o)',
+    'a join of an item with a block into the item before: both blocks keep their nodes, and typing in the joined one is kept (ids %o)',
     async (...ids) => {
       const t = await room(ids, () =>
         $getRoot().append(
@@ -913,7 +444,7 @@ describe('6. a body keeps its stored node through a split and a join', () => {
           ),
         ),
       );
-      const before = bodyIds(t.a);
+      const before = blockIds(t.a);
       t.offline();
       t.a.update(() => {
         const [x, y] = [$item(0), $item(1)];
@@ -926,8 +457,7 @@ describe('6. a body keeps its stored node through a split and a join', () => {
       t.b.update(() => $type('body tail', 7));
       await t.sync();
       await expectSame(t.peers);
-      expect(bodyIds(t.a)).toEqual(before);
-      expect(bodiesPerLine(t.a)).toEqual([2]);
+      expect(blockIds(t.a)).toEqual(expect.arrayContaining(before));
       expect(t.a.read(() => $getRoot().getTextContent())).toContain(
         'body ta!il',
       );
@@ -977,11 +507,11 @@ describe('6. a body keeps its stored node through a split and a join', () => {
     );
   }
 
-  // A block moved into another item's body is a move between two stored
-  // containers (D48): it is copied, and a collaborator's concurrent typing in
-  // it is lost (D153).
+  // A block moved to an earlier place is written again there (D48), and a
+  // collaborator's concurrent typing stays where it was typed: kept once, in
+  // a paragraph of its own (D153).
   test.each(IDS)(
-    'a block moved from one item to another is copied: concurrent typing in it is lost (ids %o)',
+    'a block moved from one item to another is copied: concurrent typing in it is kept once (ids %o)',
     async (...ids) => {
       const t = await room(ids, () =>
         $getRoot().append(
@@ -1000,12 +530,14 @@ describe('6. a body keeps its stored node through a split and a join', () => {
       await expectSame(t.peers);
       const text = t.a.read(() => $getRoot().getTextContent());
       expect(count(text, 'body tail')).toBe(1);
-      expect(text).not.toContain('!');
+      expect(canonicalOf(t.a)).toBe(
+        'bullet:li["first" | paragraph("one body") paragraph("body tail")] li["head tail"] / paragraph("!")',
+      );
     },
   );
 });
 
-describe('7. an item gains a body while an item that holds one is removed, in one update', () => {
+describe('7. an item gains a block while an item that holds one is removed, in one update', () => {
   const VARIANTS: [string, () => void][] = [
     [
       'the removed item joined into the other: its text and its blocks',
@@ -1056,57 +588,6 @@ describe('7. an item gains a body while an item that holds one is removed, in on
   }
 });
 
-// A′ has one representation of a list inside an item: a nested list after
-// the head is lifted into a D31 wrapper item of its own after the item, the
-// blocks after it into an item of their own (the item's transform). An A
-// room whose body holds a list reads, under A′, as the item's head, its
-// blocks and the list; nothing is written until a client edits the item,
-// whose transform then lifts the list: a move to another stored container,
-// so the list's content is copied (D48).
-describe('a list in an A body', () => {
-  const $aRoom = () =>
-    $getRoot().append(
-      $createListNode('bullet').append(
-        $createListItemNode().append($createTextNode('first')),
-        $createListItemNode().append(
-          $createTextNode('head'),
-          $body(
-            $p('body'),
-            $createListNode('bullet').append(
-              $createListItemNode().append($createTextNode('inner')),
-            ),
-          ),
-        ),
-      ),
-    );
-  test.each(IDS)(
-    'an A′ client opens it with no write, and its edit of the item lifts the list, the content kept (ids %o)',
-    async (...ids) => {
-      const t = await setup($aRoom, {
-        ids,
-        peerNodes: [A_NODES, BLOCK_ITEM_NODES],
-      });
-      // The A′ client wrote nothing on open.
-      const sv = Y.encodeStateVector(t.a.doc);
-      expect(Y.encodeStateVector(t.b.doc)).toEqual(sv);
-      expect(t.b.describe()).toBe(
-        'list[bullet](listitem(paragraph("first")) listitem(paragraph("head") paragraph("body") list[bullet](listitem(paragraph("inner")))))',
-      );
-      await expectSame(t.peers);
-      t.offline();
-      t.b.update(() => $item(1).setIndent(0).markDirty());
-      t.a.update(() => $type('body', 2, '!'));
-      await t.sync();
-      await expectSame(t.peers);
-      expect(t.b.describe()).toBe(
-        'list[bullet](listitem(paragraph("first")) listitem(paragraph("head") paragraph("bo!dy")) listitem(list[bullet](listitem(paragraph("inner")))))',
-      );
-      const text = t.a.read(() => $getRoot().getTextContent());
-      expect(count(text, 'inner')).toBe(1);
-    },
-  );
-});
-
 /** A Backspace (`backward`) or forward Delete, as the editor runs it. */
 const $press = (backward: boolean) => {
   const editor = $getEditor();
@@ -1148,12 +629,8 @@ async function concurrently(
   return t.peers;
 }
 
-// Joins and Backspace next to an item that holds blocks (the review of
-// meta/lexical#10153, round 1). None moves a block out of its body or text
-// into one: a moved head is stored as a run after the body it joins
-// (State#heads), so a join is the deletion of a marker.
-// With BlockIdExtension, the moved head, a run now, shows the id its first
-// item derives (State#movedRuns): its author reads its line again.
+// Joins and Backspace next to an item that holds blocks: marker writes, so
+// what a collaborator types in either item is kept.
 for (const withBlockIds of [false, true])
   describe(`8. joins and Backspace next to an item that holds blocks${withBlockIds ? ', with block ids' : ''}`, () => {
     beforeEach(() => {
@@ -1232,14 +709,12 @@ for (const withBlockIds of [false, true])
             'third',
           ]);
           // Taking the head out of the list, twice at once, leaves one extra
-          // empty paragraph after it (D153), as two Enters at one place do.
+          // empty item after it (D153), as two Enters at one place do.
           expect(a.describe()).toBe(
-            want.includes(' / paragraph("head tail") / ')
-              ? want.replace(
-                  ' / paragraph("head tail") / ',
-                  ' / paragraph("head tail") / paragraph() / ',
-                )
-              : want,
+            want.replace(
+              '/ list[bullet](listitem(paragraph() ',
+              '/ list[bullet](listitem(paragraph()) listitem(paragraph() ',
+            ),
           );
         });
       });
@@ -1349,13 +824,10 @@ for (const withBlockIds of [false, true])
     );
 
     // A limit (D153): a block a collaborator gives an item that is removed at
-    // the same time is inserted in the removed item's line, before its
-    // deleted marker, so it ends up at the start of the next item's line,
-    // which shows it as its blocks after an empty head and its own text as a
-    // paragraph after them. Text typed into a removed line does the same, in
-    // a list of any items (D48). Nothing is lost, and the room converges.
+    // the same time names an item that is gone: it shows as a block of its
+    // own, between the two lists. Nothing is lost, and the room converges.
     test.each(IDS)(
-      'an item removed while a collaborator gives it a block: the block goes to the start of the next item (ids %o)',
+      'an item removed while a collaborator gives it a block: the block stays, as a paragraph between the lists (ids %o)',
       async (...ids) => {
         const t = await room(ids, () =>
           $getRoot().append(
@@ -1372,58 +844,11 @@ for (const withBlockIds of [false, true])
         await t.sync();
         await expectSame(t.peers);
         expect(t.a.describe()).toBe(
-          'list[bullet](listitem(paragraph("first")) listitem(paragraph() paragraph("new block") paragraph("third")))',
+          'list[bullet](listitem(paragraph("first"))) / paragraph("new block") / list[bullet](listitem(paragraph("third")))',
         );
       },
     );
   });
-
-// The binding's maps of bodies forget a block once it is in no body: they
-// held one entry per block ever placed in a body, for the life of the
-// binding (the review of meta/lexical#10153, round 1).
-describe('9. the maps of bodies forget what is gone', () => {
-  const sizes = (peer: Peer) => {
-    const state = (
-      peer.binding as unknown as {
-        state: {
-          bodyOf: Map<string, string>;
-          bodyOwner: Map<string, string>;
-          heads: Map<string, string>;
-          runParas: Set<string>;
-        };
-      }
-    ).state;
-    return {
-      bodyOf: state.bodyOf.size,
-      bodyOwner: state.bodyOwner.size,
-      heads: state.heads.size,
-      runParas: state.runParas.size,
-    };
-  };
-  test.each(IDS)(
-    'items with blocks added by one client and removed by the other, 20 times (ids %o)',
-    async (...ids) => {
-      const t = await room(ids, () =>
-        $getRoot().append($createListNode('bullet').append($li('first'))),
-      );
-      const before = [sizes(t.a), sizes(t.b)];
-      for (let i = 0; i < 20; i++) {
-        t.a.update(() => $list().append($li(`x${i}`, $p('one'), $h('two'))));
-        await t.sync();
-        t.b.update(() => $item(1).remove());
-        await t.sync();
-        t.b.update(() => $item(0).append($p(`b${i}`)));
-        await t.sync();
-        t.a.update(() =>
-          ($item(0).getLastChildOrThrow() as ElementNode).remove(),
-        );
-        await t.sync();
-      }
-      await expectSame(t.peers);
-      expect([sizes(t.a), sizes(t.b)]).toEqual(before);
-    },
-  );
-});
 
 // A range deletion from one head into another merges the two lines, as for
 // items that hold only text: a marker delete. One into the head of an item
@@ -1562,10 +987,8 @@ describe('10. a range deletion across an item that holds blocks', () => {
   );
 });
 
-// A range edge in the empty head of an item that holds blocks is stored at
-// its line's start (before its first body), not at its marker, which is
-// after its blocks: a remote update elsewhere left the range shrunk to the
-// text after them (the review of meta/lexical#10153, round 2).
+// A range edge in the empty head of an item that holds blocks stays in it
+// through a remote update elsewhere.
 describe('11. a range edge in an empty head', () => {
   const $init = () =>
     $getRoot().append(
@@ -1657,13 +1080,9 @@ describe('12. a list pasted into the head of an item that holds blocks', () => {
   );
 });
 
-// A run paragraph's block id is derived from the run's first item (D35,
-// D150). An edit that changes that item (text typed at the run's start, its
-// first character deleted, the run moved, an undo or redo of the join that
-// made it, then typing) made readers derive a new id, while the author kept
-// the old one: its author now reads the line again (the review of
-// meta/lexical#10153, round 3).
-describe('13. a run keeps the derived block id readers show', () => {
+// A head that a join made a block of the item before it: the later edits of
+// it leave no block id its author shows and readers do not (D35).
+describe('13. a head joined into the item before it keeps the block id readers show', () => {
   const $init = () =>
     $getRoot().append(
       $createListNode('bullet').append(
@@ -1716,19 +1135,126 @@ describe('13. a run keeps the derived block id readers show', () => {
       ],
     ];
   for (const [name, $follow] of FOLLOW_UPS) {
-    test.each(IDS)(
-      `after a join that keeps a head as a run, ${name} (ids %o)`,
-      async (...ids) => {
-        const t = await room(ids, $init, {withBlockIds: true});
-        t.a.update($join);
-        await t.sync();
-        $follow(t);
-        await t.sync();
-        await expectSame(t.peers);
-        for (const p of t.peers) {
-          expect(p.warnings.filter(w => w.includes('self-check'))).toEqual([]);
-        }
-      },
-    );
+    test.each(IDS)(`after the join, ${name} (ids %o)`, async (...ids) => {
+      const t = await room(ids, $init, {withBlockIds: true});
+      t.a.update($join);
+      await t.sync();
+      $follow(t);
+      await t.sync();
+      await expectSame(t.peers);
+      for (const p of t.peers) {
+        expect(p.warnings.filter(w => w.includes('self-check'))).toEqual([]);
+      }
+    });
   }
+});
+
+// An item's last block removed while a collaborator types in it or adds
+// another: what they typed is kept.
+describe('14. the last block removed while a collaborator adds to the item', () => {
+  const $headAndBlock = (text: string) => () =>
+    $getRoot().append(
+      $createListNode('bullet').append($li('first'), $li('head', $p(text))),
+    );
+  const $block = () => $item(1).getChildAtIndex(1) as ElementNode;
+  const CASES: [string, () => void, () => void, () => void, string][] = [
+    [
+      'its last block removed, while the other adds a block',
+      $headAndBlock('foobar'),
+      () => $block().remove(),
+      () => $item(1).append($h('PEER')),
+      'bullet:li["first"] li["head" | heading[h2]("PEER")]',
+    ],
+    [
+      'Enter in its empty last block (the item exited), while the other types in it',
+      $headAndBlock(''),
+      () => {
+        $block().selectStart();
+        $handleListInsertParagraph();
+      },
+      () => $block().append($createTextNode('!')),
+      'bullet:li["first"] li["head"] li["!"]',
+    ],
+    [
+      'Backspace in its empty last block, while the other types in it',
+      $headAndBlock(''),
+      () => {
+        $block().selectStart();
+        $press(true);
+      },
+      () => $block().append($createTextNode('!')),
+      'bullet:li["first"] li["head"] / paragraph("!")',
+    ],
+  ];
+  for (const withBlockIds of [false, true]) {
+    for (const [name, $init, $a, $b, want] of CASES) {
+      test.each(IDS)(
+        `${name}${withBlockIds ? ', with block ids' : ''} (ids %o)`,
+        async (...ids) => {
+          const t = await room(ids, $init, {withBlockIds});
+          t.offline();
+          t.a.update($a);
+          t.b.update($b);
+          await t.sync();
+          await expectSame(t.peers);
+          expect(canonicalOf(t.a)).toBe(want);
+          for (const p of t.peers) {
+            expect(p.warnings.filter(w => w.includes('self-check'))).toEqual(
+              [],
+            );
+          }
+        },
+      );
+    }
+  }
+});
+
+// Removing the list, or making the head a heading, takes the blocks out of
+// the item: they keep their stored nodes, so what a collaborator types in
+// them at the same time is kept.
+describe('15. an item that holds blocks turned into a block', () => {
+  const $init = () =>
+    $getRoot().append(
+      $createListNode('bullet').append($li('first'), $li('head', $p('foobar'))),
+    );
+  const $inHead = () => $textOf('head').select(2, 2);
+  const $unlist = () => {
+    $inHead();
+    $removeList();
+  };
+  const $heading = () => {
+    $inHead();
+    $setBlocksType($getSelection(), () => $createHeadingNode('h1'));
+  };
+  const run = async (
+    ids: [number, number],
+    $a: () => void,
+    $b: () => void,
+    typed: string,
+  ) => {
+    const t = await room(ids, $init);
+    t.offline();
+    t.a.update($a);
+    t.b.update($b);
+    await t.sync();
+    await expectSame(t.peers);
+    const text = t.a.read(() => $getRoot().getTextContent());
+    expect(count(text, typed)).toBe(1);
+  };
+  test.each(IDS)(
+    'removing the list, while the other types in a block (ids %o)',
+    (...ids) => run(ids, $unlist, () => $type('foobar', 3), 'foo!bar'),
+  );
+  test.each(IDS)(
+    'the head made a heading, while the other types in a block (ids %o)',
+    (...ids) => run(ids, $heading, () => $type('foobar', 3), 'foo!bar'),
+  );
+  test.each(IDS)(
+    'removing the list, while the other types at the head start (ids %o)',
+    (...ids) => run(ids, $unlist, () => $type('head', 0), '!head'),
+  );
+  test.each(IDS)(
+    'the head made a heading, while the other types at the head start (ids %o)',
+    (...ids) => run(ids, $heading, () => $type('head', 0), '!head'),
+  );
 });

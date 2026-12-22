@@ -23,6 +23,7 @@ import {
   BlockListItemNode,
   CheckListExtension,
   INSERT_ORDERED_LIST_COMMAND,
+  INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND,
   INSERT_UNORDERED_LIST_COMMAND,
   ListExtension,
   ListItemBlocksExtension,
@@ -57,6 +58,7 @@ import {
   $isTextNode,
   $setState,
   configExtension,
+  createEditor,
   createState,
   defineExtension,
   DELETE_CHARACTER_COMMAND,
@@ -397,6 +399,240 @@ test('NodeState set on the head belongs to the item', () => {
   });
 });
 
+describe("what an item's line carries, set again and cleared", () => {
+  const $item = () =>
+    (
+      $getRoot().getFirstChildOrThrow() as ListNode
+    ).getFirstChildOrThrow() as ListItemNode;
+
+  test.each([false, true])(
+    'alignment from the head: center, right, left, then none, each kept as without blocks (blocks: %s)',
+    blocks => {
+      using editor = build({blocks});
+      update(editor, () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $createListItemNode().append($t('a')),
+              $createListItemNode().append($t('b')),
+            ),
+          );
+        $caretIn('a', 1);
+      });
+      const seen: string[] = [];
+      for (const format of ['center', 'right', 'left', ''] as const) {
+        editor.dispatchCommand(FORMAT_ELEMENT_COMMAND, format);
+        seen.push(editor.read(() => $item().getFormatType()));
+      }
+      expect(seen).toEqual(['center', 'right', 'left', '']);
+      editor.read(() => {
+        const head = $item().getFirstChild();
+        if (blocks) {
+          expect((head as ElementNode).getFormatType()).toBe('');
+        }
+      });
+    },
+  );
+
+  test('alignment over a selection of items, set again and cleared', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $createListItemNode().append($t('a')),
+            $createListItemNode().append($t('b')),
+          ),
+        );
+      const [a, b] = $getRoot().getAllTextNodes();
+      a.select(0, 0).focus.set(b.getKey(), 1, 'text');
+    });
+    for (const format of ['right', 'center', ''] as const) {
+      editor.dispatchCommand(FORMAT_ELEMENT_COMMAND, format);
+      expect(
+        editor.read(() =>
+          ($getRoot().getFirstChildOrThrow() as ListNode)
+            .getChildren()
+            .map(item => (item as ListItemNode).getFormatType()),
+        ),
+      ).toEqual([format, format]);
+    }
+  });
+
+  test('direction set on the head again: the item takes the latest', () => {
+    using editor = build();
+    update(editor, () => {
+      $installRun();
+    });
+    for (const dir of ['rtl', 'ltr', 'rtl'] as const) {
+      update(editor, () => {
+        $getListItemHead($item())!.setDirection(dir);
+      });
+      expect(editor.read(() => $item().getDirection())).toBe(dir);
+    }
+  });
+
+  test('NodeState set on the head again: the item takes the latest', () => {
+    const mark = createState('blockListItemTestMarkTwice', {
+      parse: v => (typeof v === 'string' ? v : ''),
+    });
+    using editor = build();
+    update(editor, () => {
+      $installRun();
+    });
+    for (const value of ['x', 'y']) {
+      update(editor, () => {
+        $setState($getListItemHead($item())!, mark, value);
+      });
+      expect(editor.read(() => $getState($item(), mark))).toBe(value);
+      expect(
+        editor.read(() => $getState($getListItemHead($item())!, mark)),
+      ).toBe('');
+    }
+  });
+
+  test('text format set on an empty head again: the item takes the latest', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append($createListNode('bullet').append($createListItemNode()));
+    });
+    for (const textFormat of [1, 2, 0]) {
+      update(editor, () => {
+        $getListItemHead($item())!.setTextFormat(textFormat);
+      });
+      expect(
+        editor.read(() => [
+          $item().getTextFormat(),
+          $getListItemHead($item())!.getTextFormat(),
+        ]),
+      ).toEqual([textFormat, textFormat]);
+    }
+  });
+});
+
+describe('INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND', () => {
+  const insert = (editor: LexicalEditor) =>
+    editor.dispatchCommand(INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND, undefined);
+
+  test.each([0, 3, 7])(
+    'after the whole head at offset %i, before the table',
+    offset => {
+      using editor = build({structure: true});
+      update(editor, () => {
+        $installRun();
+        $caretIn('install', offset);
+      });
+      expect(insert(editor)).toBe(true);
+      expect(editor.read($anchor)).toEqual(['', 0]);
+      type(editor, 'then');
+      expect(rootShape(editor)).toEqual([
+        [
+          'list',
+          [
+            'listitem',
+            ['paragraph', 'install'],
+            ['paragraph', 'then'],
+            TABLE_1X1,
+          ],
+          ['listitem', ['paragraph', 'run']],
+        ],
+      ]);
+    },
+  );
+
+  test('after a later paragraph, including the empty one just inserted', () => {
+    using editor = build();
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append($li('one', $p('two'), $p('three'))),
+        );
+      $caretIn('two', 1);
+    });
+    expect(insert(editor)).toBe(true);
+    expect(editor.read($anchor)).toEqual(['', 0]);
+    expect(insert(editor)).toBe(true);
+    type(editor, 'new');
+    expect(rootShape(editor)).toEqual([
+      [
+        'list',
+        [
+          'listitem',
+          ['paragraph', 'one'],
+          ['paragraph', 'two'],
+          ['paragraph'],
+          ['paragraph', 'new'],
+          ['paragraph', 'three'],
+        ],
+      ],
+    ]);
+  });
+
+  test('leaves a selection and its content alone unless the caret is in a direct paragraph', () => {
+    using editor = build();
+    update(editor, () => {
+      const table = $createTableNodeWithDimensions(1, 1, false);
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $li('install', table, $createHeadingNode('h2').append($t('title'))),
+          ),
+          $p('outside'),
+        );
+      table.selectStart();
+    });
+    const before = rootShape(editor);
+    function expectUnhandled() {
+      const selection = editor.read($getSelection);
+      expect(insert(editor)).toBe(false);
+      expect(rootShape(editor)).toEqual(before);
+      expect(editor.read(() => $getSelection()!.is(selection))).toBe(true);
+    }
+    expectUnhandled();
+    update(editor, () => $getRoot().getAllTextNodes()[0].select(1, 4));
+    expectUnhandled();
+    update(editor, () => $caretIn('title', 2));
+    expectUnhandled();
+    update(editor, () => $caretIn('outside', 0));
+    expectUnhandled();
+  });
+
+  test('does not act on a command bubbling from a nested editor', () => {
+    using editor = build();
+    update(editor, () => {
+      $installRun();
+      $caretIn('install', 3);
+    });
+    const before = rootShape(editor);
+    expect(insert(createEditor({parentEditor: editor}))).toBe(false);
+    expect(rootShape(editor)).toEqual(before);
+    expect(editor.read($anchor)).toEqual(['install', 3]);
+  });
+
+  test('is not handled by default lists', () => {
+    using editor = build({blocks: false});
+    update(editor, () => {
+      $getRoot()
+        .clear()
+        .append(
+          $createListNode('bullet').append(
+            $createListItemNode().append($t('one')),
+          ),
+        );
+      $caretIn('one', 1);
+    });
+    expect(insert(editor)).toBe(false);
+    expect(rootShape(editor)).toEqual([['list', ['listitem', 'one']]]);
+    expect(editor.read($anchor)).toEqual(['one', 1]);
+  });
+});
+
 describe('Enter in an item that holds blocks', () => {
   test('at the end of the head: a new item after the item, which keeps its blocks', () => {
     using editor = build();
@@ -626,7 +862,7 @@ describe('Enter in an item that holds blocks', () => {
 });
 
 describe('the boundary between the head and the blocks after it', () => {
-  test('Backspace at the start of the block after the head moves the caret to the end of the head, and moves no text', () => {
+  test('Backspace at the start of the paragraph after the head joins it to the head', () => {
     using editor = build();
     update(editor, () => {
       $getRoot()
@@ -638,10 +874,11 @@ describe('the boundary between the head and the blocks after it', () => {
         );
       $caretIn('note', 0);
     });
-    const before = rootShape(editor);
     backspace(editor);
-    expect(rootShape(editor)).toEqual(before);
-    expect(editor.read($anchor)).toEqual(['a', 1]);
+    const [[, item]] = rootShape(editor) as [[string, unknown[]]];
+    expect(item.length).toBe(3);
+    expect(item[1]).toEqual(['paragraph', 'anote']);
+    expect(editor.read($anchor)).toEqual(['anote', 1]);
   });
 
   test('so does RangeSelection.deleteCharacter', () => {
@@ -652,7 +889,6 @@ describe('the boundary between the head and the blocks after it', () => {
         .append($createListNode('bullet').append($li('a', $p('note'))));
       $caretIn('note', 0);
     });
-    const before = rootShape(editor);
     withDOM(editor, () =>
       update(editor, () => {
         const selection = $getSelection();
@@ -660,7 +896,9 @@ describe('the boundary between the head and the blocks after it', () => {
         selection.deleteCharacter(true);
       }),
     );
-    expect(rootShape(editor)).toEqual(before);
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', ['paragraph', 'anote']]],
+    ]);
   });
 
   test('Backspace in an empty paragraph after the head removes it', () => {
@@ -699,7 +937,7 @@ describe('the boundary between the head and the blocks after it', () => {
     ]);
   });
 
-  test('Delete at the end of the head moves the caret to the start of the next block, and moves no text', () => {
+  test('Delete at the end of the head joins the next paragraph to it', () => {
     using editor = build();
     update(editor, () => {
       $getRoot()
@@ -707,10 +945,11 @@ describe('the boundary between the head and the blocks after it', () => {
         .append($createListNode('bullet').append($li('a', $p('note'))));
       $caretIn('a', 1);
     });
-    const before = rootShape(editor);
     del(editor);
-    expect(rootShape(editor)).toEqual(before);
-    expect(editor.read($anchor)).toEqual(['note', 0]);
+    expect(rootShape(editor)).toEqual([
+      ['list', ['listitem', ['paragraph', 'anote']]],
+    ]);
+    expect(editor.read($anchor)).toEqual(['anote', 1]);
   });
 
   test('Delete at the end of the head before a table moves the caret into its first cell', () => {
@@ -770,7 +1009,7 @@ describe('the boundary between the head and the blocks after it', () => {
       }),
     );
     expect(event.defaultPrevented).toBe(true);
-    expect(editor.read($anchor)).toEqual(['label', 5]);
+    expect(editor.read($anchor)).toEqual(['labelnote', 5]);
   });
 });
 

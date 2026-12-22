@@ -259,3 +259,23 @@ export function $isListItemContinuation(item: ListItemNode): boolean {
     previous.getChecked() === item.getChecked()
   );
 }
+
+/**
+ * The check state an `<li>` carries: its own `aria-checked`, or that of the
+ * checkbox control it starts with (`<span role="checkbox">`, how a list item
+ * that holds blocks exports its checkbox). Undefined when it carries none.
+ */
+export function getListItemCheckedFromDOM(li: Element): boolean | undefined {
+  let ariaChecked = li.getAttribute('aria-checked');
+  if (ariaChecked === null) {
+    const control = li.firstElementChild;
+    if (control !== null && control.getAttribute('role') === 'checkbox') {
+      ariaChecked = control.getAttribute('aria-checked');
+    }
+  }
+  return ariaChecked === 'true'
+    ? true
+    : ariaChecked === 'false'
+      ? false
+      : undefined;
+}

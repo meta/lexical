@@ -17,6 +17,7 @@ import {
   $createListItemNode,
   $createListNode,
   $getListItemHead,
+  INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND,
   ListItemBlocksExtension,
   type ListItemNode,
   type ListNode,
@@ -31,6 +32,7 @@ import {
   defineExtension,
   HISTORY_MERGE_TAG,
   type LexicalEditor,
+  REDO_COMMAND,
   UNDO_COMMAND,
 } from 'lexical';
 import {assert, describe, expect, test} from 'vitest';
@@ -135,6 +137,55 @@ describe('undo after a block goes into a list item that holds blocks', () => {
     // A second Undo takes back the typing.
     editor.dispatchCommand(UNDO_COMMAND, undefined);
     expect(text(editor)).toBe('');
+  });
+
+  test('inserting a paragraph in the item undoes separately from typing and restores the caret', () => {
+    using editor = build();
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append($createListNode('bullet').append($createListItemNode()));
+        $getRoot().selectEnd();
+      },
+      {discrete: true},
+    );
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection));
+        selection.insertText('Install');
+        $getRoot().getAllTextNodes()[0].select(3, 3);
+      },
+      {discrete: true},
+    );
+    const before = editor.read($getSelection);
+    editor.update(
+      () => {
+        // An unchanged text node dirtied by a transform must not merge
+        // the insertion into the preceding typing.
+        $getRoot().getAllTextNodes()[0].markDirty();
+        editor.dispatchCommand(
+          INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND,
+          undefined,
+        );
+      },
+      {discrete: true},
+    );
+    const after = editor.read($getSelection);
+    editor.dispatchCommand(UNDO_COMMAND, undefined);
+    editor.read(() => {
+      expect($getRoot().getTextContent()).toBe('Install');
+      expect($getSelection()!.is(before)).toBe(true);
+    });
+    editor.dispatchCommand(REDO_COMMAND, undefined);
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection));
+      expect(selection.is(after)).toBe(true);
+      const head = $getRoot().getAllTextNodes()[0].getParentOrThrow();
+      expect(selection.anchor.getNode().is(head.getNextSibling())).toBe(true);
+    });
   });
 
   test('an insertion its caller asks to merge stays merged', () => {

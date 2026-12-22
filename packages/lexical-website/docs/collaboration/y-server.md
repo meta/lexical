@@ -1130,6 +1130,12 @@ key under that prefix with another value or an empty feature is malformed,
 and makes its root unreadable: no client is admitted to it. Other
 `lexical-y-*` keys are not requirements and are kept as they are.
 
+An empty room records no feature yet. When clients seed it and you know its
+content needs one (list items that hold blocks need `owned-lines-v1`), pass it
+as `describeYRoom`'s `requires`: a client without the feature is then refused
+before it seeds the content another way, which would show it twice. Seeding on
+the server with `seedYState` avoids this.
+
 A room's **seed contract** is the `SEED_LAYOUT` its incarnation was issued
 under; store it with the incarnation. A server whose `SEED_LAYOUT` differs
 replaces a never-seeded room's incarnation before it admits anyone (when

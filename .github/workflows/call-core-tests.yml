@@ -15,9 +15,42 @@ jobs:
       CI: true
     steps:
       - uses: actions/checkout@v7
+        with:
+          # Find the PR's merge base without downloading historical file contents.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          filter: ${{ github.event_name == 'pull_request' && 'blob:none' || '' }}
+      - name: Reserve error code changes for releases
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          file=scripts/error-codes/codes.json
+          changed=$(git diff --name-only "$BASE_SHA...$HEAD_SHA" -- "$file")
+          if [[ -z "$changed" ]]; then
+            exit 0
+          fi
+
+          # postversion.mjs pushes <version>__release and v<version> together.
+          # Allow the tagged codes, but not later edits on the release branch.
+          if [[ "$HEAD_REPO" == "$GITHUB_REPOSITORY" &&
+                "$GITHUB_HEAD_REF" =~ ^([0-9]+\.[0-9]+\.[0-9]+)__release$ ]]; then
+            tag=$(git tag --merged "$HEAD_SHA" --list "v${BASH_REMATCH[1]}")
+            if [[ -n "$tag" ]] && git diff --quiet "refs/tags/$tag" "$HEAD_SHA" -- "$file"; then
+              exit 0
+            fi
+          fi
+
+          echo "::error file=$file::Only releases assign error codes. Revert the changes to $file."
+          exit 1
       - uses: ./.github/actions/setup-pnpm
         with:
           node-version: ${{ matrix.node-version }}
+      # HEAD is the PR merged into its base, and HEAD^1 is that base.
+      - name: Check public exports
+        if: github.event_name == 'pull_request'
+        run: pnpm run check-public-exports --base HEAD^1
       - uses: ./.github/actions/setup-playwright
         with:
           node-version: ${{ matrix.node-version }}

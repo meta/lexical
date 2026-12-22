@@ -17,10 +17,10 @@
 // The pasted output is checked against a run of the same tests: on the
 // session's tree for "After", and with its change outside __tests__ undone for
 // "Before". Each section must paste at least one run that names one of the
-// session's own test files (in Vitest's per-file lines, or in the command),
-// so a made-up summary line cannot stand in for a run. A run that names files
-// is compared by their per-file counts, or by its summary when it prints no
-// per-file lines.
+// session's own test files (in Vitest's per-file lines, or in the command,
+// directly or by a directory that holds it), so a made-up summary line cannot
+// stand in for a run. A run that names files is compared by their per-file
+// counts, or by its summary when it prints no per-file lines.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -106,26 +106,76 @@ function counts(text, total) {
   };
   const failed = count('failed');
   const skipped = count('skipped') + count('todo');
-  const passed = total === null ? count('passed') : total - failed - skipped;
+  // A test expected to fail that does is one Vitest's JSON report counts as
+  // passed: `4908 passed | 9 expected fail (4917)`.
+  const passed =
+    total === null
+      ? count('passed') + count('expected fail')
+      : total - failed - skipped;
   return {failed, passed, skipped};
+}
+
+/** @param {string} line */
+const isCommand = line => /\b(?:vitest|test-unit)\b/.test(line);
+
+/**
+ * The last command in some lines that is written as one: a line of a fenced
+ * block, or inline code, that starts with a package manager, `vitest` or a
+ * path to `node_modules/.bin/vitest` (after an optional `$ `, variable
+ * assignments such as `CI=1`, and `cd <dir> &&`) and runs Vitest. Prose that
+ * only mentions Vitest (`vitest.config.mts`) is not one.
+ * @param {string[]} lines
+ * @returns {string | null}
+ */
+function invocation(lines) {
+  /** @type {string[]} */
+  const candidates = [];
+  /** @type {string | null} */
+  let fence = null;
+  for (const line of lines) {
+    const marker = /^\s*(```|~~~)/.exec(line);
+    if (fence === null && marker !== null) {
+      fence = marker[1];
+    } else if (fence !== null) {
+      if (marker !== null && marker[1] === fence) {
+        fence = null;
+      } else {
+        candidates.push(line.trim());
+      }
+    } else {
+      candidates.push(...[...line.matchAll(/`([^`]+)`/g)].map(m => m[1]));
+    }
+  }
+  return (
+    candidates
+      .reverse()
+      .find(
+        candidate =>
+          /^(?:\$\s*)?(?:[A-Za-z_]\w*=\S*\s+|cd\s+\S+\s*&&\s*)*(?:pnpm|npx|yarn|npm|vitest|\S*node_modules\/\.bin\/vitest)(?:\s|$)/.test(
+            candidate.trim(),
+          ) && isCommand(candidate),
+      ) ?? null
+  );
 }
 
 /**
  * The fenced blocks of a section that hold a Vitest run.
  * @param {string[]} lines
+ * @param {string} fallback the command of the section's first run when the
+ *   section gives none before it
  * @returns {Paste[]}
  */
-export function pastes(lines) {
+export function pastes(lines, fallback = '') {
   /** @type {Paste[]} */
   const found = [];
   const text = lines.join('\n');
-  /** @param {string} line */
-  const isCommand = line => /\b(?:vitest|test-unit)\b/.test(line);
   // The command is in the block, or else the last one in the prose before it.
+  // A later run with neither is something else, such as a wider run the
+  // prose only describes, so only the first takes the fallback.
   const commandOf = (/** @type {string} */ block, /** @type {number} */ at) =>
     block.split('\n').find(isCommand) ??
     text.slice(0, at).split('\n').reverse().find(isCommand) ??
-    '';
+    (found.length === 0 ? fallback : '');
   for (const match of text.matchAll(
     /^\s*(```|~~~)[^\n]*\n([\s\S]*?)^\s*\1/gm,
   )) {
@@ -214,14 +264,30 @@ function inWorkspace(workspace, file) {
     : null;
 }
 
+/** The projects `pnpm run test-unit` runs. */
+const TEST_UNIT_PROJECTS = ['unit', 'unit-size', 'scripts-unit'];
+
 /**
- * Runs test files with the projects `pnpm run test-unit` runs, and returns
- * each file's counts.
+ * The Vitest projects a command names, or those `pnpm run test-unit` runs
+ * when it names none.
+ * @param {string} command
+ * @returns {string[]}
+ */
+function projectsOf(command) {
+  const named = [
+    ...command.matchAll(/(?:^|\s)--project(?:=|\s+)['"]?([\w-]+)/g),
+  ].map(match => match[1]);
+  return named.length > 0 ? named : TEST_UNIT_PROJECTS;
+}
+
+/**
+ * Runs test files with some Vitest projects, and returns each file's counts.
  * @param {import('../../../lib/grade-repo.mjs').RepoKit} kit
+ * @param {string[]} projects
  * @param {string[]} args
  * @returns {Promise<Map<string, Counts>>}
  */
-async function rerun(kit, args) {
+async function rerun(kit, projects, args) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eval-test-plan-'));
   const report = path.join(dir, 'report.json');
   try {
@@ -230,12 +296,7 @@ async function rerun(kit, args) {
       'run',
       '--config',
       'vitest.config.mts',
-      '--project',
-      'unit',
-      '--project',
-      'unit-size',
-      '--project',
-      'scripts-unit',
+      ...projects.flatMap(project => ['--project', project]),
       '--reporter=json',
       `--outputFile=${report}`,
       ...args,
@@ -284,12 +345,21 @@ export function parseTestPlan(text) {
   const planLines = lines.slice(plan.start, plan.end);
   const before = section(planLines, /^before\b/i);
   const after = section(planLines, /^after\b/i);
-  // Each section also ends where the other begins, whatever their levels.
+  // Each section also ends where the other begins, whatever their levels. A
+  // section whose first run has no command of its own in the section gets
+  // one from before its heading: for After, the last command of Before's runs;
+  // otherwise the last one written as a command above both sections, under
+  // "Test plan".
+  const first = Math.min(
+    ...[before, after].flatMap(found => (found === null ? [] : [found.start])),
+  );
+  const preamble = invocation(planLines.slice(0, first - 1)) ?? '';
   /**
    * @param {{start: number, end: number}} one
    * @param {{start: number} | null} other
+   * @param {string} fallback
    */
-  const runsOf = (one, other) =>
+  const runsOf = (one, other, fallback) =>
     pastes(
       planLines.slice(
         one.start,
@@ -297,26 +367,81 @@ export function parseTestPlan(text) {
           ? Math.min(one.end, other.start - 1)
           : one.end,
       ),
+      fallback,
     );
+  const beforeRuns = before === null ? null : runsOf(before, after, preamble);
+  // The last, as After most often runs again what Before ran last: a
+  // filtered run first and the whole file after it.
+  const withCommand = [...(beforeRuns ?? [])]
+    .reverse()
+    .find(run => run.command !== '');
+  const beforeCommand =
+    withCommand === undefined ? preamble : withCommand.command;
   return {
-    after: after === null ? null : runsOf(after, before),
-    before: before === null ? null : runsOf(before, after),
+    after: after === null ? null : runsOf(after, before, beforeCommand),
+    before: beforeRuns,
   };
 }
 
 /**
+ * What a command gives after its name (`vitest`, `test-unit`), up to the end
+ * of its inline code.
+ * @param {string} command
+ */
+function argumentsOf(command) {
+  const name = /\b(?:vitest|test-unit)\b/.exec(command);
+  return name === null
+    ? ''
+    : command.slice(name.index + name[0].length).split('`')[0];
+}
+
+/**
  * The test files a pasted run names, as it prints them: its per-file lines,
- * or else the test files its command names.
+ * or else the test files its command names and, given the workspace, the
+ * directories in it that its command names (Vitest runs the test files under
+ * them).
  * @param {Paste} paste
+ * @param {string} [workspace]
  * @returns {string[]}
  */
-export function namedFiles(paste) {
+export function namedFiles(paste, workspace) {
   if (paste.files.size > 0) {
     return [...paste.files.keys()];
   }
-  return [
+  const files = [
     ...paste.command.matchAll(/(\S+\.test\.[cm]?[jt]sx?)(?=\s|$|['"`])/g),
   ].map(match => match[1].replace(/^['"`]/, ''));
+  if (workspace === undefined) {
+    return files;
+  }
+  // Without the options that take a value.
+  const args = argumentsOf(paste.command)
+    .replace(
+      /(?:^|\s)(?:-t|-c|--testNamePattern|--test-name-pattern|--project|--config|--reporter|--outputFile|--environment|--pool|--shard)(?:=|\s+)(?:"[^"]*"|'[^']*'|\S+)/g,
+      ' ',
+    )
+    .split(/\s+/)
+    .filter(arg => arg !== '' && !arg.startsWith('-'))
+    .map(arg => arg.replace(/^['"]+/, '').replace(/['",;:)\]]+$/, ''));
+  const directories = args.filter(arg => {
+    const relative = inWorkspace(workspace, arg);
+    return (
+      relative !== null &&
+      path.normalize(relative) !== '.' &&
+      fs.statSync(path.join(workspace, relative)).isDirectory()
+    );
+  });
+  return [...files, ...directories];
+}
+
+/**
+ * Whether a workspace path is a directory or sits under one.
+ * @param {string} file
+ * @param {string} directory
+ */
+function under(file, directory) {
+  const dir = path.normalize(directory).replace(/\/+$/, '');
+  return file === dir || file.startsWith(`${dir}/`);
 }
 
 /**
@@ -350,9 +475,15 @@ export function compareRun(paste, now) {
     total.failed += value.failed;
     total.passed += value.passed;
   }
+  // A directory's files are many: the note names a few, so the counts fit.
+  const files = [...now.keys()];
+  const named =
+    files.length > 3
+      ? `${files.slice(0, 3).join(', ')} and ${files.length - 3} more files`
+      : files.join(', ');
   return same(paste.summary, total)
     ? null
-    : `pasted ${show(paste.summary)} for ${[...now.keys()].join(', ')}, a run gives ${show(total)}`;
+    : `pasted ${show(paste.summary)} for ${named}, a run gives ${show(total)}`;
 }
 
 /**
@@ -368,33 +499,75 @@ async function staleness(kit, runs, label) {
   const problems = [];
   let namesOwnTest = false;
   for (const run of runs) {
-    /** @type {[string, string][]} */
+    /** @type {{printed: string, file: string, directory: boolean}[]} */
     const present = [];
-    for (const printed of namedFiles(run)) {
+    for (const printed of namedFiles(run, kit.workspace)) {
       const file = inWorkspace(kit.workspace, printed);
       if (file !== null) {
-        present.push([printed, file]);
+        const directory = fs
+          .statSync(path.join(kit.workspace, file))
+          .isDirectory();
+        present.push({
+          directory,
+          file: directory ? path.normalize(file).replace(/\/+$/, '') : file,
+          printed,
+        });
       } else if (run.files.size > 0) {
         problems.push(
           `${label}: it names ${printed}, which is not in the change`,
         );
       }
     }
-    const own = present.filter(([, file]) => kit.tests.includes(file));
-    namesOwnTest = namesOwnTest || own.length > 0;
-    const again = present.length > MAX_RERUN_FILES ? own : present;
-    if (again.length === 0) {
+    // The session's own tests the run names, directly or by a directory.
+    const own = kit.tests.filter(test =>
+      present.some(({directory, file}) =>
+        directory ? under(test, file) : test === file,
+      ),
+    );
+    // A run with per-file lines past the limit has only the session's own
+    // files run again, and compared. A summary counts every file the paste
+    // ran, so it is compared only with a run of all of them, however many.
+    const again =
+      run.files.size > 0 && present.length > MAX_RERUN_FILES
+        ? present.filter(({file}) => kit.tests.includes(file))
+        : present;
+    // A command shortened with an ellipsis (`packages/lexical …`) does not
+    // say what ran, so nothing can be run again for it.
+    if (again.length === 0 || /…|\.\.\./.test(argumentsOf(run.command))) {
       continue;
     }
-    const byFile = await rerun(kit, [
+    // A directory goes to Vitest as it is, a filter of the files it runs,
+    // with the projects the paste ran.
+    const byFile = await rerun(kit, projectsOf(run.command), [
       ...nameFilter(run.command),
-      ...again.map(([, file]) => file),
+      ...again.map(({file}) => file),
     ]);
     /** @type {Map<string, Counts>} */
     const now = new Map();
-    for (const [printed, file] of again) {
-      now.set(printed, byFile.get(file) ?? {failed: 0, passed: 0, skipped: 0});
+    const named = new Set(
+      again.filter(({directory}) => !directory).map(({file}) => file),
+    );
+    for (const {printed, file, directory} of again) {
+      if (directory) {
+        // Vitest runs every file whose path holds the filter, as the paste
+        // did: `packages/lexical-y` takes in `packages/lexical-yjs` too.
+        for (const [ran, counted] of byFile) {
+          if (ran.includes(file) && !named.has(ran)) {
+            now.set(ran, counted);
+          }
+        }
+      } else {
+        now.set(
+          printed,
+          byFile.get(file) ?? {failed: 0, passed: 0, skipped: 0},
+        );
+      }
     }
+    // Only a run that was run again and compared confirms the section.
+    if (now.size === 0) {
+      continue;
+    }
+    namesOwnTest = namesOwnTest || own.length > 0;
     const problem = compareRun(run, now);
     if (problem !== null) {
       problems.push(`${label}: ${problem}`);

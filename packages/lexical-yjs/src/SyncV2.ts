@@ -64,6 +64,7 @@ import {
 import {
   $isHeadTypeNode,
   $isPlainLine,
+  $mirrorHolderTextFormat,
   getHeadRule,
   type HeadRule,
   isInlineType,
@@ -228,12 +229,22 @@ export const $createOrUpdateNodeFromYElement = (
   }
 
   $syncPropertiesFromYjs(binding, properties, node, keysChanged);
-  if (createdHead !== null && node instanceof ElementNode) {
-    // A head the read built takes the text format and style of its holder,
-    // which owns them.
-    const writableHead = createdHead.getWritable();
-    writableHead.__textFormat = node.getLatest().__textFormat;
-    writableHead.__textStyle = node.getLatest().__textStyle;
+  if (node instanceof ElementNode) {
+    // A flat head (one the read built, or kept) takes the text format and
+    // style of its holder, which owns them: they are stored on the holder
+    // only, and a remote change of them runs no transform here.
+    const rule = getHeadRule(binding, type);
+    const first = rule === null ? null : node.getFirstChild();
+    const head =
+      createdHead !== null
+        ? createdHead
+        : rule !== null &&
+            $isHeadTypeNode(first, rule) &&
+            binding.mapping.getSharedType(first) === undefined &&
+            binding.mapping.isFlat(first.getKey())
+          ? first
+          : null;
+    $mirrorHolderTextFormat(node, head);
   }
   if (!keysChanged) {
     $getWritableNodeState(node).updateFromJSON(state);

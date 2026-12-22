@@ -37,6 +37,7 @@ import {
   $appendImportedListItemText,
   $importBlockListItemChildren,
   $normalizeImportedListItems,
+  getListItemCheckedFromDOM,
 } from './listItemImport';
 
 /**
@@ -47,7 +48,10 @@ function isDomChecklist(domNode: HTMLElement): boolean {
   return (
     domNode.matches(
       '[__lexicallisttype="check"], .contains-task-list, [data-is-checklist="1"]',
-    ) || domNode.querySelector(':scope > [aria-checked]') !== null
+    ) ||
+    domNode.querySelector(
+      ':scope > [aria-checked], :scope > li > [role="checkbox"][aria-checked]:first-child',
+    ) !== null
   );
 }
 
@@ -204,14 +208,7 @@ function $listItemChildren(
 
 const ListItemRule = defineImportRule({
   $import: (ctx, el) => {
-    const ariaChecked = el.getAttribute('aria-checked');
-    const checked =
-      ariaChecked === 'true'
-        ? true
-        : ariaChecked === 'false'
-          ? false
-          : undefined;
-    const node = $createListItemNode(checked);
+    const node = $createListItemNode(getListItemCheckedFromDOM(el));
     $setFormatFromDOM(node, el);
     $setDirectionFromDOM(node, el);
     return [

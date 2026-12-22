@@ -9,15 +9,12 @@
 import type {Hidden} from './Hidden';
 import type {YStorageMismatchData} from './Warnings';
 
-import {blockIdState} from '@lexical/extension';
 import invariant from '@lexical/internal/invariant';
 import {ContentType, type Doc, type Item, type Node as YNode} from '@y/y';
 import {
-  $getNodeByKey,
   $isDecoratorNode,
   $isElementNode,
   $isLineBreakNode,
-  $isParagraphNode,
   $isRootNode,
   $isTextNode,
   type ElementNode,
@@ -42,7 +39,6 @@ import {
   getLineSpec,
   type GroupSpec,
   isGroupItemClass,
-  isHeadLineClass,
   klassOf,
   MARKER,
   RUN_END,
@@ -115,31 +111,6 @@ export function isPartKey(key: NodeKey | null): boolean {
   return key !== null && key.includes('\u0001');
 }
 
-/**
- * Whether `key` is the key of a body of a head line (see Roles#$segmentsOf):
- * a container of blocks stored inside the line, which no Lexical node is.
- */
-export function isBodyKey(key: NodeKey | null): boolean {
-  return key !== null && key.charCodeAt(0) === 2;
-}
-
-/**
- * The parts of a head line's content, in order, as it is stored (D149): its
- * head (the first run of the line's inline content), then bodies (stored
- * nodes holding blocks) and further runs (each shown as a paragraph of its
- * own) in any order, a run never right after the head or another run.
- */
-export type LineSegment =
-  | {readonly kind: 'head'; readonly node: ElementNode | null}
-  | {readonly kind: 'run'; readonly node: ElementNode}
-  | {
-      readonly kind: 'body';
-      readonly key: NodeKey;
-      readonly blocks: LexicalNode[];
-      /** Whether no stored body holds it yet (written as a new one). */
-      readonly isNew: boolean;
-    };
-
 export function isEndItem(it: Item): boolean {
   if (!(it.content instanceof ContentType)) {
     return false;
@@ -207,6 +178,13 @@ export class State {
   /** Groups whose derived fields need a refresh. */
   readonly refresh = new Set<NodeKey>();
   /**
+   * Blocks shown in an earlier item than the one stored before them: a
+   * collaborator added an item between (see Reader, Writer#$inStoredOrder).
+   */
+  readonly displaced = new Set<NodeKey>();
+  /** Blocks that name an item a reader did not find (see Reader). */
+  readonly dangling = new Set<NodeKey>();
+  /**
    * Paragraphs a read made around a run of inline content in a shadow root
    * (see Reader's $inShadowRoot), where the editor has block ids: the run's
    * first item, which the paragraph's derived block id comes from (see
@@ -240,35 +218,6 @@ export class State {
    * the type of the inline node in it (see Slots).
    */
   readonly malformedSlots = new Set<string>();
-  /**
-   * The body (see isBodyKey) each block of a head line is stored in, by the
-   * block's key, as the last read or write left it (see setUnit).
-   */
-  readonly bodyOf = new Map<NodeKey, NodeKey>();
-  /** The head line each body is stored in, by the body's key. */
-  readonly bodyOwner = new Map<NodeKey, NodeKey>();
-  /** The other way round: the bodies each head line stores. */
-  readonly bodiesOfLine = new Map<NodeKey, Set<NodeKey>>();
-  /**
-   * Paragraphs a read made for a run of a head line's inline content after
-   * a body (see Roles#$segmentsOf): stored as that run, in the line.
-   */
-  readonly runParas = new Set<NodeKey>();
-  /**
-   * The head paragraph of each head line, by its key, with its line's key:
-   * a head that a join moved into another head line, after a body, is
-   * stored there as a run (see $isStoredRun).
-   */
-  readonly heads = new Map<NodeKey, NodeKey>();
-  /** The other way round: each head line's head. */
-  readonly headOfLine = new Map<NodeKey, NodeKey>();
-  /**
-   * Runs that were heads (see $isMovedHead) until a write made them runs:
-   * their block id is the one the run's first item derives once a read
-   * shows them (see Writer#$lineDesired).
-   */
-  readonly movedRuns = new Set<NodeKey>();
-  private bodyCounter = 0;
   /** Remote content of the composing line not shown yet (see Hidden). */
   hidden: Hidden | null = null;
   /**
@@ -351,11 +300,6 @@ export class State {
     }
   }
 
-  /** A new key for a body of a head line (see isBodyKey). */
-  newBodyKey(): NodeKey {
-    return '\u0002' + (this.bodyCounter++).toString(36);
-  }
-
   mapNode(key: NodeKey, y: YNode): void {
     this.yByKey.set(key, y);
     this.keyByY.set(y, key);
@@ -388,17 +332,6 @@ export class State {
     if (unit.end !== null) {
       this.unitByEnd.set(unit.end, unit);
     }
-    if (isBodyKey(unit.cs.key)) {
-      // The blocks of a body are its units' first and last children.
-      if (unit.first !== null) {
-        this.bodyOf.set(unit.first, unit.cs.key);
-        // A block of a body now, no longer a run of its line.
-        this.runParas.delete(unit.first);
-      }
-      if (unit.last !== null) {
-        this.bodyOf.set(unit.last, unit.cs.key);
-      }
-    }
     if (
       unit.key !== null &&
       (unit.kind === 'line' || unit.kind === 'implicit')
@@ -413,88 +346,6 @@ export class State {
     }
     if (unit.key !== null && this.unitByKey.get(unit.key) === unit) {
       this.unitByKey.delete(unit.key);
-      // A head line gone (its head, if a join moved it, is found before
-      // the write drops the line: see $isMovedHead).
-      this.forgetDeletedBodies(unit.key);
-      const head = this.headOfLine.get(unit.key);
-      if (head !== undefined) {
-        this.headOfLine.delete(unit.key);
-        if (this.heads.get(head) === unit.key) {
-          this.heads.delete(head);
-        }
-      }
-    }
-    if (isBodyKey(unit.cs.key)) {
-      for (const k of [unit.first, unit.last]) {
-        if (k !== null && this.bodyOf.get(k) === unit.cs.key) {
-          this.bodyOf.delete(k);
-        }
-      }
-    }
-  }
-
-  /**
-   * Forgets the bodies of head line `line` that a remote change deleted (no
-   * read reaches a deleted node; a body a write keeps, in a join, is not
-   * deleted).
-   */
-  forgetDeletedBodies(line: NodeKey): void {
-    const bodies = this.bodiesOfLine.get(line);
-    for (const body of bodies === undefined ? [] : [...bodies]) {
-      const y = this.yByKey.get(body);
-      if (y !== undefined && y._item !== null && y._item.deleted) {
-        this.unmapTree(y);
-      }
-    }
-  }
-
-  /** Records body `body` as stored by head line `line` (null: by none). */
-  setBodyOwner(body: NodeKey, line: NodeKey | null): void {
-    const was = this.bodyOwner.get(body);
-    if (was !== undefined && was !== line) {
-      const set = this.bodiesOfLine.get(was);
-      if (set !== undefined) {
-        set.delete(body);
-        if (set.size === 0) {
-          this.bodiesOfLine.delete(was);
-        }
-      }
-    }
-    if (line === null) {
-      this.bodyOwner.delete(body);
-      return;
-    }
-    this.bodyOwner.set(body, line);
-    let set = this.bodiesOfLine.get(line);
-    if (set === undefined) {
-      set = new Set();
-      this.bodiesOfLine.set(line, set);
-    }
-    set.add(body);
-  }
-
-  /** Records `head` as head line `line`'s head (see heads). */
-  setHead(head: NodeKey, line: NodeKey): void {
-    const was = this.headOfLine.get(line);
-    if (was !== undefined && was !== head && this.heads.get(was) === line) {
-      this.heads.delete(was);
-    }
-    const old = this.heads.get(head);
-    if (old !== undefined && old !== line) {
-      this.headOfLine.delete(old);
-    }
-    this.heads.set(head, line);
-    this.headOfLine.set(line, head);
-  }
-
-  /** Forgets `head` as a head (it is a run or a block now). */
-  dropHead(head: NodeKey): void {
-    const line = this.heads.get(head);
-    if (line !== undefined) {
-      this.heads.delete(head);
-      if (this.headOfLine.get(line) === head) {
-        this.headOfLine.delete(line);
-      }
     }
   }
 
@@ -509,7 +360,6 @@ export class State {
     }
     this.keyByY.delete(y);
     this.yByKey.delete(key);
-    this.setBodyOwner(key, null);
     const cs = this.containers.get(y);
     if (cs !== undefined) {
       this.containers.delete(y);
@@ -554,15 +404,8 @@ export class State {
     const segments = new Map(this.segments);
     const refresh = new Set(this.refresh);
     const inlineRunStart = new Map(this.inlineRunStart);
-    const bodyOf = new Map(this.bodyOf);
-    const bodyOwner = new Map(this.bodyOwner);
-    const bodiesOfLine = new Map(
-      [...this.bodiesOfLine].map(([k, v]) => [k, new Set(v)] as const),
-    );
-    const runParas = new Set(this.runParas);
-    const heads = new Map(this.heads);
-    const headOfLine = new Map(this.headOfLine);
-    const movedRuns = new Set(this.movedRuns);
+    const displaced = new Set(this.displaced);
+    const dangling = new Set(this.dangling);
     const containers: [CS, NodeKey, Unit[]][] = [];
     const units: [Unit, Unit][] = [];
     for (const cs of csByKey.values()) {
@@ -592,13 +435,8 @@ export class State {
       refill(this.segments, segments);
       refillSet(this.refresh, refresh);
       refill(this.inlineRunStart, inlineRunStart);
-      refill(this.bodyOf, bodyOf);
-      refill(this.bodyOwner, bodyOwner);
-      refill(this.bodiesOfLine, bodiesOfLine);
-      refillSet(this.runParas, runParas);
-      refill(this.heads, heads);
-      refill(this.headOfLine, headOfLine);
-      refillSet(this.movedRuns, movedRuns);
+      refillSet(this.displaced, displaced);
+      refillSet(this.dangling, dangling);
       yByKey.forEach((y, key) => this.keyByY.set(y, key));
       for (const [cs, key, list] of containers) {
         cs.key = key;
@@ -638,19 +476,7 @@ export class State {
       if (parent === 'root' || this.csByKey.has(parent)) {
         return parent;
       }
-      const holder = nodeMap.get(parent);
-      if (
-        holder !== undefined &&
-        isHeadLineClass(klassOf(holder)) &&
-        (holder as ElementNode).__first !== n.__key
-      ) {
-        // A block of a head line's body: the body's container.
-        const body = this.bodyOf.get(n.__key);
-        if (body !== undefined && this.csByKey.has(body)) {
-          return body;
-        }
-      }
-      n = holder;
+      n = nodeMap.get(parent);
     }
     return null;
   }
@@ -681,96 +507,31 @@ export class State {
     this.segments.clear();
     this.refresh.clear();
     this.inlineRunStart.clear();
-    this.bodyOf.clear();
-    this.bodyOwner.clear();
-    this.bodiesOfLine.clear();
-    this.runParas.clear();
-    this.heads.clear();
-    this.headOfLine.clear();
-    this.movedRuns.clear();
+    this.displaced.clear();
+    this.dangling.clear();
   }
 }
 
 // ---------------------------------------------------------------------------
 // Roles (what each Lexical node is to the binding, in its context)
 
+// A list item that holds blocks is several units of one sequence: its marker
+// ends its first paragraph, and each block after it is a unit whose marker
+// (or node) names the item it belongs to (D149).
+/** The name of an item, on its marker, once blocks name it. */
+export const HEAD_ID = 'headId';
+/** On a block's marker or node: the name of the item that holds it. */
+export const OWNER = 'owner';
+
+/** The name an item has before its marker stores one: its marker's id. */
+export function markerName(end: Item): string {
+  return `${end.id.client}:${end.id.clock}`;
+}
+
 export class Roles {
   private readonly memo = new Map<NodeKey, Role>();
   private readonly kinds = new Map<NodeKey, Kind>();
-  private readonly segments = new Map<
-    NodeKey,
-    {segments: LineSegment[]; of: Map<NodeKey, LineSegment>; moved: boolean}
-  >();
   constructor(readonly state: State) {}
-
-  /**
-   * The parts of head line `line`'s content as this write stores them (see
-   * LineSegment), computed once: its head; then each paragraph a read made for
-   * a run after a body, where it still is one (right after a body, and
-   * holding nothing a run cannot store: alignment, indent, direction,
-   * NodeState), as that run; every other block in the body that stores it
-   * (see State#bodyOf), while that body is still one of this line's and
-   * its blocks are together. A block no body here stores goes into the
-   * body before it, else the one right after it, else a new body there.
-   * Why: a run is edited where it is stored, and each body keeps its own
-   * stored node, so that a collaborator's typing in either is kept; two
-   * bodies are never merged into one (that would copy one of them).
-   */
-  $segmentsOf(line: ElementNode): LineSegment[] {
-    return this.$segmentInfo(line).segments;
-  }
-
-  /**
-   * Whether head line `line`'s children are in other parts than the last
-   * read or write stored them in (see $segmentsOf), when its parts were
-   * first computed: a new body, a block of another body or of none, a run
-   * that is now a block. Its line is then written.
-   */
-  $segmentsMoved(line: ElementNode): boolean {
-    return this.$segmentInfo(line).moved;
-  }
-
-  /** The segment of head line `line` that holds its child `child`. */
-  $segmentOf(line: ElementNode, child: LexicalNode): LineSegment | null {
-    return this.$segmentInfo(line).of.get(child.getKey()) ?? null;
-  }
-
-  private $segmentInfo(line: ElementNode): {
-    segments: LineSegment[];
-    of: Map<NodeKey, LineSegment>;
-    moved: boolean;
-  } {
-    const key = line.getKey();
-    let info = this.segments.get(key);
-    if (info === undefined) {
-      info = $segmentHeadLine(line, this.state);
-      this.segments.set(key, info);
-    }
-    return info;
-  }
-
-  /**
-   * The key of the container that stores `node`, a line, group, level or
-   * block: a body's (see isBodyKey) for a block of a head line's body, else
-   * that of $containerOf.
-   */
-  $containerKeyOf(node: LexicalNode): NodeKey {
-    let from: LexicalNode = node;
-    for (let p = node.getParent(); p !== null; p = p.getParent()) {
-      const r = this.$role(p);
-      if (r === 'root' || r === 'container') {
-        return p.getKey();
-      }
-      if (r === 'line' && $isHeadLine(p)) {
-        const seg = this.$segmentOf(p, from);
-        if (seg !== null && seg.kind === 'body') {
-          return seg.key;
-        }
-      }
-      from = p;
-    }
-    invariant(false, '@lexical/y: node is not attached');
-  }
 
   $role(node: LexicalNode): Role {
     const key = node.getKey();
@@ -799,16 +560,12 @@ export class Roles {
     if (parent === null) {
       return 'container';
     }
-    let p = this.$role(parent);
+    const p = this.$role(parent);
     if (p === 'line' && $isHeadLine(parent)) {
-      const seg = this.$segmentOf(parent, node);
-      if (seg === null || seg.kind !== 'body') {
-        // A head line's head, or a run after a body: the line's own inline
-        // content, as a wrapper's content is (no unit of its own).
-        return 'wrapper';
-      }
-      // A block of a body: the body is a container of blocks.
-      p = 'container';
+      // The item's first paragraph is the line's own inline content, as a
+      // wrapper's content is; every block after it is a unit beside the
+      // item's (a line, or a node that keeps its content inside it).
+      return $isHeadOf(node) ? 'wrapper' : $isLine(node) ? 'line' : 'container';
     }
     if (p === 'line' && !parent.isShadowRoot() && this.$isNestedLine(node)) {
       // A line written inside a line (an update without the normalization,
@@ -876,25 +633,14 @@ export class Roles {
     return kind;
   }
 
-  /**
-   * The container (root or stored node) a line, group or level is in: for a
-   * block of a head line's body, the head line (see $containerKeyOf).
-   */
+  /** The container (root or stored node) a line, group or level is in. */
   $containerOf(node: LexicalNode): ElementNode {
-    let from: LexicalNode = node;
     let p: ElementNode | null = node.getParent();
     while (p !== null) {
       const r = this.$role(p);
       if (r === 'root' || r === 'container') {
         return p;
       }
-      if (r === 'line' && $isHeadLine(p)) {
-        const seg = this.$segmentOf(p, from);
-        if (seg !== null && seg.kind === 'body') {
-          return p;
-        }
-      }
-      from = p;
       p = p.getParent() as ElementNode | null;
     }
     invariant(false, '@lexical/y: node is not attached');
@@ -944,232 +690,6 @@ function $containerKind(node: ElementNode, cs: CS | undefined): Kind {
     }
   }
   return 'i';
-}
-
-/**
- * Whether paragraph `node`, which a read made for a run after a body (see
- * State#runParas), can still be stored as that run: it holds something, and
- * nothing a run cannot store (its alignment, indent, direction, NodeState
- * other than a derived block id).
- */
-function $isStoredRun(node: LexicalNode, state: State): node is ElementNode {
-  if (!$isParagraphNode(node)) {
-    return false;
-  }
-  if (!state.runParas.has(node.getKey()) && !$isMovedHead(node, state)) {
-    return false;
-  }
-  const p = node.getLatest();
-  if (
-    p.__format !== 0 ||
-    p.__indent !== 0 ||
-    p.__dir !== null ||
-    p.__first === null
-  ) {
-    return false;
-  }
-  const own = (p.exportJSON() as {$?: Record<string, unknown>}).$;
-  return (
-    own === undefined || Object.keys(own).every(k => k === blockIdState.key)
-  );
-}
-
-/**
- * Whether paragraph `node` is the head of a head line that is gone, now in
- * another head line (a join of the next item into an item, or of an item
- * into the one before it): its text is stored where it is, the line's
- * marker after it deleted, so it is a run of the line it is in now.
- */
-function $isMovedHead(node: ElementNode, state: State): boolean {
-  const was = state.heads.get(node.getKey());
-  if (was === undefined || was === node.getLatest().__parent) {
-    return false;
-  }
-  const line = $getNodeByKey(was);
-  return line === null || !line.isAttached();
-}
-
-/**
- * The bodies head line `line` stores, in their stored order (the line's own
- * sequence, from its unit's start to its marker).
- */
-function storedBodiesOf(line: ElementNode, state: State): NodeKey[] {
-  const unit = state.unitByKey.get(line.getKey());
-  if (unit === undefined || unit.end === null) {
-    return [];
-  }
-  const out: NodeKey[] = [];
-  for (let it = unit.end.left; it !== null && !isEndItem(it); it = it.left) {
-    if (!it.deleted && it.content instanceof ContentType) {
-      const key = state.keyByY.get(it.content.type as YNode);
-      if (key !== undefined && isBodyKey(key)) {
-        out.push(key);
-      }
-    }
-  }
-  return out.reverse();
-}
-
-/**
- * The body of `stored` (a line's bodies in order) between the last body of
- * `segments` and body `next` (null: the end) that no child of the line is
- * in any more, or null.
- */
-function vacatedBody(
-  stored: NodeKey[],
-  segments: LineSegment[],
-  next: NodeKey | undefined,
-  children: LexicalNode[],
-  state: State,
-): NodeKey | null {
-  let from = -1;
-  for (const seg of segments) {
-    if (seg.kind === 'body') {
-      from = Math.max(from, stored.indexOf(seg.key));
-    }
-  }
-  const to = next === undefined ? stored.length : stored.indexOf(next);
-  for (let i = from + 1; i < (to < 0 ? stored.length : to); i++) {
-    const body = stored[i];
-    if (!children.some(c => state.bodyOf.get(c.getKey()) === body)) {
-      return body;
-    }
-  }
-  return null;
-}
-
-/** See Roles#$segmentsOf. */
-function $segmentHeadLine(
-  line: ElementNode,
-  state: State,
-): {segments: LineSegment[]; of: Map<NodeKey, LineSegment>; moved: boolean} {
-  const children = line.getChildren();
-  const segments: LineSegment[] = [];
-  const of = new Map<NodeKey, LineSegment>();
-  let i = 0;
-  if (children.length > 0 && $isHeadOf(children[0])) {
-    const head: LineSegment = {kind: 'head', node: children[0] as ElementNode};
-    segments.push(head);
-    of.set(children[0].getKey(), head);
-    state.setHead(children[0].getKey(), line.getKey());
-    i = 1;
-  } else {
-    segments.push({kind: 'head', node: null});
-  }
-  const lineKey = line.getKey();
-  const used = new Set<NodeKey>();
-  let stored: NodeKey[] | undefined;
-  let movedHead = false;
-  const usable = (body: NodeKey | undefined): body is NodeKey => {
-    if (body === undefined || used.has(body)) {
-      return false;
-    }
-    const y = state.yByKey.get(body);
-    if (y === undefined || (y._item !== null && y._item.deleted)) {
-      return false;
-    }
-    // A body of another line that is still there stays that line's.
-    const owner = state.bodyOwner.get(body);
-    if (owner === undefined || owner === lineKey) {
-      return true;
-    }
-    const holder = $getNodeByKey(owner);
-    return holder === null || !holder.isAttached();
-  };
-  const push = (seg: LineSegment) => {
-    segments.push(seg);
-    if (seg.kind === 'body') {
-      used.add(seg.key);
-    }
-  };
-  for (; i < children.length; i++) {
-    const c = children[i];
-    const last = segments[segments.length - 1];
-    if (last.kind === 'body' && $isStoredRun(c, state)) {
-      if (!state.runParas.has(c.getKey())) {
-        // A head a join moved here (see $isMovedHead): a run of this line.
-        state.dropHead(c.getKey());
-        state.runParas.add(c.getKey());
-        state.movedRuns.add(c.getKey());
-        movedHead = true;
-      }
-      const run: LineSegment = {kind: 'run', node: c};
-      push(run);
-      of.set(c.getKey(), run);
-      continue;
-    }
-    const body = state.bodyOf.get(c.getKey());
-    if (last.kind === 'body' && body === last.key) {
-      last.blocks.push(c);
-      of.set(c.getKey(), last);
-      continue;
-    }
-    if (usable(body)) {
-      const seg: LineSegment = {
-        blocks: [c],
-        isNew: false,
-        key: body,
-        kind: 'body',
-      };
-      push(seg);
-      of.set(c.getKey(), seg);
-      continue;
-    }
-    if (last.kind === 'body') {
-      // A new block (or one of a body it cannot stay in) after a body.
-      last.blocks.push(c);
-      of.set(c.getKey(), last);
-      continue;
-    }
-    // After the head or a run: a body the line stores there that no block
-    // holds any more (its blocks were replaced by new nodes, as Enter at the
-    // start of a block makes one), else the body right after it, else a new
-    // body takes it.
-    let k = i + 1;
-    while (
-      k < children.length &&
-      !usable(state.bodyOf.get(children[k].getKey())) &&
-      !$isStoredRun(children[k], state)
-    ) {
-      k++;
-    }
-    const next =
-      k < children.length && !$isStoredRun(children[k], state)
-        ? state.bodyOf.get(children[k].getKey())
-        : undefined;
-    const vacated = vacatedBody(
-      (stored ??= storedBodiesOf(line, state)),
-      segments,
-      next,
-      children,
-      state,
-    );
-    const seg: LineSegment =
-      vacated !== null && usable(vacated)
-        ? {blocks: [], isNew: false, key: vacated, kind: 'body'}
-        : usable(next)
-          ? {blocks: [], isNew: false, key: next, kind: 'body'}
-          : {blocks: [], isNew: true, key: state.newBodyKey(), kind: 'body'};
-    push(seg);
-    for (; i < k && i < children.length; i++) {
-      seg.blocks.push(children[i]);
-      of.set(children[i].getKey(), seg);
-    }
-    i--;
-  }
-  let moved = movedHead;
-  for (const seg of segments) {
-    if (seg.kind === 'body') {
-      moved ||=
-        seg.isNew ||
-        seg.blocks.some(
-          b =>
-            state.bodyOf.get(b.getKey()) !== seg.key ||
-            state.runParas.has(b.getKey()),
-        );
-    }
-  }
-  return {moved, of, segments};
 }
 
 export type {GroupSpec};

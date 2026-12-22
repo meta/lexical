@@ -8,16 +8,11 @@
 
 // @vitest-environment node
 
-// The two-peer regressions of meta/lexical#10141's list item body (A,
-// `regressions/ListItemBody.test.ts` there), for list items that hold
-// blocks as `BlockListItemNode`s (A′: a head paragraph, then blocks), in both
-// client-id orders. A′ items store exactly the bytes A's do (D149): a seed
-// of each catalog block in an item is compared byte for byte with the same
-// document seeded by an A client (meta/lexical#10141's body node, a
-// test-only stand-in, see listItemBlocks.ts), and read back as A′ items. The
-// live cases are A's, edited with A′'s own commands (Enter in an item's
-// head, a block inserted at a caret in it, the boundary of the head and the
-// first block: D147).
+// Blocks of every catalog shape inside list items (`BlockListItemNode`): a
+// seed of each reads back as the same items, and the live edits around them
+// (Enter in the item's text, a block inserted at a caret in it, the boundary
+// of the head and the first block) keep what a collaborator types at once,
+// in both client-id orders.
 
 import {$createCodeNode} from '@lexical/code';
 import {$getBlockId, blockIdState} from '@lexical/extension';
@@ -74,17 +69,14 @@ import {
   Peer,
   setup,
 } from '../../utils/harness';
-import {
-  $createTestListItemBodyNode,
-  BLOCK_ITEM_NODES,
-} from '../../utils/listItemBlocks';
+import {BLOCK_ITEM_NODES} from '../../utils/listItemBlocks';
 
 const IDS: [number, number][] = [
   [1, 2],
   [2, 1],
 ];
 
-/** The catalog shapes of blocks a list item keeps (#10141's). */
+/** The catalog shapes of blocks a list item keeps. */
 const KEPT: readonly NodeShape[] = [
   catalogShape('table/merged-cells'),
   catalogShape('table/list-in-cell'),
@@ -104,33 +96,20 @@ const $p = (text: string) =>
 /**
  * A list of `type` whose first item holds a block placed as `at` says, a
  * second item, and an item wrapping a nested list whose item holds another
- * copy placed the same way, in the A′ shape (`aPrime`: a head, then blocks)
- * or in A's, normalized (text, then a body).
+ * copy placed the same way.
  */
 function $listWith(
   type: ListType,
   $block: () => LexicalNode,
   at: Placement,
-  aPrime: boolean,
 ): void {
   const item = () => $createListItemNode(type === 'check' ? false : undefined);
-  const content = (text: string): LexicalNode[] => {
-    if (aPrime) {
-      return at === 'alone'
-        ? [$createParagraphNode(), $block()]
-        : at === 'before-text'
-          ? [$createParagraphNode(), $block(), $p(text)]
-          : [$p(text), $block()];
-    }
-    return at === 'alone'
-      ? [$createTestListItemBodyNode().append($block())]
+  const content = (text: string): LexicalNode[] =>
+    at === 'alone'
+      ? [$createParagraphNode(), $block()]
       : at === 'before-text'
-        ? [$createTestListItemBodyNode().append($block(), $p(text))]
-        : [
-            $createTextNode(text),
-            $createTestListItemBodyNode().append($block()),
-          ];
-  };
+        ? [$createParagraphNode(), $block(), $p(text)]
+        : [$p(text), $block()];
   const $item = (text: string) => {
     const li = item();
     li.splice(0, li.getChildrenSize(), content(text));
@@ -139,7 +118,7 @@ function $listWith(
   $getRoot().append(
     $createListNode(type).append(
       $item('outer item'),
-      item().append(aPrime ? $p('after') : $createTextNode('after')),
+      item().append($p('after')),
       item().append($createListNode(type).append($item('inner item'))),
     ),
   );
@@ -152,12 +131,12 @@ const stored = (state: Uint8Array) => {
 };
 
 describe('storage of a list item that holds blocks', () => {
-  test('a list item is still a line, its list a group, and its blocks a body: no new kind', () => {
+  test('a list item is still a line, its list a group, and its blocks units beside it: no new kind', () => {
     expect(deriveStorageKind(BlockListItemNode)).toBe('line');
     expect(deriveStorageKind(ListNode)).toBe('group');
   });
 
-  test('the blocks are stored in the item line as a body holding them', () => {
+  test('each block is stored beside its item, naming it', () => {
     const state = seedYState(
       catalogHeadlessConfig({blockIds: 'absent', listItems: 'blocks'}),
       () =>
@@ -165,22 +144,17 @@ describe('storage of a list item that holds blocks', () => {
           'bullet',
           catalogShape('code/plain-text').$block,
           'after-text',
-          true,
         ),
     );
     const doc = new Y.Doc();
     Y.applyUpdate(doc, state);
     const root = doc.get('lexical-y');
     const json = JSON.stringify(root.toJSON());
-    expect(json).toMatch(
-      /"outer item",\{"name":"i:listitem-body".*?\},\{"name":"¶","attrs":\{"t":"listitem"/,
-    );
-    expect(json).not.toContain('"i:code"');
-    expect(json).not.toContain('"i:paragraph"');
+    expect(json).not.toContain('listitem-body');
+    expect(json).toMatch(/"headId":"\d+:\d+"/);
+    expect(json).toMatch(/"owner":"\d+:\d+"/);
     expect(root.getAttr('k:listitem')).toBe('line');
-    expect(root.getAttr('k:listitem-body')).toBe('nested');
-    // A head is the line's own content: no record of its own type here.
-    expect(root.getAttr('k:paragraph')).toBe(undefined);
+    expect(root.getAttr('lexical-y-require:owned-lines-v1')).toBe(true);
   });
 });
 
@@ -193,21 +167,15 @@ describe('a block inside a list item', () => {
     ),
   );
   for (const [type, block, at] of cells) {
-    test(`${block.name} ${at} in a ${type} list item: a seed stores the bytes an A client does, and reads back as A′ items`, () => {
-      const aPrime = catalogHeadlessConfig({
+    test(`${block.name} ${at} in a ${type} list item: a seed reads back as the same items`, () => {
+      const config = catalogHeadlessConfig({
         blockIds: 'absent',
         listItems: 'blocks',
       });
-      const state = seedYState(aPrime, () =>
-        $listWith(type, block.$block, at, true),
-      );
-      const a = seedYState(
-        catalogHeadlessConfig({blockIds: 'absent', listItems: 'body'}),
-        () => $listWith(type, block.$block, at, false),
-      );
-      expect(stored(state)).toBe(stored(a));
+      const state = seedYState(config, () => $listWith(type, block.$block, at));
+      expect(stored(state)).not.toContain('listitem-body');
       // Read back: each item holding the block shows a head, then it.
-      const read = readYState(state, aPrime, () => {
+      const read = readYState(state, config, () => {
         const out: string[][] = [];
         const walk = (list: ListNode) => {
           for (const li of list.getChildren()) {
@@ -225,8 +193,6 @@ describe('a block inside a list item', () => {
         walk($getRoot().getFirstChildOrThrow() as ListNode);
         return out;
       });
-      const type0 = block.$block;
-      void type0;
       for (const kids of [read[0], read[2]]) {
         expect(kids[0]).toBe('paragraph');
         expect(kids.length).toBe(at === 'before-text' ? 3 : 2);
@@ -247,7 +213,7 @@ describe('a block inside a list item', () => {
       return code;
     };
     const state = seedYState(config, () =>
-      $listWith('bullet', $code, 'after-text', true),
+      $listWith('bullet', $code, 'after-text'),
     );
     const ids = readYState(state, config, () =>
       $getRoot()
@@ -493,11 +459,11 @@ type StoredItem = {
   readonly id: {readonly client: number; readonly clock: number};
   readonly deleted: boolean;
   readonly right: StoredItem | null;
-  readonly content: {readonly type?: {readonly name?: string}};
+  readonly content: {readonly type?: Y.Node};
 };
 
-/** The ids of the stored bodies that are not deleted. */
-function storedBodies(peer: {doc: Y.Doc}): string[] {
+/** The ids of the stored blocks that name an item, not deleted. */
+function storedBlocks(peer: {doc: Y.Doc}): string[] {
   const out: string[] = [];
   for (
     let it = (
@@ -506,7 +472,7 @@ function storedBodies(peer: {doc: Y.Doc}): string[] {
     it !== null;
     it = it.right
   ) {
-    if (!it.deleted && it.content.type?.name === 'i:listitem-body') {
+    if (!it.deleted && it.content.type?.getAttr('owner') !== undefined) {
       out.push(`${it.id.client}:${it.id.clock}`);
     }
   }
@@ -514,7 +480,7 @@ function storedBodies(peer: {doc: Y.Doc}): string[] {
 }
 
 describe.each(IDS)(
-  "edits around an item's blocks are marker writes: the stored body is kept (ids %o)",
+  "edits around an item's blocks are marker writes: the stored blocks are kept (ids %o)",
   (...ids) => {
     const $setup = () =>
       $getRoot().append(
@@ -551,11 +517,11 @@ describe.each(IDS)(
     for (const [name, $edit] of EDITS) {
       test(`${name}, while a collaborator types in the blocks`, async () => {
         const {a, b, peers, offline, sync} = await setup($setup, opts(ids));
-        const before = storedBodies(a);
+        const before = storedBlocks(a);
         expect(before.length).toBe(1);
         offline();
         a.update($edit);
-        expect(storedBodies(a)).toEqual(before);
+        expect(storedBlocks(a)).toEqual(before);
         b.update(() => {
           const note = $getRoot()
             .getAllTextNodes()
@@ -564,7 +530,7 @@ describe.each(IDS)(
         });
         await sync();
         await expectConverged(peers);
-        expect(storedBodies(a)).toEqual(before);
+        expect(storedBlocks(a)).toEqual(before);
         expect(a.read(() => $getRoot().getTextContent())).toContain('note!');
       });
     }
@@ -841,9 +807,7 @@ describe.each(IDS)(
       Y.applyUpdate(older.doc, Y.encodeStateAsUpdate(t.a.doc), t.a.net);
       older.binding.initialize();
       expect(older.binding.status).toBe('readonly');
-      expect(
-        older.warnings.some(w => w.startsWith('unregistered node types')),
-      ).toBe(true);
+      expect(older.warnings.some(w => w.includes('owned-lines-v1'))).toBe(true);
       older.update(() => {
         const text = $getRoot().getAllTextNodes()[0];
         if (text) {

@@ -301,6 +301,10 @@ const docusaurusPluginTypedocConfig = {
     ),
     path.resolve(
       __dirname,
+      'src/plugins/lexical-typedoc-plugin-api-groups/index.mjs',
+    ),
+    path.resolve(
+      __dirname,
       'src/plugins/lexical-typedoc-plugin-command-group/index.mjs',
     ),
     'typedoc-plugin-rename-defaults',

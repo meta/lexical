@@ -1036,37 +1036,6 @@ async function fuzzRun(
         if (process.env.NORMALIZE_FUZZ_TRACE === String(seed)) {
           trace.push(`  = ${peer.describe()}`);
           if (process.env.NORMALIZE_FUZZ_TRACE_STORED === '1') {
-            const st = (
-              peer.binding as unknown as {
-                state: {
-                  bodyOf: Map<string, string>;
-                  bodyOwner: Map<string, string>;
-                  runParas: Set<string>;
-                };
-              }
-            ).state;
-            trace.push(
-              '  bodies ' +
-                peer.read(() =>
-                  $getRoot()
-                    .getChildren()
-                    .filter($isListNode)
-                    .flatMap(l => l.getChildren())
-                    .map(
-                      li =>
-                        li.getKey() +
-                        ':[' +
-                        ($isElementNode(li) ? li.getChildren() : [])
-                          .map(
-                            c =>
-                              `${c.getKey()}${st.bodyOf.has(c.getKey()) ? '@' + JSON.stringify(st.bodyOf.get(c.getKey())) + '/' + st.bodyOwner.get(st.bodyOf.get(c.getKey())!) : ''}${st.runParas.has(c.getKey()) ? 'R' : ''}`,
-                          )
-                          .join(' ') +
-                        ']',
-                    )
-                    .join(' '),
-                ),
-            );
             trace.push(
               `  stored ${JSON.stringify(peer.doc.get('lexical-y').toJSON().children)}`,
             );
@@ -1077,31 +1046,6 @@ async function fuzzRun(
     if (r.p(0.5)) {
       await t.sync();
       trace.push(`synced = ${t.a.describe()}`);
-      if (process.env.NORMALIZE_FUZZ_TRACE_STORED === '1') {
-        for (const peer of t.peers) {
-          const st = (
-            peer.binding as unknown as {
-              state: {bodyOf: Map<string, string>};
-            }
-          ).state;
-          trace.push(
-            `  synced bodyOf ${JSON.stringify([...st.bodyOf.entries()])} ${peer.read(
-              () =>
-                JSON.stringify(
-                  $getRoot()
-                    .getChildren()
-                    .filter($isListNode)
-                    .flatMap(l => l.getChildren())
-                    .map(li =>
-                      ($isElementNode(li) ? li.getChildren() : []).map(c =>
-                        c.getKey(),
-                      ),
-                    ),
-                ),
-            )}`,
-          );
-        }
-      }
     }
   }
   await t.sync();
@@ -1193,10 +1137,10 @@ describe('fuzz: unnormalized writes by 3 peers with partial delivery', () => {
 });
 
 /**
- * One random edit of a document whose list items hold blocks (A′, D149):
+ * One random edit of a document whose list items hold blocks (D149):
  * the edits of $edit, and blocks added to an item, Enter in an item's head
  * and in its blocks, Backspace and forward Delete at the boundary of a head
- * and its first block (D147), Tab and outdent. Never deletes or moves text,
+ * and its first block (D152), Tab and outdent. Never deletes or moves text,
  * so loss or duplication shows.
  */
 function $editBlockItems(r: ReturnType<typeof rng>, typed: string[]): string {
@@ -1309,7 +1253,7 @@ describe('fuzz: list items that hold blocks, unnormalized writes by 3 peers with
           $createListNode('bullet').append(
             $createListItemNode().splice(0, 0, [$p('one')]),
             // An item with a block before another: Backspace at the start of
-            // the next item's head joins it (its head a run, D150).
+            // the next item's head joins it.
             $createListItemNode().splice(0, 0, [$p('half'), $p('half body')]),
             $createListItemNode().splice(0, 0, [
               $p('two'),

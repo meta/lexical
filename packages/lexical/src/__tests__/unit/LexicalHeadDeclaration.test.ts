@@ -208,7 +208,7 @@ describe('a holder that declares a head', () => {
     ]);
   });
 
-  test('Backspace at the start of the block after the head moves the caret to the head end, moving no text', () => {
+  test('Backspace at the start of the paragraph after the head joins it to the head', () => {
     const editor = build();
     update(editor, () => {
       $getRoot()
@@ -218,12 +218,12 @@ describe('a holder that declares a head', () => {
       $selection().deleteCharacter(true);
     });
     expect(rootShape(editor)).toEqual([
-      ['test_card', ['paragraph', 'title'], ['paragraph', 'body']],
+      ['test_card', ['paragraph', 'titlebody']],
     ]);
     editor.read(() => {
       const {anchor} = $selection();
       expect([anchor.getNode().getTextContent(), anchor.offset]).toEqual([
-        'title',
+        'titlebody',
         5,
       ]);
     });

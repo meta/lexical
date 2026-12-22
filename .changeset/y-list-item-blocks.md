@@ -2,8 +2,12 @@
 '@lexical/y': patch
 ---
 
-[feature] Collaborate on list items that hold blocks (`ListItemBlocksExtension`'s `BlockListItemNode`) with no migration: they store the same bytes as list items do today
+[feature] Collaborate on list items that hold blocks (`ListItemBlocksExtension`'s `BlockListItemNode`), with no migration
 
-A `BlockListItemNode` is stored as one line, as any list item: its head paragraph's text, then its blocks in a body stored inside the line (`i:listitem-body`), then its marker, which carries the item's fields. `describeStorage` still shows `listitem: line` and `list: group`, no new kind is recorded, and a room written by editors without the extension opens with no write. Tab, Enter in the head and list type changes keep what collaborators type in the item's blocks. Text a race leaves after an item's blocks shows as a paragraph of its own, edited in place, and an item that two collaborators each gave its first block keeps both bodies.
+A list item and its first paragraph are stored as one line, as any list item is today, and each block after it is stored right after that line and names the item it belongs to. Tab, Enter in the item's text, list type changes, removing the list and joining items keep what collaborators type in the blocks at the same time.
 
-Verify: in a room shared by an editor with `ListItemBlocksExtension` and one without, list items without blocks read and write as before, and an item with blocks opens read only in the editor without it, as any node type it does not register.
+Items without extra blocks store the same bytes as before, and opening an existing document writes nothing. The first extra block written in a document records that the document needs it: older releases, and editors without the extension, then open that document read only. Register the extension in every client before any of them adds a block to a list item.
+
+`describeYRoom` takes `requires`: the features the content of a never-seeded room needs, so that a client that would seed that content another way is refused.
+
+Verify: in a room shared by an editor with `ListItemBlocksExtension` and one without, list items without blocks read and write as before. After a second paragraph is added to an item, the editor without the extension is read only and shows nothing lost after a reload with it.

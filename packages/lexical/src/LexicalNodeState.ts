@@ -1322,16 +1322,21 @@ function hasUnequalRecordEntry<T extends LexicalNode>(
  * node of another type, the NodeState of `from`: known values as they are,
  * values not read yet as their JSON, parsed with the configs of the type of
  * `to` where it has its own for a key. Default values are left out, and keys
- * that `to` already holds (set when it was made) keep their value.
+ * that `to` already holds (set when it was made) keep their value, unless
+ * `overwrite` (then the values of `from` replace them).
  */
-export function $carryNodeState(from: LexicalNode, to: LexicalNode): void {
+export function $carryNodeState(
+  from: LexicalNode,
+  to: LexicalNode,
+  overwrite = false,
+): void {
   const fromState = from.getLatest().__state;
   if (fromState === undefined || fromState.size === 0) {
     return;
   }
   const toState = to.getLatest().__state;
   const done = new Set<string>();
-  if (toState !== undefined) {
+  if (toState !== undefined && !overwrite) {
     for (const [stateConfig] of toState.knownState) {
       done.add(stateConfig.key);
     }
@@ -1372,13 +1377,15 @@ export function $carryNodeState(from: LexicalNode, to: LexicalNode): void {
  *
  * Moves the NodeState of `from` to `to`, a node that stands for it (a list
  * item for its head paragraph): what `to` does not hold yet is carried as
- * {@link $carryNodeState} carries it, and `from` is left with its derived
- * values alone (which its own code recomputes). Returns whether anything was
- * moved or cleared.
+ * {@link $carryNodeState} carries it (with `overwrite`, every value `from`
+ * holds replaces that of `to`), and `from` is left with its derived values
+ * alone (which its own code recomputes). Returns whether anything was moved
+ * or cleared.
  */
 export function INTERNAL_$moveNodeState(
   from: LexicalNode,
   to: LexicalNode,
+  overwrite = false,
 ): boolean {
   const fromState = from.getLatest().__state;
   if (fromState === undefined || fromState.size === 0) {
@@ -1396,7 +1403,7 @@ export function INTERNAL_$moveNodeState(
   if (!moves) {
     return false;
   }
-  $carryNodeState(from, to);
+  $carryNodeState(from, to, overwrite);
   const writable = from.getWritable();
   writable.__state = undefined;
   for (const [stateConfig, value] of kept) {

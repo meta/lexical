@@ -319,7 +319,7 @@ const blockShadowRoots = new WeakMap<Klass<LexicalNode>, boolean>();
 /**
  * Whether every node of `klass` holds blocks as a shadow root: it declares
  * `children: 'block'` and its `isShadowRoot()` is true of a node of it
- * whatever its fields (a list item's body, a table cell).
+ * whatever its fields (a list item that holds blocks, a table cell).
  */
 export function isBlockShadowRootClass(klass: Klass<LexicalNode>): boolean {
   let result = blockShadowRoots.get(klass);
@@ -347,8 +347,8 @@ export function isBlockShadowRootClass(klass: Klass<LexicalNode>): boolean {
  * The head a class of blocks declares (`$config`'s `head`), where it makes
  * the class a head line: a block that always holds blocks as a shadow root
  * (`children: 'block'`), whose first child is a node of a line class (a
- * paragraph). Such a node is stored as one line: its head's inline content,
- * then the blocks after its head in a body node inside the line (D149).
+ * paragraph). Such a node is stored as its head's line, and each block after
+ * its head as a unit beside it that names it (D149).
  */
 export function headOf(klass: Klass<LexicalNode>): NodeHeadConfig | null {
   const d = getDeclaredNodeStructure(klass);
@@ -367,14 +367,6 @@ export function headOf(klass: Klass<LexicalNode>): NodeHeadConfig | null {
 /** Whether a class is a head line (see headOf). */
 export function isHeadLineClass(klass: Klass<LexicalNode>): boolean {
   return headOf(klass) !== null;
-}
-
-/**
- * The stored type of the body of a head line of type `type`: the blocks
- * after its head, stored as layout 4 stores a list item's body (D145).
- */
-export function bodyTypeOf(type: string): string {
-  return type + '-body';
 }
 
 /** Whether `node` is a head line (an item that holds blocks). */
@@ -436,14 +428,8 @@ export function sameItemClass(
 }
 
 /**
- * Children that make a block a line: inline content, plus its own groups
- * (groups that hold items of the class: a list item's nested list). An item
- * of its own groups may also hold classes that always hold blocks as a
- * shadow root (a list item's body), which the line stores inside it as nodes
- * of their own (`i:<type>`, holding blocks, `c: 'b'`) as it stores any other
- * child that is not text; any other class that declares one is stored
- * nested, as before. A head line (see headOf) is one too: its head's content
- * is its own.
+ * Children that make a block a line: inline content (a head line's is its
+ * head's), plus its own groups.
  */
 function lineChildren(klass: Klass<LexicalNode>): boolean {
   const children = getDeclaredNodeStructure(klass).children;
@@ -453,22 +439,18 @@ function lineChildren(klass: Klass<LexicalNode>): boolean {
   if (!Array.isArray(children) || !children.includes('inline')) {
     return false;
   }
-  const ownGroup = (e: unknown) =>
-    typeof e === 'function' &&
-    isGroupShape(e as Klass<LexicalNode>) &&
-    (
-      getDeclaredNodeStructure(e as Klass<LexicalNode>)
-        .children as readonly unknown[]
-    ).some(
-      i =>
-        typeof i === 'function' && subclassOf(klass, i as Klass<LexicalNode>),
-    );
-  const isItem = children.some(ownGroup);
   return children.every(
     e =>
       e === 'inline' ||
-      ownGroup(e) ||
-      (isItem && isBlockShadowRootClass(e as Klass<LexicalNode>)),
+      (isGroupShape(e as Klass<LexicalNode>) &&
+        (
+          getDeclaredNodeStructure(e as Klass<LexicalNode>)
+            .children as readonly unknown[]
+        ).some(
+          i =>
+            typeof i === 'function' &&
+            subclassOf(klass, i as Klass<LexicalNode>),
+        )),
   );
 }
 

@@ -21,14 +21,19 @@
  * no longer be stored as one (the block before it is gone, or it has fields
  * of its own) is handled as a new block, so the document never gets one.
  *
- * Limit: that join or lift moves the line's text (Yjs has no move), so it
- * is a copy. It needs an unmarked document holding text after a block in an
- * item, a shape only clients without the extension write, and a concurrent
- * edit of that line: two clients that both remove the block both join the
- * line (v1 then holds the line twice, v2 two line breaks), and a peer's
- * typing in the line while it is joined or lifted is displaced (v1) or, for
- * a lift, can be lost (v2) or left as a stray line in the item (v1). The
- * clients always converge.
+ * A join is stored in place: the bindings replace the removed block with
+ * the new line break in the holder's shared type (v1:
+ * CollabElementNode.$joinLinesInPlace; v2's children diff does it as is),
+ * so the joined line's text is not copied. A peer's concurrent typing in it
+ * is kept where it was typed, and two clients that both remove the block
+ * keep the line once (with two line breaks before it).
+ *
+ * Unsafe under a concurrent edit of that line: the lift copies the line's
+ * text (Yjs has no move), so what a peer types in it at the same moment is
+ * lost in v2 (and left behind in the item as a line of its own in v1). It
+ * takes an unmarked document holding text after a block in an item (a
+ * shape only clients without the extension write) and a concurrent edit of
+ * that line by any client; the clients always converge.
  *
  * The transform runs in the update that adds the block, before it is
  * synced, so the document never holds it; an update applied from the

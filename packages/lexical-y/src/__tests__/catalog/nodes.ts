@@ -946,7 +946,7 @@ export const NODE_EXCLUSIONS: ReadonlyMap<string, string> = new Map([
   ],
   [
     'BlockListItemNode',
-    "ListItemBlocksExtension's same-type replacement of ListItemNode (A′ items, D149): an editor's list items are of one shape, so the catalog's editor keeps inline items; catalogAppExtension's `listItems: 'blocks'` builds it, and ListItemBlocks*.test.ts run the catalog's blocks inside such items",
+    "ListItemBlocksExtension's same-type replacement of ListItemNode (D149): an editor's list items are of one shape, so the catalog's editor keeps inline items; catalogAppExtension's `listItems: 'blocks'` builds it, and ListItemBlocks*.test.ts run the catalog's blocks inside such items",
   ],
   [
     'HorizontalRuleNode@react',

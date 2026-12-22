@@ -235,21 +235,14 @@ export function describeListItemBlocks() {
       ]);
     });
 
-    test('Backspace at the start of the block after the head moves the caret, and no text', async ({
+    test('Delete at the end of the head before a table moves the caret, and no text', async ({
       page,
     }) => {
       await installRun(page);
-      await page.keyboard.press('ArrowDown');
-      await page.keyboard.type('note');
-      await moveToLineBeginning(page);
-      await pressBackspace(page, 1);
-      // The table is between: the caret goes into it, as in any shadow root.
-      // From a paragraph right after the head it goes to the head's end:
       await caretAfterText(page, 'Install');
       await page.keyboard.press('Delete');
-      await page.keyboard.type('!');
       expect(await listShape(page)).toEqual([
-        {ol: [['p:Install', 'table', 'p:note']]},
+        {ol: [['p:Install', 'table', 'p']]},
       ]);
     });
 

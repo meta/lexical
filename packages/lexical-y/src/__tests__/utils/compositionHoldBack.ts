@@ -91,7 +91,7 @@ const $blockItem = (text: string, ...blocks: LexicalNode[]) =>
 const $text = (s: string) => $p(s).getFirstChildOrThrow() as TextNode;
 
 export const SHAPES: Record<string, Shape> = {
-  // A paragraph in the body of an item that holds blocks.
+  // A paragraph after the head of an item that holds blocks.
   'block in a list item': {
     init: () =>
       $getRoot().append(
@@ -103,8 +103,8 @@ export const SHAPES: Record<string, Shape> = {
       ),
     nodes: BLOCK_ITEM_NODES,
     path: [0, 1, 1],
-    // The harness's Backspace merges the block into the head: a move of its
-    // text out of the body, a copy (D152).
+    // The harness's Backspace joins the block to the head: the composed line
+    // is then the item's.
     skip: {ends: ['Backspace across lines']},
   },
 
@@ -129,17 +129,8 @@ export const SHAPES: Record<string, Shape> = {
     skip: {ends: ['Backspace across lines']},
   },
 
-  // The same, with a block after the head (a body in the item's line).
+  // The same, with a block after the head.
   'block list item with a block': {
-    // A local change of the line type, made while composing, of an item
-    // that holds blocks moves the blocks out of it (a copy, D153) and loses
-    // the alignment a held change set on the item (an open issue of
-    // meta/lexical#10153).
-    fails: [
-      ['align', 'a change of the line type'],
-      ['align, then Enter in the line before', 'a change of the line type'],
-    ],
-
     init: () =>
       $getRoot().append(
         $createListNode('bullet').append(

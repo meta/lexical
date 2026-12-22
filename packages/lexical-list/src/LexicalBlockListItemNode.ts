@@ -181,13 +181,21 @@ export class BlockListItemNode extends ListItemNode {
 
   exportDOM(editor: LexicalEditor): DOMExportOutput {
     const output = super.exportDOM(editor);
-    // Exported HTML carries the check state on the <li>, as for any item, so
-    // that importers read it; the control is the editor's own.
     if (isHTMLElement(output.element)) {
       const control = getCheckboxControl(output.element);
-      if (control !== null) {
-        // The attributes an item without blocks writes, in its order, so
-        // that the HTML is the same.
+      if (
+        control !== null &&
+        this.getChildrenSize() > 1 &&
+        !$isListItemContinuation(this)
+      ) {
+        // An item that holds blocks exports its checkbox as the editor shows
+        // it, a control of its own named by the item's text, so that the
+        // blocks keep their own semantics in the HTML too (a table is not a
+        // checkbox's label).
+        exportCheckboxControl(control, this.getFirstChild());
+      } else if (control !== null) {
+        // An item that holds only its text exports the HTML an item without
+        // blocks writes: the check state on the <li>, in its order.
         const li = output.element;
         const rest = Array.from(li.attributes).map(
           ({name, value}) => [name, value] as const,
@@ -352,4 +360,26 @@ export function $createBlockListItemNode(
   node: ListItemNode,
 ): BlockListItemNode {
   return new BlockListItemNode(node.__value, node.__checked);
+}
+
+/**
+ * The checkbox control in exported HTML: `role` and `aria-checked`, named by
+ * the item's text (`aria-label`), without what only the editor uses.
+ */
+function exportCheckboxControl(
+  control: HTMLElement,
+  head: LexicalNode | null,
+): void {
+  for (const name of [
+    'contenteditable',
+    'tabindex',
+    'aria-labelledby',
+    CHECKBOX_CONTROL_ATTRIBUTE,
+  ]) {
+    control.removeAttribute(name);
+  }
+  const label = head === null ? '' : head.getTextContent();
+  if (label !== '') {
+    control.setAttribute('aria-label', label);
+  }
 }
