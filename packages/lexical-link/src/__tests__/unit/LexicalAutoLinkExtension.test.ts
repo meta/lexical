@@ -21,9 +21,12 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getState,
   $isParagraphNode,
   $isTextNode,
+  $setState,
   configExtension,
+  createState,
   defineExtension,
   ElementNode,
   type LexicalEditor,
@@ -71,6 +74,57 @@ const PORT_URL_MATCHER = createLinkMatcherWithRegExp(
 const GH_TAG_MATCHER = createLinkMatcherWithRegExp(/GH-\d+/);
 
 describe('LexicalAutoLinkExtension tests', () => {
+  test.each([
+    {
+      expected: [['https://example.com', 'part-0']],
+      parts: ['see https://example.com now'],
+    },
+    {
+      expected: [
+        ['https://example', 'part-0'],
+        ['.com', 'part-1'],
+      ],
+      parts: ['see https://example', '.com now'],
+    },
+  ])('preserves NodeState when auto-linking $parts', ({parts, expected}) => {
+    const annotation = createState('annotation', {
+      parse: value => (typeof value === 'string' ? value : ''),
+      resetOnCopyNode: true,
+    });
+    using editor = buildEditorFromExtensions({
+      $initialEditorState() {
+        const paragraph = $createParagraphNode();
+        for (const [index, part] of parts.entries()) {
+          const node = $createTextNode(part);
+          paragraph.append($setState(node, annotation, `part-${index}`));
+        }
+        $getRoot().append(paragraph);
+      },
+      dependencies: [
+        TestLexicalAutoLinkExtension,
+        configExtension(AutoLinkExtension, {matchers: [URL_MATCHER]}),
+      ],
+      name: '[test autolink state]',
+    });
+
+    editor.read(() => {
+      const paragraph = $assertNodeType(
+        $getRoot().getFirstChild(),
+        $isParagraphNode,
+      );
+      const link = $assertNodeType(
+        paragraph.getChildAtIndex(1),
+        $isAutoLinkNode,
+      );
+      expect(link.getURL()).toBe('https://example.com');
+      expect(
+        link
+          .getAllTextNodes()
+          .map(node => [node.getTextContent(), $getState(node, annotation)]),
+      ).toEqual(expected);
+    });
+  });
+
   test('registerAutoLink does not cause infinite transform loop with #1234.Another', async () => {
     // Register AutoLink with a hashtag matcher that matches # followed by digits
     const hashtagMatcher = createLinkMatcherWithRegExp(/#\d+/);
