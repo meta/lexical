@@ -5,9 +5,13 @@ agent-written code, tests and claims about what passed.
 
 ## Before you edit
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md), the [PR template](.github/pull_request_template.md)
-and any nested `AGENTS.md` that applies. Check `git status` for work that isn't
-yours. Find the public entry point, its callers and the nearest tests.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and the [PR template](.github/pull_request_template.md).
+Check `git status` for work that isn't yours. Find the public entry point,
+callers and nearest tests. Before editing or reviewing, read the `AGENTS.md`
+files from the root down each affected path, even if your tool hasn't loaded
+them. For changes across packages, read each applicable guide:
+[core](packages/lexical/AGENTS.md), [React](packages/lexical-react/AGENTS.md),
+[website](packages/lexical-website/AGENTS.md), [Y](packages/lexical-y/AGENTS.md).
 
 1. **What happens to an app that upgrades and changes nothing?** Preserve its
    defaults, even if the request doesn't mention compatibility. Make new
@@ -205,57 +209,25 @@ lands separately, add `PR: #123` under the summary.
 
 ## Extensions and React
 
-Choose the extension set when creating the editor with
-`buildEditorFromExtensions`. Use `defineExtension` for the feature,
-`configExtension` for overrides, `nodes: () => [...]` for nodes and `register`
-for behavior. Return the unregister function; combine several with
-`mergeRegister`. See [ListExtension](packages/lexical-list/src/LexicalListExtension.ts)
-for a configurable transform that's off by default.
-
-For runtime toggles, build output with `namedSignals(config)` and use `effect`
-in `register` to subscribe and return cleanup as signals change. A separately
-installed extension can default its `disabled` config and output signal to
-`false`: installing it is the opt-in. Within an existing extension, default
-the new option to the old behavior instead.
-
-In new React code, tests and examples use `LexicalExtensionComposer` with a
-stable extension, not deprecated `LexicalComposer`. If you own the editor,
-use `LexicalExtensionEditorComposer` with `ReactProviderExtension` and
-`ReactExtension` installed and dispose it yourself. For UI, see
-[React extension decorators and output components](packages/lexical-website/docs/extensions/react.md).
-Check examples against current signatures and required props, not an older
-plugin example.
+[Define the extension](packages/lexical-website/docs/extensions/defining-extensions.md)
+in its owning package. Use `buildEditorFromExtensions`, `configExtension`
+for overrides, `nodes: () => [...]` for nodes and `register` for behavior.
+Return cleanup with `mergeRegister`. See [ListExtension](packages/lexical-list/src/LexicalListExtension.ts)
+for an off-by-default transform and [signals](packages/lexical-website/docs/extensions/signals.md)
+for runtime toggles. Installing a separate extension can itself be the opt-in.
+For new React code, tests and examples use `LexicalExtensionComposer` with a
+stable extension. Check [editor ownership](packages/lexical-react/AGENTS.md).
 
 ## Editor state and updates
 
-`createEditor()` manages a node tree and selection in `EditorState`. Updates
-work on a pending copy; synchronous updates can batch. Transforms run before
-reconciliation commits the next immutable state. Use `$` functions and access
-nodes only **synchronously** in a read, update, transform or command handler.
-After an `await`, enter a new context.
-
-| Intent | Use |
-| --- | --- |
-| Mutate pending state, before transforms and reconciliation | `editor.update(fn)` |
-| Inspect pending state without flushing, or current state if none | `editor.read('pending', fn)` |
-| Read the latest committed state without flushing | `editor.read('latest', fn)`; prefer this to `editor.getEditorState().read(fn)` |
-| Flush pending updates first, then read | `editor.read(fn)` or `editor.read('force-commit', fn)` |
-
-Don't update inside a read or force a commit inside an update. Nested updates
-are possible but strongly discouraged. Keep runtime-only keys, not node
-references, across updates. Resolve the key again in context and handle a
-missing node. Node versions share the key; read via `getLatest()` and write
-via `getWritable()` so mutations clone rather than change a frozen snapshot.
-
-- Create commands with `createCommand()`, send them with
-  `editor.dispatchCommand(command, payload)` and register with
-  `editor.registerCommand(command, handler, priority)`. Return `true` only
-  when handled: it stops propagation to remaining handlers.
-- `editor.registerNodeTransform(NodeClass, transform)` runs on dirty nodes of
-  that type. Guard mutations so transforms settle. Transforms and command
-  handlers already run in an update. Clean up `editor.register*` subscriptions.
-- A range's anchor need not be its start. Test both directions when an
-  operation should give the same result over the same content.
+Use `$` functions and nodes only **synchronously** in a read, update, transform
+or command handler. Re-enter after `await`. Keep keys, not nodes, across
+updates. Resolve them again, handle missing nodes, read via `getLatest()` and
+write via `getWritable()`. See [core read modes](packages/lexical/AGENTS.md#updates-and-selection)
+before flushing an update. Guard [transforms](packages/lexical-website/docs/concepts/transforms.md)
+so they settle. Clean up subscriptions and return `true` from a
+[command handler](packages/lexical-website/docs/concepts/commands.md) only
+when handled: it stops propagation.
 
 ## Custom nodes
 
@@ -263,29 +235,20 @@ Declare plain fields with `withField` in a module-scope
 [schema](packages/lexical-website/docs/serialization/serialization.md).
 Test a later edit: a clone can drop undeclared fields.
 
+For a built-in schema change, regenerate with `pnpm run generate-node-json`.
+See [node creation and cloning](packages/lexical/AGENTS.md#built-in-nodes).
+
 ## Shadow DOM and iframe realm safety
 
-Use the editor root's document and window, including for event listeners and
-portals. The globals can belong to another frame. Shadow DOM can retarget
-selection, focus and events to the host. Review local variables too: lint
-catches `window.*` and `document.*` in library sources and can fix document
-access in DOM methods, but not every retargeted read.
+Use the editor root's document and window for listeners, selection and
+portals. Use `$getDocument()` in node DOM methods, `getRootOwnerDocument`
+or `element.ownerDocument` elsewhere, and `ownerDocument.defaultView` for
+the window. Use `isDOMNode`, not the global `instanceof Node`.
 
-| Instead of | Use |
-| --- | --- |
-| `window` | `element.ownerDocument.defaultView` or core's internal `getDefaultView(element)` |
-| `document` in `createDOM`, `updateDOM`, `exportDOM` | `$getDocument()` (falls back to `globalThis.document`) |
-| `document` elsewhere | `getRootOwnerDocument(rootElement)` or `element.ownerDocument` |
-| `event.target` | `getComposedEventTarget(event)` for composed events |
-| `instanceof Node` against the global constructor | `isDOMNode(value)` |
-| `element.parentElement` | `getParentElement(element)` |
-| `document.activeElement` | `getActiveElement(element)` or `getActiveElementDeep(element.ownerDocument)` |
-| `window.getSelection()` | `getDOMSelection(rootElement.ownerDocument.defaultView)` |
-| `selection.getRangeAt(0)` | `getDOMSelectionRange(selection, rootElement)` |
-| `selection.anchorNode` / `focusNode` and offsets | `getDOMSelectionPoints(selection, rootElement)` |
-
-See [Shadow DOM and iframes](packages/lexical-website/docs/concepts/shadow-dom.md)
-for the platform behavior and helpers from `lexical`.
+Read the [Shadow DOM helper table](packages/lexical-website/docs/concepts/shadow-dom.md).
+Lint misses local variables. Check `getComposedEventTarget`, `getParentElement`,
+`getActiveElement` or `getActiveElementDeep` and `getDOMSelection` plus the
+range and point helpers instead of raw reads. Test the affected realms.
 
 ## Dependencies and imports
 
@@ -352,9 +315,11 @@ www (`--www`) gets CommonJS output. Package discovery and metadata live in
 
 ## Maintaining this guide
 
-Add a rule for an observed mistake. Put procedures in a skill. Don't repeat
-feedback a tool already gives. Link to details rather than expanding the root.
+Start with a reproduced mistake. Prefer a safer API, type, lint rule or CI
+check, then a doc comment or example. Keep local conventions in the nearest
+package guide and workflows in skills. Only cross-package decisions belong
+here. Replace text rather than raising the budget.
 Keep `CLAUDE.md` pointing here. The [budget test](scripts/__tests__/unit/agentInstructions.test.ts)
-allows 22,044 UTF-8 bytes at the root (about 5,511 tokens at four bytes each)
+allows 20,100 UTF-8 bytes at the root with LF line endings
 and 32 KiB per root-to-directory path, counting each `AGENTS.md` once with
 `\n\n` between guides.
