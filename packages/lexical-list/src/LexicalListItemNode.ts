@@ -714,6 +714,29 @@ export class ListItemNode extends ElementNode {
     );
   }
 
+  /**
+   * @internal Not public API: asked by the node structure normalization
+   * (`NodeStructureExtension`) about each block this item holds that its
+   * declared `children` do not allow. An item keeps a block element (a
+   * table, a code block, a quote, a heading, a block container) where it is,
+   * as a plain Lexical load and the legacy `importDOM` of `<li>…<table>`
+   * leave it, rather than lifting it out and splitting the list around it
+   * (an import through `DOMImportExtension` flattens such a block into the
+   * item's text, or drops a table, before this is asked). A plain paragraph
+   * still becomes a line of the item (it is joined before this is asked),
+   * and a block decorator (a horizontal rule) is still lifted out, as
+   * inserting one into an item splits the list. An item inside an item is
+   * left to the item's own transform, which wraps it in a list.
+   */
+  INTERNAL_$keepsInStructure(child: LexicalNode): boolean {
+    return (
+      $isElementNode(child) &&
+      !child.isInline() &&
+      !$isParagraphNode(child) &&
+      !$isListItemNode(child)
+    );
+  }
+
   extractWithChild(child: LexicalNode, selection: BaseSelection): boolean {
     if (!$isRangeSelection(selection)) {
       return false;

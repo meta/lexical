@@ -712,11 +712,15 @@ test('a lift and a wrap written by one local update converge, with no self-check
 
 // A line written inside a line (an update without the normalization) is
 // stored as the lines the normalization leaves, never as a node of its own
-// inside the line: later splits of it keep their text's items.
+// inside the line: later splits of it keep their text's items. The holder is
+// a quote: a list item keeps a heading it holds (stored in its line as a
+// node of its own, `regressions/BlockInListItem.test.ts`), a quote lifts it.
 describe('a line written inside a line is stored as lines', () => {
   const RUNS = ID_ORDERS.flatMap(ids =>
     (['causal', 'sender'] as const).map(delivery => ({delivery, ids})),
   );
+  const $quote = () =>
+    $getRoot().append($createQuoteNode().append($createTextNode('item')));
   const $list = () =>
     $getRoot().append(
       $createListNode('bullet').append(
@@ -724,17 +728,17 @@ describe('a line written inside a line is stored as lines', () => {
       ),
     );
   test.each(RUNS)(
-    'a heading written inside a list item ‖ typing next to it and in it (%o)',
+    'a heading written inside a quote ‖ typing next to it and in it (%o)',
     async ({ids, delivery}) => {
-      const t = await setup($list, {delivery, ids});
+      const t = await setup($quote, {delivery, ids});
       t.offline();
       unnormalized(t.a, () =>
-        ($block([0, 0]) as ElementNode).append(
+        ($block([0]) as ElementNode).append(
           $createHeadingNode('h2').append($createTextNode('head')),
         ),
       );
       // c types next to the heading before it sees it.
-      t.c.update(() => $selectIn([0, 0], 4).insertText('Z'));
+      t.c.update(() => $selectIn([0], 4).insertText('Z'));
       deliver(t.a, t.b);
       deliver(t.a, t.c);
       await flush();
@@ -747,12 +751,12 @@ describe('a line written inside a line is stored as lines', () => {
   );
 
   test.each(RUNS)(
-    'a heading written inside a list item ‖ an Enter in it ‖ typing in both parts (%o)',
+    'a heading written inside a quote ‖ an Enter in it ‖ typing in both parts (%o)',
     async ({ids, delivery}) => {
-      const t = await setup($list, {delivery, ids});
+      const t = await setup($quote, {delivery, ids});
       t.offline();
       unnormalized(t.a, () =>
-        ($block([0, 0]) as ElementNode).append(
+        ($block([0]) as ElementNode).append(
           $createHeadingNode('h2').append($createTextNode('head tail')),
         ),
       );
@@ -791,23 +795,21 @@ describe('a line written inside a line is stored as lines', () => {
   );
 
   test.each(RUNS)(
-    'a heading written into an empty list item, then another edit before the normalization (%o)',
+    'a heading written into an empty quote, then another edit before the normalization (%o)',
     async ({ids, delivery}) => {
       const t = await setup(
         () =>
           $getRoot().append(
-            $createListNode('bullet').append(
-              $createListItemNode().append($createTextNode('item')),
-              $createListItemNode(),
-            ),
+            $createQuoteNode().append($createTextNode('item')),
+            $createQuoteNode(),
           ),
         {delivery, ids},
       );
       t.offline();
-      // The item holds nothing but the heading (no part of its own), and
+      // The quote holds nothing but the heading (no part of its own), and
       // the next write does not touch it.
       unnormalized(t.a, () =>
-        ($block([0, 1]) as ElementNode).append(
+        ($block([1]) as ElementNode).append(
           $createHeadingNode('h2').append($createTextNode('head')),
         ),
       );
@@ -821,12 +823,12 @@ describe('a line written inside a line is stored as lines', () => {
   );
 
   test.each(RUNS)(
-    "a heading written as a list item's first child ‖ typing in it (%o)",
+    "a heading written as a quote's first child ‖ typing in it (%o)",
     async ({ids, delivery}) => {
-      const t = await setup($list, {delivery, ids});
+      const t = await setup($quote, {delivery, ids});
       t.offline();
       unnormalized(t.a, () =>
-        ($block([0, 0]) as ElementNode)
+        ($block([0]) as ElementNode)
           .getFirstChildOrThrow()
           .insertBefore(
             $createHeadingNode('h2').append($createTextNode('head')),

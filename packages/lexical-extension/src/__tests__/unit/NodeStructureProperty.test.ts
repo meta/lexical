@@ -965,8 +965,18 @@ function violations(editor: LexicalEditor): string[] {
       ) {
         out.push(`empty ${node.getType()}`);
       }
+      // A block the holder keeps all the same (a list item's table).
+      const keeps = (
+        node as unknown as {
+          INTERNAL_$keepsInStructure?: (child: LexicalNode) => boolean;
+        }
+      ).INTERNAL_$keepsInStructure;
       for (const child of node.getChildren()) {
-        if (children !== undefined && !allows(children, child)) {
+        if (
+          children !== undefined &&
+          !allows(children, child) &&
+          !(keeps !== undefined && keeps.call(node, child))
+        ) {
           out.push(`${node.getType()} holds ${child.getType()}`);
         }
         const next = child.getNextSibling();

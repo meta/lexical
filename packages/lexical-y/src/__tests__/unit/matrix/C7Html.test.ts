@@ -122,8 +122,15 @@ describe('C1/C2: HTML export and import with block ids, every shape', () => {
       // so its id is not written (the Block IDs page says so, #9606). A list
       // item that only wraps a nested list has its id on the nested list's
       // element (data-block-wrapper-id).
+      //
+      // HTML import of an `<li>` that holds a table drops the table, and
+      // with it the ids of the blocks inside it (`list/blocks-in-items`;
+      // the same on main, where the editor here, which runs no
+      // normalization, keeps the table in its item too). Not fixed by the
+      // change that keeps blocks in list items; #10090 changes that import.
       const failsUntilFixed =
-        exp === 'on' && ['page/content'].includes(shape.name);
+        exp === 'on' &&
+        ['page/content', 'list/blocks-in-items'].includes(shape.name);
       (failsUntilFixed ? test.fails : test)(
         `${shape.name}, export ${exp}`,
         () => {
