@@ -7,27 +7,31 @@
  */
 
 import {execFileSync} from 'node:child_process';
-import {lstatSync} from 'node:fs';
+import {lstatSync, readFileSync} from 'node:fs';
 import {posix} from 'node:path';
 import {expect, test} from 'vitest';
 
-const ROOT_BYTES = 30_324; // 7,581 estimated tokens at four UTF-8 bytes each.
+const ROOT_BYTES = 22_044; // 5,511 estimated tokens at four UTF-8 bytes each.
 const PATH_BYTES = 32 * 1024;
 const SEPARATOR_BYTES = Buffer.byteLength('\n\n');
 
-function checkBudgets(guides: ReadonlyMap<string, number>) {
-  for (const [file, size] of guides) {
+function checkBudgets(guides: ReadonlyMap<string, string>) {
+  for (const [file, text] of guides) {
     const chain = [file];
-    let bytes = size;
+    // Compare root growth with LF checkouts even when Git adds CRs. The
+    // agent's path limit counts the actual bytes it reads, including CRs.
+    let bytes = Buffer.byteLength(
+      file === 'AGENTS.md' ? text.replace(/\r\n/g, '\n') : text,
+    );
     // Git paths use '/' on every platform. Skip directories without a guide.
     let dir = posix.dirname(file);
     while (dir !== '.') {
       dir = posix.dirname(dir);
       const parent = posix.join(dir, 'AGENTS.md');
-      const parentBytes = guides.get(parent);
-      if (parentBytes !== undefined) {
+      const parentText = guides.get(parent);
+      if (parentText !== undefined) {
         chain.unshift(parent);
-        bytes += SEPARATOR_BYTES + parentBytes;
+        bytes += SEPARATOR_BYTES + Buffer.byteLength(parentText);
       }
     }
     const limit = file === 'AGENTS.md' ? ROOT_BYTES : PATH_BYTES;
@@ -58,37 +62,40 @@ test('the root and every nested instruction path fit their budgets', () => {
     ],
     {encoding: 'utf8'},
   );
-  const guides = new Map<string, number>();
+  const guides = new Map<string, string>();
   for (const file of files.split('\0').filter(Boolean)) {
     // An unstaged deletion is still in the index. Measure the working copy.
     const stat = lstatSync(file, {throwIfNoEntry: false});
     if (stat?.isFile()) {
-      guides.set(file, stat.size);
+      guides.set(file, readFileSync(file, 'utf8'));
     }
   }
   expect(guides.has('AGENTS.md'), 'Missing root AGENTS.md').toBe(true);
   checkBudgets(guides);
 });
 
-test('the root fits at its original size but not one byte over', () => {
-  const guides = new Map([['AGENTS.md', 30_324]]);
+test('the root fits at the limit with LF or CRLF, but not one byte over', () => {
+  const text = 'a'.repeat(ROOT_BYTES - 1);
+  const guides = new Map([['AGENTS.md', `${text}\n`]]);
   expect(() => checkBudgets(guides)).not.toThrow();
-  guides.set('AGENTS.md', 30_325);
+  guides.set('AGENTS.md', `${text}\r\n`);
+  expect(() => checkBudgets(guides)).not.toThrow();
+  guides.set('AGENTS.md', `${text}!\r\n`);
   expect(() => checkBudgets(guides)).toThrow(
-    'AGENTS.md: 30325 bytes (limit 30324)',
+    `AGENTS.md: ${ROOT_BYTES + 1} bytes (limit ${ROOT_BYTES})`,
   );
 });
 
-test('32 KiB includes each ancestor and separator, but no siblings', () => {
+test('32 KiB includes raw ancestor bytes and separators, but no siblings', () => {
   const leaf = 'a/src/nodes/AGENTS.md';
   const guides = new Map([
-    ['AGENTS.md', 30_324],
-    ['a/AGENTS.md', 1000],
-    ['b/AGENTS.md', 1000],
-    [leaf, 1440],
+    ['AGENTS.md', 'a'.repeat(998) + '\r\n'],
+    ['a/AGENTS.md', 'b'.repeat(1000)],
+    ['b/AGENTS.md', 'c'.repeat(1000)],
+    [leaf, 'd'.repeat(30_764)],
   ]);
   expect(() => checkBudgets(guides)).not.toThrow();
-  guides.set(leaf, 1441);
+  guides.set(leaf, 'd'.repeat(30_765));
   expect(() => checkBudgets(guides)).toThrow(
     `AGENTS.md + a/AGENTS.md + ${leaf}: 32769 bytes (limit 32768)`,
   );
