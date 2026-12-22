@@ -207,6 +207,27 @@ can also add the changeset on behalf of a contributor.
 `pnpm run check-changesets` validates the pending changesets locally, and
 `pnpm run changelog` previews the CHANGELOG.md block they would produce.
 
+## Removing public exports
+
+Prefer adding a name and keeping the old one as a deprecated alias. If an
+export or import path must go, add or update a `[breaking]` entry in the PR
+that lists each affected package, with `Migration:` and `Detect:`
+[as above](#breaking-changes). Put each removed name or import path alone in
+backticks at least once, like `oldName` or `@lexical/react/OldEntry`. A patch
+entry or an unchanged pending entry doesn't count.
+
+Run `pnpm run check-public-exports -- --base origin/main` after committing:
+it compares commits, not the working tree. CI compares the base branch with
+the result of merging the PR. The check covers exported names, including types
+and defaults, at each `package.json` source entry, including subpaths and
+`.js` aliases. It excludes private packages, `@lexical/internal` and
+`INTERNAL_` names, and can't see names forwarded with `export *` from a package
+outside this repository. The `skip-changeset` label doesn't bypass it.
+
+This is a name check, not a compatibility proof. Review changes to signatures,
+members, type versus value exports, runtime behavior and build conditions
+separately. The Changesets workflow handles deletion of an entire package.
+
 ## Reading the changelog
 
 Every release adds a `## vX.Y.Z (date)` section to CHANGELOG.md, with the

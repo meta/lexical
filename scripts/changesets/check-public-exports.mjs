@@ -1,0 +1,280 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+// @ts-check
+
+import {execFileSync} from 'node:child_process';
+import {posix} from 'node:path';
+import ts from 'typescript';
+
+import {parseStrict} from './cli.mjs';
+import {parseChangesetFile, parseEntry, validateChangeset} from './entry.mjs';
+import {git, isChangesetFile, isMain, ROOT} from './repo.mjs';
+
+/**
+ * Read a revision from Git, so the base needs no checkout, install or build.
+ * Neither revision's code runs.
+ * @param {string} root
+ * @param {string} rev resolved commit
+ */
+function snapshot(root, rev) {
+  const tree = git(root, [
+    'ls-tree',
+    '-rz',
+    rev,
+    '--',
+    'packages',
+    '.changeset',
+  ]);
+  const files = [];
+  const ids = [];
+  for (const row of tree.split('\0')) {
+    const tab = row.indexOf('\t');
+    const file = row.slice(tab + 1);
+    if (tab < 0 || !row.startsWith('100')) {
+      continue;
+    }
+    if (
+      /^packages\/[^/]+\/package\.json$/.test(file) ||
+      (/^packages\/[^/]+\/src\/.*\.[cm]?[jt]sx?$/.test(file) &&
+        !/\/__(?:tests|mocks|bench)__\//.test(file)) ||
+      (posix.dirname(file) === '.changeset' &&
+        isChangesetFile(posix.basename(file)))
+    ) {
+      files.push(file);
+      ids.push(row.slice(0, tab).split(' ')[2]);
+    }
+  }
+  const blobs = execFileSync('git', ['cat-file', '--batch=%(objectsize)'], {
+    cwd: root,
+    input: ids.map(id => `${id}\n`).join(''),
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  // Each response is a byte count, LF, that many raw bytes and another LF.
+  let offset = 0;
+  return new Map(
+    files.map(file => {
+      const start = blobs.indexOf(10, offset) + 1;
+      const size = Number(blobs.toString('ascii', offset, start - 1));
+      if (!Number.isSafeInteger(size) || blobs[start + size] !== 10) {
+        throw new Error(`Cannot read ${file} at ${rev}`);
+      }
+      offset = start + size + 1;
+      return [file, blobs.toString('utf8', start, start + size)];
+    }),
+  );
+}
+
+/**
+ * Compare the names available at each import path, not the files that
+ * implement them. Ask TypeScript to follow aliases and export-star barrels,
+ * including those that forward another workspace package's exports.
+ * @param {Map<string, string>} files
+ */
+function publicAPI(files) {
+  /** @type {Map<string, Map<string, Set<string>>>} */
+  const packages = new Map();
+  /** @type {Map<string, {entries: Map<string, Set<string>>, source: string}>} */
+  const modules = new Map();
+  for (const [file, text] of files) {
+    if (!/^packages\/[^/]+\/package\.json$/.test(file)) {
+      continue;
+    }
+    const manifest = JSON.parse(text);
+    const pkg = String(manifest.name);
+    if (manifest.private) {
+      continue;
+    }
+    /** @type {Map<string, Set<string>>} */
+    const entries = new Map();
+    packages.set(pkg, entries);
+    // @lexical/internal is published for resolution, not as a public API.
+    if (pkg === '@lexical/internal') {
+      continue;
+    }
+    for (const [key, entry] of Object.entries(manifest.exports || {})) {
+      const name = pkg + key.slice(1);
+      if (!entry || typeof entry.source !== 'string') {
+        throw new Error(`Missing source condition for ${name} in ${file}`);
+      }
+      const source = posix.resolve('/', posix.dirname(file), entry.source);
+      modules.set(name, {entries, source});
+    }
+  }
+  const options = {
+    allowJs: true,
+    jsx: ts.JsxEmit.Preserve,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    noLib: true,
+    paths: Object.fromEntries(
+      Array.from(modules, ([name, {source}]) => [name, [source]]),
+    ),
+    types: [],
+  };
+  /** @type {ts.CompilerHost} */
+  const host = {
+    fileExists: file => files.has(file.slice(1)),
+    getCanonicalFileName: file => file,
+    getCurrentDirectory: () => '/',
+    getDefaultLibFileName: () => 'lib.d.ts',
+    getNewLine: () => '\n',
+    getSourceFile(file, version) {
+      const text = files.get(file.slice(1));
+      return text === undefined
+        ? undefined
+        : ts.createSourceFile(file, text, version);
+    },
+    readFile: file => files.get(file.slice(1)),
+    realpath: file => file,
+    useCaseSensitiveFileNames: () => true,
+    writeFile: () => {},
+  };
+  const program = ts.createProgram(
+    Array.from(modules.values(), m => m.source),
+    options,
+    host,
+  );
+  const checker = program.getTypeChecker();
+  for (const [name, {entries, source}] of modules) {
+    const file = program.getSourceFile(source);
+    if (!file) {
+      throw new Error(`Missing source for ${name}: ${source}`);
+    }
+    const symbol = checker.getSymbolAtLocation(file);
+    const exports = symbol ? checker.getExportsOfModule(symbol) : [];
+    entries.set(
+      name,
+      new Set(exports.map(s => s.name).filter(n => !n.startsWith('INTERNAL_'))),
+    );
+  }
+  return packages;
+}
+
+/**
+ * @param {string} root
+ * @param {string} base
+ * @param {string} head
+ * @returns {string[]} unannounced removals
+ */
+export function checkPublicExports(root, base, head) {
+  /** @param {string} ref */
+  const commit = ref =>
+    git(root, [
+      'rev-parse',
+      '--verify',
+      '--end-of-options',
+      `${ref}^{commit}`,
+    ]).trim();
+  const to = commit(head);
+  const from = git(root, ['merge-base', commit(base), to]).trim();
+  // --numstat rather than --name-only: in CI's blobless clone it makes Git
+  // fetch every changed file at once, before snapshot() reads them one by one.
+  const changed = git(root, [
+    'diff',
+    '--numstat',
+    '-z',
+    '--no-renames',
+    from,
+    to,
+    '--',
+    'packages',
+    '.changeset',
+  ]);
+  if (
+    !changed
+      .split('\0')
+      .some(row => /\tpackages\/[^/]+\/(?:package\.json$|src\/)/.test(row))
+  ) {
+    return [];
+  }
+  const before = snapshot(root, from);
+  const after = snapshot(root, to);
+  const previous = publicAPI(before);
+  const current = publicAPI(after);
+  const allPackages = new Set(current.keys());
+  const ctx = {allPackages, publicPackages: allPackages};
+  // The text of this change's breaking entries, by package. An entry announces
+  // a removal by having the exact name alone in backticks. Looser matches
+  // excuse too much: "on by default" isn't about a default export.
+  /** @type {Map<string, string>} */
+  const announced = new Map();
+  const pending = new Set(before.values());
+  for (const [file, text] of after) {
+    if (!file.startsWith('.changeset/') || pending.has(text)) {
+      continue;
+    }
+    const parsed = parseChangesetFile(text);
+    if (
+      parsed &&
+      parseEntry(parsed.body).category === 'breaking' &&
+      !validateChangeset(file, text, ctx).errors.length
+    ) {
+      for (const name of Object.keys(parsed.releases)) {
+        announced.set(name, `${announced.get(name) || ''}\n${parsed.body}`);
+      }
+    }
+  }
+  const problems = [];
+  for (const [pkg, entries] of previous) {
+    // The changeset coverage check already handles deleted packages.
+    const next = current.get(pkg);
+    if (!next) {
+      continue;
+    }
+    const text = announced.get(pkg) || '';
+    /** @param {string} name */
+    const named = name => text.includes(`\`${name}\``);
+    for (const [name, symbols] of entries) {
+      const kept = next.get(name);
+      if (!kept) {
+        // Naming `pkg/entry` covers `pkg/entry.js` when both are gone.
+        const short = name.replace(/\.js$/, '');
+        if (!named(name) && (next.has(short) || !named(short))) {
+          problems.push(`${name}: entry point removed`);
+        }
+      } else {
+        const missing = [...symbols]
+          .filter(symbol => !kept.has(symbol) && !named(symbol))
+          .sort();
+        if (missing.length) {
+          problems.push(`${name}: ${missing.join(', ')}`);
+        }
+      }
+    }
+  }
+  return problems.sort();
+}
+
+if (isMain(import.meta.url)) {
+  const args = parseStrict(process.argv.slice(2), {
+    base: {type: 'string'},
+    head: {default: 'HEAD', type: 'string'},
+    root: {default: ROOT, type: 'string'},
+  });
+  if ('error' in args || !args.values.base) {
+    console.error(
+      'usage: pnpm run check-public-exports -- --base <ref> [--head <ref>] [--root <dir>]',
+    );
+    process.exitCode = 2;
+  } else {
+    const {root, base, head} = args.values;
+    const problems = checkPublicExports(root, base, head);
+    if (problems.length) {
+      console.error('Removed public exports without a breaking changeset:');
+      for (const problem of problems) {
+        console.error(`  ${problem}`);
+      }
+      console.error(
+        'Keep the old export as a deprecated alias, or add a [breaking] changeset for that package that has each name alone in backticks, like `oldName`. See "Removing public exports" in .changeset/README.md.',
+      );
+      process.exitCode = 1;
+    } else {
+      console.log('No unannounced public export removals.');
+    }
+  }
+}
