@@ -1009,7 +1009,7 @@ export class TextNode extends LexicalNode implements InlineFormattableNode {
     // createDOM renders only one of code, highlight, subscript and
     // superscript as the outer tag (getElementOuterTag), so wrap the
     // element in the tags of the others or they are lost on export.
-    const outerTag = element.tagName.toLowerCase();
+    const outerTag = getElementOuterTag(this, this.getFormat());
     if (this.hasFormat('highlight') && outerTag !== 'mark') {
       element = $wrapElementWith(element, 'mark');
     }
