@@ -65,8 +65,16 @@ and copies over whatever the constructor did not. The base implementation
 carries the node's links to its parent and siblings and its
 [NodeState](./node-state.md), and `ElementNode` and `TextNode` carry their own
 built-in properties such as format, style, and indent. A property that is
-copied neither by the constructor nor by some `afterCloneFrom` silently
-reverts to its default on the node's next write.
+copied neither by the constructor nor by some `afterCloneFrom` reverts to its
+default on the node's next write.
+
+In development, Lexical logs a warning the first time this happens to a class
+that uses `$config()`. It checks fields whose names start with `__`. It skips a
+class that writes its own `clone`, and one that writes or inherits an
+`afterCloneFrom` from a custom node, since that code may reset a field on
+purpose. For a cache that should reset on every edit, write an `afterCloneFrom`
+that calls `super` and copies the other fields of the class, including the ones
+in its schema.
 
 ### When you don't need it
 

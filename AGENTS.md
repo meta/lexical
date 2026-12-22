@@ -64,7 +64,7 @@ checks types, formatting, lint and changesets, **not tests**.
 | Editor state, nodes or serialization | `pnpm run test-unit` with a file or package path | Older input, round trips, later edits and large inputs |
 | Browser layout, selection, focus or events | `pnpm run test-browser` with the test path | Affected engines, shadow roots and iframes |
 | Playground or collaboration | [Testing workflow](.agents/skills/testing/SKILL.md) for the server and Playwright commands | Other affected browsers and collaboration modes |
-| Public API, export or type | `pnpm run tsc` and `pnpm run flow` | `pnpm run build-types`, existing callers and examples |
+| Public API, export or type | `pnpm run tsc` and `pnpm run flow` | Commit, then `pnpm run check-public-exports --base origin/main`; `pnpm run build-types`, callers and examples |
 | Module scope, factories or exports | [Tree shaking](#tree-shaking-and-builds) | Source and release bundles |
 | Scripts or compiler | `pnpm exec vitest run --project scripts-unit` with a filter | `pnpm run tsc-scripts` for script sources, not script unit tests |
 | Docs or examples | [Website guide](packages/lexical-website/AGENTS.md) | Type-check and run examples against current exports |
