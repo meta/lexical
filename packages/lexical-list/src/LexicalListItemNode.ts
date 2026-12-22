@@ -37,6 +37,7 @@ import {
   ElementNode,
   getStyleObjectFromCSS,
   INTERNAL_isNodeStructureEnforced,
+  isDOMTextNode,
   isHTMLElement,
   type LexicalEditor,
   type LexicalNode,
@@ -364,21 +365,11 @@ export class ListItemNode extends ElementNode {
     }
 
     if ($isNestedListNode(this)) {
-      return {
-        after(containerElement) {
-          if (isHTMLElement(containerElement)) {
-            const prevSibling = containerElement.previousElementSibling;
-            if (isHTMLElement(prevSibling) && prevSibling.nodeName === 'LI') {
-              while (containerElement.firstChild) {
-                prevSibling.append(containerElement.firstChild);
-              }
-              containerElement.remove();
-            }
-          }
-          return containerElement;
-        },
-        element,
-      };
+      // A wrapper shows no number of its own (#7207). Its `after` moves its
+      // nested list into the <li> of the item before it when that item draws
+      // content (#8313).
+      element.style.listStyleType = 'none';
+      return {after: finishWrapper, element};
     }
 
     return {
@@ -1016,6 +1007,67 @@ function $updateListItemValueDOM(dom: HTMLLIElement, node: ListItemNode): void {
  * `value` as it always did.
  */
 let exportingListItemValues = false;
+
+/** Elements that draw without text. */
+const DRAWN_WITHOUT_TEXT =
+  'br,img,hr,input,iframe,video,audio,canvas,svg,object,embed,picture';
+
+function isDrawn(node: Node): boolean {
+  if (isHTMLElement(node)) {
+    return (
+      node.textContent !== '' ||
+      node.matches(DRAWN_WITHOUT_TEXT) ||
+      node.querySelector(DRAWN_WITHOUT_TEXT) !== null
+    );
+  }
+  return isDOMTextNode(node) && /\S/.test(node.textContent || '');
+}
+
+/** Whether an item's `<li>` draws something before any nested list in it. */
+function hasDrawnContent(li: HTMLElement): boolean {
+  for (let node = li.firstChild; node !== null; node = node.nextSibling) {
+    if (
+      isHTMLElement(node) &&
+      (node.nodeName === 'LI' ||
+        node.nodeName === 'UL' ||
+        node.nodeName === 'OL')
+    ) {
+      return false;
+    }
+    if (isDrawn(node)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The `after` of a nested-list wrapper: it moves its nested list into the
+ * `<li>` before it when that item draws content (#8313), so the list sits in
+ * the numbered `<li>`. After an empty item it keeps an unnumbered `<li>` of
+ * its own, so the empty item survives a round trip.
+ */
+function finishWrapper(
+  generated: HTMLElement | DocumentFragment | Text | null | undefined,
+): HTMLElement | DocumentFragment | Text | null | undefined {
+  if (isHTMLElement(generated) && generated.nodeName === 'LI') {
+    const prev = generated.previousElementSibling;
+    if (generated.firstChild === null) {
+      // The selection left out its nested list: nothing to write.
+      generated.remove();
+    } else if (
+      isHTMLElement(prev) &&
+      prev.nodeName === 'LI' &&
+      hasDrawnContent(prev)
+    ) {
+      while (generated.firstChild !== null) {
+        prev.append(generated.firstChild);
+      }
+      generated.remove();
+    }
+  }
+  return generated;
+}
 
 /**
  * Re-decides the next item's `value` after this item's number changed. Only
