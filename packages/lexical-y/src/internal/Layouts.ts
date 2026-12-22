@@ -192,8 +192,11 @@ export interface YRequirements {
 
 /** An incompatible line projection, not a change to the app's schema. */
 export const OWNED_LINES = 'owned-lines-v1';
-export const OWNED_LINES_KEY = REQUIRE_PREFIX + OWNED_LINES;
-export const SUPPORTED_FEATURES: ReadonlySet<string> = new Set([OWNED_LINES]);
+/** REQUIRE_PREFIX + OWNED_LINES, whole: bundlers keep an unused concatenation. */
+export const OWNED_LINES_KEY = 'lexical-y-require:owned-lines-v1';
+export const SUPPORTED_FEATURES: ReadonlySet<string> = /* @__PURE__ */ new Set([
+  OWNED_LINES,
+]);
 /**
  * `lexical-y-owned-lines:<type>` = true: items of `<type>` hold blocks that
  * name them. Beside OWNED_LINES_KEY, since a release that supports the
