@@ -32,6 +32,66 @@ module.exports = function lexicalRemarkSlugifyAnchors() {
         }
       }
     });
+    reserveExplicitIds(tree);
     return tree;
   };
 };
+
+/**
+ * Docusaurus numbers the headings that have no `{#id}` (`point`, `point-1`)
+ * without looking at the ids that do. A parameter called `point` then takes
+ * `#point` from the `Point` type, if it comes first. Follow the same numbering,
+ * and give such a heading an unused id instead. The others keep theirs.
+ *
+ * @param {import('mdast').Root} tree
+ */
+function reserveExplicitIds(tree) {
+  const explicit = new Set();
+  const others = [];
+  visit(tree, 'heading', node => {
+    const text = headingText(node).trim();
+    const match = /\{#([^}]+)\}$/.exec(text);
+    if (match) {
+      explicit.add(match[1]);
+    } else {
+      others.push({node, slug: slugify(text)});
+    }
+  });
+  // The ids Docusaurus would give them.
+  const numbers = new Map();
+  const taken = new Set(explicit);
+  const clashes = new Set();
+  for (const heading of others) {
+    const {slug} = heading;
+    heading.id = slug;
+    while (numbers.has(heading.id)) {
+      numbers.set(slug, numbers.get(slug) + 1);
+      heading.id = `${slug}-${numbers.get(slug)}`;
+    }
+    numbers.set(heading.id, 0);
+    taken.add(heading.id);
+    if (explicit.has(heading.id)) {
+      clashes.add(slug);
+    }
+  }
+  for (const {id, node, slug} of others) {
+    // Set every id with this slug, or Docusaurus would renumber the rest.
+    if (clashes.has(slug)) {
+      let unique = id;
+      for (let i = 1; explicit.has(id) && taken.has(unique); i++) {
+        unique = `${id}_${i}`;
+      }
+      taken.add(unique);
+      node.data = {...node.data, hProperties: {id: unique}};
+    }
+  }
+}
+
+const headingText = node =>
+  node.children ? node.children.map(headingText).join('') : node.value || '';
+
+const slugify = text =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}_ -]/gu, '')
+    .replace(/ /g, '-');
