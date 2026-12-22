@@ -240,7 +240,7 @@ only until its migration (see [layout 4](#wire-format-layout-4)).
 
 Layout 1 is frozen: these names are stored in documents and do not change.
 A change to any of them is a new layout version, which older clients open
-read only. Move records (#9449) need a later layout.
+read only.
 
 - **Root:** the top-level type `lexical-y` (or the `root` option). Root
   attributes: `lexical-y:<n>` = `true` for each layout version `n` the
