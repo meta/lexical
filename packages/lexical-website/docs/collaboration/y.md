@@ -914,7 +914,7 @@ nothing is deleted. In the diagrams below, a box holds the boxes under it.
 
 **A block inside a paragraph is split around**, so the block keeps its type.
 The same holds for a heading, code block, nested quote or table inside a
-quote or list item.
+quote. In a list item, a block goes into the item's body instead (below).
 
 ```mermaid
 block-beta
@@ -955,18 +955,23 @@ block-beta
   style a fill:none,stroke:none
 ```
 
-**A block decorator inside a list item splits the list**, as inserting a
-horizontal rule into a list item does. In a numbered list, the numbering
-continues: the second list starts where the first one stopped (an item that
-held only the rule goes, and the next item takes its number).
+**A block inside a list item goes into the item's body**, a
+`ListItemBodyNode` after the item's text, which holds blocks as a table cell
+does: the list is not split, and the block stays in its item (a table, a
+code block, a heading, a quote, a horizontal rule). A plain paragraph before
+any block still becomes a line of the item; one after a block goes into the
+body with it. A nested list still gets an item of its own. `ListExtension`
+registers the body class; an editor that registers `ListNode` and
+`ListItemNode` itself, without it, still splits the list around the block,
+the second list numbered on from the first.
 
 ```mermaid
 block-beta
   columns 7
   b["Before"]:3 space a["After"]:3
-  l["Numbered list"]:3 arr<["&nbsp;"]>(right) la["List from 1"] hr2["Rule"] lb["List from 2"]
-  i1["Item 1"] i2["Item 2"] i3["Item 3"] space j1["Item 1"] space j3["Item 2"]
-  x1("'a'") hr["Rule"] x3("'b'") space y1("'a'") space y3("'b'")
+  l["Numbered list"]:3 arr<["&nbsp;"]>(right) la["Numbered list"]:3
+  i1["Item 1"]:2 i2["Item 2"] space j1["Item 1"]:2 j2["Item 2"]
+  x1("'a'") tb["Table"] x2("'b'") space y1("'a'") bd["Body: Table"] y2("'b'")
   style b fill:none,stroke:none
   style a fill:none,stroke:none
 ```
@@ -1002,8 +1007,9 @@ What this means for your app:
   roots, `OverflowNode` and classes that declare nothing are never rewritten.
 - **Some content looks different afterwards.** A quote or list item that
   held paragraphs shows them as lines of one quote or item, a heading or
-  code block inside a quote is moved out of it, and a list around a
-  horizontal rule becomes two lists, the second numbered on from the first.
+  code block inside a quote is moved out of it, and a block in a list item
+  is moved into the item's body (where the editor has no body class, the
+  list around it becomes two lists, the second numbered on from the first).
   A line feed inside a text node (`setTextContent('a\nb')` from code), of
   any mode (token and segmented text too) or class (a code highlight), is
   stored, and shown on every client, as a line break: the author's text node
@@ -1024,7 +1030,14 @@ What this means for your app:
   declares it and is stored as a container, as a table cell is. A
   shadow-root quote, `$createQuoteNode({shadowRoot: true})`, also holds
   paragraphs and is left alone, but its class declares inline content, so it
-  is stored as one line with its paragraphs as nodes inside it.
+  is stored as one line with its paragraphs as nodes inside it. A list item
+  keeps its blocks in a `ListItemBodyNode` (`@lexical/list`, experimental),
+  which declares `children: 'block'` and is always a shadow root: the item
+  is still stored as a line, and the body as a container of blocks inside
+  that line, so Tab, Enter and a change of the list's type stay marker
+  writes. A client whose editor lacks the class (an earlier release) opens a
+  document that holds one read only, writing nothing: ship the class with a
+  `schemaVersion` bump (see [Versioning your schema](#versioning-your-schema)).
 
 ## Edits made by code (agents, tools)
 
@@ -1936,6 +1949,27 @@ not merge as a user might expect:
   keeps the old word beside the new one. In the root, a table cell or a
   `QuoteContainerNode` the same edits insert or delete one marker, and
   nothing is lost: use `QuoteContainerNode` for a quote that holds blocks.
+- **Two bodies in one list item.** Two collaborators who each give the
+  same list item a body at once (each inserting a table into it) leave it
+  holding two bodies, one after the other: both are kept and editable, and
+  the item shows their blocks in order. A body whose blocks collaborators
+  remove at once is left empty (its transform removes an empty body on local
+  edits only) until an edit there.
+- **A list item turned into another block.** Removing the list, turning
+  an item into a heading or paragraph, or Backspace at the start of an item's
+  text puts the body's blocks after the new block: a move, so text a
+  collaborator types in those blocks at the same time is lost. Edits at the
+  boundary of an item's text and its body (Backspace at the start of the
+  body, Delete at the end of the item's text, inserting a block in the item's
+  text) move no text, so typing on either side is kept.
+- **A list item's first body, at the end of its text.** A body is stored in
+  the item's line, after its text. When one collaborator gives an item its
+  first body (inserting or pasting a block in the item's text) while another
+  types at the very end of that text, both insert at the same position, and
+  the typing can land after the body, depending on the two clients' ids. It
+  is kept, after the body's blocks. The same race at the start of a body's
+  first block, or of any paragraph a block is inserted before, can move the
+  typing out of that paragraph, before or into the new block.
 - **An emptied `QuoteContainerNode`.** Its transform gives an empty
   container a paragraph, on local edits only: two collaborators who each
   remove a different one of its last blocks at once leave it empty (a read

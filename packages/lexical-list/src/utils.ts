@@ -9,6 +9,7 @@
 import invariant from '@lexical/internal/invariant';
 import {
   $findMatchingParent,
+  $isRootOrShadowRoot,
   type ElementNode,
   type LexicalNode,
   type Spread,
@@ -63,7 +64,9 @@ export function $getTopListNode(listItem: LexicalNode): ListNode {
   let list: ListNode = parentList;
   let parent: ElementNode | null = parentList;
 
-  while (parent !== null) {
+  // Up to the root or shadow root the list is in: a list in a list item's
+  // body or a table cell is a list of its own.
+  while (parent !== null && !$isRootOrShadowRoot(parent)) {
     parent = parent.getParent();
 
     if ($isListNode(parent)) {

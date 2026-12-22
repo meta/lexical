@@ -39,6 +39,7 @@ import {
 } from 'lexical';
 
 import {$insertList} from './formatList';
+import {$isListItemBodyNode} from './LexicalListItemBodyNode';
 import {
   $getTaskListItemChecked,
   $isListItemNode,
@@ -409,14 +410,17 @@ function handleCheckItemEvent(
     return;
   }
   let clientX: number | null = null;
+  let clientY: number | null = null;
   let pointerType: string | null = null;
 
   if ('clientX' in event) {
     clientX = event.clientX;
+    clientY = event.clientY;
   } else if ('touches' in event) {
     const touches = event.touches;
     if (touches.length > 0) {
       clientX = touches[0].clientX;
+      clientY = touches[0].clientY;
       pointerType = 'touch';
     }
   }
@@ -452,8 +456,58 @@ function handleCheckItemEvent(
       : clientXInPixels > rect.left - clickAreaPadding &&
         clientXInPixels < rect.left + beforeWidthInPixels + clickAreaPadding
   ) {
+    // An item with a body has its box on its first line: the strip beside
+    // the rest of its body (a table, say) is not the box. The first line is
+    // the item's text, or the body's first line when it has no text.
+    const bodyTop = getListItemBodyTop(target);
+    if (bodyTop !== null && clientY !== null) {
+      const firstLineBottom = Math.max(
+        bodyTop,
+        rect.top + getLineHeight(target),
+      );
+      if (clientY / zoom >= firstLineBottom) {
+        return;
+      }
+    }
     callback();
   }
+}
+
+/** The height of a line of `element`'s text, in pixels. */
+function getLineHeight(element: HTMLElement): number {
+  const view = element.ownerDocument.defaultView;
+  const style = view ? view.getComputedStyle(element) : null;
+  const lineHeight = style ? parseFloat(style.lineHeight) : NaN;
+  if (!Number.isNaN(lineHeight)) {
+    return lineHeight;
+  }
+  const fontSize = style ? parseFloat(style.fontSize) : NaN;
+  return Number.isNaN(fontSize) ? 24 : fontSize * 1.5;
+}
+
+/**
+ * The top of the body of the check item `target` renders, or null when it
+ * has none (or it is not an editor's list item).
+ */
+function getListItemBodyTop(target: HTMLElement): number | null {
+  const editor = getNearestEditorFromDOMNode(target);
+  if (editor === null) {
+    return null;
+  }
+  // The state on screen, without committing an update in progress.
+  const bodyKey = editor.getEditorState().read(
+    () => {
+      const node = $getNearestNodeFromDOMNode(target);
+      if (!$isListItemNode(node)) {
+        return null;
+      }
+      const body = node.getChildren().find($isListItemBodyNode);
+      return body === undefined ? null : body.getKey();
+    },
+    {editor},
+  );
+  const bodyElement = bodyKey === null ? null : editor.getElementByKey(bodyKey);
+  return bodyElement === null ? null : bodyElement.getBoundingClientRect().top;
 }
 
 function handleClick(

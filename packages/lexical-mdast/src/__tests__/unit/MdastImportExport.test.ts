@@ -377,11 +377,18 @@ describe('@lexical/mdast import/export', () => {
       ['code', 'c'],
       ['quote', 'b'],
     ]);
+    // A block in a list item stays in it, in its body, with what follows.
     expect(shapes('1. x\n2. a\n\n   ---\n\n   b\n3. y')).toEqual([
-      ['list 1', ['listitem', 'x'], ['listitem', 'a']],
-      'horizontalrule',
-      // The second list continues the numbering.
-      ['list 3', ['listitem', 'b'], ['listitem', 'y']],
+      [
+        'list 1',
+        ['listitem', 'x'],
+        [
+          'listitem',
+          'a',
+          ['listitem-body', 'horizontalrule', ['paragraph', 'b']],
+        ],
+        ['listitem', 'y'],
+      ],
     ]);
     // Paragraphs of one quote stay one quote, as without the extension.
     expect(shapes('> a\n>\n> b')).toEqual([['quote', 'a', 'linebreak', 'b']]);

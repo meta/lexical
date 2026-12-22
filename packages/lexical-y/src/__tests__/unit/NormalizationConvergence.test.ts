@@ -24,6 +24,7 @@ import {
   $createListNode,
   $isListItemNode,
   $isListNode,
+  ListItemBodyNode,
   type ListItemNode,
 } from '@lexical/list';
 import {$createMarkNode} from '@lexical/mark';
@@ -353,12 +354,10 @@ const CASES: Case[] = [
       unnormalized(t.a, () =>
         ($block([0, 1]) as ElementNode).append($createHorizontalRuleNode()),
       ),
-    // The items after the rule keep their numbers.
-    shape: [
-      ['number 1', 'one', 'two'],
-      ['horizontalrule'],
-      ['number 3', 'three'],
-    ],
+    // The rule stays in its item, in a body (D145): the list is not split.
+    // The item's text, a line break, then its body's rule (whose text is a
+    // line break too).
+    shape: [['number 1', 'one', 'two//', 'three']],
     tokens: ['one', 'two', 'three'],
   },
   {
@@ -377,7 +376,8 @@ const CASES: Case[] = [
           .clear()
           .append($createHorizontalRuleNode()),
       ),
-    shape: [['number 1', 'one'], ['horizontalrule'], ['number 2', 'three']],
+    // The rule is all its item holds, in a body (D145).
+    shape: [['number 1', 'one', '/', 'three']],
     tokens: ['one', 'three'],
   },
   {
@@ -712,21 +712,34 @@ test('a lift and a wrap written by one local update converge, with no self-check
 
 // A line written inside a line (an update without the normalization) is
 // stored as the lines the normalization leaves, never as a node of its own
-// inside the line: later splits of it keep their text's items.
+// inside the line: later splits of it keep their text's items. In an editor
+// whose list items keep blocks in a body (ListExtension registers it), the
+// normalization moves the heading into the item's body, where it is a line
+// of the body's own sequence (D145): the same edits keep the same text.
 describe('a line written inside a line is stored as lines', () => {
   const RUNS = ID_ORDERS.flatMap(ids =>
-    (['causal', 'sender'] as const).map(delivery => ({delivery, ids})),
+    (['causal', 'sender'] as const).flatMap(delivery =>
+      [false, true].map(withBody => ({delivery, ids, withBody})),
+    ),
   );
+  const WITHOUT_BODY = NODES.filter(k => k !== ListItemBodyNode);
   const $list = () =>
     $getRoot().append(
       $createListNode('bullet').append(
         $createListItemNode().append($createTextNode('item')),
       ),
     );
+  // Where the heading is once normalized: lifted out of the list after it,
+  // or in the item's body.
+  const headingAt = (withBody: boolean) => (withBody ? [0, 0, 1, 0] : [1]);
   test.each(RUNS)(
     'a heading written inside a list item ‖ typing next to it and in it (%o)',
-    async ({ids, delivery}) => {
-      const t = await setup($list, {delivery, ids});
+    async ({ids, delivery, withBody}) => {
+      const t = await setup($list, {
+        delivery,
+        ids,
+        nodes: withBody ? NODES : WITHOUT_BODY,
+      });
       t.offline();
       unnormalized(t.a, () =>
         ($block([0, 0]) as ElementNode).append(
@@ -738,18 +751,28 @@ describe('a line written inside a line is stored as lines', () => {
       deliver(t.a, t.b);
       deliver(t.a, t.c);
       await flush();
-      t.b.update(() => $selectIn([1], 4).insertText('B'));
-      t.c.update(() => $selectIn([1], 0).insertText('C'));
+      const at = headingAt(withBody);
+      t.b.update(() => $selectIn(at, 4).insertText('B'));
+      t.c.update(() => $selectIn(at, 0).insertText('C'));
       await t.sync();
-      await expectClean(t, ['itemZ', 'CheadB']);
+      // With a body, c's 'Z' and a's heading were inserted at the same
+      // place in the item's line: in some orders the 'Z' follows the body.
+      await expectClean(
+        t,
+        withBody ? ['item', 'Z', 'CheadB'] : ['itemZ', 'CheadB'],
+      );
       expect(storedNames(t.a)).not.toContain('i:heading');
     },
   );
 
   test.each(RUNS)(
     'a heading written inside a list item ‖ an Enter in it ‖ typing in both parts (%o)',
-    async ({ids, delivery}) => {
-      const t = await setup($list, {delivery, ids});
+    async ({ids, delivery, withBody}) => {
+      const t = await setup($list, {
+        delivery,
+        ids,
+        nodes: withBody ? NODES : WITHOUT_BODY,
+      });
       t.offline();
       unnormalized(t.a, () =>
         ($block([0, 0]) as ElementNode).append(
@@ -759,9 +782,10 @@ describe('a line written inside a line is stored as lines', () => {
       deliver(t.a, t.b);
       deliver(t.a, t.c);
       await flush();
-      t.a.update(() => $selectIn([1], 0).insertText('A'));
-      t.b.update(() => $selectIn([1], 4).insertParagraph());
-      t.c.update(() => $selectIn([1], 9).insertText('C'));
+      const at = headingAt(withBody);
+      t.a.update(() => $selectIn(at, 0).insertText('A'));
+      t.b.update(() => $selectIn(at, 4).insertParagraph());
+      t.c.update(() => $selectIn(at, 9).insertText('C'));
       await t.sync();
       await expectClean(t, ['item', 'Ahead', 'tailC']);
       expect(storedNames(t.a)).not.toContain('i:heading');

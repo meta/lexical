@@ -207,6 +207,28 @@ const EDIT_THROWS: string[] = [];
 
 /** The first random seed (catalog documents). */
 const RSEED = 8_000_001;
+
+/**
+ * The first seed from `from` whose document holds a text format, which the
+ * rewrite steps below write again: documents are random draws from the
+ * catalog, so which seed holds one changes as the catalog grows.
+ */
+function formattedSeed(from: number): number {
+  for (let seed = from; seed < from + 100; seed++) {
+    const {receipt} = flat(
+      migrateYState(stateOf(seed), [STAMP, REWRITE], {
+        gc: false,
+        pending: 'return',
+        to: SEED + 2,
+      }),
+    );
+    // The rewrite writes each text format item again, past its own two.
+    if (receipt.roots[0].steps[1].written > 2) {
+      return seed;
+    }
+  }
+  throw new Error('no catalog document with a text format');
+}
 const TO2 = {to: SEED + 1};
 
 describe.each([false, true])('migration runner, gc %s', gc => {
@@ -298,7 +320,7 @@ describe.each([false, true])('migration runner, gc %s', gc => {
     });
 
     test("a step whose target layout needs a rewrite fails through the step's checkAfter when it only stamps, the re-read included", () => {
-      const state = stateOf(RSEED + 3);
+      const state = stateOf(formattedSeed(RSEED + 3));
       expectRefused(
         () =>
           migrateYState(state, [STAMP, NO_OP_REWRITE], {
@@ -708,7 +730,7 @@ describe.each([false, true])('migration runner, gc %s', gc => {
      * the relay gets both.
      */
     function skipped(dependent: boolean) {
-      const state = stateOf(RSEED + 3);
+      const state = stateOf(formattedSeed(RSEED + 3));
       const author = docOf(state);
       author.clientID = 22;
       const updates: Uint8Array[] = [];
@@ -819,7 +841,7 @@ describe.each([false, true])('migration runner, gc %s', gc => {
 
   describe('receipts, origin, epoch', () => {
     test('a receipt per root; the update brings the input to the output', () => {
-      const state = stateOf(RSEED + 3);
+      const state = stateOf(formattedSeed(RSEED + 3));
       const {
         state: out,
         update,
@@ -1182,7 +1204,7 @@ describe.each([false, true])('migration runner, gc %s', gc => {
   });
 
   describe('a step that breaks a post-condition fails with nothing written', () => {
-    const nested = () => stateOf(RSEED + 3);
+    const nested = () => stateOf(formattedSeed(RSEED + 3));
     /** A step whose first call on a container with text runs `f`. */
     const once = (
       f: (tr: Y.Transaction, node: Y.Node) => void,

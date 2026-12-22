@@ -36,8 +36,10 @@ import {
   LinkNode,
 } from '@lexical/link';
 import {
+  $createListItemBodyNode,
   $createListItemNode,
   $createListNode,
+  ListItemBodyNode,
   ListItemNode,
   ListNode,
   type ListType,
@@ -698,6 +700,62 @@ export const NODE_SHAPES: readonly NodeShape[] = [
       () => $catalogList(type, 3, true),
     ),
   ]),
+  // Lists whose items hold blocks, in a body after their text (a shadow
+  // root stored inside the item's line, holding blocks): text then a table,
+  // a code block alone, a quote in an item of a nested list (the acceptance
+  // shape of meta/lexical#10119, built the way the normalization keeps it).
+  block(
+    'list/blocks-in-items',
+    'container',
+    [ListNode, ListItemNode, ListItemBodyNode],
+    '@lexical/*',
+    ['list', 'table', 'derived', 'shadow-root'],
+    () =>
+      $createListNode('number').append(
+        $createListItemNode().append(
+          $t('with a table'),
+          $createListItemBodyNode().append($table(false)),
+        ),
+        $createListItemNode().append(
+          $createListItemBodyNode().append(
+            $createCodeNode().append($t('code alone')),
+          ),
+        ),
+        $createListItemNode().append(
+          $createListNode('number').append(
+            $createListItemNode().append(
+              $t('inner'),
+              $createListItemBodyNode().append(
+                $createQuoteNode().append($t('a quote')),
+              ),
+            ),
+          ),
+        ),
+        $createListItemNode().append($t('last')),
+      ),
+  ),
+  // An item's body of several lines (paragraphs, a heading) between items of
+  // a check list: every line a marker in the body's own sequence.
+  block(
+    'list/body-lines',
+    'container',
+    [ListNode, ListItemNode, ListItemBodyNode],
+    '@lexical/*',
+    ['list', 'derived', 'shadow-root'],
+    () =>
+      $createListNode('check').append(
+        $createListItemNode(true).append($t('install')),
+        $createListItemNode(false).append(
+          $t('configure'),
+          $createListItemBodyNode().append(
+            $p($t('first step')),
+            $createHeadingNode('h3').append($t('Options')),
+            $p($t('last step')),
+          ),
+        ),
+        $createListItemNode(false).append($t('run')),
+      ),
+  ),
   // Tables.
   block(
     'table/list-in-cell',

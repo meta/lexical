@@ -593,6 +593,57 @@
   left: auto;
   right: 0.35em;
 }
+/* The blocks a list item holds after its text (ListItemBodyNode): spaced
+   like the item's lines, the first one close to the item's text, with the
+   margins a block has at the top level (a table's) scaled down. */
+.PlaygroundEditorTheme__listItemBody {
+  display: flow-root;
+  margin: 4px 0;
+}
+.PlaygroundEditorTheme__listItemBody > * + * {
+  margin-top: 8px;
+}
+/* A check item with a body: the box on the item's first line, beside its
+   text, rather than centred on the whole item, and the strike-through of a
+   checked item on its text only. */
+.PlaygroundEditorTheme__listItemUnchecked:has(
+    > .PlaygroundEditorTheme__listItemBody
+  ):before,
+.PlaygroundEditorTheme__listItemChecked:has(
+    > .PlaygroundEditorTheme__listItemBody
+  ):before {
+  top: 0.75em;
+  top: 0.5lh;
+}
+.PlaygroundEditorTheme__listItemChecked:has(
+    > .PlaygroundEditorTheme__listItemBody
+  ):after {
+  top: 0.68em;
+  top: calc(0.5lh - 0.07em);
+}
+.PlaygroundEditorTheme__listItemChecked:has(
+  > .PlaygroundEditorTheme__listItemBody
+) {
+  text-decoration: none;
+}
+.PlaygroundEditorTheme__listItemChecked:has(
+    > .PlaygroundEditorTheme__listItemBody
+  )
+  > :not(.PlaygroundEditorTheme__listItemBody) {
+  text-decoration: line-through;
+}
+.PlaygroundEditorTheme__listItemBody > .PlaygroundEditorTheme__table,
+.PlaygroundEditorTheme__listItemBody
+  > .PlaygroundEditorTheme__tableScrollableWrapper {
+  margin-top: 8px;
+  margin-bottom: 8px;
+}
+.PlaygroundEditorTheme__listItemBody > :first-child {
+  margin-top: 4px;
+}
+.PlaygroundEditorTheme__listItemBody > :last-child {
+  margin-bottom: 0;
+}
 .PlaygroundEditorTheme__nestedListItem {
   list-style-type: none;
 }

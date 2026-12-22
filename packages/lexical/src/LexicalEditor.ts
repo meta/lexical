@@ -227,6 +227,8 @@ export interface EditorThemeClasses {
     listitem?: EditorThemeClassName;
     listitemChecked?: EditorThemeClassName;
     listitemUnchecked?: EditorThemeClassName;
+    /** The block area of a list item (`ListItemBodyNode`), which holds its tables, code blocks and other blocks. */
+    listitemBody?: EditorThemeClassName;
     nested?: {
       list?: EditorThemeClassName;
       listitem?: EditorThemeClassName;

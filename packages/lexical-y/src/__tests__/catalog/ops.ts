@@ -11,9 +11,15 @@
 // the document with a seeded PRNG and does nothing where it has none. Used
 // by the multi-peer contracts and the soak generators.
 
-import {$isListNode, type ListNode} from '@lexical/list';
+import {
+  $isListItemNode,
+  $isListNode,
+  type ListItemNode,
+  type ListNode,
+} from '@lexical/list';
 import {$wrapSelectionInMarkNode} from '@lexical/mark';
 import {
+  $createTableNodeWithDimensions,
   $deleteTableColumnAtSelection,
   $deleteTableRowAtSelection,
   $insertTableColumnAtSelection,
@@ -21,6 +27,7 @@ import {
   $isTableCellNode,
   type TableCellNode,
 } from '@lexical/table';
+import {$insertNodeToNearestRoot} from '@lexical/utils';
 import {
   $createParagraphNode,
   $createRangeSelection,
@@ -236,5 +243,56 @@ export const CORE_OPS: readonly CoreOp[] = [
       return true;
     },
     name: 'list-start',
+  },
+  // Around a list item's body: indent or outdent an item (a body moves with
+  // it), Enter in an item's text (the text after the caret, and the body,
+  // go to the new item), a table inserted at a caret in an item's text (it
+  // goes into the item's body).
+  {
+    $run: rand => {
+      const item = pick(
+        rand,
+        $all($isListItemNode as (n: LexicalNode) => n is ListItemNode).filter(
+          i => !$isListNode(i.getFirstChild()),
+        ),
+      );
+      if (item === undefined) {
+        return false;
+      }
+      const indent = item.getIndent();
+      item.setIndent(rand() < 0.5 && indent > 0 ? indent - 1 : indent + 1);
+      return true;
+    },
+    name: 'list-indent',
+  },
+  {
+    $run: rand => {
+      const t = pick(
+        rand,
+        $all(isSimpleText).filter(n => $isListItemNode(n.getParent())),
+      );
+      if (t === undefined) {
+        return false;
+      }
+      $selectIn(t, Math.floor(rand() * (t.getTextContentSize() + 1)));
+      $getRangeSelection()?.insertParagraph();
+      return true;
+    },
+    name: 'list-enter',
+  },
+  {
+    $run: rand => {
+      const t = pick(
+        rand,
+        $all(isSimpleText).filter(n => $isListItemNode(n.getParent())),
+      );
+      if (t === undefined) {
+        return false;
+      }
+      $selectIn(t, Math.floor(rand() * (t.getTextContentSize() + 1)));
+      $insertNodeToNearestRoot($createTableNodeWithDimensions(1, 2, false));
+      return true;
+    },
+    name: 'list-insert-table',
   },
 ];

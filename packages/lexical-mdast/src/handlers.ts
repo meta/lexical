@@ -38,12 +38,15 @@ import type {
 import {$createCodeNode, $isCodeNode} from '@lexical/code-core';
 import {$createLinkNode, $isAutoLinkNode, $isLinkNode} from '@lexical/link';
 import {
+  $createListItemBodyNode,
   $createListItemNode,
   $createListNode,
   $getTaskListItemChecked,
+  $isListItemBodyNode,
   $isListItemNode,
   $isListNode,
   $setTaskListItemChecked,
+  ListItemBodyNode,
 } from '@lexical/list';
 import {
   $createHeadingNode,
@@ -341,11 +344,44 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
     typeof node.checked === 'boolean' ? node.checked : undefined,
   );
   const extraItems: ListItemNode[] = [];
-  for (const child of node.children) {
-    if (child.type === 'list') {
+  // Where the editor has a list item body (the list extensions register it),
+  // the item's blocks other than its first paragraphs (a table, a code
+  // block, a heading, and the paragraphs after one) go into a body after its
+  // text, as CommonMark nests them in the item. Otherwise they are put in the
+  // item as before (and lifted out of it where the structure is enforced).
+  const hasBody = $getEditor().hasNode(ListItemBodyNode);
+  let body: ListItemBodyNode | null = null;
+  // A sublist is a sibling item of this one in Lexical, after its body. When
+  // a block follows a sublist in the item (`- a`, `  - b`, `  ## H`), the
+  // sublist and everything after it go into the body instead, in their
+  // order: a sublist written as its own item would come after the block.
+  const children = node.children;
+  let firstListInBody = -1;
+  if (hasBody) {
+    const firstList = children.findIndex(child => child.type === 'list');
+    if (
+      firstList !== -1 &&
+      children.slice(firstList).some(child => child.type !== 'list')
+    ) {
+      firstListInBody = firstList;
+    }
+  }
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    if (firstListInBody !== -1 && i >= firstListInBody) {
+      if (body === null) {
+        body = $createListItemBodyNode();
+      }
+      $append(body, ctx.importNode(child));
+    } else if (child.type === 'list') {
       // A nested list is represented in Lexical as a ListItemNode whose only
       // child is the nested ListNode, appended as a sibling of this item.
       extraItems.push($append($createListItemNode(), ctx.importNode(child)));
+    } else if (hasBody && (body !== null || child.type !== 'paragraph')) {
+      if (body === null) {
+        body = $createListItemBodyNode();
+      }
+      $append(body, ctx.importNode(child));
     } else if (child.type === 'paragraph') {
       const last = item.getLastChild();
       if (last !== null && $breakAfter(last)) {
@@ -356,8 +392,18 @@ export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
       $append(item, ctx.importNode(child));
     }
   }
+  if (body !== null) {
+    $append(item, [body]);
+  }
   return [item, ...extraItems];
 };
+
+/**
+ * A list item's body (`ListItemBodyNode`) writes its blocks into the item, as
+ * CommonMark nests blocks in a list item.
+ */
+export const $exportListItemBody: MdastExportHandler = (node, ctx) =>
+  $isListItemBodyNode(node) ? ctx.exportChildren(node) : null;
 
 export const $importCode: MdastImportHandler<Code> = (node, ctx) => {
   const code = $createCodeNode(node.lang || undefined);
@@ -648,12 +694,19 @@ function $exportListNode(node: ListNode, ctx: MdastExportContext): List {
       }
       continue;
     }
+    const children = ctx.exportBlocks(child);
     const item: ListItem = {
       // Defined for every item of a check list, and for a task item of a
       // bullet or number list.
       checked: $getTaskListItemChecked(child) ?? null,
-      children: ctx.exportBlocks(child),
-      spread: false,
+      children,
+      // A block after a sublist (in a body, see $importListItem) needs the
+      // blank line of a loose item before it: in a tight one a table or a
+      // paragraph right after the sublist would be read as more of the
+      // sublist's last item.
+      spread: children.some(
+        (block, i) => i > 0 && children[i - 1].type === 'list',
+      ),
       type: 'listItem',
     };
     list.children.push(item);

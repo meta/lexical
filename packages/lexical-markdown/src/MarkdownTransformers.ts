@@ -14,10 +14,13 @@ import {
   LinkNode,
 } from '@lexical/link';
 import {
+  $createListItemBodyNode,
   $createListItemNode,
   $createListNode,
+  $isListItemBodyNode,
   $isListItemNode,
   $isListNode,
+  ListItemBodyNode,
   ListItemNode,
   ListNode,
   type ListType,
@@ -41,6 +44,7 @@ import {
   $createTextNode,
   $findMatchingParent,
   $generateNodesFromRawText,
+  $getEditor,
   $getState,
   $isElementNode,
   $isLineBreakNode,
@@ -478,7 +482,19 @@ function stripFenceIndent(line: string, indent: number): string {
  * source line, so the tail is applied here, where the line is in hand.
  */
 function $setCodeMeta(parentNode: ElementNode, meta: string): void {
-  const codeNode = parentNode.getLastChild();
+  let codeNode = parentNode.getLastChild();
+  // A code block read into a list item's body (see $appendToListItemBody)
+  // is the last block of the body of the list's last item, at any depth.
+  while ($isListNode(codeNode)) {
+    const item = codeNode.getLastChild();
+    const first = $isListItemNode(item) ? item.getFirstChild() : null;
+    if ($isListNode(first)) {
+      codeNode = first;
+      continue;
+    }
+    const body = $isListItemNode(item) ? item.getLastChild() : null;
+    codeNode = $isListItemBodyNode(body) ? body.getLastChild() : null;
+  }
   if (meta && $isCodeNode(codeNode)) {
     $setState(codeNode, codeMetaState, meta);
   }
@@ -784,11 +800,204 @@ function $retypeNestedList(
   }
 }
 
+/**
+ * The Markdown of a list item's body (`ListItemBodyNode`), written after the
+ * item's line. A body of code blocks only is written under the item, indented
+ * to `column` (where the item's content starts), as Markdown nests a block in
+ * an item, and the import reads it back into the item's body (see
+ * {@link $appendToListItemBody}). Any other body (a table, a heading, more
+ * paragraphs) of a top-level item is written at the margin, between the
+ * items, where the import reads it as blocks of their own: the line-based
+ * import cannot read those back from under an item, and a heading or table
+ * written there would come back as text. A nested item's is written under
+ * it, as at the margin it would end the outer item (and an item after it,
+ * indented under that one, would read as an indented code block), so the
+ * Markdown stays right for other readers, while this import reads it back as
+ * text of its own. So is the body of a top-level item that its own sublist
+ * follows, for the same reason. `nested` says which. `@lexical/mdast`
+ * writes and reads every body under its item.
+ * Null when there is nothing to write.
+ */
+function $exportListItemBodies(
+  listItemNode: ListItemNode,
+  column: number,
+  nested: boolean,
+  exportBlocks: ((node: ElementNode) => string) | undefined,
+  selection: BaseSelection | null | undefined,
+): string | null {
+  if (exportBlocks === undefined) {
+    return null;
+  }
+  const output: string[] = [];
+  for (const child of listItemNode.getChildren()) {
+    if (
+      !$isListItemBodyNode(child) ||
+      (selection &&
+        !child.isSelected(selection) &&
+        !child.getChildren().some(block => block.isSelected(selection)))
+    ) {
+      continue;
+    }
+    const text = exportBlocks(child);
+    if (!text) {
+      continue;
+    }
+    const pad = ' '.repeat(column);
+    if (child.getChildren().every($isCodeNode)) {
+      output.push(
+        joinFencedCodeBlocks(text)
+          .map(line => (line === '' ? line : pad + line))
+          .join('\n'),
+      );
+    } else if (nested) {
+      // At the margin it would end the outer item, and an item after it
+      // indented under that one would read as an indented code block.
+      output.push(
+        '\n' +
+          text
+            .split('\n')
+            .map(line => (line === '' ? line : pad + line))
+            .join('\n') +
+          '\n',
+      );
+    } else {
+      output.push('\n' + text + '\n');
+    }
+  }
+  return output.length > 0 ? output.join('\n') : null;
+}
+
+/** Whether `node` is the item that wraps a sublist of the item before it. */
+function $holdsOnlyList(node: LexicalNode | null): boolean {
+  return $isListItemNode(node) && $isListNode(node.getFirstChild());
+}
+
+/**
+ * The lines of `text`, Markdown of fenced code blocks only, without the
+ * blank lines between the blocks: a fence ends its block, so the blocks
+ * need none, and the import reads a block after a blank line as one after
+ * the list, not under its last item. Blank lines in a block are kept.
+ */
+function joinFencedCodeBlocks(text: string): string[] {
+  const lines: string[] = [];
+  let fence: string | null = null;
+  for (const line of text.split('\n')) {
+    if (fence === null) {
+      if (line === '') {
+        continue;
+      }
+      const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      fence = open ? open[1] : null;
+    } else {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (
+        close &&
+        close[1][0] === fence[0] &&
+        close[1].length >= fence.length
+      ) {
+        fence = null;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+/**
+ * Where the content of a list item starts after its marker, as CommonMark
+ * reads it: after the number or bullet and one space. A task item's `[ ] `
+ * is the start of its first paragraph (GFM), not part of the marker. `index`
+ * is the item's position among the list's items (a number's width depends
+ * on it).
+ */
+function $contentPrefixLength(list: ListNode, index: number): number {
+  if (list.getListType() === 'number') {
+    return `${list.getStart() + index}. `.length;
+  }
+  return ($getState(list, listMarkerState) + ' ').length;
+}
+
+/**
+ * The column where the content of `list`'s last item starts, as `$listExport`
+ * writes it at `depth`, or null when the list has no item of its own.
+ */
+function $lastItemContentColumn(list: ListNode, depth: number): number | null {
+  let count = 0;
+  for (const child of list.getChildren()) {
+    if ($isListItemNode(child) && !$isListNode(child.getFirstChild())) {
+      count++;
+    }
+  }
+  return count === 0
+    ? null
+    : depth * LIST_INDENT_SIZE + $contentPrefixLength(list, count - 1);
+}
+
+/**
+ * On import, a code block indented under a list's last item (as
+ * `$listExport` writes a body of code blocks) goes back into that item's
+ * body. As CommonMark reads a list item, a line belongs to the item when it
+ * is indented at least to the item's content column (the columns the import
+ * placed the list's own lines by); the deepest nested item it reaches owns
+ * it. Only a block directly under the item is read back: one after a blank
+ * line follows the list. Returns false (and changes nothing) where there is
+ * no such item, or the editor has no list item body.
+ */
+function $appendToListItemBody(
+  rootNode: ElementNode,
+  block: LexicalNode,
+  column: number,
+): boolean {
+  const top = rootNode.getLastChild();
+  if (!$isListNode(top) || !$getEditor().hasNode(ListItemBodyNode)) {
+    return false;
+  }
+  const open = importListColumns;
+  const columnOf = (list: ListNode, depth: number): number | null =>
+    open !== null && depth < open.length
+      ? open[depth]
+      : $lastItemContentColumn(list, depth);
+  const first = columnOf(top, 0);
+  if (first === null || column < first) {
+    return false;
+  }
+  let list: ListNode = top;
+  for (let depth = 1; ; depth++) {
+    const last: LexicalNode | null = list.getLastChild();
+    const nested: LexicalNode | null = $isListItemNode(last)
+      ? last.getFirstChild()
+      : null;
+    if (!$isListNode(nested)) {
+      break;
+    }
+    const nestedColumn = columnOf(nested, depth);
+    if (nestedColumn === null || column < nestedColumn) {
+      break;
+    }
+    list = nested;
+  }
+  const item = list.getLastChild();
+  if (!$isListItemNode(item) || $isListNode(item.getFirstChild())) {
+    return false;
+  }
+  const lastChild = item.getLastChild();
+  let body: ListItemBodyNode;
+  if ($isListItemBodyNode(lastChild)) {
+    body = lastChild;
+  } else {
+    body = $createListItemBodyNode();
+    item.append(body);
+  }
+  body.append(block);
+  return true;
+}
+
 const $listExport = (
   listNode: ListNode,
   exportChildren: (node: ElementNode) => string,
   depth: number,
   selection?: BaseSelection | null,
+  exportBlocks?: (node: ElementNode) => string,
 ): string => {
   const output = [];
   const children = listNode.getChildren();
@@ -803,6 +1012,7 @@ const $listExport = (
             exportChildren,
             depth + 1,
             selection,
+            exportBlocks,
           );
           if (nestedResult) {
             output.push(nestedResult);
@@ -831,6 +1041,16 @@ const $listExport = (
         childrenText = childrenText.replace(/^(\s{0,3}\d+)(\.\s)/, '$1\\$2');
       }
       output.push(indent + prefix + childrenText);
+      const bodies = $exportListItemBodies(
+        listItemNode,
+        indent.length + $contentPrefixLength(listNode, index),
+        indent.length > 0 || $holdsOnlyList(listItemNode.getNextSibling()),
+        exportBlocks,
+        selection,
+      );
+      if (bodies !== null) {
+        output.push(bodies);
+      }
       index++;
     }
   }
@@ -1233,7 +1453,17 @@ export const CODE: MultilineElementTransformer = {
       // list, not spread: a block can hold more nodes than a call takes
       // arguments.
       codeBlockNode.splice(0, 0, $generateNodesFromRawText(code));
-      rootNode.append(codeBlockNode);
+      if (!(
+        isImport &&
+        $appendToListItemBody(
+          rootNode,
+          codeBlockNode,
+          // The fence's column, a tab counted as CommonMark counts it.
+          getColumn(startMatch[1] ? startMatch[1].slice(0, fenceIndent) : ''),
+        )
+      )) {
+        rootNode.append(codeBlockNode);
+      }
     } else if (children) {
       if (!isImport && $isUnreplaceableBlock(rootNode)) {
         return false;
@@ -1249,9 +1479,9 @@ export const CODE: MultilineElementTransformer = {
 
 export const UNORDERED_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: UNORDERED_LIST_REGEX,
@@ -1262,9 +1492,9 @@ export const UNORDERED_LIST: ElementTransformer = {
 
 export const CHECK_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: CHECK_LIST_REGEX,
@@ -1275,9 +1505,9 @@ export const CHECK_LIST: ElementTransformer = {
 
 export const ORDERED_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: ORDERED_LIST_REGEX,

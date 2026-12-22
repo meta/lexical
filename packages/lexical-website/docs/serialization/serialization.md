@@ -600,8 +600,8 @@ class MentionNode extends ElementNode {
   it.
 - `children`: what the class may hold. `'inline'` (inline content, like a
   paragraph), `'block'` (blocks, like a table cell), or a list of `'inline'`
-  and classes (a list holds list items; a list item holds inline content and
-  lists). With the extension, inline content in a node that holds blocks is
+  and classes (a list holds list items; a list item holds inline content,
+  lists and a body). With the extension, inline content in a node that holds blocks is
   wrapped in a paragraph, and a child a list does not allow is wrapped in the
   first listed class. Inside a block that holds inline content (a quote, a
   list item), a plain paragraph becomes lines of that block: its content is
@@ -612,9 +612,25 @@ class MentionNode extends ElementNode {
   it goes on up until it reaches a node that may hold it. Out of an inline
   element (a link, a mark), the block's inline content, and that of every
   block it holds (list items, table cells), is first wrapped in a copy of the
-  element, so its URL or comment ids stay on all of it. A horizontal rule
-  in a list item splits the list, wherever it sits in the item, and an
-  ordered list's second part starts at the next number. A list item that
+  element, so its URL or comment ids stay on all of it. A node that holds
+  inline content and lists a class that always holds blocks as a shadow root
+  (`children: 'block'` and an `isShadowRoot()` that returns `true`, such as a
+  list item's `ListItemBodyNode`) keeps a block in a node of that class
+  instead, where the editor registers it: the block goes into the body next
+  to it (the one before it, else the one after its run of blocks) or a new
+  one in its place, and a plain paragraph after such a block goes there too.
+  So a table or a horizontal rule in a list item stays in the item, in its
+  body. A node that needs a parent of its own kind (a list item in a list
+  item) is still lifted out. Where the editor does not register the body
+  class (it registers `ListNode` and `ListItemNode` itself, without
+  `ListExtension`), the block is lifted out as for any other holder: a
+  horizontal rule in a list item splits the list, wherever it sits in the
+  item, and an ordered list's second part starts at the next number. The
+  same holds for inserting a block at a caret in such a holder's text
+  (`$insertNodeToNearestRoot`): it goes at the start of the body, and the
+  holder's text is left whole; at the start of the holder's text, or in
+  an empty holder, where a body would have no text before it, the holder is
+  split around the block as before. A list item that
   holds a nested list holds nothing else, as indent and HTML import build it:
   next to other content (left by a paste into a nested list item), the
   nested list is lifted out the same way and wrapped in an item of its own,

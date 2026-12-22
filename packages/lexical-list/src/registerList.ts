@@ -11,6 +11,7 @@ import {
   $getNodeByKey,
   $getSelection,
   $isRangeSelection,
+  $isRootOrShadowRoot,
   $isTextNode,
   COMMAND_PRIORITY_BEFORE_EDITOR,
   COMMAND_PRIORITY_BEFORE_LOW,
@@ -29,11 +30,16 @@ import {
 } from 'lexical';
 
 import {
+  $deleteForwardIntoListItemBody,
   $handleListInsertParagraph,
   $insertList,
   $removeList,
   updateChildrenListItemValue,
 } from './formatList';
+import {
+  $isListItemBodyNode,
+  type ListItemBodyNode,
+} from './LexicalListItemBodyNode';
 import {$isListItemNode, ListItemNode} from './LexicalListItemNode';
 import {$isListNode, ListNode} from './LexicalListNode';
 import {$getListDepth} from './utils';
@@ -56,12 +62,14 @@ export interface RegisterListOptions {
 }
 
 /**
- * The list item that a collapsed selection is at the very start of, reached
- * from the anchor through first children only, or null.
+ * What a collapsed selection is at the very start of, reached from the anchor
+ * through first children only: a list item, or the body of one (which
+ * decides what Backspace does there, see ListItemBodyNode.collapseAtStart),
+ * or null. A shadow root on the way (a table cell) handles its own start.
  */
 function $getListItemAtCollapsedStart(
   selection: RangeSelection,
-): ListItemNode | null {
+): ListItemNode | ListItemBodyNode | null {
   if (!selection.isCollapsed()) {
     return null;
   }
@@ -71,7 +79,10 @@ function $getListItemAtCollapsedStart(
   }
   let current: LexicalNode = anchor.getNode();
   while (!$isListItemNode(current)) {
-    if (current.getPreviousSibling() !== null) {
+    if ($isListItemBodyNode(current)) {
+      return current;
+    }
+    if (current.getPreviousSibling() !== null || $isRootOrShadowRoot(current)) {
       return null;
     }
     const parent = current.getParent();
@@ -81,6 +92,16 @@ function $getListItemAtCollapsedStart(
     current = parent;
   }
   return current;
+}
+
+/** Backspace at the start of `target` (see $getListItemAtCollapsedStart). */
+function $collapseAtStart(
+  target: ListItemNode | ListItemBodyNode,
+  selection: RangeSelection,
+): boolean {
+  return $isListItemBodyNode(target)
+    ? target.collapseAtStart()
+    : target.collapseAtStart(selection);
 }
 
 export function registerList(
@@ -148,8 +169,8 @@ export function registerList(
         if (!$isRangeSelection(selection)) {
           return false;
         }
-        const listItem = $getListItemAtCollapsedStart(selection);
-        if (listItem !== null && listItem.collapseAtStart(selection)) {
+        const target = $getListItemAtCollapsedStart(selection);
+        if (target !== null && $collapseAtStart(target, selection)) {
           event.preventDefault();
           return true;
         }
@@ -170,15 +191,21 @@ export function registerList(
       (isBackward, fromEditor) => {
         // A nested editor's deletion propagates here before that editor's own
         // EDITOR-priority handler runs; it is not about this editor's list.
-        if (!isBackward || fromEditor !== editor) {
+        if (fromEditor !== editor) {
           return false;
         }
         const selection = $getSelection();
         if (!$isRangeSelection(selection)) {
           return false;
         }
-        const listItem = $getListItemAtCollapsedStart(selection);
-        return listItem !== null && listItem.collapseAtStart(selection);
+        if (!isBackward) {
+          // Forward Delete at the end of an item's text moves the caret to
+          // the start of its body, as Backspace at the start of the body
+          // moves it back: no text crosses the boundary (D147).
+          return $deleteForwardIntoListItemBody(selection);
+        }
+        const target = $getListItemAtCollapsedStart(selection);
+        return target !== null && $collapseAtStart(target, selection);
       },
       COMMAND_PRIORITY_BEFORE_LOW,
     ),

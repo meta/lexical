@@ -22,10 +22,15 @@ import {
   $isParagraphNode,
   $setDirectionFromDOM,
   $setFormatFromDOM,
+  type ElementNode,
   INTERNAL_isNodeStructureEnforced,
   type LexicalNode,
 } from 'lexical';
 
+import {
+  $isFlattenableListItemBlock,
+  $splitListItemBody,
+} from './LexicalListItemBodyNode';
 import {
   $createListItemNode,
   $isListItemNode,
@@ -151,6 +156,11 @@ function $liftFormatFromSingleParagraph(
  * list-item child that {@link $normalizeListChildren} lifts into a sibling,
  * so it is preserved here rather than unwrapped.
  *
+ * A block whose children are not all inline content (a table) is kept whole
+ * rather than unwrapped, which would put its rows in the item. Where the
+ * editor has a list item body class, such blocks go into a body instead (see
+ * `$splitListItemBody`), and this flattens only the item's text.
+ *
  * When the editor enforces declared node structure
  * (`NodeStructureExtension`), a childless block decorator (`<hr>`) cannot
  * stay in the item: the normalization splits the list around it. No line
@@ -177,12 +187,14 @@ function $flattenListItemBlocks(children: LexicalNode[]): LexicalNode[] {
   for (const child of children) {
     if ($isBoundary(child)) {
       flushInlineRun();
-      // Unwrap a block ElementNode to its inline content; a childless block
-      // DecoratorNode stands on its own line.
+      // Unwrap a block ElementNode that holds inline content to that
+      // content; a block that does not (a table, whose rows would be put in
+      // the item and lost) and a block DecoratorNode stand on their own line.
+      // No line break goes next to a block kept whole: it is not a line.
       segments.push(
-        $isElementNode(child)
-          ? {lifted: false, nodes: child.getChildren()}
-          : {lifted: lifts, nodes: [child]},
+        $isFlattenableListItemBlock(child)
+          ? {lifted: false, nodes: (child as ElementNode).getChildren()}
+          : {lifted: lifts || $isElementNode(child), nodes: [child]},
       );
     } else {
       inlineRun.push(child);
@@ -197,6 +209,19 @@ function $flattenListItemBlocks(children: LexicalNode[]): LexicalNode[] {
     out.push(...segments[i].nodes);
   }
   return out;
+}
+
+/**
+ * The children of an imported `<li>`: its text and, where blocks follow it
+ * and the editor has a body class, a body holding them (see
+ * {@link $splitListItemBody}); otherwise its blocks flattened into its text
+ * (see {@link $flattenListItemBlocks}).
+ */
+function $listItemChildren(children: LexicalNode[]): LexicalNode[] {
+  return (
+    $splitListItemBody(children, $flattenListItemBlocks) ||
+    $flattenListItemBlocks(children)
+  );
 }
 
 const ListItemRule = defineImportRule({
@@ -218,7 +243,7 @@ const ListItemRule = defineImportRule({
         // Lift a sole wrapping paragraph's format onto the item *before*
         // flattening, otherwise the paragraph would already be unwrapped and
         // its alignment lost.
-        $flattenListItemBlocks(
+        $listItemChildren(
           $liftFormatFromSingleParagraph(node, ctx.$importChildren(el)),
         ),
       ),
@@ -247,7 +272,7 @@ function $buildChecklistItem(
     node.splice(
       0,
       0,
-      $flattenListItemBlocks(
+      $listItemChildren(
         $liftFormatFromSingleParagraph(node, ctx.$importChildren(el)),
       ),
     ),

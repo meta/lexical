@@ -14,6 +14,9 @@ import {
   $isListItemNode,
   $isListNode,
   ListExtension,
+  ListItemNode,
+  ListNode,
+  registerList,
 } from '@lexical/list';
 import {RichTextExtension} from '@lexical/rich-text';
 import {
@@ -53,14 +56,24 @@ const listExt = defineExtension({
   nodes: [TestDecoratorNode],
 });
 
-// A block DecoratorNode must never become the direct child of a ListItemNode.
+// The list nodes without the body: a block in a list item splits the list.
+const listExtWithoutBody = defineExtension({
+  dependencies: [RichTextExtension],
+  name: '[8724-list-without-body]',
+  nodes: [TestDecoratorNode, ListNode, ListItemNode],
+  register: editor => registerList(editor),
+});
+
+// A block DecoratorNode must never become the direct child of a ListItemNode
+// (its nested list and its body, which holds its blocks, are the only blocks
+// it holds).
 function $assertNoBlockInsideListItem(node: LexicalNode): void {
   if ($isListItemNode(node)) {
     for (const child of node.getChildren()) {
       expect(
         ($isElementNode(child) || $isDecoratorNode(child)) && !child.isInline(),
         `ListItemNode should not directly hold non-inline ${child.getType()}`,
-      ).toBe($isListNode(child));
+      ).toBe($isListNode(child) || child.getType() === 'listitem-body');
     }
   }
   if ($isElementNode(node)) {
@@ -179,8 +192,46 @@ describe('Paste normalization of non-inline nodes (#8713, #8724)', () => {
 });
 
 describe('Paste normalization does not regress lists (#8724)', () => {
-  test('block node pasted in a list item text splits the list (unchanged CASE 3)', () => {
+  test('block node pasted in a list item text goes into the body of the item (ListExtension registers it)', () => {
     using editor = buildEditorFromExtensions(listExt);
+    let insertedKey = '';
+    editor.update(
+      () => {
+        const list = $createListNode('bullet');
+        const item = $createListItemNode();
+        const text = $createTextNode('hello');
+        item.append(text);
+        list.append(item);
+        $getRoot().clear().append(list);
+        text.select(2, 2);
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        const inserted = $createTestDecoratorNode().setIsInline(false);
+        insertedKey = inserted.getKey();
+        selection.insertNodes([inserted]);
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const inserted = $getNodeByKey(insertedKey);
+      assert(inserted !== null, 'Expected the inserted node to exist');
+      // The block went into the item's body; the item's text stays whole.
+      expect(inserted.getParent()?.getType()).toBe('listitem-body');
+      expect($getRoot().getChildrenSize()).toBe(1);
+      expect($getRoot().getTextContent()).toContain('hello');
+      $assertNoBlockInsideListItem($getRoot());
+    });
+  });
+
+  test('without the body class, a block node pasted in a list item text splits the list (unchanged CASE 3)', () => {
+    using editor = buildEditorFromExtensions(listExtWithoutBody);
     let insertedKey = '';
     editor.update(
       () => {

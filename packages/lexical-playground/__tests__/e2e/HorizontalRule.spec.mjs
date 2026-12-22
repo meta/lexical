@@ -321,7 +321,7 @@ test.describe('HorizontalRule', () => {
     });
   });
 
-  test('Will add a horizontal rule and split a TextNode across 2 ListItemNode if the caret is in the middle of the TextNode, moving selection to the start of the new ParagraphNode', async ({
+  test('Will add a horizontal rule at the start of the body of the list item if the caret is in the middle of its text, leaving the text whole, moving selection to the paragraph after the rule', async ({
     page,
   }) => {
     await focusEditor(page);
@@ -365,16 +365,16 @@ test.describe('HorizontalRule', () => {
       html`
         <ul class="PlaygroundEditorTheme__ul" dir="auto">
           <li class="PlaygroundEditorTheme__listItem">
-            <span data-lexical-text="true">Te</span>
-          </li>
-        </ul>
-        <hr
-          class="PlaygroundEditorTheme__hr"
-          contenteditable="false"
-          data-lexical-decorator="true" />
-        <ul class="PlaygroundEditorTheme__ul" dir="auto">
-          <li class="PlaygroundEditorTheme__listItem">
-            <span data-lexical-text="true">st</span>
+            <span data-lexical-text="true">Test</span>
+            <div class="PlaygroundEditorTheme__listItemBody">
+              <hr
+                class="PlaygroundEditorTheme__hr"
+                contenteditable="false"
+                data-lexical-decorator="true" />
+              <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+                <br data-lexical-managed-linebreak="true" />
+              </p>
+            </div>
           </li>
         </ul>
       `,
@@ -382,9 +382,9 @@ test.describe('HorizontalRule', () => {
 
     await assertSelection(page, {
       anchorOffset: 0,
-      anchorPath: [2, 0, 0, 0],
+      anchorPath: [0, 0, 1, 1],
       focusOffset: 0,
-      focusPath: [2, 0, 0, 0],
+      focusPath: [0, 0, 1, 1],
     });
   });
 

@@ -361,10 +361,10 @@ describe('@lexical/y a line of another type in a list stored inside a line', () 
       Y.applyUpdate(t.a.doc, updates[0], t.a.net);
       const fresh = await freshReader(t.a);
       expect(t.a.describe()).toBe(fresh.describe());
-      // As for any nested list (also before the rule): the quote is lifted
-      // out of the list.
+      // The quote stays in its item, in a body, as the normalization keeps a
+      // block in a list item (D145).
       expect(t.a.describe()).toBe(
-        'list[bullet](listitem("outer") listitem(list[check](listitem[ ]("a") listitem[ ]("b")))) / quote("Q")',
+        'list[bullet](listitem("outer") listitem(list[check](listitem[ ]("a") listitem[ ]("b") listitem[ ](listitem-body(quote("Q"))))))',
       );
       await t.sync();
       await expectConverged(t.peers);
