@@ -9,7 +9,8 @@
 
 import * as flowParser from 'flow-parser';
 import {execFileSync} from 'node:child_process';
-import {posix} from 'node:path';
+import fs from 'node:fs';
+import {join, posix} from 'node:path';
 import ts from 'typescript';
 
 import {collectFlowExports} from '../lint-flow-types.mjs';
@@ -18,12 +19,66 @@ import {parseChangesetFile, parseEntry, validateChangeset} from './entry.mjs';
 import {git, isChangesetFile, isMain, ROOT} from './repo.mjs';
 
 /**
+ * Whether the check reads this file: a manifest, published source, a Flow
+ * declaration or a changeset.
+ * @param {string} file
+ */
+function isInput(file) {
+  return (
+    /^packages\/[^/]+\/package\.json$/.test(file) ||
+    (/^packages\/[^/]+\/src\/.*\.[cm]?[jt]sx?$/.test(file) &&
+      !/\/__(?:tests|mocks|bench)__\//.test(file)) ||
+    /^packages\/[^/]+\/flow\/[^/]+\.js\.flow$/.test(file) ||
+    (posix.dirname(file) === '.changeset' &&
+      isChangesetFile(posix.basename(file)))
+  );
+}
+
+/**
+ * A checkout can have Windows line endings where Git has none.
+ * @param {string} text
+ */
+function normalize(text) {
+  return text.replace(/\r\n/g, '\n');
+}
+
+/**
+ * Read the files on disk, including uncommitted and new ones that aren't
+ * ignored. A file can be listed and gone, if it was deleted but not staged.
+ * @param {string} root
+ */
+function workingTree(root) {
+  const listed = git(root, [
+    'ls-files',
+    '-z',
+    '--cached',
+    '--others',
+    '--exclude-standard',
+    '--',
+    'packages',
+    '.changeset',
+  ]);
+  /** @type {Map<string, string>} */
+  const files = new Map();
+  for (const file of listed.split('\0').filter(isInput)) {
+    const path = join(root, file);
+    if (fs.existsSync(path) && fs.lstatSync(path).isFile()) {
+      files.set(file, normalize(fs.readFileSync(path, 'utf8')));
+    }
+  }
+  return files;
+}
+
+/**
  * Read a revision from Git, so the base needs no checkout, install or build.
  * Neither revision's code runs.
  * @param {string} root
- * @param {string} rev resolved commit
+ * @param {string} [rev] resolved commit, or the working tree if left out
  */
 function snapshot(root, rev) {
+  if (!rev) {
+    return workingTree(root);
+  }
   const tree = git(root, [
     'ls-tree',
     '-rz',
@@ -40,14 +95,7 @@ function snapshot(root, rev) {
     if (tab < 0 || !row.startsWith('100')) {
       continue;
     }
-    if (
-      /^packages\/[^/]+\/package\.json$/.test(file) ||
-      (/^packages\/[^/]+\/src\/.*\.[cm]?[jt]sx?$/.test(file) &&
-        !/\/__(?:tests|mocks|bench)__\//.test(file)) ||
-      /^packages\/[^/]+\/flow\/[^/]+\.js\.flow$/.test(file) ||
-      (posix.dirname(file) === '.changeset' &&
-        isChangesetFile(posix.basename(file)))
-    ) {
+    if (isInput(file)) {
       files.push(file);
       ids.push(row.slice(0, tab).split(' ')[2]);
     }
@@ -67,7 +115,7 @@ function snapshot(root, rev) {
         throw new Error(`Cannot read ${file} at ${rev}`);
       }
       offset = start + size + 1;
-      return [file, blobs.toString('utf8', start, start + size)];
+      return [file, normalize(blobs.toString('utf8', start, start + size))];
     }),
   );
 }
@@ -234,7 +282,7 @@ function flowMismatches(files) {
  * Mismatches that were there before don't count.
  * @param {string} root
  * @param {string} base
- * @param {string} head
+ * @param {string} [head] a commit, or the working tree if left out
  * @returns {string[]}
  */
 export function checkFlowExports(root, base, head) {
@@ -251,10 +299,26 @@ export function checkFlowExports(root, base, head) {
 }
 
 /**
+ * The main branch to compare with, or undefined if there is none that shares
+ * history. In a fork that's its upstream: the change may be on the fork's main.
+ * @param {string} root
+ * @param {string} [head]
+ */
+function defaultBase(root, head = 'HEAD') {
+  return ['upstream/main', 'origin/main'].find(ref => {
+    try {
+      return git(root, ['merge-base', `refs/remotes/${ref}`, head]);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
  * The commits to compare, or null if no published export can have changed.
  * @param {string} root
  * @param {string} base
- * @param {string} head
+ * @param {string} [head] a commit, or the working tree if left out
  */
 function changedRange(root, base, head) {
   /** @param {string} ref */
@@ -265,26 +329,41 @@ function changedRange(root, base, head) {
       '--end-of-options',
       `${ref}^{commit}`,
     ]).trim();
-  const to = commit(head);
-  const from = git(root, ['merge-base', commit(base), to]).trim();
+  const from = git(root, [
+    'merge-base',
+    commit(base),
+    commit(head || 'HEAD'),
+  ]).trim();
+  const to = head ? commit(head) : undefined;
   // --numstat rather than --name-only: in CI's blobless clone it makes Git
   // fetch every changed file at once, before snapshot() reads them one by one.
   const changed = git(root, [
+    '-c',
+    'diff.autoRefreshIndex=false',
     'diff',
     '--numstat',
     '-z',
     '--no-renames',
     from,
-    to,
+    ...(to ? [to] : []),
     '--',
     'packages',
     '.changeset',
   ]);
+  const added = to
+    ? ''
+    : git(root, [
+        'ls-files',
+        '-z',
+        '--others',
+        '--exclude-standard',
+        'packages',
+      ]);
   if (
-    !changed
+    !(changed + added)
       .split('\0')
       .some(row =>
-        /\tpackages\/[^/]+\/(?:package\.json$|src\/|flow\/)/.test(row),
+        /(?:^|\t)packages\/[^/]+\/(?:package\.json$|src\/|flow\/)/.test(row),
       )
   ) {
     return null;
@@ -295,7 +374,7 @@ function changedRange(root, base, head) {
 /**
  * @param {string} root
  * @param {string} base
- * @param {string} head
+ * @param {string} [head] a commit, or the working tree if left out
  * @returns {string[]} unannounced removals
  */
 export function checkPublicExports(root, base, head) {
@@ -364,16 +443,33 @@ export function checkPublicExports(root, base, head) {
 if (isMain(import.meta.url)) {
   const args = parseStrict(process.argv.slice(2), {
     base: {type: 'string'},
-    head: {default: 'HEAD', type: 'string'},
+    head: {type: 'string'},
     root: {default: ROOT, type: 'string'},
   });
-  if ('error' in args || !args.values.base) {
+  if ('error' in args) {
     console.error(
-      'usage: pnpm run check-public-exports -- --base <ref> [--head <ref>] [--root <dir>]',
+      'usage: pnpm run check-public-exports [--base <ref>] [--head <ref>] [--root <dir>]',
     );
     process.exitCode = 2;
+  } else if (!args.values.base && process.env.GITHUB_ACTIONS) {
+    // A pull request there can be against any branch, so CI passes the base.
+    console.log('Skipped the public export check: pass --base <ref> in CI.');
   } else {
-    const {root, base, head} = args.values;
+    run(args.values);
+  }
+}
+
+/** @param {{base?: string, head?: string, root: string}} options */
+function run({base: ref, head, root}) {
+  const base = ref || defaultBase(root, head);
+  if (!base) {
+    console.log(
+      'Skipped the public export check: this clone has no shared history with upstream/main or origin/main. Pass --base <ref>.',
+    );
+  } else {
+    console.log(
+      `Comparing ${head || 'the working tree'} with ${base}.${ref ? '' : ' Fetch it first if it may be old, or pass --base <ref>.'}`,
+    );
     const removed = checkPublicExports(root, base, head);
     if (removed.length) {
       console.error('Removed public exports without a breaking changeset:');

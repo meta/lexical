@@ -6,7 +6,7 @@
  *
  */
 
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
@@ -328,5 +328,116 @@ describe('checkFlowExports', () => {
     write('packages/lexical-eslint-plugin/src/index.ts', 'export const a = 1;');
     write('packages/lexical-eslint-plugin/flow/Plugin.js.flow', '');
     expect(checkFlowExports(root, base, commit())).toEqual([]);
+  });
+});
+
+describe('without a head commit', () => {
+  it('reads the working tree, new files included, and changes nothing in Git', () => {
+    const {api, commit, git, root, write} = fixture();
+    const base = commit();
+    write(api, "export * from './moved';");
+    git('add', api);
+    write('packages/lexical/src/moved.ts', 'export const newName = 1;');
+    const state = () => [
+      git('status', '--porcelain'),
+      git('count-objects', '-v'),
+    ];
+    const before = state();
+    expect(checkPublicExports(root, base)).toEqual(['lexical: oldName']);
+    write('packages/lexical/src/moved.ts', 'export const oldName = 1;');
+    expect(checkPublicExports(root, base)).toEqual([]);
+    expect(state()).toEqual(before);
+  });
+
+  it('accepts an uncommitted changeset, but not a pending one with other line endings', () => {
+    const {api, commit, root, write} = fixture();
+    write('.changeset/pending.md', breaking);
+    const base = commit();
+    write(api, 'export const newName = 1;');
+    write('.changeset/pending.md', breaking.replace(/\n/g, '\r\n'));
+    expect(checkPublicExports(root, base)).toEqual(['lexical: oldName']);
+    const windows = commit();
+    write('.changeset/pending.md', breaking);
+    write(api, 'export const newerName = 1;');
+    expect(checkPublicExports(root, windows)).toEqual(['lexical: newName']);
+    write('.changeset/replacement.md', `${breaking}\nVerify: the import.\n`);
+    expect(checkPublicExports(root, base)).toEqual([]);
+  });
+
+  it('reads a deleted file as deleted, staged or not', () => {
+    const {api, commit, git, root, write} = fixture();
+    write(
+      'packages/lexical/src/index.ts',
+      "export * from './api';\nexport {};",
+    );
+    const base = commit();
+    write('packages/lexical/src/index.ts', 'export {};');
+    rmSync(join(root, api));
+    expect(checkPublicExports(root, base)).toEqual(['lexical: oldName']);
+    git('rm', '-q', '--cached', api);
+    expect(checkPublicExports(root, base)).toEqual(['lexical: oldName']);
+  });
+
+  function run(root: string, args: string[] = [], env = {}) {
+    const script = 'scripts/changesets/check-public-exports.mjs';
+    const {status, stderr, stdout} = spawnSync(
+      process.execPath,
+      [script, '--root', root, ...args],
+      {encoding: 'utf8', env: {...process.env, GITHUB_ACTIONS: '', ...env}},
+    );
+    return {output: stdout + stderr, status};
+  }
+
+  it("compares with main, or a fork's upstream, from where the head left it", () => {
+    const {api, commit, git, root, write} = fixture();
+    const old = commit();
+    write(api, 'export const oldName = 1; export const added = 1;');
+    const recent = commit();
+    write(api, 'export const oldName = 1;');
+    const topic = commit();
+    git('update-ref', 'refs/remotes/origin/main', recent);
+    expect(run(root).output).toContain(
+      'Comparing the working tree with origin/main.',
+    );
+    expect(run(root).output).toContain('lexical: added');
+    // Whatever is checked out, the head decides where the change starts.
+    git('checkout', '-q', '--detach', old);
+    expect(run(root).status).toBe(0);
+    expect(run(root, ['--head', topic]).output).toContain('lexical: added');
+    git('checkout', '-q', '--orphan', 'unrelated');
+    commit();
+    expect(run(root).output).toContain('Skipped');
+    expect(run(root, ['--head', topic]).output).toContain('lexical: added');
+    // The change is on the fork's own main, which has been pushed.
+    git('checkout', '-q', '--detach', topic);
+    git('update-ref', 'refs/remotes/origin/main', topic);
+    expect(run(root).status).toBe(0);
+    git('update-ref', 'refs/remotes/upstream/main', recent);
+    const {output, status} = run(root);
+    expect(output).toContain('with upstream/main.');
+    expect(output).toContain('lexical: added');
+    expect(status).toBe(1);
+  });
+
+  it('leaves the base to the workflow in CI', () => {
+    const {api, commit, git, root, write} = fixture();
+    git('update-ref', 'refs/remotes/origin/main', commit());
+    write(api, 'export const newName = 1;');
+    const inCI = {GITHUB_ACTIONS: 'true'};
+    expect(run(root, [], inCI)).toEqual({
+      output: 'Skipped the public export check: pass --base <ref> in CI.\n',
+      status: 0,
+    });
+    expect(run(root, ['--base', 'HEAD'], inCI).status).toBe(1);
+  });
+
+  it('says so when there is nothing to compare with', () => {
+    const {commit, root} = fixture();
+    commit();
+    const {output, status} = run(root);
+    expect(status).toBe(0);
+    expect(output).toContain('Skipped');
+    expect(output).not.toContain('No unannounced');
+    expect(run(root, ['--base', 'missing']).status).not.toBe(0);
   });
 });

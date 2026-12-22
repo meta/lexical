@@ -216,13 +216,17 @@ that lists each affected package, with `Migration:` and `Detect:`
 backticks at least once, like `oldName` or `@lexical/react/OldEntry`. A patch
 entry or an unchanged pending entry doesn't count.
 
-Run `pnpm run check-public-exports -- --base origin/main` after committing:
-it compares commits, not the working tree. CI compares the base branch with
-the result of merging the PR. The check covers exported names, including types
-and defaults, at each `package.json` source entry, including subpaths and
-`.js` aliases. It excludes private packages, `@lexical/internal` and
-`INTERNAL_` names, and can't see names forwarded with `export *` from a package
-outside this repository. The `skip-changeset` label doesn't bypass it.
+`pnpm run ci-check` runs this check, or run `pnpm run check-public-exports` on
+its own. It compares your working tree, uncommitted files included, with where
+your branch left `upstream/main`, or `origin/main` if you have no `upstream`.
+Fetch first if that may be old, and pass `--base` for another branch. CI compares
+the base branch with the result of merging the PR.
+
+The check covers exported names, including types and defaults, at each
+`package.json` source entry, including subpaths and `.js` aliases. It excludes
+private packages, `@lexical/internal` and `INTERNAL_` names, and can't see names
+forwarded with `export *` from a package outside this repository. The
+`skip-changeset` label doesn't bypass it.
 
 The same command fails if the change leaves a name exported in only one of
 TypeScript and the package's `flow/*.js.flow` files. Differences that were
