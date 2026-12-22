@@ -204,13 +204,36 @@ function createRelativePosition(
       return null;
     }
 
-    offset = currentOffset + 1 + offset;
+    offset = currentOffset + 1 + point.offset;
+    const normalized = collabNode._parent._normalizedText;
+    if (normalized !== null && point.offset > collabNode._text.length) {
+      for (const [run, position] of normalized) {
+        const inRun = point.offset - position.offset;
+        if (
+          position.node === collabNode &&
+          inRun > 0 &&
+          inRun <= run._text.length
+        ) {
+          offset = run.getOffset() + 1 + inRun;
+          break;
+        }
+      }
+    }
   } else if (
     collabNode instanceof CollabElementNode &&
     point.type === 'element'
   ) {
     const parent = point.getNode();
     invariant($isElementNode(parent), 'Element point must be an element node');
+    if (collabNode._normalizedText !== null) {
+      const next = parent.getChildAtIndex(offset);
+      const nextRun = next && collabNodeMap.get(next.getKey());
+      return createRelativePositionFromTypeIndex(
+        sharedType,
+        nextRun ? nextRun.getOffset() : collabNode._xmlText.length,
+        assoc,
+      );
+    }
     let accumulatedOffset = 0;
     let i = 0;
     let node = parent.getFirstChild();
@@ -911,10 +934,23 @@ function getCollabNodeAndOffset(
     );
 
     if (node === null) {
-      return [collabNode, collabNode._children.length];
-    } else {
-      return [node, collabNodeOffset];
+      return [
+        collabNode,
+        collabNode._children.length -
+          (collabNode._normalizedText === null
+            ? 0
+            : collabNode._normalizedText.size),
+      ];
+    } else if (
+      node instanceof CollabTextNode &&
+      collabNode._normalizedText !== null
+    ) {
+      const position = collabNode._normalizedText.get(node);
+      if (position) {
+        return [position.node, position.offset + collabNodeOffset];
+      }
     }
+    return [node, collabNodeOffset];
   }
 
   return [null, 0];
