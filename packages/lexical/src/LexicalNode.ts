@@ -88,6 +88,7 @@ import {
   getSuperclassOf,
   internalMarkNodeAsDirty,
   internalStopExportMemo,
+  warnLostFields,
 } from './LexicalUtils';
 
 const __DEV__ = process.env.NODE_ENV !== 'production';
@@ -1688,6 +1689,9 @@ export class LexicalNode {
       this.__type,
     );
     const mutableNode = $cloneWithProperties(latestNode);
+    if (__DEV__) {
+      warnLostFields(latestNode, mutableNode);
+    }
     cloneNotNeeded.set(key, mutableNode);
     nodeMap.set(key, mutableNode);
     internalMarkNodeAsDirty(mutableNode);
