@@ -103,6 +103,8 @@ export function scrubMentions(base) {
 /**
  * A workspace of a task: a copy of the base, the task's setup applied, and a
  * commit of that start, so the change a session leaves is what differs from it.
+ * `origin/main` names the same commit, for the commands of AGENTS.md that
+ * compare a change with it.
  * @param {string} base
  * @param {import('./tasks.mjs').Task} task
  * @param {string} workspace
@@ -117,6 +119,10 @@ export async function startRepoWorkspace(base, task, workspace) {
   await must(['git', 'add', '-A'], workspace);
   await must(
     [...GIT, 'commit', '-q', '--no-verify', '-m', 'Snapshot'],
+    workspace,
+  );
+  await must(
+    ['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'],
     workspace,
   );
 }
