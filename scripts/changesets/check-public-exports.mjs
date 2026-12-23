@@ -480,7 +480,7 @@ function run({base: ref, head, root}) {
       console.error('Removed public exports without a breaking changeset:');
       removed.forEach(problem => console.error(`  ${problem}`));
       console.error(
-        'Keep the old export as a deprecated alias, or add a [breaking] changeset for that package that has each name alone in backticks, like `oldName`. See "Removing public exports" in .changeset/README.md.',
+        'Put them back, so that code that imports them keeps working. After a rename, export the old name too, with a `@deprecated` comment that names the new one, and add a [deprecation] changeset. If a name really has to go, see "Removing public exports" in .changeset/README.md.',
       );
       process.exitCode = 1;
     } else {
