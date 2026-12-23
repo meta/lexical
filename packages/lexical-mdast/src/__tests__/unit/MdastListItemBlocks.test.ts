@@ -357,7 +357,14 @@ describe('mdast shortcuts in list items that hold blocks', () => {
       {discrete: true},
     );
     type(editor, '[ ] ');
-    expect(exportMarkdown(editor)).toBe('- [ ] plain\n- [x] done');
+    editor.read(() => {
+      expect($convertToMarkdownString()).toBe('- [ ] plain\n- [x] done');
+      const list = $getRoot().getFirstChild();
+      if (!$isListNode(list)) {
+        throw new Error('expected a list');
+      }
+      expect(list.getListType()).toBe('bullet');
+    });
   });
 
   it('"# " typed in a paragraph of an item after its head makes a heading there', () => {
