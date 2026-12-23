@@ -232,16 +232,24 @@ export function subfolders(dir) {
 }
 
 /**
- * Makes a folder that only this user can open, or closes one that is there:
- * other users can write in `/var/tmp` too.
+ * Whether a path is a folder of this user's, not a link or another user's:
+ * others can write in `/var/tmp` too.
+ * @param {string} dir
+ */
+export function isOwnFolder(dir) {
+  return (
+    isFolder(dir) &&
+    (process.getuid === undefined || fs.statSync(dir).uid === process.getuid())
+  );
+}
+
+/**
+ * Makes a folder that only this user can open, or closes one that is there.
  * @param {string} dir
  */
 export function ownFolder(dir) {
   fs.mkdirSync(dir, {mode: 0o700, recursive: true});
-  if (
-    !isFolder(dir) ||
-    (process.getuid !== undefined && fs.statSync(dir).uid !== process.getuid())
-  ) {
+  if (!isOwnFolder(dir)) {
     throw new Error(`not a folder of this user's: ${dir}`);
   }
   fs.chmodSync(dir, 0o700);

@@ -14,7 +14,7 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 
-import {isInside, log} from './workspace.mjs';
+import {isFolder, isInside, log} from './workspace.mjs';
 
 /**
  * Stops whatever sessions started that outlived them (a daemon such as a Flow
@@ -25,7 +25,8 @@ import {isInside, log} from './workspace.mjs';
  * @param {string} folder a session's run folder, or the folder of them all
  */
 export function stopLeftovers(folder) {
-  if (!fs.existsSync(folder)) {
+  // Not through a link: what works in the folder behind it is no session's.
+  if (!isFolder(folder)) {
     return;
   }
   const root = fs.realpathSync(folder);

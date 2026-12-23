@@ -18,6 +18,7 @@ import {stopLeftovers} from './leftovers.mjs';
 import {dropModules, moduleTargets} from './stage-repo.mjs';
 import {
   isFolder,
+  isOwnFolder,
   log,
   removeTree,
   run,
@@ -222,6 +223,9 @@ function release(runDir) {
  * @param {string} root
  */
 async function clearKilled(root) {
+  if (!isOwnFolder(root)) {
+    return;
+  }
   const trash = path.join(root, TRASH);
   for (const runDir of subfolders(root)) {
     const killed = () => {

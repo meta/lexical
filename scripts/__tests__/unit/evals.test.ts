@@ -53,6 +53,7 @@ import {
   withoutSourceChanges,
 } from '../../evals/lib/grade-repo.mjs';
 import {installBrowserGlobals} from '../../evals/lib/jsdom-globals.mjs';
+import {stopLeftovers} from '../../evals/lib/leftovers.mjs';
 import {summarise, wilson} from '../../evals/lib/report.mjs';
 import {
   archiveWorkspace,
@@ -1375,6 +1376,42 @@ describe('run folder', () => {
     ).rejects.toThrow(/a link, not a folder/);
     expect(fs.readdirSync(outside)).toEqual(['repo']);
   });
+
+  it('clears nothing through a link in place of the default folder', async () => {
+    const dir = tempFolder('evals-planted-');
+    const home = path.join(dir, 'home');
+    const killed = runFixture(home, 'killed');
+    mark(killed.runDir, ended());
+    fs.mkdirSync(path.join(home, '.trash'));
+    fs.symlinkSync(home, path.join(dir, 'default'));
+    const run = runFixture(dir, 'run');
+    await withRunFolder(run.runDir, async () => {}, path.join(dir, 'default'));
+    expect(killed.running()).toEqual(all);
+    expect(fs.readdirSync(home).sort()).toEqual(['.trash', 'killed']);
+  });
+
+  it('stops no process that works behind a link in place of the sessions', async () => {
+    const dir = tempFolder('evals-planted-');
+    const elsewhere = path.join(dir, 'elsewhere');
+    fs.mkdirSync(elsewhere);
+    fs.symlinkSync(elsewhere, path.join(dir, 'runs'));
+    const child = spawn(
+      process.execPath,
+      ['-e', "setInterval(() => {}, 1000); process.stdout.write('up')"],
+      {cwd: elsewhere, detached: true, stdio: ['ignore', 'pipe', 'ignore']},
+    );
+    onTestFinished(() => {
+      child.kill('SIGKILL');
+    });
+    await once(child.stdout, 'data');
+    stopLeftovers(path.join(dir, 'runs'));
+    // A signal it was sent would have ended it by now.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect([child.exitCode, child.signalCode]).toEqual([null, null]);
+    stopLeftovers(elsewhere);
+    await once(child, 'close');
+    expect(child.signalCode).toBe('SIGKILL');
+  }, 30_000);
 
   it('refuses a run folder another process uses, and leaves it as it is', async () => {
     const root = tempFolder('evals-used-');
