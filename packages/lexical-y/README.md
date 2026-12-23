@@ -78,13 +78,14 @@ collab.markSynced();
 ## Install
 
 ```sh
-npm i --save-exact @lexical/y@nightly @lexical/extension@nightly \
-  @lexical/rich-text@nightly lexical@nightly @y/y@14.0.0-rc.31
+npm i --save-exact @lexical/y @lexical/extension @lexical/rich-text lexical \
+  @y/y@$(npm view @lexical/y peerDependencies.@y/y)
 ```
 
 `@y/y` is a peer dependency pinned to the one release candidate this package
-supports: install exactly that version, once. The peer dependency enforces
-the version (`@y/y` exposes none at run time); at run time `createYDoc`,
+supports: install exactly that version, once (the command above asks npm which
+one it is). The peer dependency enforces the version (`@y/y` exposes none at
+run time); at run time `createYDoc`,
 `YBinding` and the headless helpers throw a `YUnsupportedYjsError`
 (`data.supported` names the version) when the `@y/y` the app loaded lacks
 what the binding uses, or the document comes from a second copy. A release
@@ -94,10 +95,11 @@ declarations do not
 type-check on their own (an upstream issue): projects that run `tsc` need
 `skipLibCheck: true`.
 
-Until a Lexical release includes `@lexical/y`, npm's `latest` for it is a
-placeholder: install every Lexical package from the same nightly, in one
-command, as above; once a release includes it, install that release instead.
-Name the version of the `@y/*` packages you add too: the `latest` tags of
+Keep every Lexical package of your app on the same version: install them in
+one command, as above. For something that is not released yet, write
+`@nightly` after the name of every Lexical package in the command, the one
+inside `npm view` included. Name the version of the `@y/*` packages you add
+too: the `latest` tags of
 `@y/websocket` and `@y/protocols` are builds for the earlier `yjs@14.0.0-*`
 prereleases, so npm installs a second copy of Yjs next to `@y/y`. Use the
 release candidates that peer on `@y/y` (`@y/websocket@4.0.0-rc.2`,
@@ -187,8 +189,10 @@ change, never a range:
    version, and re-check each changed one in the code that uses it.
 3. Run the equivalence test (`Cursor.test.ts`, the binding's cursor against
    `Y.Node#applyDelta`), the catalog matrix (`src/__tests__/unit/matrix`)
-   and the long fuzz above, then update the version in the install
-   commands here and in the docs (`docs/collaboration/y.md`).
+   and the long fuzz above, then update the versions the text of
+   `docs/collaboration/y.md` names. The install commands here and there ask
+   npm for the `@y/y` version, so they need no change; `lib0` in the relay's
+   command moves when the release that needs it ships.
 
 ## Storage
 
