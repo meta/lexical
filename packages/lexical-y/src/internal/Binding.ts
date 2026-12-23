@@ -9379,6 +9379,7 @@ export class YBinding {
   ): Set<CS> {
     const settling = new Set<CS>();
     const unsettled = $unsettledAfterWrite(
+      this.seer(),
       state,
       dirtyElements,
       dirtyLeaves,
