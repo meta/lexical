@@ -88,6 +88,11 @@ const CASES: [string, string, string[]][] = [
     ),
     ['q', 'one', 'two', 'h', 'txt'],
   ],
+  [
+    'text before a list in a quote',
+    a('<blockquote>t<ul><li>one</li></ul></blockquote>'),
+    ['t', 'one'],
+  ],
   ['a list between text', a('x<ul><li>one</li></ul>y'), ['x', 'one', 'y']],
 ];
 
@@ -252,4 +257,47 @@ describe.each(EDITORS)('pasting a link around blocks, %s', (_name, extra) => {
       ]);
     },
   );
+
+  const inner = '<a href="https://inner.example.com">in</a>';
+  test.each([
+    ['only empty cells', table('', '')],
+    ['only cells with links of their own', table(inner, inner)],
+  ])('a table with %s: nothing is left after it', (_c, html) => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          RichTextExtension,
+          LinkExtension,
+          ListExtension,
+          TableExtension,
+          ...extra,
+        ],
+        name: 'host',
+        nodes: () => [QuoteContainerNode],
+        onError: e => {
+          throw e;
+        },
+      }),
+    );
+    editor.setRootElement(document.createElement('div'));
+    editor.update(
+      () => {
+        const data = new DataTransfer();
+        data.setData('text/html', a(html));
+        $insertDataTransferForRichText(
+          data,
+          $getRoot().clear().selectEnd(),
+          editor,
+        );
+      },
+      {discrete: true},
+    );
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getChildren()
+          .map(node => node.getType()),
+      ),
+    ).toEqual(['table']);
+  });
 });
