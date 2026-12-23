@@ -850,10 +850,11 @@ before, so a document needs no migration:
   such a paragraph or heading, or adds, removes or moves an item or a block of
   the list, before the delete is undone, it can stay an item of its own, as
   plain text.
-- Do not use the extension with `0.54.1-nightly.20261223.0`. In the lists
-  above, that build shows an item's blocks as items and loses words: an edit
-  beside an item that holds blocks can delete it for everyone. It does so to
-  the other clients of a room too, also where they run a later release.
+- Do not use the extension with the nightlies from `0.54.1-nightly.20261223.0`
+  until the first one that includes the fix for the lists above. In those
+  lists, these builds show an item's blocks as items and lose words: an edit
+  beside an item that holds blocks can delete it for everyone. They do so to
+  the other clients of a room too, also where those run a later release.
 
 ## Wire format
 
@@ -1964,15 +1965,20 @@ not merge as a user might expect:
   such text when it is itself a pending insertion, and ordinary text typed
   in Editing mode is deleted when the deletion is accepted. There is no way
   yet to declare a key that does not extend over concurrent insertions.
-- **Concurrent edits of list items that hold blocks.** A paragraph added to
-  an item that a collaborator deletes at the same time shows outside the list
-  until the delete is undone. Merging two items into one line while a
-  collaborator adds a paragraph to the second can join their text outside the
-  list. A block moved to an earlier place is written again there: what a
-  collaborator types in it at the same time stays as a paragraph of its own,
-  and what they type in a table, or a quote that holds blocks, while it is
-  moved in either direction is lost. A list item cannot
-  start with a table or a heading: it gets an empty first paragraph.
+- **Concurrent edits of list items that hold blocks.** A paragraph added to an
+  item that a collaborator deletes at the same time shows outside the list
+  until the delete is undone. In a list stored as a node of its own (one in a
+  shadow-root quote, for example) it shows as an item of its own, and it can
+  stay one for good if someone edits it, or adds, removes or moves an item or a
+  block of the list, before the delete is undone. Merging two items into one
+  line while a collaborator adds a paragraph to the second can join their text
+  outside the list. A block moved to an earlier place is written again there:
+  what a collaborator types in it at the same time stays as a paragraph of its
+  own, and what they type in a table, or a quote that holds blocks, while it is
+  moved in either direction is lost. Two collaborators who move one item at
+  once leave two copies of it: when one copy is moved again, a block of the
+  other can go to it, for everyone alike. A list item cannot start with a table
+  or a heading: it gets an empty first paragraph.
 - **A shadow-root quote's paragraphs.** `$createQuoteNode({shadowRoot:
   true})` declares inline content, so it is stored as one line, its
   paragraphs as nodes inside that line. Enter in one of them writes the

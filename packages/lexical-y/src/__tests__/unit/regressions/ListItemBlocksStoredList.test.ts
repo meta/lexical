@@ -42,6 +42,7 @@ import {
   $createTableCellNode,
   $createTableNode,
   $createTableRowNode,
+  $isTableNode,
   TableCellNode,
   TableNode,
   TableRowNode,
@@ -293,6 +294,17 @@ const room = (
   $init: () => LexicalNode,
   nodes: readonly NodeEntry[] = BLOCK_ITEM_NODES,
 ) => setup(() => void $getRoot().append($init()), {ids, nodes});
+/** Without block ids, which are random, in any mode: to compare what is stored. */
+const plainRoom = (
+  ids: number[],
+  $init: () => LexicalNode,
+  nodes: readonly NodeEntry[] = BLOCK_ITEM_NODES,
+) =>
+  setup(() => void $getRoot().append($init()), {
+    ids,
+    nodes,
+    withBlockIds: false,
+  });
 const li = (...s: string[]) =>
   `listitem(${s.map(x => (x.includes('(') ? x : `paragraph(${JSON.stringify(x)})`)).join(' ')})`;
 const EMPTY = 'paragraph()';
@@ -860,8 +872,8 @@ describe('an item that only nests a list, where its list is stored as a node', (
   ])(
     '%s: stored as by an editor without the extension, and both can edit it',
     async (_name, $init) => {
-      const without = await room([1, 2], $init, WITHOUT);
-      const withBlocks = await room([1, 2], $init, WITH);
+      const without = await plainRoom([1, 2], $init, WITHOUT);
+      const withBlocks = await plainRoom([1, 2], $init, WITH);
       expect(storedJSON(withBlocks.a)).toBe(storedJSON(without.a));
       const shown = inBlocks(without.a.describe());
       await expectConverged(withBlocks.peers, shown);
@@ -948,13 +960,18 @@ const $seeded = () => {
 };
 
 test('an ordinary list whose item only nests one seeds the bytes it did', async () => {
-  const seed = await room([1], $seeded);
+  const seed = await plainRoom([1], $seeded);
   const mine = Y.encodeStateAsUpdate(seed.a.doc);
   expect(Buffer.from(mine).toString('base64')).toBe(EARLIER_SEED);
 });
 
 describe('random sessions', () => {
   const SEEDS = Number(process.env.STORED_LIST_FUZZ_SEEDS ?? 60);
+  // One self-check warning each, which is no matter of lists: see the tests
+  // of known failures below.
+  const TWO_COPIES = [184, 786, 1078, 1748];
+  const LOOSE_TEXT = [3484];
+  const KNOWN = [...TWO_COPIES, ...LOOSE_TEXT];
 
   /** A small deterministic PRNG (mulberry32). */
   function rng(seed: number) {
@@ -1060,56 +1077,121 @@ describe('random sessions', () => {
     }
   }
 
-  test.each(Array.from({length: SEEDS}, (_, i) => i + 1))(
-    'seed %i',
-    async seed => {
-      selfCheck(seed % 2 === 0);
-      const r = rng(seed);
-      let words = 0;
-      const $some = () =>
-        $quote(
-          $p(`w${words++}`),
-          $list(
-            ...[0, 1, 2].map(() =>
-              $li(
-                `w${words++}`,
-                ...Array.from({length: r.int(3)}, () =>
-                  $block(r, `w${words++}`),
-                ),
-              ),
+  const runSession = async (seed: number, checked: boolean) => {
+    selfCheck(checked);
+    const r = rng(seed);
+    let words = 0;
+    const $some = () =>
+      $quote(
+        $p(`w${words++}`),
+        $list(
+          ...[0, 1, 2].map(() =>
+            $li(
+              `w${words++}`,
+              ...Array.from({length: r.int(3)}, () => $block(r, `w${words++}`)),
             ),
           ),
-        );
-      const t = await setup(() => $getRoot().append($some(), $some()), {
-        gc: r.p(0.5),
-        ids: r.p(0.5) ? [1, 2, 3] : [3, 2, 1],
-        nodes: BLOCK_ITEM_NODES,
-        prepare: r.p(0.5)
-          ? editor => {
-              registerList(editor);
-            }
-          : undefined,
-        withBlockIds: r.p(0.3),
-      });
-      const act = (peer: Peer) => {
-        if (r.p(0.12)) {
-          peer.undo();
-        } else {
-          peer.update(() => $edit(r, `w${words++}`));
-        }
-      };
-      for (let round = 0; round < 4; round++) {
-        if (r.p(0.75)) {
-          t.offline();
-        }
-        for (const peer of t.peers) {
-          for (let n = 1 + r.int(3); n > 0; n--) {
-            act(peer);
+        ),
+      );
+    const t = await setup(() => $getRoot().append($some(), $some()), {
+      gc: r.p(0.5),
+      ids: r.p(0.5) ? [1, 2, 3] : [3, 2, 1],
+      nodes: BLOCK_ITEM_NODES,
+      prepare: r.p(0.5)
+        ? editor => {
+            registerList(editor);
           }
+        : undefined,
+      withBlockIds: r.p(0.3),
+    });
+    const act = (peer: Peer) => {
+      if (r.p(0.12)) {
+        peer.undo();
+      } else {
+        peer.update(() => $edit(r, `w${words++}`));
+      }
+    };
+    for (let round = 0; round < 4; round++) {
+      if (r.p(0.75)) {
+        t.offline();
+      }
+      for (const peer of t.peers) {
+        for (let n = 1 + r.int(3); n > 0; n--) {
+          act(peer);
         }
+      }
+      await t.sync();
+      await expectConverged(t.peers);
+    }
+  };
+
+  test.each(
+    Array.from({length: SEEDS}, (_, i) => i + 1).filter(
+      seed => !KNOWN.includes(seed),
+    ),
+  )('seed %i', seed => runSession(seed, seed % 2 === 0));
+
+  // Found in the review of meta/lexical#10196, with no fix yet: the self-check
+  // warns, and an app shows the same to everyone with or without it. Each
+  // kind has a control that holds no list.
+  test.each(KNOWN)('seed %i, without the self-check', seed =>
+    runSession(seed, false),
+  );
+
+  describe('known failure (#10196): a self-check warning on a block id, after two people moved one block at once', () => {
+    test.fails.each(TWO_COPIES)('seed %i', seed => runSession(seed, true));
+    test.fails(
+      'control: a table, one of its two copies is removed',
+      async () => {
+        const t = await setup(
+          () =>
+            void $getRoot().append(
+              $p('one'),
+              $table('t'),
+              $p('two'),
+              $p('three'),
+            ),
+          {ids: [1, 2], nodes: NODES, withBlockIds: true},
+        );
+        const $tables = () => $getRoot().getChildren().filter($isTableNode);
+        const $moveAfter = (s: string) =>
+          void $textOf(s).getParentOrThrow().insertAfter($tables()[0]);
+        t.offline();
+        t.a.update(() => $moveAfter('two'));
+        t.b.update(() => $moveAfter('three'));
+        await t.sync();
+        t.a.update(() => $tables()[0].remove());
         await t.sync();
         await expectConverged(t.peers);
-      }
-    },
-  );
+      },
+    );
+  });
+
+  describe('known failure (#10196): a self-check warning on text typed at the start of the line after a new shadow-root quote', () => {
+    test.fails.each(LOOSE_TEXT)('seed %i', seed => runSession(seed, true));
+    test.fails(
+      'control: two paragraphs, and a block added after the quote',
+      async () => {
+        const t = await setup(
+          () => void $getRoot().append($p('one'), $p('two')),
+          {ids: [2, 1], nodes: NODES, withBlockIds: false},
+        );
+        t.offline();
+        t.a.update(
+          () =>
+            void $textOf('one')
+              .getParentOrThrow()
+              .insertAfter($quote($p('q'))),
+        );
+        t.b.update(() => void $textOf('two').spliceText(0, 0, 'typed '));
+        await t.sync();
+        await expectConverged(t.peers);
+        t.b.update(
+          () => void $getRoot().getChildAtIndex(1)!.insertAfter($p('added')),
+        );
+        await t.sync();
+        await expectConverged(t.peers);
+      },
+    );
+  });
 });

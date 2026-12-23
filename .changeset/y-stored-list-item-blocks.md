@@ -8,6 +8,6 @@ With `ListItemBlocksExtension`, an item of such a list that held more than one b
 
 Documents that still hold their text show correctly: what is stored for items with blocks does not change. An item that only nests a list is now stored as it is without the extension; one stored with an empty line before keeps showing it. In all lists stored this way, with or without the extension, a collaborator deleting the item between two nested lists no longer shows the second list's items twice.
 
-Only `0.54.1-nightly.20261223.0` has the extension without this fix. Do not use the extension with it: a client on that build can lose the words of others in the same room, also of clients that have the fix.
+The nightlies from `0.54.1-nightly.20261223.0` until the first one that includes this fix have the extension without it. Do not use the extension with them: a client on one of them can lose the words of others in the same room, also of clients that have the fix.
 
 Verify: with `ListItemBlocksExtension`, put a list in a quote made with `$createQuoteNode({shadowRoot: true})`, add a second paragraph to an item, and open the document in another tab: both show one item with two paragraphs.
