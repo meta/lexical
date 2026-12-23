@@ -386,6 +386,36 @@ function $structureMerges(link: LinkNode, next: LinkNode): boolean {
 }
 
 /**
+ * Puts the content of a block lifted out of `link` in a copy of the link:
+ * its children, or, for a block that holds blocks (a shadow root, such as a
+ * list item that holds blocks), the children of each of its blocks, so that
+ * no block ends up inside a link. Returns whether a copy was made.
+ */
+function $wrapBlockContentInLink(link: LinkNode, block: ElementNode): boolean {
+  const children = block.getChildren();
+  if (children.length === 0) {
+    return false;
+  }
+  if (block.isShadowRoot()) {
+    let wrapped = false;
+    for (const child of children) {
+      if (
+        $isElementNode(child) &&
+        !child.isInline() &&
+        $wrapBlockContentInLink(link, child)
+      ) {
+        wrapped = true;
+      }
+    }
+    return wrapped;
+  }
+  const innerLink = $copyNode(link);
+  innerLink.append(...children);
+  block.append(innerLink);
+  return true;
+}
+
+/**
  * Extracts block-level children from a LinkNode, splitting
  * ancestor nodes as needed to maintain a valid document structure.
  * @param link - The LinkNode to normalize
@@ -415,11 +445,7 @@ export function $linkNodeTransform(link: LinkNode): void {
   for (const caret of liftsBlocks ? $getChildCaret(link, 'next') : []) {
     const node = caret.origin;
     if ($isElementNode(node) && !node.isInline()) {
-      const blockChildren = node.getChildren();
-      if (blockChildren.length > 0) {
-        const innerLink = $copyNode(link);
-        innerLink.append(...blockChildren);
-        node.append(innerLink);
+      if ($wrapBlockContentInLink(link, node)) {
         transformed = true;
       }
       $insertNodeToNearestRootAtCaret(node, $rewindSiblingCaret(caret), {

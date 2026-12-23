@@ -90,6 +90,8 @@ export {
   createBinding,
   createBindingV2__EXPERIMENTAL,
   createYjsBinding,
+  destroyBinding__EXPERIMENTAL,
+  registerBinding__EXPERIMENTAL,
 } from './Bindings';
 
 export function createUndoManager(
@@ -146,6 +148,10 @@ export function setLocalStateFocus(
   localState.focusing = focusing;
   awareness.setLocalState(localState);
 }
+export {
+  allowListItemBlocks__EXPERIMENTAL,
+  areListItemBlocksAllowed__EXPERIMENTAL,
+} from './HeadHolder';
 export {
   $getAnchorAndFocusForUserState,
   getAnchorAndFocusCollabNodesForUserState,

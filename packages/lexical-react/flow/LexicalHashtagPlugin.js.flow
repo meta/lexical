@@ -7,4 +7,6 @@
  * @flow strict
  */
 
-declare export function HashtagPlugin(): React.Node;
+import * as React from 'react';
+
+declare export function HashtagPlugin(): React.JSX.Element | null;

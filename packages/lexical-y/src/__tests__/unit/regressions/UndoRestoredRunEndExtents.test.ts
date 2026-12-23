@@ -56,13 +56,7 @@ function testOnMain(name: string, fn: () => Promise<void>) {
 const STATE = markState('review9633');
 const TEXT = 'abcd Kilo bb cc Delta end';
 type Kind =
-  | 'comment'
-  | 'bold'
-  | 'italic'
-  | 'underline'
-  | 'color'
-  | 'state'
-  | 'link';
+  'comment' | 'bold' | 'italic' | 'underline' | 'color' | 'state' | 'link';
 function $give(kind: Kind, start: number, end: number, on: boolean, count = 1) {
   const s = $selectIn([0], start, end);
   if (kind === 'comment') {

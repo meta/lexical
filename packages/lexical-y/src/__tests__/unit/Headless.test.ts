@@ -154,7 +154,7 @@ function aliveFormats(state: Uint8Array): string[] {
   doc.cleanupFormatting = false;
   Y.applyUpdate(doc, state);
   const out: string[] = [];
-  for (let item = doc.get('lexical-y')._start; item !== null; ) {
+  for (let item = doc.get('lexical-y')._start; item !== null;) {
     const content = item.content as unknown as {key?: string; value?: unknown};
     if (!item.deleted && item.content instanceof Y.ContentFormat) {
       out.push(`${content.key}=${JSON.stringify(content.value)}`);

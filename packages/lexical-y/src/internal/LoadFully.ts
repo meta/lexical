@@ -16,8 +16,9 @@
 // version @lexical/y supports; then drop it in favor of @y/y's own decode.
 // Removal steps:
 //
-// 1. Before the bump, keep bytes stored the old way: under @y/y
-//    14.0.0-rc.29, write the stored states of the outcome cases of
+// 1. Before the bump, keep bytes stored the old way: under the @y/y
+//    release before the fix (14.0.0-rc.29 through rc.31 batch alike),
+//    write the stored states of the outcome cases of
 //    src/__tests__/unit/regressions/LoadAcrossGap.test.ts (states with a
 //    gap) and what the repaired load shows to fixtures, since those cases
 //    generate their states with whichever @y/y is installed.
@@ -73,7 +74,7 @@
 //
 // Works around an upstream @y/y problem, "encodeStateAsUpdate drops text the
 // doc shows after it integrated a struct across a clock gap" (@y/y
-// 14.0.0-rc.29): a struct that arrives in an update of its own is
+// 14.0.0-rc.29 through rc.31): a struct that arrives in an update of its own is
 // integrated past an earlier struct of the same client that is still
 // missing a dependency (Yjs leaves a Skip placeholder for the gap), but
 // encodeStateAsUpdate merges the document's pending structs into that
@@ -1264,10 +1265,11 @@ interface Simulation {
 
 /**
  * The cuts the repair applies, in order, planned exactly before any is
- * applied, as @y/y 14.0.0-rc.29 integrates them (`integrateStructs` and its
- * `getMissing`): an item is missing while its origin, right origin, or its
- * parent when that is an item, is not in the document (an item or a GC
- * struct; a Skip placeholder does not count, the same client included). A
+ * applied, as @y/y 14.0.0-rc.29 through rc.31 integrate them
+ * (`integrateStructs` and its `getMissing`): an item is missing while its
+ * origin, right origin, or its parent when that is an item, is not in the
+ * document (an item or a GC struct; a Skip placeholder does not count, the
+ * same client included). A
  * client's suffix applied alone, with nothing pending, integrates its
  * structs in clock order (an integrated one is left out) until the first
  * that is missing; the rest of that client is pending again.

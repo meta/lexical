@@ -7,6 +7,7 @@
  */
 
 import {$isAutoLinkNode, $isLinkNode} from '@lexical/link';
+import {$isListItemHead} from '@lexical/list';
 import {$sliceSelectedTextNodeContent} from '@lexical/selection';
 import {
   $getRoot,
@@ -145,6 +146,10 @@ function $exportBlocks(
   isNewlineDelimited: boolean,
 ): string {
   const output = [];
+  if (children.length > 0 && $isListItemHead(children[0])) {
+    // A list item's head is its line, which the list's transformer writes.
+    children = children.slice(1);
+  }
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     const result = $exportTopLevelElements(
@@ -190,6 +195,10 @@ function $exportBlocksForSelection(
   let previousExported: LexicalNode | null = null;
 
   for (const child of children) {
+    if ($isListItemHead(child)) {
+      // A list item's head is its line, which the list's transformer writes.
+      continue;
+    }
     const {shouldInclude, markdown} = $processNodeForSelection(
       child,
       selection,
@@ -1026,7 +1035,7 @@ function spoilLinks(
   // A reference in an email would cut a micromark reader's link short, so
   // each `@` of one that holds a reference is spoiled.
   const spoilEmails = (from: number, to: number) => {
-    for (let start = from; start < to; ) {
+    for (let start = from; start < to;) {
       let end = start;
       while (end < to && ADDRESS_CHARACTER.test(text[end])) {
         end++;
@@ -1050,7 +1059,7 @@ function spoilLinks(
       start = Math.max(end, start + 1);
     }
   };
-  for (let start = 0; start < text.length; ) {
+  for (let start = 0; start < text.length;) {
     let end = start;
     while (
       end < text.length &&
@@ -1245,7 +1254,7 @@ function decideReferences(
     const known = spreads[Number(leftward)];
     const visited: number[] = [];
     let result = true;
-    for (let piece = index; ; ) {
+    for (let piece = index; ;) {
       if (known[piece] !== 0) {
         result = known[piece] === 1;
         break;

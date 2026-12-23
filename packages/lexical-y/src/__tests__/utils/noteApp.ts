@@ -44,8 +44,7 @@ export const noteAppExtension = defineExtension({
 
 /** A stored corpus entry's configuration. */
 export type CorpusConfig =
-  | {readonly app: 'notes'}
-  | Parameters<typeof catalogHeadlessConfig>[0];
+  {readonly app: 'notes'} | Parameters<typeof catalogHeadlessConfig>[0];
 
 /** The headless config a corpus entry is read with. */
 export function corpusConfig(

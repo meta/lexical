@@ -1,0 +1,1035 @@
+[
+  {
+    "file": "examples/markdown-editor/src/__tests__/unit/MarkdownExtension.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph (the example app's own transformers and toolbar read the item as the text's parent)",
+    "tests": [
+      "CHECK_LIST_ITEM typing-time transformer typing `[ ] ` inside a bullet list item flips it to an unchecked item",
+      "CHECK_LIST_ITEM typing-time transformer typing `[x] ` inside a bullet list item flips it to a checklist"
+    ]
+  },
+  {
+    "file": "examples/markdown-editor/src/__tests__/unit/ToolbarStateExtension.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph (the example app's own transformers and toolbar read the item as the text's parent)",
+    "tests": [
+      "ToolbarStateExtension blockType reflects the current top-level block"
+    ]
+  },
+  {
+    "file": "packages/lexical-extension/src/__tests__/unit/BlockContainers.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "#9570: $insertList in a box inside a box box (NodeStructureExtension: false) makes a list and keeps both boxes where the structure is enforced",
+      "#9570: $insertList in a box inside a box box (NodeStructureExtension: true) makes a list and keeps both boxes where the structure is enforced",
+      "#9570: $insertList in a box inside a box dbox (NodeStructureExtension: false) makes a list and keeps both boxes where the structure is enforced",
+      "#9570: $insertList in a box inside a box dbox (NodeStructureExtension: true) makes a list and keeps both boxes where the structure is enforced",
+      "$isBlockContainer reads a children: block declaration only where NodeStructureExtension enforces it (absent)",
+      "$isBlockContainer reads a children: block declaration only where NodeStructureExtension enforces it (disabled)",
+      "$isBlockContainer reads a children: block declaration only where NodeStructureExtension enforces it (enforced)",
+      "@lexical/mdast shortcuts in block containers typing declared in true (NodeStructureExtension: - ) dbox(list[bullet](li(\"x\")) p(\"def\"))",
+      "fixes every editor gets $insertList over an empty shadow root in a range (NodeStructureExtension: false)",
+      "fixes every editor gets $insertList over an empty shadow root in a range (NodeStructureExtension: true)",
+      "selections that pass over or sit on a container a range from before a declared box into it: $insertList (NodeStructureExtension)",
+      "selections that pass over or sit on a container a range over a horizontal rule in a declared box: $insertList (NodeStructureExtension)",
+      "selections that pass over or sit on a container a range over a quote and a paragraph in a box that declares nothing: $insertList (NodeStructureExtension)",
+      "selections that pass over or sit on a container an element point on a declared box: $insertList (NodeStructureExtension)",
+      "selections that pass over or sit on a container an empty declared box in a range: $insertList (NodeStructureExtension)",
+      "selections that pass over or sit on a container an empty quote and a paragraph of a box that declares nothing, node selected: $insertList (NodeStructureExtension)",
+      "selections that pass over or sit on a container an empty shadow root in a range: $insertList (NodeStructureExtension)",
+      "structural commands in block containers enter-empty-last-listitem in declared (NodeStructureExtension: false)",
+      "structural commands in block containers enter-empty-last-listitem in declared (NodeStructureExtension: true)",
+      "structural commands in block containers enter-empty-last-listitem in declared2 (NodeStructureExtension: false)",
+      "structural commands in block containers enter-empty-last-listitem in declared2 (NodeStructureExtension: true)",
+      "structural commands in block containers enter-empty-last-listitem in plain (NodeStructureExtension: false)",
+      "structural commands in block containers enter-empty-last-listitem in plain (NodeStructureExtension: true)",
+      "structural commands in block containers enter-empty-last-listitem in plain2 (NodeStructureExtension: false)",
+      "structural commands in block containers enter-empty-last-listitem in plain2 (NodeStructureExtension: true)",
+      "structural commands in block containers enter-empty-last-listitem in root (NodeStructureExtension: false)",
+      "structural commands in block containers enter-empty-last-listitem in root (NodeStructureExtension: true)",
+      "structural commands in block containers enter-empty-last-listitem in shadow (NodeStructureExtension: false)",
+      "structural commands in block containers enter-empty-last-listitem in shadow (NodeStructureExtension: true)",
+      "structural commands in block containers enter-empty-last-listitem in shadow2 (NodeStructureExtension: false)",
+      "structural commands in block containers enter-empty-last-listitem in shadow2 (NodeStructureExtension: true)",
+      "structural commands in block containers enter-empty-last-listitem in slot-bare (NodeStructureExtension: false)",
+      "structural commands in block containers enter-empty-last-listitem in slot-bare (NodeStructureExtension: true)",
+      "structural commands in block containers enter-empty-last-listitem in slot-shadow (NodeStructureExtension: false)",
+      "structural commands in block containers enter-empty-last-listitem in slot-shadow (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-collapsed in declared (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-collapsed in declared2 (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-collapsed in declared2 (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-collapsed in plain (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-collapsed in plain2 (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-collapsed in plain2 (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-collapsed in root (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-collapsed in root (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-collapsed in shadow (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-collapsed in shadow (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-collapsed in shadow2 (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-collapsed in shadow2 (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-collapsed in slot-shadow (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-collapsed in slot-shadow (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-quote-in-container in declared (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-quote-in-container in declared (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-quote-in-container in declared2 (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-quote-in-container in declared2 (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-quote-in-container in plain (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-quote-in-container in plain (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-quote-in-container in plain2 (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-quote-in-container in plain2 (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-quote-in-container in root (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-quote-in-container in root (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-quote-in-container in shadow (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-quote-in-container in shadow (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-quote-in-container in shadow2 (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-quote-in-container in shadow2 (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-quote-in-container in slot-shadow (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-range in declared (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-range in declared2 (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-range in declared2 (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-range in plain (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-range in plain2 (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-range in plain2 (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-range in root (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-range in root (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-range in shadow (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-range in shadow (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-range in shadow2 (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-range in shadow2 (NodeStructureExtension: true)",
+      "structural commands in block containers insertList-range in slot-shadow (NodeStructureExtension: false)",
+      "structural commands in block containers insertList-range in slot-shadow (NodeStructureExtension: true)",
+      "structural commands in block containers markdown-list in declared (NodeStructureExtension: true)",
+      "structural commands in block containers markdown-list in declared2 (NodeStructureExtension: true)",
+      "structural commands in block containers markdown-list in root (NodeStructureExtension: false)",
+      "structural commands in block containers markdown-list in root (NodeStructureExtension: true)",
+      "structural commands in block containers markdown-list in shadow (NodeStructureExtension: false)",
+      "structural commands in block containers markdown-list in shadow (NodeStructureExtension: true)",
+      "structural commands in block containers markdown-list in shadow2 (NodeStructureExtension: false)",
+      "structural commands in block containers markdown-list in shadow2 (NodeStructureExtension: true)",
+      "structural commands in block containers markdown-list in slot-shadow (NodeStructureExtension: false)",
+      "structural commands in block containers markdown-list in slot-shadow (NodeStructureExtension: true)",
+      "structural commands in block containers removeList in slot-bare (NodeStructureExtension: false)",
+      "structural commands in block containers removeList in slot-bare (NodeStructureExtension: true)",
+      "the character limit's OverflowNode $insertList with the caret in an OverflowNode alone in a paragraph after another",
+      "the character limit's OverflowNode $insertList with the caret in an OverflowNode in a box that holds a quote",
+      "the character limit's OverflowNode $insertList with the caret in an OverflowNode in a paragraph"
+    ]
+  },
+  {
+    "file": "packages/lexical-extension/src/__tests__/unit/BlockIdExtension.format.test.ts",
+    "reason": "by design and representation: the item, not its head, holds the block id, and Enter in the middle of a head leaves the id on the item that keeps the text after the caret and the blocks",
+    "tests": ["block id format the documented end-to-end vector"]
+  },
+  {
+    "file": "packages/lexical-extension/src/__tests__/unit/BlockIdExtension.structure.test.ts",
+    "reason": "by design and representation: the item, not its head, holds the block id, and Enter in the middle of a head leaves the id on the item that keeps the text after the caret and the blocks",
+    "tests": [
+      "BlockIdExtension with NodeStructureExtension block ids first a copy of a list merged with the equal \u2026",
+      "BlockIdExtension with NodeStructureExtension block ids first a heading split around a list: the list\u2026",
+      "BlockIdExtension with NodeStructureExtension block ids first a list lifted out of a link: the items \u2026",
+      "BlockIdExtension with NodeStructureExtension block ids first a new list with an id merged with the l\u2026",
+      "BlockIdExtension with NodeStructureExtension block ids first a new list without an id merged with th\u2026",
+      "BlockIdExtension with NodeStructureExtension block ids first copies of a list, one apart and one on each side of it: the merged list keeps its id",
+      "BlockIdExtension with NodeStructureExtension block ids first equal adjacent lists merge: the first k\u2026",
+      "BlockIdExtension with NodeStructureExtension block ids first nested lists joined at a seam: the firs\u2026",
+      "BlockIdExtension with NodeStructureExtension structure enabled later a copy of a list merged with the equal \u2026",
+      "BlockIdExtension with NodeStructureExtension structure enabled later a heading split around a list: the list\u2026",
+      "BlockIdExtension with NodeStructureExtension structure enabled later a list lifted out of a link: the items \u2026",
+      "BlockIdExtension with NodeStructureExtension structure enabled later a new list with an id merged with the l\u2026",
+      "BlockIdExtension with NodeStructureExtension structure enabled later a new list without an id merged with th\u2026",
+      "BlockIdExtension with NodeStructureExtension structure enabled later copies of a list, one apart and one on each side of it: the merged list keeps its id",
+      "BlockIdExtension with NodeStructureExtension structure enabled later equal adjacent lists merge: the first k\u2026",
+      "BlockIdExtension with NodeStructureExtension structure enabled later nested lists joined at a seam: the firs\u2026",
+      "BlockIdExtension with NodeStructureExtension structure first a copy of a list merged with the equal \u2026",
+      "BlockIdExtension with NodeStructureExtension structure first a heading split around a list: the list\u2026",
+      "BlockIdExtension with NodeStructureExtension structure first a list lifted out of a link: the items \u2026",
+      "BlockIdExtension with NodeStructureExtension structure first a new list with an id merged with the l\u2026",
+      "BlockIdExtension with NodeStructureExtension structure first a new list without an id merged with th\u2026",
+      "BlockIdExtension with NodeStructureExtension structure first copies of a list, one apart and one on each side of it: the merged list keeps its id",
+      "BlockIdExtension with NodeStructureExtension structure first equal adjacent lists merge: the first k\u2026",
+      "BlockIdExtension with NodeStructureExtension structure first nested lists joined at a seam: the firs\u2026",
+      "BlockIdExtension with NodeStructureExtension: loads block ids first: equal adjacent lists get the ids of the merged document, as without the structure",
+      "BlockIdExtension with NodeStructureExtension: loads both orders derive the same ids",
+      "BlockIdExtension with NodeStructureExtension: loads structure first: equal adjacent lists get the ids of the merged document, as without the structure"
+    ]
+  },
+  {
+    "file": "packages/lexical-extension/src/__tests__/unit/BlockIdExtension.test.ts",
+    "reason": "by design and representation: the item, not its head, holds the block id, and Enter in the middle of a head leaves the id on the item that keeps the text after the caret and the blocks",
+    "tests": [
+      "BlockIdExtension: assignment markdown import assigns ids",
+      "BlockIdExtension: index nested blocks in lists and tables, with table cells added",
+      "BlockIdExtension: more predicates and nesting nested inline decorators get no id; a block decorator in a cell does",
+      "BlockIdExtension: split and merge Enter at the middle of a list item (nested ids)",
+      "BlockIdExtension: the default predicate ids stored on the root children are kept; nested blocks get positional ids",
+      "BlockIdExtension: the default predicate root children, nested blocks that hold text, nested block decorators",
+      "BlockIdExtension: the index finds every identified block a copy of a list whose items got ids alongside it yields to it",
+      "BlockIdExtension: the index finds every identified block a document with ids on the root children only, via setEditorState",
+      "BlockIdExtension: type changes and moves paragraph to list with $isRootChildBlock keeps the id on the list",
+      "BlockIdExtension: type changes and moves paragraph to list: the item keeps the id, the list is new"
+    ]
+  },
+  {
+    "file": "packages/lexical-extension/src/__tests__/unit/IndentationLimits.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "caps each selected item independently in a nested list",
+      "caps list indentation for \"\"",
+      "caps list indentation for \"World\""
+    ]
+  },
+  {
+    "file": "packages/lexical-extension/src/__tests__/unit/NodeStructureExtension.test.ts",
+    "reason": "by design: a block in an item stays in it, where an inline item lifts it out of the list or splits the list around it; representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "NodeStructureExtension a block decorator in the first or last item of an ordered list",
+      "NodeStructureExtension a block decorator put in a list item later splits the same way",
+      "NodeStructureExtension a block decorator splits an ordered list wherever it sits in the item; numbering continues",
+      "NodeStructureExtension a block lifted out of a list item splits the list and keeps its type",
+      "NodeStructureExtension a list item holding a paragraph and a nested list gets no stray line break",
+      "NodeStructureExtension a list item inside a paragraph is lifted without throwing",
+      "NodeStructureExtension a table in a list item is lifted out of the list",
+      "NodeStructureExtension a text caret survives the split of its node",
+      "NodeStructureExtension adjacent lists of one type merge, whatever their start",
+      "NodeStructureExtension an element caret after a lifted block stays after it",
+      "NodeStructureExtension no table, row or text is lost when blocks are lifted out of a list",
+      "NodeStructureExtension paragraphs in a list item become lines of the item",
+      "carets, empty inline elements and dirty order an empty link in an OverflowNode before a rule in a list item is removed before its holder is repaired, whatever the dirty order",
+      "carets, empty inline elements and dirty order items a list renumbers are not visited; what changed still is",
+      "formatting, list seams, orphan list items and the root a caret next to a list item outside a list keeps its place",
+      "formatting, list seams, orphan list items and the root a list item outside a list, in a link, keeps the link as it does without the extension",
+      "formatting, list seams, orphan list items and the root a list, table or shadow root lifted out of a link or mark keeps them on all its text",
+      "formatting, list seams, orphan list items and the root items the seam joins are still normalized: the result is a fixed point",
+      "formatting, list seams, orphan list items and the root lists that merge keep what follows or precedes a nested list in an item at the seam",
+      "merging ListNode: the extension merges lists exactly as the list transform does, nested lists at the seam included"
+    ]
+  },
+  {
+    "file": "packages/lexical-extension/src/__tests__/unit/NodeStructureProperty.test.ts",
+    "reason": "by design: a block in an item stays in it, where an inline item lifts it out of the list or splits the list around it",
+    "tests": [
+      "NodeStructureExtension properties random broken documents (200 seeds)"
+    ]
+  },
+  {
+    "file": "packages/lexical-list/src/__tests__/unit/LexicalListNode.test.ts",
+    "reason": "by design: the checkbox of an item that holds blocks is a control of its own (<span role=\"checkbox\">), not the <li>; test mode artifact: the test mocks platform modules, needs a window, or registers its own ListItemNode replacement, which the mode's createEditor wrapper interferes with; representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "LexicalListNode subclassing tests ($config) ListNode as-is applies transform",
+      "LexicalListNode subclassing tests ($config) ListNodeConfig (no replacement) applies transform",
+      "LexicalListNode subclassing tests ($config) ListNodeSubclass (no replacement) applies transform",
+      "LexicalListNode tests ListNode.append() should wrap an InlineNode in a ListItemNode without converting it to TextNode",
+      "LexicalListNode tests Should clear checklist attributes when nesting lists"
+    ]
+  },
+  {
+    "file": "packages/lexical-list/src/__tests__/unit/ListItemDeleteBackwardAtStart.test.ts",
+    "reason": "test mode artifact: the test mocks platform modules, needs a window, or registers its own ListItemNode replacement, which the mode's createEditor wrapper interferes with",
+    "tests": [
+      "Deleting backward at the start of a list item a caret after the first node of an item deletes that node, not the item",
+      "Deleting backward at the start of a list item an item that does not collapse leaves the command to later handlers"
+    ]
+  },
+  {
+    "file": "packages/lexical-list/src/__tests__/unit/ListNestedItemStructure.test.ts",
+    "reason": "by design: a block in an item stays in it, where an inline item lifts it out of the list or splits the list around it; representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "a list item holding a nested list holds nothing else a paste of paragraphs at the end of a nested list item, then an outdent, keeps every word (NodeStructureExtension: false)",
+      "a list item holding a nested list holds nothing else a paste of paragraphs at the end of a nested list item, then an outdent, keeps every word (NodeStructureExtension: true)",
+      "a list item holding a nested list holds nothing else with NodeStructureExtension, a later edit that adds content next to a nested list (or a list next to content) is repaired",
+      "a list item holding a nested list holds nothing else with NodeStructureExtension, a shape the document already holds is kept by an unrelated edit",
+      "a list item holding a nested list holds nothing else with NodeStructureExtension, an element point in the item follows the content it was next to",
+      "a list item holding a nested list holds nothing else with NodeStructureExtension, content after the nested list moves into a following item",
+      "a list item holding a nested list holds nothing else with NodeStructureExtension, content before the nested list stays in the item and the list moves into a following one",
+      "a list item holding a nested list holds nothing else with NodeStructureExtension, two nested lists and the text between them each get their own item, in order",
+      "a list item holding a nested list holds nothing else without NodeStructureExtension, the shape is kept as it is",
+      "outdent next to other content in the wrapper item (without NodeStructureExtension) outdenting a middle item keeps the text after the nested list, in reading order",
+      "outdent next to other content in the wrapper item (without NodeStructureExtension) outdenting the first and the last item keeps the text after the nested list",
+      "outdent next to other content in the wrapper item (without NodeStructureExtension) text before the nested list stays before the items it preceded"
+    ]
+  },
+  {
+    "file": "packages/lexical-list/src/__tests__/unit/ListSpliceKeepsFormatting.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "ListNode.splice converting a block into a list item keeps an inline node of the block it unwraps",
+      "ListNode.splice converting a block into a list item keeps the text formats of the block it unwraps"
+    ]
+  },
+  {
+    "file": "packages/lexical-list/src/__tests__/unit/RemoveListKeepsSelection.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "$removeList keeps the selection a backward selection with its anchor after an inline decorator",
+      "$removeList keeps the selection a caret after an inline decorator at the end of the item",
+      "$removeList keeps the selection a caret between the text and an inline decorator",
+      "$removeList keeps the selection a caret in the text",
+      "$removeList keeps the selection a forward selection with its focus after an inline decorator",
+      "$removeList keeps the selection a selection from one item to the next"
+    ]
+  },
+  {
+    "file": "packages/lexical-list/src/__tests__/unit/TaskListItems.test.tsx",
+    "reason": "by design: the checkbox of an item that holds blocks is a control of its own (<span role=\"checkbox\">), not the <li>",
+    "tests": [
+      "task items in bullet and number lists a click on a check list item still goes through toggleChecked()",
+      "task items in bullet and number lists in a bullet list gives a task item a checkbox and a plain item none",
+      "task items in bullet and number lists in a bullet list toggles a task item on a click on its checkbox, but not a plain item",
+      "task items in bullet and number lists in a number list gives a task item a checkbox and a plain item none",
+      "task items in bullet and number lists in a number list toggles a task item on a click on its checkbox, but not a plain item"
+    ]
+  },
+  {
+    "file": "packages/lexical-list/src/__tests__/unit/checkList.test.tsx",
+    "reason": "by design: the checkbox of an item that holds blocks is a control of its own (<span role=\"checkbox\">), not the <li>",
+    "tests": [
+      "CheckListExtension Space after a click on a check mark gives the Space to a selection that reaches from the item into the paragraph",
+      "CheckListExtension Space after a click on a check mark gives the Space to a selection that reaches from the paragraph into the item",
+      "CheckListExtension Space after a click on a check mark leaves the item alone and gives the Space to a caret in another block",
+      "CheckListExtension Space after a click on a check mark toggles the item when the caret is in it",
+      "CheckListExtension mobile tap toggle a tap that moves a few pixels still toggles the item",
+      "CheckListExtension mobile tap toggle pointerup followed by a synthesized click does not double-toggle",
+      "CheckListExtension mobile tap toggle rapid taps on two different items toggle both within the dedup window",
+      "CheckListExtension mobile tap toggle rapid touch taps on the same item are throttled (mobile preserved)",
+      "CheckListExtension mobile tap toggle touch pointerup over the marker area toggles the item"
+    ]
+  },
+  {
+    "file": "packages/lexical-list/src/__tests__/unit/formatList.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "insertList preserves element-anchored selection when converting paragraph with linebreak to list"
+    ]
+  },
+  {
+    "file": "packages/lexical-mark/src/__tests__/unit/MarkStateBlockConversion.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "MarkStateExtension: converting blocks keeps the ids of every character from bullet to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character from bullet to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character from bullet to highlighted-code",
+      "MarkStateExtension: converting blocks keeps the ids of every character from bullet to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character from check to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character from check to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character from check to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character from code to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character from code to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character from code to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character from heading to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character from heading to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character from heading to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character from highlighted-code to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character from highlighted-code to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character from highlighted-code to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character from nested-bullet to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character from nested-bullet to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character from nested-bullet to highlighted-code",
+      "MarkStateExtension: converting blocks keeps the ids of every character from nested-bullet to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character from nested-number to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character from nested-number to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character from nested-number to highlighted-code",
+      "MarkStateExtension: converting blocks keeps the ids of every character from nested-number to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character from number to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character from number to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character from number to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character from paragraph to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character from paragraph to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character from paragraph to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character from quote to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character from quote to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character from quote to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted bullet to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted bullet to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted bullet to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted check to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted check to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted check to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted code to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted code to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted code to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted heading to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted heading to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted heading to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted highlighted-code to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted highlighted-code to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted highlighted-code to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted nested-bullet to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted nested-bullet to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted nested-bullet to highlighted-code",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted nested-bullet to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted nested-number to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted nested-number to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted nested-number to highlighted-code",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted nested-number to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted number to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted number to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted number to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted paragraph to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted paragraph to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted paragraph to number",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted quote to bullet",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted quote to check",
+      "MarkStateExtension: converting blocks keeps the ids of every character pasted quote to number"
+    ]
+  },
+  {
+    "file": "packages/lexical-rich-text/src/__tests__/unit/QuoteContainerNode.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "HTML import into a QuoteContainerNode QuoteContainerRule builds a container from <blockquote>",
+      "HTML import into a QuoteContainerNode exported HTML imports back to the same document",
+      "QuoteContainerNode and its consumers $insertList makes a list of the paragraphs inside, and leaves the container",
+      "QuoteNode replaced by QuoteContainerNode <blockquote> imports as a container through importDOM",
+      "QuoteNode replaced by QuoteContainerNode <blockquote> imports as a container through the import rules"
+    ]
+  },
+  {
+    "file": "packages/lexical-rich-text/src/__tests__/unit/RichTextCutSelectAll.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "select-all + cut (#5835) a collapsed caret in an empty list cuts nothing"
+    ]
+  },
+  {
+    "file": "packages/lexical-rich-text/src/__tests__/unit/RichTextNodeSelectionTyping.test.ts",
+    "reason": "test mode artifact: the test mocks platform modules, needs a window, or registers its own ListItemNode replacement, which the mode's createEditor wrapper interferes with",
+    "tests": [
+      "typing while a block decorator is node-selected inserts an Option-typed \u00a9 on Apple platforms",
+      "typing while a block decorator is node-selected inserts an Option-typed \u00c5 on Apple platforms",
+      "typing while a block decorator is node-selected inserts an Option-typed \u00e5 on Apple platforms",
+      "typing while a block decorator is node-selected inserts an Option-typed \u0105 on Apple platforms"
+    ]
+  },
+  {
+    "file": "packages/lexical-selection/src/__tests__/unit/LexicalSelection.test.tsx",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "LexicalSelection tests Ctrl+Backspace deletes list created by typing \"- \""
+    ]
+  },
+  {
+    "file": "packages/lexical-selection/src/__tests__/unit/WrapNodesBlockLeaf.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "$wrapNodes with a block leaf in an element that is not a block container (#9638) an empty first block keeps its preceding siblings in a list (backward)",
+      "$wrapNodes with a block leaf in an element that is not a block container (#9638) an empty first block keeps its preceding siblings in a list (forward)"
+    ]
+  },
+  {
+    "file": "packages/lexical-utils/src/__tests__/unit/LexicalUtilsInsertNodeToNearestRoot.test.tsx",
+    "reason": "by design: a head is never split, and $splitNode does not split a shadow root (the item)",
+    "tests": [
+      "LexicalUtils#insertNodeToNearestRoot insert in the end of the last nested list item",
+      "LexicalUtils#insertNodeToNearestRoot insert into nested list items"
+    ]
+  },
+  {
+    "file": "packages/lexical-utils/src/__tests__/unit/LexicalUtilsSplitNode.test.tsx",
+    "reason": "by design: a head is never split, and $splitNode does not split a shadow root (the item)",
+    "tests": [
+      "LexicalUtils#splitNode split list items before the first text node",
+      "LexicalUtils#splitNode split list items between two text nodes",
+      "LexicalUtils#splitNode split nested list items"
+    ]
+  },
+  {
+    "file": "packages/lexical/src/__tests__/unit/HTMLCopyAndPaste.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": ["HTMLCopyAndPaste tests HTML copy paste: google doc checklist"]
+  },
+  {
+    "file": "packages/lexical/src/__tests__/unit/Issue8722Repro.test.ts",
+    "reason": "test mode artifact: the test mocks platform modules, needs a window, or registers its own ListItemNode replacement, which the mode's createEditor wrapper interferes with",
+    "tests": [
+      "DELETE_LINE_COMMAND on empty ListItem with preceding decorator (#8722) deleteCharacter backward from empty ListItem should not remove the preceding decorator",
+      "DELETE_LINE_COMMAND on empty ListItem with preceding decorator (#8722) deleteLine backward from empty ListItem preceded by empty paragraph merges them",
+      "DELETE_LINE_COMMAND on empty ListItem with preceding decorator (#8722) deleteLine backward from empty ListItem preceded by non-empty paragraph should work normally",
+      "DELETE_LINE_COMMAND on empty ListItem with preceding decorator (#8722) deleteLine backward from empty ListItem with prece\u2026 should not remove the decorator",
+      "DELETE_LINE_COMMAND on empty ListItem with preceding decorator (#8722) deleteLine forward from empty ListItem with follow\u2026 should not remove the decorator"
+    ]
+  },
+  {
+    "file": "packages/lexical/src/__tests__/unit/Issue8724Repro.test.ts",
+    "reason": "by design: a block in an item stays in it, where an inline item lifts it out of the list or splits the list around it",
+    "tests": [
+      "Paste normalization does not regress lists (#8724) block node at an element point on a list item holding a nested list does not crash",
+      "Paste normalization does not regress lists (#8724) block node pasted in a list item text splits the list (unchanged CASE 3)"
+    ]
+  },
+  {
+    "file": "packages/lexical/src/__tests__/unit/LexicalEditor.test.tsx",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "LexicalEditor tests transforms do not discard unintentional dirtyElements"
+    ]
+  },
+  {
+    "file": "packages/lexical/src/__tests__/unit/LexicalHandledSelectionInsertText.test.ts",
+    "reason": "test mode artifact: the test mocks platform modules, needs a window, or registers its own ListItemNode replacement, which the mode's createEditor wrapper interferes with",
+    "tests": [
+      "iOS WebKit: insertText after a handled selection command Backspace",
+      "iOS WebKit: insertText after a handled selection command select-all",
+      "iPadOS Chromium profile: insertText after a handled selection command Backspace",
+      "iPadOS Chromium profile: insertText after a handled selection command select-all",
+      "macOS Chrome: insertText after a handled selection command Backspace",
+      "macOS Chrome: insertText after a handled selection command select-all",
+      "macOS Firefox: insertText after a handled selection command select-all",
+      "macOS Safari: insertText after a handled selection command select-all"
+    ]
+  },
+  {
+    "file": "packages/lexical/src/__tests__/unit/LexicalListPlugin.test.tsx",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "@lexical/list tests $setBlocksType does not cause invalid ListItemNode children - regression #7036",
+      "@lexical/list tests Can create a list and indent/outdent it"
+    ]
+  },
+  {
+    "file": "packages/lexical/src/__tests__/unit/LexicalSelection.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "getNodes() and extract() extract() Manual select all from first text to last empty paragraph",
+      "getNodes() and extract() extract() Manual select all without normalization",
+      "getNodes() and extract() getNodes() $selectAll() after removing empty paragraph",
+      "getNodes() and extract() getNodes() $selectAll() with leading empty inline element",
+      "getNodes() and extract() getNodes() $selectAll() with leading inline decorator",
+      "getNodes() and extract() getNodes() $selectAll() with test document",
+      "getNodes() and extract() getNodes() $selectAll() with trailing empty inline element",
+      "getNodes() and extract() getNodes() $selectAll() with trailing inline decorator",
+      "getNodes() and extract() getNodes() Manual select all from first text to last empty paragraph",
+      "getNodes() and extract() getNodes() Manual select all without normalization",
+      "getNodes() and extract() getNodes() Manual select with focus between inline decorators"
+    ]
+  },
+  {
+    "file": "packages/lexical/src/__tests__/unit/LexicalSerialization.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "LexicalSerialization tests serializes and deserializes from JSON"
+    ]
+  },
+  {
+    "file": "packages/lexical/src/nodes/__tests__/unit/LexicalTabNode.test.tsx",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "LexicalTabNode tests elements indent when selection spans across multiple blocks"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/AppBlockIdState.test.ts",
+    "reason": "representation: expectations written for inline list items (tree strings, stored shapes, goldens, a head holding no NodeState/block id)",
+    "tests": [
+      "an app's own blockId NodeState, without BlockIdExtension edits of lists that hold it keep it, on the author's editor and in the document",
+      "an app's own blockId NodeState, without BlockIdExtension every client and a fresh reader show it, nested lists included"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/BlockIdReads.test.ts",
+    "reason": "representation: expectations written for inline list items (tree strings, stored shapes, goldens, a head holding no NodeState/block id)",
+    "tests": [
+      "a document written without block ids: a reader with BlockIdExtension names its blocks from the document and writes nothing"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/BlocksAndLines.test.ts",
+    "reason": "behavior of the editor, not the binding: $setBlocksType on the head of a list item (A′) makes the head's text a block of the item (a move, D153), so text a collaborator typed at the item's start at the same time stays in the head, next to the new block, not joined to its text; nothing is lost and every client converges",
+    "tests": [
+      "@lexical/y a block in a box that $insertList replaces retype the list item made from a paragraph and an empty paragraph \u2016 type in it keeps the text (1,2)",
+      "@lexical/y a block in a box that $insertList replaces retype the list item made from a paragraph and an empty paragraph \u2016 type in it keeps the text (2,1)",
+      "@lexical/y a block in a box that $insertList replaces retype the list item made from the paragraph \u2016 type in it keeps the text (1,2)",
+      "@lexical/y a block in a box that $insertList replaces retype the list item made from the paragraph \u2016 type in it keeps the text (2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/CompositionHoldBack.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "@lexical/y composition hold-back list item line, remote align, Backspace across lines (ids 1,2)",
+      "@lexical/y composition hold-back list item line, remote align, Backspace across lines (ids 2,1)",
+      "@lexical/y composition hold-back list item line, remote align, then Enter in the line before, Backspace across lines (ids 1,2)",
+      "@lexical/y composition hold-back list item line, remote align, then Enter in the line before, Backspace across lines (ids 2,1)",
+      "@lexical/y composition hold-back list item line, remote retype, Backspace across lines (ids 1,2)",
+      "@lexical/y composition hold-back list item line, remote retype, Backspace across lines (ids 2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/Concurrency.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "ids [1,2,3] causal bold across an indented list: ListNode and wrapper ListItem textFormat sync",
+      "ids [1,2,3] causal bold heading+list item \u2016 move a box before the heading: converge",
+      "ids [1,2,3] sender bold across an indented list: ListNode and wrapper ListItem textFormat sync",
+      "ids [1,2,3] sender bold heading+list item \u2016 move a box before the heading: converge",
+      "ids [3,2,1] causal bold across an indented list: ListNode and wrapper ListItem textFormat sync",
+      "ids [3,2,1] causal bold heading+list item \u2016 move a box before the heading: converge",
+      "ids [3,2,1] sender bold across an indented list: ListNode and wrapper ListItem textFormat sync",
+      "ids [3,2,1] sender bold heading+list item \u2016 move a box before the heading: converge"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/Focus.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "@lexical/y and the focus a focused editor keeps its DOM caret when a remote change reshapes its list",
+      "@lexical/y and the focus a remote list change does not set the DOM selection of an unfocused editor"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/FollowUpFuzz.test.ts",
+    "reason": "representation: expectations written for inline list items (tree strings, stored shapes, goldens, a head holding no NodeState/block id)",
+    "tests": ["random follow-ups seed 24"]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/FollowUpTextFields.test.ts",
+    "reason": "representation: expectations written for inline list items (tree strings, stored shapes, goldens, a head holding no NodeState/block id)",
+    "tests": [
+      "a follow-up that sets the text format of an element that is not a line a wrapper item textFormat",
+      "a follow-up that sets the text format of an element that is not a line a wrapper item textStyle"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/FollowUpTextFields.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "a follow-up that sets the text format of an element that is not a line underline from the end of an item into the nested list",
+      "a follow-up that sets the text format of an element that is not a line underline from the end of an item into the nested list (follow-up)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/ListsInLines.test.ts",
+    "reason": "representation: expectations written for inline list items (tree strings, stored shapes, goldens, a head holding no NodeState/block id)",
+    "tests": [
+      "@lexical/y a line of another type in a list stored inside a line reads as a fresh reader reads it (ids 1,2)",
+      "@lexical/y a line of another type in a list stored inside a line reads as a fresh reader reads it (ids 2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/Migrate2to3.test.ts",
+    "reason": "representation: expectations written for inline list items (tree strings, stored shapes, goldens, a head holding no NodeState/block id)",
+    "tests": [
+      "@lexical/y/migrate/2to3 golden fixtures gc off the migrated fixtures read as the release before layout 3 read them, block ids too",
+      "@lexical/y/migrate/2to3 golden fixtures gc on the migrated fixtures read as the release before layout 3 read them, block ids too"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/Migrate3to4.test.ts",
+    "reason": "representation: expectations written for inline list items (tree strings, stored shapes, goldens, a head holding no NodeState/block id)",
+    "tests": [
+      "@lexical/y/migrate/3to4 golden fixtures gc off the migrated fixtures read as the layout 3 release read them, block ids too",
+      "@lexical/y/migrate/3to4 golden fixtures gc on the migrated fixtures read as the layout 3 release read them, block ids too"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/Nested.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "@lexical/y mixed content a list item holding text then a nested list"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/NormalizationConvergence.test.ts",
+    "reason": "representation: the shape the normalization leaves for items that hold blocks (paragraphs put in an item stay its blocks, not lines joined by line breaks); checked with the shape assertion off: every case converges, no token is lost or doubled, and Lexical's own normalization changes nothing",
+    "tests": [
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b and to c first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b and to c first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b and to c first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b and to c first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b and to c first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b and to c first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to b first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to c first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to c first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to c first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to c first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to c first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) a to c first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) all online, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) all online, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) all online, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) all online, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) all online, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) all online, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) b's updates reach c before a's change, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) b's updates reach c before a's change, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) b's updates reach c before a's change, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) b's updates reach c before a's change, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) b's updates reach c before a's change, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) b's updates reach c before a's change, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync in sender order, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync in sender order, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync in sender order, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync in sender order, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync in sender order, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync in sender order, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule as all of a numbered list item (unnormalized write) offline, then one sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b and to c first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b and to c first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b and to c first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b and to c first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b and to c first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b and to c first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to b first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to c first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to c first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to c first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to c first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to c first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) a to c first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) all online, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) all online, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) all online, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) all online, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) all online, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) all online, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) b's updates reach c before a's change, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) b's updates reach c before a's change, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) b's updates reach c before a's change, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) b's updates reach c before a's change, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) b's updates reach c before a's change, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) b's updates reach c before a's change, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync in sender order, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync in sender order, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync in sender order, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync in sender order, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync in sender order, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync in sender order, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a horizontal rule held by a numbered list item (unnormalized write) offline, then one sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b and to c first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b and to c first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b and to c first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b and to c first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b and to c first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b and to c first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to b first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to c first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to c first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to c first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to c first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to c first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item a to c first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item b's updates reach c before a's change, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item b's updates reach c before a's change, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item b's updates reach c before a's change, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item b's updates reach c before a's change, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item b's updates reach c before a's change, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item b's updates reach c before a's change, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync in sender order, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync in sender order, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync in sender order, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync in sender order, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync in sender order, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync in sender order, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) a paragraph written into a list item \u2016 typing in the item offline, then one sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b and to c first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b and to c first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b and to c first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b and to c first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b and to c first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b and to c first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to b first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to c first, then sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to c first, then sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to c first, then sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to c first, then sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to c first, then sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) a to c first, then sync, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) all online, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) all online, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) all online, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) all online, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) all online, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) all online, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) b's updates reach c before a's change, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) b's updates reach c before a's change, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) b's updates reach c before a's change, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) b's updates reach c before a's change, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) b's updates reach c before a's change, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) b's updates reach c before a's change, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync in sender order, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync in sender order, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync in sender order, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync in sender order, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync in sender order, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync in sender order, ids 3,2,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync, ids 1,2,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync, ids 1,3,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync, ids 2,1,3",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync, ids 2,3,1",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync, ids 3,1,2",
+      "unnormalized content converges with no duplicate and no loss (3 peers) paragraphs held by a list item (unnormalized write) offline, then one sync, ids 3,2,1"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/NormalizationConvergence.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "a line written inside a line is stored as lines a heading written inside a list item \u2016 an Enter in it \u2016 typing in both parts ({ delivery: 'causal', ids: [Array] })",
+      "a line written inside a line is stored as lines a heading written inside a list item \u2016 an Enter in it \u2016 typing in both parts ({ delivery: 'sender', ids: [Array] })",
+      "a line written inside a line is stored as lines a heading written inside a list item \u2016 typing next to it and in it ({ delivery: 'causal', ids: [Array] })",
+      "a line written inside a line is stored as lines a heading written inside a list item \u2016 typing next to it and in it ({ delivery: 'sender', ids: [Array] })"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/SeedLayout4.test.ts",
+    "reason": "representation: expectations written for inline list items (tree strings, stored shapes, goldens, a head holding no NodeState/block id)",
+    "tests": [
+      "the layout 4 seed nested containers: its builder makes the stored input"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/Slots.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "named slots structural edits inside a slot: split, join, headings, lists"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRefusalReverts.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "a refused edit under a composer hold reverts on the editing client the refused unwrap (box) is undone on the editing client, which then equals every peer and a fresh reader in full (gc off, ids 1,2,3)",
+      "a refused edit under a composer hold reverts on the editing client the refused unwrap (box) is undone on the editing client, which then equals every peer and a fresh reader in full (gc off, ids 3,2,1)",
+      "a refused edit under a composer hold reverts on the editing client the refused unwrap (box) is undone on the editing client, which then equals every peer and a fresh reader in full (gc on, ids 1,2,3)",
+      "a refused edit under a composer hold reverts on the editing client the refused unwrap (box) is undone on the editing client, which then equals every peer and a fresh reader in full (gc on, ids 3,2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRefusedRelocationUndo.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "undo and redo around a refused relocation under a hold a refused relocation adds no undo step (unwrap, box, gc off, ids 1,2,3)",
+      "undo and redo around a refused relocation under a hold a refused relocation adds no undo step (unwrap, box, gc off, ids 3,2,1)",
+      "undo and redo around a refused relocation under a hold a refused relocation adds no undo step (unwrap, box, gc on, ids 1,2,3)",
+      "undo and redo around a refused relocation under a hold a refused relocation adds no undo step (unwrap, box, gc on, ids 3,2,1)",
+      "undo and redo around a refused relocation under a hold a relocation with A's typing in the same update is written as one undo step, the typing kept (unwrap, gc off, ids 1,2,3)",
+      "undo and redo around a refused relocation under a hold a relocation with A's typing in the same update is written as one undo step, the typing kept (unwrap, gc off, ids 3,2,1)",
+      "undo and redo around a refused relocation under a hold a relocation with A's typing in the same update is written as one undo step, the typing kept (unwrap, gc on, ids 1,2,3)",
+      "undo and redo around a refused relocation under a hold a relocation with A's typing in the same update is written as one undo step, the typing kept (unwrap, gc on, ids 3,2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRefusesMergeIntoUnchangedText.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "a merge into a text node whose final text is unchanged, under a hold the merge (sequence, local) is refused, and R stays once (gc off, ids 1,2,3)",
+      "a merge into a text node whose final text is unchanged, under a hold the merge (sequence, local) is refused, and R stays once (gc off, ids 3,2,1)",
+      "a merge into a text node whose final text is unchanged, under a hold the merge (sequence, local) is refused, and R stays once (gc on, ids 1,2,3)",
+      "a merge into a text node whose final text is unchanged, under a hold the merge (sequence, local) is refused, and R stays once (gc on, ids 3,2,1)",
+      "a merge into a text node whose final text is unchanged, under a hold the merge (sequence, read-edit) is refused, and R stays once (gc off, ids 1,2,3)",
+      "a merge into a text node whose final text is unchanged, under a hold the merge (sequence, read-edit) is refused, and R stays once (gc off, ids 3,2,1)",
+      "a merge into a text node whose final text is unchanged, under a hold the merge (sequence, read-edit) is refused, and R stays once (gc on, ids 1,2,3)",
+      "a merge into a text node whose final text is unchanged, under a hold the merge (sequence, read-edit) is refused, and R stays once (gc on, ids 3,2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRefusesRelocatingHeldText.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "a local unwrap of the item composed in (box) is refused: nothing is written, the edit is undone, and R and B's format stay (bold false, ids 1,2,3, gc false)",
+      "a local unwrap of the item composed in (box) is refused: nothing is written, the edit is undone, and R and B's format stay (bold false, ids 1,2,3, gc true)",
+      "a local unwrap of the item composed in (box) is refused: nothing is written, the edit is undone, and R and B's format stay (bold false, ids 3,2,1, gc false)",
+      "a local unwrap of the item composed in (box) is refused: nothing is written, the edit is undone, and R and B's format stay (bold false, ids 3,2,1, gc true)",
+      "a local unwrap of the item composed in (box) is refused: nothing is written, the edit is undone, and R and B's format stay (bold true, ids 1,2,3, gc false)",
+      "a local unwrap of the item composed in (box) is refused: nothing is written, the edit is undone, and R and B's format stay (bold true, ids 1,2,3, gc true)",
+      "a local unwrap of the item composed in (box) is refused: nothing is written, the edit is undone, and R and B's format stay (bold true, ids 3,2,1, gc false)",
+      "a local unwrap of the item composed in (box) is refused: nothing is written, the edit is undone, and R and B's format stay (bold true, ids 3,2,1, gc true)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRefusesRelocationKeepsStoredFormats.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "a local relocation over B's held change is refused, and the stored text and formats stay B's format change and R (unwrap, gc off, ids 1,2,3)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay B's format change and R (unwrap, gc off, ids 3,2,1)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay B's format change and R (unwrap, gc on, ids 1,2,3)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay B's format change and R (unwrap, gc on, ids 3,2,1)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay B's undo of a format given before A composed, then R: the stored text is plain (unwrap, gc off, ids 1,2,3)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay B's undo of a format given before A composed, then R: the stored text is plain (unwrap, gc off, ids 3,2,1)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay B's undo of a format given before A composed, then R: the stored text is plain (unwrap, gc on, ids 1,2,3)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay B's undo of a format given before A composed, then R: the stored text is plain (unwrap, gc on, ids 3,2,1)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay a hold that keeps nothing (B only typed R) (unwrap, gc off, ids 1,2,3)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay a hold that keeps nothing (B only typed R) (unwrap, gc off, ids 3,2,1)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay a hold that keeps nothing (B only typed R) (unwrap, gc on, ids 1,2,3)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay a hold that keeps nothing (B only typed R) (unwrap, gc on, ids 3,2,1)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay formats inherited from a run opened before the composed text: the container unwrapped (R and plain, gc off, ids 1,2,3)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay formats inherited from a run opened before the composed text: the container unwrapped (R and plain, gc off, ids 3,2,1)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay formats inherited from a run opened before the composed text: the container unwrapped (R and plain, gc on, ids 1,2,3)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay formats inherited from a run opened before the composed text: the container unwrapped (R and plain, gc on, ids 3,2,1)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay formats inherited from a run opened before the composed text: the container unwrapped (R, gc off, ids 1,2,3)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay formats inherited from a run opened before the composed text: the container unwrapped (R, gc off, ids 3,2,1)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay formats inherited from a run opened before the composed text: the container unwrapped (R, gc on, ids 1,2,3)",
+      "a local relocation over B's held change is refused, and the stored text and formats stay formats inherited from a run opened before the composed text: the container unwrapped (R, gc on, ids 3,2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRefusesRelocationOverHeldInsertions.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "a local relocation of what A composed in, over a held insertion, is refused a held inline decorator stays where B inserted it (unwrap, box, gc off, ids 1,2,3)",
+      "a local relocation of what A composed in, over a held insertion, is refused a held inline decorator stays where B inserted it (unwrap, box, gc off, ids 3,2,1)",
+      "a local relocation of what A composed in, over a held insertion, is refused a held inline decorator stays where B inserted it (unwrap, box, gc on, ids 1,2,3)",
+      "a local relocation of what A composed in, over a held insertion, is refused a held inline decorator stays where B inserted it (unwrap, box, gc on, ids 3,2,1)",
+      "a local relocation of what A composed in, over a held insertion, is refused a held link and its text stay where B inserted them (unwrap, box, gc off, ids 1,2,3)",
+      "a local relocation of what A composed in, over a held insertion, is refused a held link and its text stay where B inserted them (unwrap, box, gc off, ids 3,2,1)",
+      "a local relocation of what A composed in, over a held insertion, is refused a held link and its text stay where B inserted them (unwrap, box, gc on, ids 1,2,3)",
+      "a local relocation of what A composed in, over a held insertion, is refused a held link and its text stay where B inserted them (unwrap, box, gc on, ids 3,2,1)",
+      "a local relocation of what A composed in, over a held insertion, is refused two held spans stay where B typed them (unwrap, box, gc off, ids 1,2,3)",
+      "a local relocation of what A composed in, over a held insertion, is refused two held spans stay where B typed them (unwrap, box, gc off, ids 3,2,1)",
+      "a local relocation of what A composed in, over a held insertion, is refused two held spans stay where B typed them (unwrap, box, gc on, ids 1,2,3)",
+      "a local relocation of what A composed in, over a held insertion, is refused two held spans stay where B typed them (unwrap, box, gc on, ids 3,2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRefusesRelocationShapes.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "held text merged into the text before it by an unwrap the unwrap is refused, with A's delete of the held text: R and B's bold stay in the container (gc off, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with A's delete of the held text: R and B's bold stay in the container (gc off, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with A's delete of the held text: R and B's bold stay in the container (gc on, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with A's delete of the held text: R and B's bold stay in the container (gc on, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with A's delete of the held text: R stay in the container (gc off, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with A's delete of the held text: R stay in the container (gc off, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with A's delete of the held text: R stay in the container (gc on, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with A's delete of the held text: R stay in the container (gc on, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with no edit: R and B's bold stay in the container (gc off, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with no edit: R and B's bold stay in the container (gc off, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with no edit: R and B's bold stay in the container (gc on, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with no edit: R and B's bold stay in the container (gc on, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with no edit: R stay in the container (gc off, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with no edit: R stay in the container (gc off, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with no edit: R stay in the container (gc on, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap is refused, with no edit: R stay in the container (gc on, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap with A's append of the held text is written, the typing kept (gc off, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap with A's append of the held text is written, the typing kept (gc off, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap with A's append of the held text is written, the typing kept (gc on, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap with A's append of the held text is written, the typing kept (gc on, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap with A's replace of the held text is written, the typing kept (gc off, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap with A's replace of the held text is written, the typing kept (gc off, ids 3,2,1)",
+      "held text merged into the text before it by an unwrap the unwrap with A's replace of the held text is written, the typing kept (gc on, ids 1,2,3)",
+      "held text merged into the text before it by an unwrap the unwrap with A's replace of the held text is written, the typing kept (gc on, ids 3,2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRefusesRelocationWithLocalEdits.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "local edits in the same update as a relocation under a hold the relocation with A's edit of the text composed in is refused: R is kept, the relocation and the edit are undone (delete, unwrap, gc off, ids 1,2,3)",
+      "local edits in the same update as a relocation under a hold the relocation with A's edit of the text composed in is refused: R is kept, the relocation and the edit are undone (delete, unwrap, gc off, ids 3,2,1)",
+      "local edits in the same update as a relocation under a hold the relocation with A's edit of the text composed in is refused: R is kept, the relocation and the edit are undone (delete, unwrap, gc on, ids 1,2,3)",
+      "local edits in the same update as a relocation under a hold the relocation with A's edit of the text composed in is refused: R is kept, the relocation and the edit are undone (delete, unwrap, gc on, ids 3,2,1)",
+      "local edits in the same update as a relocation under a hold the relocation with A's edit of the text composed in is refused: R is kept, the relocation and the edit are undone (format, unwrap, gc off, ids 1,2,3)",
+      "local edits in the same update as a relocation under a hold the relocation with A's edit of the text composed in is refused: R is kept, the relocation and the edit are undone (format, unwrap, gc off, ids 3,2,1)",
+      "local edits in the same update as a relocation under a hold the relocation with A's edit of the text composed in is refused: R is kept, the relocation and the edit are undone (format, unwrap, gc on, ids 1,2,3)",
+      "local edits in the same update as a relocation under a hold the relocation with A's edit of the text composed in is refused: R is kept, the relocation and the edit are undone (format, unwrap, gc on, ids 3,2,1)",
+      "local edits in the same update as a relocation under a hold the relocation with A's typing in the text composed in is written: the typing is kept and every peer agrees (append, unwrap, gc off, ids 1,2,3)",
+      "local edits in the same update as a relocation under a hold the relocation with A's typing in the text composed in is written: the typing is kept and every peer agrees (append, unwrap, gc off, ids 3,2,1)",
+      "local edits in the same update as a relocation under a hold the relocation with A's typing in the text composed in is written: the typing is kept and every peer agrees (append, unwrap, gc on, ids 1,2,3)",
+      "local edits in the same update as a relocation under a hold the relocation with A's typing in the text composed in is written: the typing is kept and every peer agrees (append, unwrap, gc on, ids 3,2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRefusesRelocationWithShownContent.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "a relocation under a hold with other content in the container composed in the container composed in also holds an inline decorator the editor shows: refused, R kept (unwrap, gc off, ids 1,2,3)",
+      "a relocation under a hold with other content in the container composed in the container composed in also holds an inline decorator the editor shows: refused, R kept (unwrap, gc off, ids 3,2,1)",
+      "a relocation under a hold with other content in the container composed in the container composed in also holds an inline decorator the editor shows: refused, R kept (unwrap, gc on, ids 1,2,3)",
+      "a relocation under a hold with other content in the container composed in the container composed in also holds an inline decorator the editor shows: refused, R kept (unwrap, gc on, ids 3,2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRefusesUnwrapMergingHeldText.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "an unwrap under a hold that merges the composed text into a survivor the unwrap that merges the composed text into the text before it is refused: R and B's bold stay in the container (R and B's bold, gc off, ids 1,2,3)",
+      "an unwrap under a hold that merges the composed text into a survivor the unwrap that merges the composed text into the text before it is refused: R and B's bold stay in the container (R and B's bold, gc off, ids 3,2,1)",
+      "an unwrap under a hold that merges the composed text into a survivor the unwrap that merges the composed text into the text before it is refused: R and B's bold stay in the container (R and B's bold, gc on, ids 1,2,3)",
+      "an unwrap under a hold that merges the composed text into a survivor the unwrap that merges the composed text into the text before it is refused: R and B's bold stay in the container (R and B's bold, gc on, ids 3,2,1)",
+      "an unwrap under a hold that merges the composed text into a survivor the unwrap that merges the composed text into the text before it is refused: R stay in the container (R, gc off, ids 1,2,3)",
+      "an unwrap under a hold that merges the composed text into a survivor the unwrap that merges the composed text into the text before it is refused: R stay in the container (R, gc off, ids 3,2,1)",
+      "an unwrap under a hold that merges the composed text into a survivor the unwrap that merges the composed text into the text before it is refused: R stay in the container (R, gc on, ids 1,2,3)",
+      "an unwrap under a hold that merges the composed text into a survivor the unwrap that merges the composed text into the text before it is refused: R stay in the container (R, gc on, ids 3,2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/ComposeHoldRestyledLineTransform.test.ts",
+    "reason": "representation: expectations written for inline list items (tree strings, stored shapes, goldens, a head holding no NodeState/block id)",
+    "tests": [
+      "a autolink typed with an input method while a collaborator makes its line a list item is stored as a autolink when the composition ends, as on main (transform on every client, gc off, ids 1,2)",
+      "a autolink typed with an input method while a collaborator makes its line a list item is stored as a autolink when the composition ends, as on main (transform on every client, gc off, ids 2,1)",
+      "a autolink typed with an input method while a collaborator makes its line a list item is stored as a autolink when the composition ends, as on main (transform on every client, gc on, ids 1,2)",
+      "a autolink typed with an input method while a collaborator makes its line a list item is stored as a autolink when the composition ends, as on main (transform on every client, gc on, ids 2,1)",
+      "a autolink typed with an input method while a collaborator makes its line a list item is stored as a autolink when the composition ends, as on main (transform on the composing client, gc off, ids 1,2)",
+      "a autolink typed with an input method while a collaborator makes its line a list item is stored as a autolink when the composition ends, as on main (transform on the composing client, gc off, ids 2,1)",
+      "a autolink typed with an input method while a collaborator makes its line a list item is stored as a autolink when the composition ends, as on main (transform on the composing client, gc on, ids 1,2)",
+      "a autolink typed with an input method while a collaborator makes its line a list item is stored as a autolink when the composition ends, as on main (transform on the composing client, gc on, ids 2,1)",
+      "a hashtag typed with an input method while a collaborator makes its line a list item is stored as a hashtag when the composition ends, as on main (transform on every client, gc off, ids 1,2)",
+      "a hashtag typed with an input method while a collaborator makes its line a list item is stored as a hashtag when the composition ends, as on main (transform on every client, gc off, ids 2,1)",
+      "a hashtag typed with an input method while a collaborator makes its line a list item is stored as a hashtag when the composition ends, as on main (transform on every client, gc on, ids 1,2)",
+      "a hashtag typed with an input method while a collaborator makes its line a list item is stored as a hashtag when the composition ends, as on main (transform on every client, gc on, ids 2,1)",
+      "a hashtag typed with an input method while a collaborator makes its line a list item is stored as a hashtag when the composition ends, as on main (transform on the composing client, gc off, ids 1,2)",
+      "a hashtag typed with an input method while a collaborator makes its line a list item is stored as a hashtag when the composition ends, as on main (transform on the composing client, gc off, ids 2,1)",
+      "a hashtag typed with an input method while a collaborator makes its line a list item is stored as a hashtag when the composition ends, as on main (transform on the composing client, gc on, ids 1,2)",
+      "a hashtag typed with an input method while a collaborator makes its line a list item is stored as a hashtag when the composition ends, as on main (transform on the composing client, gc on, ids 2,1)"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/Composition.test.ts",
+    "reason": "test mode artifact: test navigation or setup that assumes an item holds its text directly, or bypasses the replacement",
+    "tests": [
+      "R-2: a peer centers the line A composes in, then a read regroups the lines around it the line shows the alignment when the composition ends, not before (ids 1,2)",
+      "R-2: a peer centers the line A composes in, then a read regroups the lines around it the line shows the alignment when the composition ends, not before (ids 2,1)",
+      "S8-6: BlockIdExtension preserves pasted block NodeState across composition release S8-6: pasted block ids agree with own-document readers and peers through following edits"
+    ]
+  },
+  {
+    "file": "packages/lexical-y/src/__tests__/unit/regressions/WrapperIds.test.ts",
+    "reason": "representation: expectations written for inline list items (tree strings, stored shapes, goldens, a head holding no NodeState/block id)",
+    "tests": [
+      "every block, client ids 1 and 2 a document written without block ids: readers derive ids for the identified blocks only, the same on every reader",
+      "every block, client ids 1 and 2 a nested list in the document before the others open it: every reader shows the author's ids",
+      "every block, client ids 1 and 2 a peer inserts a wrapper item into a shared list: every peer and a fresh reader show the same ids, and only identified blocks have one",
+      "every block, client ids 1 and 2 undo and redo of an inserted wrapper item keep every client equal",
+      "every block, client ids 1 and 2 undo and redo of an item added before a nested list's first item keep every client equal",
+      "every block, client ids 2 and 1 a document written without block ids: readers derive ids for the identified blocks only, the same on every reader",
+      "every block, client ids 2 and 1 a nested list in the document before the others open it: every reader shows the author's ids",
+      "every block, client ids 2 and 1 a peer inserts a wrapper item into a shared list: every peer and a fresh reader show the same ids, and only identified blocks have one",
+      "every block, client ids 2 and 1 undo and redo of an inserted wrapper item keep every client equal",
+      "every block, client ids 2 and 1 undo and redo of an item added before a nested list's first item keep every client equal"
+    ]
+  }
+]

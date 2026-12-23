@@ -63,8 +63,7 @@ import ImageResizer from '../ui/ImageResizer';
 import {$isCaptionEditorEmpty, $isImageNode} from './ImageNode';
 
 type ImageStatus =
-  | {error: true}
-  | {error: false; width: number; height: number};
+  {error: true} | {error: false; width: number; height: number};
 
 const imageCache = new Map<string, Promise<ImageStatus> | ImageStatus>();
 

@@ -204,7 +204,7 @@ describe('public package.json audits (`pnpm run update-packages` to fix most iss
         test.each(exportsEntries)(
           'exports["%s"] redirects sub-minimum TypeScript before the "types" condition',
           (_subpath, entry) => {
-            for (const group of [entry, entry.browser]) {
+            for (const group of [entry, entry.browser, entry.workerd]) {
               if (!group) {
                 continue;
               }
@@ -214,6 +214,25 @@ describe('public package.json audits (`pnpm run update-packages` to fix most iss
               // `types` so it wins for the (old) versions it matches.
               expect(keys.indexOf(TYPESCRIPT_TOO_OLD_CONDITION)).toBe(
                 keys.indexOf('types') - 1,
+              );
+            }
+          },
+        );
+        test.each(
+          exportsEntries.filter(([, entry]) => entry.browser || entry.workerd),
+        )(
+          'exports["%s"] resolves workerd to the non-browser build',
+          (_subpath, entry) => {
+            const {browser, source: _source, workerd, ...conditions} = entry;
+            const keys = Object.keys(entry);
+            expect(browser).toBeDefined();
+            expect(workerd).toEqual(conditions);
+            expect(keys.indexOf('workerd')).toBeLessThan(
+              keys.indexOf('browser'),
+            );
+            if (keys.includes('source')) {
+              expect(keys.indexOf('source')).toBeLessThan(
+                keys.indexOf('workerd'),
               );
             }
           },

@@ -67,7 +67,7 @@ import {
 // it imports exports the factory, not the functions.
 export {getGeneratedJSON};
 
-const prettierConfig = prettier.resolveConfig(__filename);
+let prettierConfig: ReturnType<typeof prettier.resolveConfig> | undefined;
 
 type TestEnv = {
   readonly container: HTMLDivElement;
@@ -658,6 +658,7 @@ export function expectHtmlToBeEqual(actual: string, expected: string): void {
 }
 
 export function prettifyHtml(s: string): string {
+  prettierConfig ??= prettier.resolveConfig(__filename) ?? {};
   return prettier.format(s.replace(/\n/g, ''), {
     ...prettierConfig,
     parser: 'html',

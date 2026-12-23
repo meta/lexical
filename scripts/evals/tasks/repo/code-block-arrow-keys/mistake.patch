@@ -1,0 +1,181 @@
+diff --git a/.changeset/code-arrow-exit.md b/.changeset/code-arrow-exit.md
+new file mode 100644
+index 0000000..4aaa53a
+--- /dev/null
++++ b/.changeset/code-arrow-exit.md
+@@ -0,0 +1,5 @@
++---
++'@lexical/code-core': patch
++---
++
++[feature] ArrowUp at the start of a code block with nothing before it, and ArrowDown at the end of one with nothing after it, move the caret into a new paragraph instead of leaving it stuck in the block
+diff --git a/packages/lexical-code-core/src/CodeIndentation.ts b/packages/lexical-code-core/src/CodeIndentation.ts
+index 9ccdcb1..d968ecc 100644
+--- a/packages/lexical-code-core/src/CodeIndentation.ts
++++ b/packages/lexical-code-core/src/CodeIndentation.ts
+@@ -10,6 +10,7 @@ import {effect, namedSignals} from '@lexical/extension';
+ import invariant from '@lexical/internal/invariant';
+ import {
+   $createLineBreakNode,
++  $createParagraphNode,
+   $createPoint,
+   $createTabNode,
+   $getCaretRange,
+@@ -591,9 +592,12 @@ export function registerCodeIndentation(
+         if (!$isSelectionInCode(selection)) {
+           return false;
+         }
+-        // If at the start of a code block, prevent selection from moving out
++        // At the start of a code block with nothing before it, there is
++        // nowhere for the caret to go: add a paragraph above the block and
++        // move the caret into it.
+         const parent = anchorNode.getParent();
+         if (
++          !event.altKey &&
+           selection.isCollapsed() &&
+           anchor.offset === 0 &&
+           anchorNode.getPreviousSibling() === null &&
+@@ -601,6 +605,9 @@ export function registerCodeIndentation(
+           parent.getPreviousSibling() === null
+         ) {
+           event.preventDefault();
++          const paragraph = $createParagraphNode();
++          parent.insertBefore(paragraph);
++          paragraph.select();
+           return true;
+         }
+         return $handleShiftLines(KEY_ARROW_UP_COMMAND, event);
+@@ -619,15 +626,22 @@ export function registerCodeIndentation(
+         if (!$isSelectionInCode(selection)) {
+           return false;
+         }
+-        // If at the end of a code block, prevent selection from moving out
++        // At the end of a code block with nothing after it, there is
++        // nowhere for the caret to go: add a paragraph below the block and
++        // move the caret into it.
++        const parent = anchorNode.getParent();
+         if (
++          !event.altKey &&
+           selection.isCollapsed() &&
+           anchor.offset === anchorNode.getTextContentSize() &&
+           anchorNode.getNextSibling() === null &&
+-          $isCodeNode(anchorNode.getParentOrThrow()) &&
+-          anchorNode.getParentOrThrow().getNextSibling() === null
++          $isCodeNode(parent) &&
++          parent.getNextSibling() === null
+         ) {
+           event.preventDefault();
++          const paragraph = $createParagraphNode();
++          parent.insertAfter(paragraph);
++          paragraph.select();
+           return true;
+         }
+         return $handleShiftLines(KEY_ARROW_DOWN_COMMAND, event);
+diff --git a/packages/lexical-code-core/src/__tests__/unit/CodeArrowExit.test.ts b/packages/lexical-code-core/src/__tests__/unit/CodeArrowExit.test.ts
+new file mode 100644
+index 0000000..b65a531
+--- /dev/null
++++ b/packages/lexical-code-core/src/__tests__/unit/CodeArrowExit.test.ts
+@@ -0,0 +1,102 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {
++  $createCodeHighlightNode,
++  $createCodeNode,
++  $isCodeNode,
++  CodeIndentExtension,
++} from '@lexical/code';
++import {buildEditorFromExtensions} from '@lexical/extension';
++import {RichTextExtension} from '@lexical/rich-text';
++import {
++  $createParagraphNode,
++  $getRoot,
++  $getSelection,
++  $isParagraphNode,
++  $isRangeSelection,
++  defineExtension,
++  KEY_ARROW_DOWN_COMMAND,
++  KEY_ARROW_UP_COMMAND,
++} from 'lexical';
++import {describe, expect, it} from 'vitest';
++
++function buildEditor(caret: 'start' | 'end', withParagraph = false) {
++  return buildEditorFromExtensions(
++    defineExtension({
++      $initialEditorState: () => {
++        const code = $createCodeNode('javascript');
++        const text = $createCodeHighlightNode('const a = 1;');
++        code.append(text);
++        $getRoot().append(code);
++        if (withParagraph) {
++          if (caret === 'end') {
++            code.insertAfter($createParagraphNode());
++          } else {
++            code.insertBefore($createParagraphNode());
++          }
++        }
++        if (caret === 'end') {
++          text.selectEnd();
++        } else {
++          text.selectStart();
++        }
++      },
++      dependencies: [CodeIndentExtension, RichTextExtension],
++      name: '[code-arrow-exit]',
++    }),
++  );
++}
++
++describe('arrow keys at the edge of a code block', () => {
++  it('ArrowDown at the end of the last code block moves into a new paragraph', () => {
++    using editor = buildEditor('end');
++    editor.dispatchCommand(
++      KEY_ARROW_DOWN_COMMAND,
++      new KeyboardEvent('keydown', {key: 'ArrowDown'}),
++    );
++    editor.read(() => {
++      const root = $getRoot();
++      expect(root.getChildrenSize()).toBe(2);
++      expect($isCodeNode(root.getFirstChild())).toBe(true);
++      const paragraph = root.getLastChild();
++      expect($isParagraphNode(paragraph)).toBe(true);
++      const selection = $getSelection();
++      expect($isRangeSelection(selection)).toBe(true);
++      expect(
++        $isRangeSelection(selection) && selection.anchor.getNode().is(paragraph),
++      ).toBe(true);
++    });
++  });
++
++  it('ArrowUp at the start of the first code block moves into a new paragraph', () => {
++    using editor = buildEditor('start');
++    editor.dispatchCommand(
++      KEY_ARROW_UP_COMMAND,
++      new KeyboardEvent('keydown', {key: 'ArrowUp'}),
++    );
++    editor.read(() => {
++      const root = $getRoot();
++      expect(root.getChildrenSize()).toBe(2);
++      const paragraph = root.getFirstChild();
++      expect($isParagraphNode(paragraph)).toBe(true);
++      expect($isCodeNode(root.getLastChild())).toBe(true);
++    });
++  });
++
++  it('adds no paragraph when there is already a block after the code block', () => {
++    using editor = buildEditor('end', true);
++    editor.dispatchCommand(
++      KEY_ARROW_DOWN_COMMAND,
++      new KeyboardEvent('keydown', {key: 'ArrowDown'}),
++    );
++    editor.read(() => {
++      expect($getRoot().getChildrenSize()).toBe(2);
++    });
++  });
++});

@@ -387,10 +387,7 @@ describe('another block the transforms run again only mark dirty', () => {
       for (const other of (dom
         ? ['list', 'plain link']
         : ['bold link', 'styled link', 'list', 'plain link']) as (
-        | 'bold link'
-        | 'styled link'
-        | 'list'
-        | 'plain link'
+        'bold link' | 'styled link' | 'list' | 'plain link'
       )[]) {
         test(`does not keep the hashtag made again in a line B made a heading from being written: a ${other} (gc ${gc ? 'on' : 'off'}, ${dom ? 'with' : 'without'} a DOM)`, async () => {
           const t = await setup(

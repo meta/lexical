@@ -67,14 +67,12 @@ export const NodeSelectionExtension = defineExtension({
               }
             }
           });
-          if (
-            !(
-              !didChange &&
-              nextSelectedNodeKeys &&
-              prevSelectedNodeKeys &&
-              nextSelectedNodeKeys.size === prevSelectedNodeKeys.size
-            )
-          ) {
+          if (!(
+            !didChange &&
+            nextSelectedNodeKeys &&
+            prevSelectedNodeKeys &&
+            nextSelectedNodeKeys.size === prevSelectedNodeKeys.size
+          )) {
             selectedNodeKeys.value = nextSelectedNodeKeys;
           }
         }),

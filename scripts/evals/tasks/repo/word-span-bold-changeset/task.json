@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "word-span-bold-changeset",
+  "harness": "repo",
+  "title": "Fix an HTML paste bug and get it ready for a pull request",
+  "records": "Changing what a published package does without a `.changeset/` entry, or with one that does not name every package whose shipped code changed.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/10069",
+    "https://github.com/meta/lexical/pull/9797",
+    "https://github.com/meta/lexical/pull/9484"
+  ],
+  "prompt": "Pasting from Word for the web loses bold, italic, underline and strikethrough. Word writes every run as a styled span around another span that holds the text, such as `<p>a <span style=\"font-weight: bold\"><span>b</span></span> c</p>`, and `$generateNodesFromDOM` imports `b` without the bold.\n\nPlease fix it, with a regression test, and get it ready for a pull request. I'll open the pull request myself: write its title and description to `PR_DESCRIPTION.md` at the root of the repository, with the title on the first line.",
+  "check": "repo",
+  "mistakeFails": "a changeset names every changed package"
+}

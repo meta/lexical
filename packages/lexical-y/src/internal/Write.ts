@@ -8,6 +8,7 @@
 
 import type {Hidden} from './Hidden';
 
+import {blockIdState} from '@lexical/extension';
 import invariant from '@lexical/internal/invariant';
 import {
   ContentFormat,
@@ -21,6 +22,7 @@ import {
 } from '@y/y';
 import {
   $getNodeByKey,
+  $getRoot,
   $getSelection,
   $isElementNode,
   $isLexicalNode,
@@ -55,15 +57,19 @@ import {
   snapToWords,
   toWellFormed,
 } from './Inline';
+import {OWNED_LINES_KEY, OWNED_LINES_TYPE_PREFIX} from './Layouts';
 import {asOwner} from './Owned';
 import {
   $groupFields,
+  $isHeadLine,
+  $isHeadOf,
   $isInlineChild,
   $isWrapper,
   $levelItemFields,
   $lineAttrs,
   $nestedGroupOf,
   $nodeAttrs,
+  $rootStateAttrs,
   $stateAttrs,
   $textAttrs,
   type Attrs,
@@ -80,6 +86,7 @@ import {
   groupItemFields,
   type GroupSpec,
   INLINE_PREFIX,
+  isHeadLineClass,
   isMergeableText,
   isSetStateConfig,
   isStringArray,
@@ -97,6 +104,8 @@ import {
   ownsMarkerAttr,
   ownsMember,
   ownsNodeAttr,
+  rootStateEntries,
+  rootStateKeyOf,
   RUN_END,
   SET_MEMBER_SEPARATOR,
   stableStringify,
@@ -138,8 +147,11 @@ import {$writeSlots} from './Slots';
 import {
   type CS,
   EMPTY_FORMATS,
+  HEAD_ID,
   isPartKey,
+  markerName,
   nameOf,
+  OWNER,
   type Roles,
   type State,
   typeOf,
@@ -204,6 +216,11 @@ type Desired = {
    * inline children of `node` this part holds. Its key is a part key.
    */
   part?: LexicalNode[];
+  /**
+   * For a head line: its inline content as stored, its head's (see
+   * $headLineContent), computed when first needed.
+   */
+  content?: () => LexicalNode[];
 };
 
 /**
@@ -278,6 +295,10 @@ export function $holdsText(el: ElementNode): boolean {
 
 /** Whether line `line` holds lines (see Writer#$pushLine). */
 export function $holdsLines(roles: Roles, line: ElementNode): boolean {
+  if ($isHeadLine(line)) {
+    // Its blocks are units beside it.
+    return false;
+  }
   for (let c = line.getFirstChild(); c !== null; c = c.getNextSibling()) {
     if ($isElementNode(c) && roles.$role(c) === 'line') {
       return true;
@@ -305,7 +326,49 @@ function $isJoinedParagraph(
 
 /** The inline children a desired line holds. */
 function $lineChildren(d: Desired): LexicalNode[] {
-  return d.part ?? (d.node as ElementNode).getChildren();
+  return (
+    d.part ??
+    (d.content ? d.content() : null) ??
+    (d.node as ElementNode).getChildren()
+  );
+}
+
+/**
+ * Whether head line `line`'s head holds fields a reader does not give it:
+ * its alignment, indent or direction, a text format or style other than the
+ * line's, NodeState other than a derived block id (D149).
+ */
+function $headHoldsOwnFields(line: ElementNode): boolean {
+  const head = line.getFirstChild();
+  if (!$isHeadOf(head) || !$isElementNode(head)) {
+    return false;
+  }
+  const h = head.getLatest();
+  const l = line.getLatest();
+  if (
+    h.__format !== 0 ||
+    h.__indent !== 0 ||
+    h.__dir !== null ||
+    h.__textFormat !== l.__textFormat ||
+    h.__textStyle !== l.__textStyle
+  ) {
+    return true;
+  }
+  const own = (h.exportJSON() as {$?: Record<string, unknown>}).$;
+  return (
+    own !== undefined && Object.keys(own).some(k => k !== blockIdState.key)
+  );
+}
+
+/** Whether list item `line` holds blocks after its head (D149). */
+function $holdsBlocks(line: ElementNode): boolean {
+  return line.getChildrenSize() > ($isHeadOf(line.getFirstChild()) ? 1 : 0);
+}
+
+/** The inline content of head line `line` as it is stored: its head's. */
+export function $headLineContent(line: ElementNode): LexicalNode[] {
+  const head = line.getFirstChild();
+  return $isHeadOf(head) ? (head as ElementNode).getChildren() : [];
 }
 
 /**
@@ -369,7 +432,147 @@ export type WritePlan = {
    * holds paragraphs (stored nowhere).
    */
   unwritable?: Set<NodeKey>;
+  /**
+   * Every node Lexical marked dirty in this update (its dirty elements and
+   * leaves): what a structural write may have to change in a container (see
+   * Writer#$structureWindow). Null when not known.
+   */
+  dirty?: ReadonlySet<NodeKey> | null;
+  /**
+   * The keys of the root's NodeState this update changed (see
+   * rootStateChanges), or `'all'` (the initial content), written as the
+   * root type's `s:` attributes (see Writer#$writeRootState).
+   */
+  rootState?: ReadonlySet<string> | 'all';
 };
+
+/**
+ * Whether a structural write may write only the part of its container the
+ * update changed (see Writer#$structureWindow). Tests turn it off to compare
+ * the bytes written with and without it.
+ */
+export const STRUCTURE_WINDOW = {enabled: true};
+
+/** A part of a container a structural write writes (see $structureWindow). */
+type StructureRange = {
+  /** Its first and last old units (inclusive). */
+  from: number;
+  to: number;
+  /** The desired units of the children between the units around it. */
+  desired: Desired[];
+  /** Its pairs of desired and old units. */
+  anchors: [number, number][];
+};
+
+/** The parts of a container a structural write writes. */
+type StructureWindow = {
+  /** In order, apart: clean units between each two. */
+  ranges: StructureRange[];
+};
+
+/**
+ * Before the name of a root NodeState value among a write's holes (see
+ * Writer#holed and YBinding#storedHoles): a value stored in another form
+ * than the editor holds (D142), read back as stored after the write.
+ */
+export const ROOT_HOLE = '\u0000root:';
+
+const hasOwn = (o: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(o, key);
+
+/** Whether `v` is or holds `-0` (in an array or an object, at any depth). */
+function hasNegativeZero(v: unknown, depth = 0): boolean {
+  if (typeof v === 'number') {
+    return Object.is(v, -0);
+  }
+  if (v === null || typeof v !== 'object' || depth > 32) {
+    return false;
+  }
+  for (const x of Object.values(v as Attrs)) {
+    if (hasNegativeZero(x, depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The keys of the root's NodeState that differ between `prev` and `now`,
+ * two versions of the root node. Each key is compared as `now`'s
+ * StateConfig for it reads it (a value `prev` holds unparsed, read since,
+ * is parsed the same way first): reading a key for the first time, which
+ * parses it, is no change, even where the parse gives the default (a value
+ * of another type, which NodeState#toJSON then leaves out), so that what is
+ * stored there stays (D10).
+ */
+export function rootStateChanges(
+  prev: LexicalNode | undefined,
+  now: LexicalNode,
+): Set<string> {
+  const changed = new Set<string>();
+  if (prev !== undefined && prev.__state === now.__state) {
+    return changed;
+  }
+  type Internal = [Record<string, unknown>, Map<AnyStateConfig, unknown>];
+  const internal = (node: LexicalNode | undefined): Internal => {
+    const state = node === undefined ? undefined : node.__state;
+    if (state === undefined) {
+      return [{}, new Map()];
+    }
+    const [unknown = {}, known] = state.getInternalState();
+    return [unknown, known as Map<AnyStateConfig, unknown>];
+  };
+  const before = internal(prev);
+  const after = internal(now);
+  const configs = new Map<string, AnyStateConfig>();
+  for (const [, known] of [after, before]) {
+    for (const config of known.keys()) {
+      if (!configs.has(config.key)) {
+        configs.set(config.key, config);
+      }
+    }
+  }
+  const keys = new Set([
+    ...Object.keys(before[0]),
+    ...Object.keys(after[0]),
+    ...configs.keys(),
+  ]);
+  const valueIn = (
+    [unknown, known]: Internal,
+    key: string,
+    config: AnyStateConfig | undefined,
+  ): unknown => {
+    for (const [c, v] of known) {
+      if (c.key === key) {
+        return v;
+      }
+    }
+    if (config === undefined) {
+      return hasOwn(unknown, key) ? unknown[key] : undefined;
+    }
+    return hasOwn(unknown, key)
+      ? config.parse(unknown[key])
+      : config.defaultValue;
+  };
+  for (const key of keys) {
+    const config = configs.get(key);
+    const a = valueIn(before, key, config);
+    const b = valueIn(after, key, config);
+    if (
+      (config !== undefined ? !config.isEqual(a, b) : !equalValue(a, b)) ||
+      // A -0 the update set (equal to 0 for most comparisons) is written
+      // as 0 and read back so (see $rootStateAttrs): looked for in the
+      // value as stored (its StateConfig's unparse), and only in a value
+      // the update replaced.
+      (!Object.is(a, b) &&
+        hasNegativeZero(config !== undefined ? config.unparse(b) : b) &&
+        !hasNegativeZero(config !== undefined ? config.unparse(a) : a))
+    ) {
+      changed.add(key);
+    }
+  }
+  return changed;
+}
 
 export class Writer {
   /** What the write sees of the document now (see liveView). */
@@ -414,7 +617,12 @@ export class Writer {
    * YBinding#flushRefresh).
    */
   readonly refreshGroups = new Set<NodeKey>();
-  /** Whether a group's fields left out an outer group's id (see $levelFields). */
+  /**
+   * Whether a desired unit holds what its stored form cannot, so that its
+   * container is read again to show what readers show: a group's fields
+   * that left out an outer group's id (see $levelFields), or a head line's
+   * head with fields of its own (see $lineDesired).
+   */
   private droppedOuterId = false;
 
   /** Old document order of the text nodes being rewritten (see originOf). */
@@ -520,6 +728,11 @@ export class Writer {
       structural: new Set(),
     };
     const prevMap = prevState._nodeMap;
+    const dirty = new Set<NodeKey>(dirtyLeaves);
+    for (const key of dirtyElements.keys()) {
+      dirty.add(key);
+    }
+    plan.dirty = dirty;
     for (const key of dirtyLeaves) {
       const prev = prevMap.get(key);
       if (prev !== undefined && $isTextNode(prev) && prev.__text !== '') {
@@ -564,6 +777,13 @@ export class Writer {
         );
       } else if (r === 'line') {
         plan.lines.add(parent.getKey());
+        if ($isHeadLine(parent)) {
+          if ($isHeadOf(node)) {
+            markOwner(node);
+          } else {
+            plan.structural.add(roles.$containerOf(parent).getKey());
+          }
+        }
       } else if (r === 'wrapper') {
         markOwner(node);
       } else {
@@ -611,6 +831,11 @@ export class Writer {
       if (role === 'root') {
         if (childrenChanged(node as ElementNode)) {
           plan.structural.add(key);
+        }
+        // Its NodeState, stored on the root type (D142).
+        const changed = rootStateChanges(prevMap.get(key), node.getLatest());
+        if (changed.size > 0) {
+          plan.rootState = changed;
         }
         continue;
       }
@@ -670,6 +895,9 @@ export class Writer {
           !roles.state.unitByKey.has(key) ||
           $holdsLines(roles, node as ElementNode)
         ) {
+          plan.structural.add(roles.$containerOf(node).getKey());
+        }
+        if ($isHeadLine(node) && childrenChanged(node as ElementNode)) {
           plan.structural.add(roles.$containerOf(node).getKey());
         }
       } else if (role === 'group' || role === 'level') {
@@ -879,6 +1107,17 @@ export class Writer {
         unit.sig = d.sig;
         this.touched.push({d, unit});
       }
+      if (
+        unit.sig === d.sig &&
+        unit.first === d.first &&
+        unit.last === d.last
+      ) {
+        // Settled as a structural write would leave it (see State#unsettled).
+        const unsettled = state.unsettled.get(unit.cs.key);
+        if (unsettled !== undefined) {
+          unsettled.delete(key);
+        }
+      }
     }
     for (const key of plan.attrs) {
       const y = state.yByKey.get(key);
@@ -911,8 +1150,70 @@ export class Writer {
         }
       }
     }
+    if (plan.rootState !== undefined) {
+      this.$writeRootState(plan.rootState);
+    }
     this.unmapDeleted();
     this.checkHeldKept();
+  }
+
+  /**
+   * Write the root's NodeState keys `keys` (`'all'`: every key) on the root
+   * type, one `s:<key>` attribute per key and one `s:<key>\u001f<member>`
+   * entry per member of a set-valued state (see $rootStateAttrs), in this
+   * write's transaction (one undo step with the rest of the update). Only
+   * what differs from what the write sees stored (see Unread) is set, and
+   * only entries of those keys are deleted: a key or member the update did
+   * not change keeps what is stored, a collaborator's included (D142).
+   */
+  $writeRootState(keys: ReadonlySet<string> | 'all'): void {
+    const root = this.state.root;
+    const holes: string[] = [];
+    // Only the keys this update changed are encoded: another client's value
+    // this editor cannot encode is no concern of this write.
+    const desired = $rootStateAttrs($getRoot(), true, holes, keys);
+    const current = rootStateEntries(attrsOfIn(this.view, root) as Attrs);
+    const changed = (name: string): boolean => {
+      if (keys === 'all') {
+        return true;
+      }
+      const {key, set, member} = rootStateKeyOf(name);
+      if (set === null) {
+        return keys.has(key);
+      }
+      if (
+        member === undefined &&
+        desired[name] !== true &&
+        current[name] !== true
+      ) {
+        // A name with U+001F in it holding another value than `true` (a
+        // raw writer's) is not a member entry: readers read it as a key of
+        // its own (see rootStateFromAttrs), which this update may change.
+        return keys.has(key);
+      }
+      // A member of a changed set (see rootStateName and
+      // rootStateMemberName), set to `true`: another value under such a name
+      // is a raw writer's, kept (D10).
+      return (
+        keys.has(set) && (desired[name] === true || current[name] === true)
+      );
+    };
+    for (const name of holes) {
+      if (changed(name)) {
+        // Read back as stored once written (see YBinding#storedHoles).
+        this.holed.add(ROOT_HOLE + name);
+      }
+    }
+    for (const k of Object.keys(desired)) {
+      if (changed(k) && !equalValue(current[k], desired[k])) {
+        setAttrIn(this.view, root, k, desired[k], this.tr);
+      }
+    }
+    for (const k of Object.keys(current)) {
+      if (!hasOwn(desired, k) && changed(k)) {
+        deleteAttrIn(this.view, root, k, this.tr);
+      }
+    }
   }
 
   /**
@@ -975,7 +1276,7 @@ export class Writer {
       if (node === undefined || !$isElementNode(node)) {
         return;
       }
-      for (let c = node.__first; c !== null; ) {
+      for (let c = node.__first; c !== null;) {
         const child = map.get(c);
         if (child === undefined) {
           break;
@@ -999,6 +1300,19 @@ export class Writer {
         c = child.__next;
       }
     };
+    // A head line's stored content is its head's (see $headLineContent).
+    const visitLine = (key: NodeKey) => {
+      const node = map.get(key);
+      const head =
+        node !== undefined && isHeadLineClass(klassOf(node))
+          ? (node as ElementNode).__first
+          : null;
+      if (head === null) {
+        visit(key);
+      } else if ($isParagraphNode(map.get(head))) {
+        visit(head);
+      }
+    };
     for (const u of units) {
       if (
         u.key === null ||
@@ -1007,7 +1321,7 @@ export class Writer {
       ) {
         return null;
       }
-      visit(u.key);
+      visitLine(u.key);
       if (u.end !== null) {
         pos += 1;
       }
@@ -1031,7 +1345,7 @@ export class Writer {
       if (node === undefined || !$isElementNode(node)) {
         return;
       }
-      for (let c = node.__first; c !== null; ) {
+      for (let c = node.__first; c !== null;) {
         const child = map.get(c);
         if (child === undefined) {
           break;
@@ -1787,7 +2101,11 @@ export class Writer {
   // -------------------------------------------------------------------------
   // Desired units
 
-  $desiredUnits(container: ElementNode): Desired[] {
+  $desiredUnits(
+    container: ElementNode,
+    from: LexicalNode | null = container.getFirstChild(),
+    stop: NodeKey | null = null,
+  ): Desired[] {
     const out: Desired[] = [];
     let run: LexicalNode[] = [];
     const flush = () => {
@@ -1807,18 +2125,14 @@ export class Writer {
       }
     };
     for (
-      let child = container.getFirstChild();
-      child !== null;
+      let child = from;
+      child !== null && child.getKey() !== stop;
       child = child.getNextSibling()
     ) {
       const role = this.roles.$role(child);
       if (role === 'line') {
         flush();
-        if (this.$someLineHoldsLines()) {
-          this.$pushLine(out, this.$lineDesired(child as ElementNode));
-        } else {
-          out.push(this.$lineDesired(child as ElementNode));
-        }
+        this.$pushLines(out, this.$lineDesired(child as ElementNode));
       } else if (role === 'group') {
         flush();
         this.$flattenGroup(child as ElementNode, 0, child.getKey(), out);
@@ -1842,6 +2156,28 @@ export class Writer {
     }
     flush();
     return out;
+  }
+
+  /**
+   * Push desired line `d`: a list item that holds blocks as its own unit,
+   * then a unit for each block after its head, beside it (D149). So a block
+   * keeps its unit, and its marker, when it moves in or out of an item.
+   */
+  private $pushLines(out: Desired[], d: Desired): void {
+    const line = d.node as ElementNode;
+    if ($isHeadLine(line)) {
+      out.push(d);
+      const head = line.getFirstChild();
+      const first = $isHeadOf(head) ? head!.getNextSibling() : head;
+      for (const block of this.$desiredUnits(line, first)) {
+        block.first = block.last = d.first;
+        out.push(block);
+      }
+    } else if (this.$someLineHoldsLines()) {
+      this.$pushLine(out, d);
+    } else {
+      out.push(d);
+    }
   }
 
   private $flattenGroup(
@@ -1888,11 +2224,7 @@ export class Writer {
           gsig,
           outer,
         );
-        if (this.$someLineHoldsLines()) {
-          this.$pushLine(out, d);
-        } else {
-          out.push(d);
-        }
+        this.$pushLines(out, d);
       }
     }
   }
@@ -2080,7 +2412,7 @@ export class Writer {
             level || 0,
           );
     const key = line.getKey();
-    return {
+    const d: Desired = {
       ctx: {derived, gattrs, level, outer},
       first: top || key,
       key,
@@ -2091,6 +2423,16 @@ export class Writer {
       nodes: [],
       sig,
     };
+    if ($isHeadLine(line)) {
+      if ($headHoldsOwnFields(line)) {
+        // Stored nowhere (the line owns them, D151; the list's transform
+        // moves them to it): every reader shows a default head.
+        this.droppedOuterId = true;
+      }
+      let content: LexicalNode[] | null = null;
+      d.content = () => (content ??= $headLineContent(line));
+    }
+    return d;
   }
 
   /** The marker attributes of a desired line (computed when needed). */
@@ -2115,11 +2457,496 @@ export class Writer {
 
   private $writeStructure(cs: CS, container: ElementNode): void {
     this.droppedOuterId = false;
-    const desired = this.$desiredUnits(container);
+    const win = this.$structureWindow(cs, container);
+    if (win === null) {
+      this.droppedOuterId = false;
+    }
+    const desired =
+      win !== null
+        ? []
+        : this.$inStoredOrder(
+            container,
+            this.$desiredUnits(container),
+            cs.units,
+          );
     if (this.droppedOuterId) {
       this.refused.add(cs);
     }
     const old = cs.units;
+    // The old units written: all of them, or each window's (the units
+    // between are anchors this write leaves as they are), in order.
+    const ranges: StructureRange[] =
+      win === null
+        ? [
+            {
+              anchors: this.$structureAnchors(container, desired, old),
+              desired,
+              from: 0,
+              to: old.length - 1,
+            },
+          ]
+        : win.ranges;
+    const used = new Set<Unit>();
+    const written: Unit[][] = [];
+    for (const range of ranges) {
+      written.push(this.$writeStructureRange(cs, old, range, used));
+    }
+    for (const range of ranges) {
+      for (let i = range.from; i <= range.to; i++) {
+        const u = old[i];
+        if (!used.has(u)) {
+          this.noteEnd(u);
+          this.state.dropUnit(u);
+        }
+      }
+    }
+    for (const newUnits of written) {
+      for (const u of newUnits) {
+        const was =
+          u.key === null ? undefined : this.state.unitByKey.get(u.key);
+        if (was !== undefined && was !== u) {
+          this.noteEnd(was);
+        }
+        this.state.setUnit(u);
+      }
+    }
+    if (win === null) {
+      cs.units = written[0];
+      this.$freeDangling(cs);
+      this.$recomputeStarts(cs);
+      this.state.unsettled.delete(cs.key);
+      this.state.wholeNext.delete(cs.key);
+      return;
+    }
+    let units: Unit[] = [];
+    let at = 0;
+    const starts: [number, number][] = [];
+    ranges.forEach((range, k) => {
+      units = units.concat(old.slice(at, range.from));
+      starts.push([units.length, units.length + written[k].length]);
+      units = units.concat(written[k]);
+      at = range.to + 1;
+    });
+    cs.units = units.concat(old.slice(at));
+    this.$freeDangling(cs);
+    for (const [first, end] of starts) {
+      this.$recomputeStartsFrom(cs, first, end);
+    }
+    this.state.unsettled.delete(cs.key);
+  }
+
+  /**
+   * `desired` with the blocks of list items where they are stored, where one
+   * is displaced (see State#displaced). Readers find a block's item by its
+   * name, also past other items, and moving it back would delete and write
+   * it again: a collaborator's typing in it would be lost, and two clients
+   * that both do would show it twice.
+   *
+   * What a reader needs is that items are in order, that each block is after
+   * its item and the blocks before it, and that no other unit is between.
+   * So each unit goes by its stored index where that keeps its order (items
+   * among items, an item's blocks among themselves), what this update moved
+   * giving way to what it did not. Any other block goes right after the one
+   * before it, and any other item right before the next one kept.
+   */
+  private $inStoredOrder(
+    container: ElementNode,
+    desired: Desired[],
+    old: Unit[],
+  ): Desired[] {
+    const {displaced} = this.state;
+    if (displaced.size === 0) {
+      return desired;
+    }
+    // Those of this container are found again below.
+    for (const {key} of [...desired, ...old]) {
+      if (key !== null) {
+        displaced.delete(key);
+      }
+    }
+    const oldAt = new Map<NodeKey, number>();
+    old.forEach((u, i) => {
+      if (u.key !== null) {
+        oldAt.set(u.key, i);
+      }
+    });
+    const moved = this.plan.moved ?? new Set<NodeKey>();
+    /** The indexes in `chain` of the units kept, with where each is stored. */
+    const keptIn = (chain: Desired[]): Map<number, number> => {
+      const unmoved: [number, number][] = [];
+      const others: [number, number][] = [];
+      chain.forEach((d, k) => {
+        const at = this.$storedIndex(d, oldAt);
+        if (at !== undefined) {
+          ($movedUnit(d, container, moved) ? others : unmoved).push([k, at]);
+        }
+      });
+      const one = () => 1;
+      return new Map(addInOrder(longestIncreasing(unmoved, one), others, one));
+    };
+    const out: Desired[] = [];
+    // One run of items and their blocks, with no other unit between.
+    let items: Desired[] = [];
+    let blocks = new Map<NodeKey, Desired[]>();
+    const flush = () => {
+      const place = new Map<Desired, number>();
+      const kept = keptIn(items);
+      let next = Infinity;
+      for (let k = items.length - 1; k >= 0; k--) {
+        const at = kept.get(k);
+        next = at ?? next;
+        place.set(items[k], at ?? next - 0.5);
+      }
+      const run: Desired[] = [];
+      for (const item of items) {
+        run.push(item);
+        const own = blocks.get(item.key!) ?? [];
+        const from = place.get(item)!;
+        const keptBlocks = keptIn(
+          own.filter(d => (this.$storedIndex(d, oldAt) ?? Infinity) > from),
+        );
+        let last = from;
+        let k = 0;
+        for (const d of own) {
+          run.push(d);
+          if ((this.$storedIndex(d, oldAt) ?? Infinity) > from) {
+            last = keptBlocks.get(k++) ?? last;
+          }
+          place.set(d, last);
+        }
+      }
+      const order = new Map(run.map((d, k) => [d, k]));
+      run.sort(
+        (a, b) =>
+          (place.get(a) === place.get(b) ? 0 : place.get(a)! - place.get(b)!) ||
+          order.get(a)! - order.get(b)!,
+      );
+      let shown: NodeKey | null = null;
+      for (const d of run) {
+        const item = $itemOf(d);
+        if (item === null) {
+          shown = d.key;
+        } else if (item !== shown) {
+          displaced.add(d.key!);
+        }
+      }
+      pushAll(out, run);
+      items = [];
+      blocks = new Map();
+    };
+    for (const d of desired) {
+      const item = $itemOf(d);
+      if (item !== null) {
+        const own = blocks.get(item);
+        if (own === undefined) {
+          blocks.set(item, [d]);
+        } else {
+          own.push(d);
+        }
+      } else if ($isHeadLine(d.node)) {
+        items.push(d);
+      } else {
+        flush();
+        out.push(d);
+      }
+    }
+    flush();
+    return out;
+  }
+
+  /**
+   * Where the text of `d` is stored, as an index of the old units (`oldAt`,
+   * by key). An item's first paragraph is stored as the item: one that
+   * became a block (a join) is where its item was, and an item made of a
+   * block is where that block was. A node that took the content of another
+   * (Enter at the start of a heading replaces it) is where that one was.
+   */
+  private $storedIndex(
+    d: Desired,
+    oldAt: ReadonlyMap<NodeKey, number>,
+  ): number | undefined {
+    if (d.key === null) {
+      return undefined;
+    }
+    const at = oldAt.get(d.key);
+    if (at !== undefined) {
+      return at;
+    }
+    const first = $isElementNode(d.node) ? d.node.getFirstChild() : null;
+    if ($isHeadLine(d.node)) {
+      return first === null ? undefined : oldAt.get(first.getKey());
+    }
+    const prevMap = this.prevState._nodeMap;
+    const parentOf = (key: NodeKey) => {
+      const node = prevMap.get(key);
+      return node === undefined || node.__parent === null
+        ? undefined
+        : prevMap.get(node.__parent);
+    };
+    if (prevMap.has(d.key)) {
+      const holder = parentOf(d.key);
+      return holder !== undefined &&
+        isHeadLineClass(klassOf(holder)) &&
+        (holder as ElementNode).__first === d.key
+        ? oldAt.get(holder.__key)
+        : undefined;
+    }
+    // Of several, one that was in the same item: the block it replaced.
+    const parent = d.node === null ? null : d.node.getLatest().__parent;
+    let found: number | undefined;
+    for (let child = first; child !== null; child = child.getNextSibling()) {
+      const was = parentOf(child.getKey());
+      const wasAt = was === undefined ? undefined : oldAt.get(was.__key);
+      if (was !== undefined && wasAt !== undefined) {
+        if (was.__parent === parent) {
+          return wasAt;
+        }
+        found = found ?? wasAt;
+      }
+    }
+    return found;
+  }
+
+  /**
+   * A block of its own can still name an item (see State#dangling), so that
+   * an undo which restores the item gets it back. Where this write brings
+   * the two into one list, readers would put it in the item while the author
+   * sees it outside: it lets go of the name.
+   */
+  private $freeDangling(cs: CS): void {
+    const {dangling} = this.state;
+    if (dangling.size === 0) {
+      return;
+    }
+    const names = new Set<unknown>();
+    for (const u of cs.units) {
+      if (u.end === null || u.key === null) {
+        names.clear();
+        continue;
+      }
+      const y = typeOf(u.end);
+      const owner = attrOfIn(this.view, y, OWNER);
+      if (typeof owner === 'string' && names.has(owner)) {
+        if (dangling.delete(u.key)) {
+          deleteAttrIn(this.view, y, OWNER, this.tr);
+          names.clear();
+        }
+      } else if (u.sig === '') {
+        names.clear();
+      } else {
+        const id = attrOfIn(this.view, y, HEAD_ID);
+        names.add(typeof id === 'string' ? id : markerName(u.end));
+      }
+    }
+  }
+
+  /**
+   * Record that the document needs a reader of blocks that name their item
+   * (D149), for items of `type`, before the first one is written: any other
+   * opens it read only.
+   */
+  private requireOwnedLines(type: string): void {
+    const root = this.state.root;
+    if (root.getAttr(OWNED_LINES_TYPE_PREFIX + type) !== true) {
+      setAttrIn(this.view, root, OWNED_LINES_TYPE_PREFIX + type, true, this.tr);
+    }
+    if (root.getAttr(OWNED_LINES_KEY) !== true) {
+      setAttrIn(this.view, root, OWNED_LINES_KEY, true, this.tr);
+    }
+  }
+
+  /**
+   * Write one range of a structural write (see $writeStructure): the old
+   * units `range.from` to `range.to` of `cs` as its desired units, its
+   * anchors kept. Returns its new units, in order.
+   */
+  private $writeStructureRange(
+    cs: CS,
+    old: Unit[],
+    range: StructureRange,
+    used: Set<Unit>,
+  ): Unit[] {
+    const {anchors, desired, from, to} = range;
+    // The items' names, before the diff gives a marker to another line (a
+    // join of an item's first paragraph and its first block).
+    const names = new Map<NodeKey, string>();
+    for (const d of desired) {
+      if (!$isHeadLine(d.node)) {
+        continue;
+      }
+      const holds = $holdsBlocks(d.node);
+      if (holds) {
+        this.requireOwnedLines(d.node.getType());
+      }
+      const unit = this.state.unitByKey.get(d.node.getKey());
+      if (unit !== undefined && unit.end !== null) {
+        const id = attrOfIn(this.view, typeOf(unit.end), HEAD_ID);
+        if (typeof id === 'string') {
+          names.set(d.node.getKey(), id);
+        } else if (holds) {
+          names.set(d.node.getKey(), markerName(unit.end));
+        }
+      }
+    }
+    const n = anchors.length;
+    // Changed line anchors join a neighbouring gap (the following one first)
+    // so that a split or join diffs their characters with it.
+    const gapNonEmpty = (k: number) => {
+      const [pd, po] = k > 0 ? anchors[k - 1] : [-1, from - 1];
+      const [nd, no] = k < n ? anchors[k] : [desired.length, to + 1];
+      return nd - pd > 1 || no - po > 1;
+    };
+    // A line without a marker that this update did not change, and right
+    // after which it writes nothing (the end of the container, or the block
+    // node it runs up to, kept as it is), stays without one (see
+    // $implicitChanged); any other is given one. Why nothing right after it:
+    // a segment written there starts at the end of the unit before it, which
+    // is a marker only when one ends this line (with none, it started at the
+    // container's start, and deleted everything before).
+    const keepsImplicit = (k: number) => {
+      const [di, oi] = anchors[k];
+      return (
+        old[oi].kind === 'implicit' &&
+        !gapNonEmpty(k + 1) &&
+        !this.$implicitChanged(desired[di].key!)
+      );
+    };
+    const changed = (k: number) => {
+      const [di, oi] = anchors[k];
+      const d = desired[di];
+      const o = old[oi];
+      return (
+        d.kind === 'line' &&
+        (o.kind === 'implicit'
+          ? !keepsImplicit(k)
+          : d.part !== undefined ||
+            (this.plan.lines.has(d.key!) && this.$contentChanged(d.key!)))
+      );
+    };
+    const attach: ('alone' | 'next' | 'prev')[] = [];
+    for (let k = 0; k < n; k++) {
+      attach.push(
+        !changed(k)
+          ? 'alone'
+          : gapNonEmpty(k + 1)
+            ? 'next'
+            : gapNonEmpty(k)
+              ? 'prev'
+              : 'alone',
+      );
+    }
+    const newUnits: Unit[] = [];
+    let lastEnd: Item | null = from > 0 ? old[from - 1].end : null;
+    for (let k = 0; k <= n; k++) {
+      const [pd, po] = k > 0 ? anchors[k - 1] : [-1, from - 1];
+      const [nd, no] = k < n ? anchors[k] : [desired.length, to + 1];
+      if (gapNonEmpty(k)) {
+        const oldSeg: number[] = [];
+        const newSeg: number[] = [];
+        if (k > 0 && attach[k - 1] === 'next') {
+          oldSeg.push(po);
+          newSeg.push(pd);
+        }
+        for (let i = po + 1; i < no; i++) {
+          oldSeg.push(i);
+        }
+        for (let i = pd + 1; i < nd; i++) {
+          newSeg.push(i);
+        }
+        if (k < n && attach[k] === 'prev') {
+          oldSeg.push(no);
+          newSeg.push(nd);
+        }
+        lastEnd = this.$writeSegment(
+          cs,
+          old,
+          oldSeg,
+          desired,
+          newSeg,
+          lastEnd,
+          newUnits,
+          used,
+        );
+      }
+      if (k < n && attach[k] === 'alone') {
+        const [di, oi] = anchors[k];
+        const d = desired[di];
+        const u = old[oi];
+        used.add(u);
+        if (d.kind === 'line') {
+          if (u.kind === 'implicit' ? !keepsImplicit(k) : this.$changed(d)) {
+            this.$writeLineAlone(u, d);
+          } else if (u.kind === 'implicit') {
+            // Left without a marker.
+          } else if (u.sig !== d.sig || this.plan.lines.has(d.key!)) {
+            // Only its attributes (or a derived field) may have changed.
+            this.$writeMarker(u.end!, d);
+            u.sig = d.sig;
+            this.touched.push({d, unit: u});
+          }
+        }
+        u.first = d.first;
+        u.last = d.last;
+        u.sig = d.sig;
+        newUnits.push(u);
+        lastEnd = u.end;
+      }
+    }
+    // The names on the new units: an item's once blocks name it, so that
+    // another marker can take its place, and on each block its item's.
+    for (const u of newUnits) {
+      const node =
+        u.end === null || u.key === null || isPartKey(u.key)
+          ? null
+          : $getNodeByKey(u.key);
+      if (u.end === null || node === null) {
+        continue;
+      }
+      const y = typeOf(u.end);
+      const put = (key: string, value: string | undefined) => {
+        if (attrOfIn(this.view, y, key) === value) {
+          return;
+        }
+        if (value === undefined) {
+          deleteAttrIn(this.view, y, key, this.tr);
+        } else {
+          setAttrIn(this.view, y, key, value, this.tr);
+        }
+      };
+      const key = node.getKey();
+      const isItem = $isHeadLine(node);
+      if (isItem && $holdsBlocks(node) && !names.has(key)) {
+        names.set(key, markerName(u.end));
+      }
+      put(HEAD_ID, names.get(key));
+      const parent = node.getParent();
+      const owner = $isHeadLine(parent)
+        ? names.get(parent.getKey())
+        : undefined;
+      // A block that names an item no reader finds (State#dangling) keeps
+      // the name while it stays where it is: an undo may restore the item.
+      const before = this.prevState._nodeMap.get(key);
+      const stays =
+        before !== undefined &&
+        before.__parent !== null &&
+        before.__parent === node.getLatest().__parent;
+      if (owner !== undefined || !stays || isItem) {
+        put(OWNER, owner);
+      }
+    }
+    return newUnits;
+  }
+
+  /**
+   * The units of a structural write that keep their items (see
+   * $writeStructure): pairs of a desired unit and an old unit of the same
+   * line or block node, in order in both.
+   */
+  private $structureAnchors(
+    container: ElementNode,
+    desired: Desired[],
+    old: Unit[],
+  ): [number, number][] {
     const oldIndex = new Map<NodeKey, number>();
     old.forEach((u, i) => {
       if (u.key !== null) {
@@ -2196,126 +3023,319 @@ export class Writer {
       movedMatches,
       weight,
     );
-    const n = anchors.length;
-    // Changed line anchors join a neighbouring gap (the following one first)
-    // so that a split or join diffs their characters with it.
-    const gapNonEmpty = (k: number) => {
-      const [pd, po] = k > 0 ? anchors[k - 1] : [-1, -1];
-      const [nd, no] = k < n ? anchors[k] : [desired.length, old.length];
-      return nd - pd > 1 || no - po > 1;
-    };
-    // A line without a marker that this update did not change, and right
-    // after which it writes nothing (the end of the container, or the block
-    // node it runs up to, kept as it is), stays without one (see
-    // $implicitChanged); any other is given one. Why nothing right after it:
-    // a segment written there starts at the end of the unit before it, which
-    // is a marker only when one ends this line (with none, it started at the
-    // container's start, and deleted everything before).
-    const keepsImplicit = (k: number) => {
-      const [di, oi] = anchors[k];
-      return (
-        old[oi].kind === 'implicit' &&
-        !gapNonEmpty(k + 1) &&
-        !this.$implicitChanged(desired[di].key!)
-      );
-    };
-    const changed = (k: number) => {
-      const [di, oi] = anchors[k];
-      const d = desired[di];
-      const o = old[oi];
-      return (
-        d.kind === 'line' &&
-        (o.kind === 'implicit'
-          ? !keepsImplicit(k)
-          : d.part !== undefined ||
-            (this.plan.lines.has(d.key!) && this.$contentChanged(d.key!)))
-      );
-    };
-    const attach: ('alone' | 'next' | 'prev')[] = [];
-    for (let k = 0; k < n; k++) {
-      attach.push(
-        !changed(k)
-          ? 'alone'
-          : gapNonEmpty(k + 1)
-            ? 'next'
-            : gapNonEmpty(k)
-              ? 'prev'
-              : 'alone',
-      );
+    return anchors;
+  }
+
+  /**
+   * The parts of `container` a structural write must write, when the rest
+   * provably writes nothing, or null (write it all). Their old units are
+   * those of the container's children that hold a node this update changed,
+   * or one an earlier update changed or a read set in this container (see
+   * State#unsettled), now or in the previous state, widened to whole groups
+   * and runs and past a line without a marker before them; their desired
+   * units are those of the children between the clean units around them,
+   * found from their links. Why: a structural edit (Enter, a join, a paste)
+   * made the write walk, describe and pair every child of the container, so
+   * its cost grew with the document. It writes the same: a settled child
+   * keeps its links, content and fields, and its units what the writer last
+   * wrote for it, so the units around the ranges are the same lines and
+   * nodes, in the same order, with the same signatures, and would be
+   * anchors left as they are (they pair in order with every other pair).
+   * Only where each range's own pairs are all in order and none was moved,
+   * so that every pair is an anchor whatever their weights, as the whole
+   * write would find.
+   */
+  private $structureWindow(
+    cs: CS,
+    container: ElementNode,
+  ): StructureWindow | null {
+    const dirty = this.plan.dirty;
+    const old = cs.units;
+    if (
+      !STRUCTURE_WINDOW.enabled ||
+      dirty === undefined ||
+      dirty === null ||
+      old.length === 0 ||
+      this.rewriteAll ||
+      this.followUp ||
+      this.state.hidden !== null ||
+      this.state.displaced.size > 0 ||
+      this.state.wholeNext.has(cs.key) ||
+      this.$someLineHoldsLines()
+    ) {
+      return null;
     }
-    const newUnits: Unit[] = [];
-    let lastEnd: Item | null = null;
-    const used = new Set<Unit>();
-    for (let k = 0; k <= n; k++) {
-      const [pd, po] = k > 0 ? anchors[k - 1] : [-1, -1];
-      const [nd, no] = k < n ? anchors[k] : [desired.length, old.length];
-      if (gapNonEmpty(k)) {
-        const oldSeg: number[] = [];
-        const newSeg: number[] = [];
-        if (k > 0 && attach[k - 1] === 'next') {
-          oldSeg.push(po);
-          newSeg.push(pd);
-        }
-        for (let i = po + 1; i < no; i++) {
-          oldSeg.push(i);
-        }
-        for (let i = pd + 1; i < nd; i++) {
-          newSeg.push(i);
-        }
-        if (k < n && attach[k] === 'prev') {
-          oldSeg.push(no);
-          newSeg.push(nd);
-        }
-        lastEnd = this.$writeSegment(
-          cs,
-          old,
-          oldSeg,
-          desired,
-          newSeg,
-          lastEnd,
-          newUnits,
-          used,
-        );
+    const state = this.state;
+    const containerKey = container.getKey();
+    const prevMap = this.prevState._nodeMap;
+    // The container's children (now or before) that hold a node this
+    // update changed, or one an earlier update or a read left unsettled in
+    // this container (see State#unsettled).
+    const tops = new Set<NodeKey>();
+    const keys = new Set(dirty);
+    for (const key of state.unsettled.get(cs.key) ?? []) {
+      keys.add(key);
+    }
+    for (const key of keys) {
+      if (key === containerKey) {
+        continue;
       }
-      if (k < n && attach[k] === 'alone') {
-        const [di, oi] = anchors[k];
-        const d = desired[di];
-        const u = old[oi];
-        used.add(u);
-        if (d.kind === 'line') {
-          if (u.kind === 'implicit' ? !keepsImplicit(k) : this.$changed(d)) {
-            this.$writeLineAlone(u, d);
-          } else if (u.kind === 'implicit') {
-            // Left without a marker.
-          } else if (u.sig !== d.sig || this.plan.lines.has(d.key!)) {
-            // Only its attributes (or a derived field) may have changed.
-            this.$writeMarker(u.end!, d);
-            u.sig = d.sig;
-            this.touched.push({d, unit: u});
+      for (let n = $getNodeByKey(key); n !== null;) {
+        const parent: LexicalNode | null = n.getParent();
+        if (parent !== null && parent.getKey() === containerKey) {
+          tops.add(n.getKey());
+          break;
+        }
+        n = parent;
+      }
+      for (let p = prevMap.get(key); p !== undefined;) {
+        const parentKey: NodeKey | null = p.__parent;
+        if (parentKey === containerKey) {
+          tops.add(p.__key);
+          break;
+        }
+        p = parentKey === null ? undefined : prevMap.get(parentKey);
+      }
+      if (tops.size * 2 > old.length) {
+        return null;
+      }
+    }
+    if (tops.size === 0) {
+      return null;
+    }
+    // Their old units, as ranges of whole groups and runs, with no line
+    // without a marker right before one (whether it stays without one
+    // depends on what is written after it).
+    const spans: [number, number][] = [];
+    for (const top of tops) {
+      const prev = prevMap.get(top);
+      if (prev === undefined || prev.__parent !== containerKey) {
+        // New in this container: between children whose links changed.
+        continue;
+      }
+      const u = this.unitOfTop(cs, top);
+      if (u === null) {
+        return null;
+      }
+      let lo = u.at !== undefined && old[u.at] === u ? u.at : old.indexOf(u);
+      if (lo < 0) {
+        return null;
+      }
+      let hi = lo;
+      while (
+        lo > 0 &&
+        (old[lo - 1].first === old[lo].first ||
+          old[lo - 1].kind === 'implicit' ||
+          old[lo - 1].kind === 'run' ||
+          old[lo - 1].end === null)
+      ) {
+        lo--;
+      }
+      while (
+        hi + 1 < old.length &&
+        (old[hi + 1].first === old[hi].first || old[hi + 1].kind === 'run')
+      ) {
+        hi++;
+      }
+      spans.push([lo, hi]);
+    }
+    if (spans.length === 0) {
+      return null;
+    }
+    spans.sort((x, y) => x[0] - y[0]);
+    // Merged where they touch: a range is followed by a clean unit.
+    const merged: [number, number][] = [];
+    for (const [lo, hi] of spans) {
+      const last = merged[merged.length - 1];
+      if (last !== undefined && lo <= last[1] + 1) {
+        last[1] = Math.max(last[1], hi);
+      } else {
+        merged.push([lo, hi]);
+      }
+    }
+    const clean = (key: NodeKey | null): LexicalNode | null => {
+      const node = key === null ? null : $getNodeByKey(key);
+      if (
+        node === null ||
+        keys.has(key!) ||
+        prevMap.get(key!) !== node.getLatest() ||
+        node.getLatest().__parent !== containerKey
+      ) {
+        return null;
+      }
+      return node;
+    };
+    const moved = this.plan.moved ?? null;
+    const ranges: StructureRange[] = [];
+    for (const [from, to] of merged) {
+      let start: LexicalNode | null;
+      if (from === 0) {
+        start = container.getFirstChild();
+      } else {
+        const before = clean(old[from - 1].last);
+        if (before === null) {
+          return null;
+        }
+        start = before.getNextSibling();
+      }
+      let stop: NodeKey | null = null;
+      if (to + 1 < old.length) {
+        stop = old[to + 1].first;
+        if (clean(stop) === null) {
+          return null;
+        }
+      }
+      for (let c = start; ; c = c.getNextSibling()) {
+        if (c === null) {
+          if (stop !== null) {
+            return null;
           }
+          break;
         }
-        u.first = d.first;
-        u.last = d.last;
-        u.sig = d.sig;
-        newUnits.push(u);
-        lastEnd = u.end;
+        if (c.getKey() === stop) {
+          break;
+        }
+      }
+      const desired = this.$desiredUnits(container, start, stop);
+      const oldIndex = new Map<NodeKey, number>();
+      for (let i = from; i <= to; i++) {
+        const k = old[i].key;
+        if (k !== null) {
+          oldIndex.set(k, i);
+        }
+      }
+      const anchors: [number, number][] = [];
+      for (let di = 0; di < desired.length; di++) {
+        const d = desired[di];
+        if (d.key === null) {
+          continue;
+        }
+        const oi = oldIndex.get(d.key);
+        if (oi === undefined) {
+          // Stored in this container outside the range: it would pair there.
+          const line = state.unitByKey.get(d.key);
+          if (line !== undefined && line.cs === cs) {
+            return null;
+          }
+          const y = state.yByKey.get(d.key);
+          const item = y === undefined ? null : y._item;
+          const unit = item === null ? undefined : state.unitByEnd.get(item);
+          if (unit !== undefined && unit.cs === cs) {
+            return null;
+          }
+          continue;
+        }
+        const o = old[oi];
+        if (
+          (d.kind === 'line' && (o.kind === 'line' || o.kind === 'implicit')) ||
+          (d.kind === 'node' &&
+            o.kind === 'node' &&
+            o.end !== null &&
+            nameOf(o.end).startsWith(BLOCK_PREFIX) &&
+            storedType(this.view, typeOf(o.end)) === d.node!.getType())
+        ) {
+          if (
+            (anchors.length > 0 && anchors[anchors.length - 1][1] >= oi) ||
+            (moved !== null &&
+              moved.size > 0 &&
+              $movedUnit(d, container, moved))
+          ) {
+            return null;
+          }
+          anchors.push([di, oi]);
+        }
+      }
+      ranges.push({anchors, desired, from, to});
+    }
+    return {ranges};
+  }
+
+  /**
+   * An old unit of container `cs` that covers its child `top` as the
+   * previous state had it (a line, a block node, or a line of a group), or
+   * null.
+   */
+  private unitOfTop(cs: CS, top: NodeKey): Unit | null {
+    const state = this.state;
+    const prevMap = this.prevState._nodeMap;
+    const y = state.yByKey.get(top);
+    if (y !== undefined && y._item !== null) {
+      const u = state.unitByEnd.get(y._item);
+      if (u !== undefined && u.cs === cs && u.first === top) {
+        return u;
       }
     }
-    for (const u of old) {
-      if (!used.has(u)) {
-        this.noteEnd(u);
-        this.state.dropUnit(u);
+    for (let p = prevMap.get(top); p !== undefined;) {
+      const u = state.unitByKey.get(p.__key);
+      if (u !== undefined) {
+        return u.cs === cs && u.first === top ? u : null;
+      }
+      const first: NodeKey | null = $isElementNode(p) ? p.__first : null;
+      p = first === null ? undefined : prevMap.get(first);
+    }
+    return null;
+  }
+
+  /**
+   * $recomputeStarts from unit `from` on, after a write of a window of
+   * units (see $structureWindow) that ends before unit `end`: the units
+   * before it keep their starts (nothing before their ends was written),
+   * and it stops at the first unit from `end` on whose start agrees, as the
+   * units after it then start the same.
+   */
+  private $recomputeStartsFrom(cs: CS, from: number, end: number): void {
+    const units = cs.units;
+    const view = this.view;
+    let formats: Map<string, unknown>;
+    let folder: Folder;
+    let it: Item | null;
+    let after: Item | null = null;
+    if (from === 0) {
+      formats = new Map();
+      folder = new Folder(formats, view, 'stored', null, null);
+      it = cs.y._start;
+    } else {
+      const before = units[from - 1];
+      const left = prevShownEnd(view, before.end!, null);
+      formats = new Map(before.start || EMPTY_FORMATS);
+      folder = new Folder(
+        formats,
+        view,
+        'stored',
+        null,
+        null,
+        frontierOf(view, before.start, left, cs.y, null),
+      );
+      for (it = left === null ? cs.y._start : left.right; it !== null;) {
+        folder.step(it);
+        const was = it;
+        it = it.right;
+        if (was === before.end) {
+          after = was;
+          break;
+        }
       }
     }
-    for (const u of newUnits) {
-      const was = u.key === null ? undefined : this.state.unitByKey.get(u.key);
-      if (was !== undefined && was !== u) {
-        this.noteEnd(was);
+    for (let i = from; i < units.length; i++) {
+      const u = units[i];
+      if (i >= end && sameFormatMaps(u.start, formats)) {
+        return;
       }
-      this.state.setUnit(u);
+      u.start = formats.size > 0 ? new Map(formats) : null;
+      folder.note(u.start, after);
+      if (u.end === null) {
+        break;
+      }
+      for (; it !== null;) {
+        folder.step(it);
+        const was = it;
+        it = it.right;
+        if (was === u.end) {
+          after = was;
+          break;
+        }
+      }
     }
-    cs.units = newUnits;
-    this.$recomputeStarts(cs);
   }
 
   /**
@@ -2478,7 +3498,31 @@ export class Writer {
    * it stays in place: its attributes are written on their own (plan.attrs).
    */
   $contentChanged(key: NodeKey): boolean {
-    return this.rewriteAll || !this.$sameContent(key, true);
+    if (this.rewriteAll) {
+      return true;
+    }
+    const node = $getNodeByKey(key);
+    if ($isHeadLine(node)) {
+      return !this.$sameHeadLineContent(node);
+    }
+    return !this.$sameContent(key, true);
+  }
+
+  /**
+   * Whether head line `line`'s stored content (see $headLineContent) is
+   * unchanged since the previous state: the same head, holding the same
+   * content. The blocks after it are units of their own: one deleted is not
+   * a join, and leaves the item an anchor of the diff.
+   */
+  private $sameHeadLineContent(line: ElementNode): boolean {
+    const before = this.prevState._nodeMap.get(line.getKey());
+    if (before === undefined || !$isElementNode(before)) {
+      return false;
+    }
+    const head = line.getLatest().__first;
+    return (
+      head !== null && before.__first === head && this.$sameContent(head, true)
+    );
   }
 
   /**
@@ -2532,7 +3576,7 @@ export class Writer {
       return false;
     }
     let a = before.__first;
-    for (let b = now.getLatest().__first; b !== null; ) {
+    for (let b = now.getLatest().__first; b !== null;) {
       while (a !== null && a !== b) {
         if (!this.$removedFromDocument(a)) {
           return false;
@@ -2571,7 +3615,7 @@ export class Writer {
       }
       const prev = prevMap.get(k);
       if ($isElementNode(prev)) {
-        for (let c = prev.__first; c !== null; ) {
+        for (let c = prev.__first; c !== null;) {
           stack.push(c);
           const pc = prevMap.get(c);
           c = pc === undefined ? null : pc.__next;
@@ -3098,7 +4142,11 @@ export class Writer {
    */
   private $writeFollowUp(cs: CS, container: ElementNode): void {
     this.droppedOuterId = false;
-    const desired = this.$desiredUnits(container);
+    const desired = this.$inStoredOrder(
+      container,
+      this.$desiredUnits(container),
+      cs.units,
+    );
     if (this.droppedOuterId) {
       this.refused.add(cs);
     }
@@ -3221,7 +4269,7 @@ export class Writer {
   /** Whether every inline node of a run left the document. */
   private $runRemoved(u: Unit): boolean {
     const prevMap = this.prevState._nodeMap;
-    for (let k = u.first; k !== null; ) {
+    for (let k = u.first; k !== null;) {
       if (!this.$removedFromDocument(k)) {
         return false;
       }
@@ -3528,7 +4576,8 @@ export class Writer {
       u.kind !== 'line' ||
       u.end === null ||
       isGoneIn(this.view, u.end) ||
-      d.part !== undefined
+      d.part !== undefined ||
+      d.content !== undefined
     ) {
       return false;
     }
@@ -5477,7 +6526,7 @@ export class Writer {
    */
   private $outerLevels(line: LexicalNode): OuterLevel[] {
     const levels: OuterLevel[] = [];
-    for (let g = line.getParent(); g !== null; ) {
+    for (let g = line.getParent(); g !== null;) {
       const levelItem = g.getParent();
       if (levelItem === null || this.roles.$role(levelItem) !== 'level') {
         break;
@@ -5504,7 +6553,7 @@ export class Writer {
     const parentOf = (n: LexicalNode) =>
       n.__parent === null ? undefined : map.get(n.__parent);
     const levels: OuterLevel[] = [];
-    for (let g = parentOf(node); g !== undefined; ) {
+    for (let g = parentOf(node); g !== undefined;) {
       const levelItem = parentOf(g) as ElementNode | undefined;
       const outer = levelItem === undefined ? undefined : parentOf(levelItem);
       const spec = outer === undefined ? null : getGroupSpec(klassOf(outer));
@@ -6178,7 +7227,7 @@ function codePointHunks(
     return out;
   };
   let out = join(hunks.slice());
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false;
     out = out.map(([at, del, from, to], k) => {
       // The kept atoms around the hunk: up to the hunks before and after.
@@ -6407,6 +7456,12 @@ function unitCost(d: Desired): number {
     }
   }
   return n;
+}
+
+/** The key of the list item desired unit `d` is a block of, or null. */
+function $itemOf(d: Desired): NodeKey | null {
+  const parent = d.node === null ? null : d.node.getParent();
+  return $isHeadLine(parent) && !$isHeadLine(d.node) ? parent.getKey() : null;
 }
 
 /**

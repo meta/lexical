@@ -17,11 +17,13 @@ import {
 import invariant from '@lexical/internal/invariant';
 import {
   applyUpdate,
+  ContentAny,
   ContentFormat,
   ContentString,
   ContentType,
   createID,
   createRelativePositionFromJSON,
+  decodeUpdateV2,
   type Doc,
   encodeStateAsUpdate,
   encodeStateVector,
@@ -29,9 +31,11 @@ import {
   Item,
   iterateStructsByIdSet,
   mergeIdSets,
+  mergeUpdates,
   Node as YNode,
   RelativePosition,
   relativePositionToJSON,
+  Skip,
   type Transaction,
   tryGc,
   UndoManager,
@@ -50,6 +54,7 @@ import {
   $getSelection,
   $getSlot,
   $getSlotNames,
+  $getWritableNodeState,
   $hasUpdateTag,
   $isDecoratorNode,
   $isElementNode,
@@ -61,6 +66,8 @@ import {
   $removeSlot,
   $setCompositionKey,
   $setSelection,
+  CAN_REDO_COMMAND,
+  CAN_UNDO_COMMAND,
   COLLABORATION_TAG,
   COMMAND_PRIORITY_BEFORE_CRITICAL,
   COMPOSITION_START_TAG,
@@ -126,6 +133,9 @@ import {
   epochRecordIn,
   isGateKey,
   onYMigrationEpoch,
+  OWNED_LINES,
+  OWNED_LINES_KEY,
+  OWNED_LINES_TYPE_PREFIX,
   readRequirements,
   requirementsIn,
   type RootAttrs,
@@ -146,21 +156,32 @@ import {
 } from './Read';
 import {
   $isGroupNode,
+  $isHeadLine,
+  $isHeadOf,
   $isWrapper,
   $nodeAttrs,
+  $rootStateAttrs,
+  $rootStateDifference,
   $setTextFields,
   type Attrs,
+  canonicalJSON,
   canStoreAs,
   deriveStorageKind,
   getGroupSpec,
+  GROUP_KEY,
   identityOf,
+  isGroupItemClass,
+  isHeadLineClass,
   isMergeableText,
   LAYOUT_PREFIX,
   LAYOUT_VERSION,
   MARKER,
   type Pin,
   PIN_PREFIX,
+  rootStateEntries,
+  rootStateFromAttrs,
   RUN_END,
+  STATE_PREFIX,
   type StorageKind,
   storageKindOf,
   withPins,
@@ -170,6 +191,7 @@ import {
 import {relabelSeed} from './SeedRelabel';
 import {
   attrsBeforeIn,
+  attrsOfIn,
   Folder,
   frontierOf,
   HeldDeletionError,
@@ -197,7 +219,9 @@ import {
 } from './Slots';
 import {
   type CS,
+  HEAD_ID,
   isEndItem,
+  markerName,
   nameOf,
   Roles,
   State,
@@ -211,6 +235,7 @@ import {
   RAW_YJS_WRITE_WARNING,
   RECOVERED_READ_WARNING,
   RECOVERED_WRITE_WARNING,
+  registerEditorValueNotes,
   SELF_CHECK_WARNING,
   STORAGE_MISMATCH_WARNING,
   UNKNOWN_NODE_TYPES_WARNING,
@@ -219,6 +244,8 @@ import {
   UNSUPPORTED_LAYOUT_WARNING,
   UNSUPPORTED_SCHEMA_WARNING,
   UNSUPPORTED_SLOTS_WARNING,
+  type ValueNoteCollector,
+  withValueNotes,
   type YEmittedWarningData,
   type YKnownWarningCode,
   type YOtherWarningData,
@@ -227,7 +254,14 @@ import {
   type YUnsupportedConfigData,
   type YUnsupportedSchemaData,
 } from './Warnings';
-import {$holdsLines, $holdsText, type WritePlan, Writer} from './Write';
+import {
+  $holdsLines,
+  $holdsText,
+  ROOT_HOLE,
+  rootStateChanges,
+  type WritePlan,
+  Writer,
+} from './Write';
 import {createYDoc, type YDoc} from './YDoc';
 import {assertOwnYjsDoc, assertSupportedYjs} from './YjsContract';
 
@@ -308,13 +342,17 @@ class BindingUndoManager extends UndoManager {
     scope: YNode,
     admits: () => boolean,
     options: ConstructorParameters<typeof UndoManager>[1],
+    captures: () => boolean = () => true,
+    namesItems: () => boolean = () => false,
   ) {
     super(scope, {
       ...options,
-      // A refused undo's transaction (see gatedStep) is no one's step.
-      captureTransaction: tr => !refusedHistory.has(tr),
+      // A refused undo's transaction (see gatedStep) is no one's step, and
+      // nothing is while no binding owns the history (UndoHistory, D141).
+      captureTransaction: tr => !refusedHistory.has(tr) && captures(),
     });
     undoAdmits.set(this, admits);
+    undoNamesItems.set(this, namesItems);
     undoSteps.set(this, {redo: () => super.redo(), undo: () => super.undo()});
   }
   undo(): ReturnType<UndoManager['undo']> {
@@ -373,6 +411,9 @@ function gatedStep(
       let threw = true;
       try {
         result = undo ? steps.undo() : steps.redo();
+        if (result !== null && undoNamesItems.get(um)!()) {
+          keepRestoredNames(um, tr, result);
+        }
         threw = false;
       } finally {
         // Development builds: a step that wrote (it popped an item, or threw
@@ -423,6 +464,68 @@ function gatedStep(
     um.currStackItem = currStackItem;
   }
   return result;
+}
+
+/**
+ * An item Yjs restores has a new marker, with a new id. A block a
+ * collaborator added to it names the old id (see markerName), and may arrive
+ * only later. So the restored marker keeps the old id as its name, in the
+ * same step. Only in an editor whose items can hold blocks.
+ */
+function keepRestoredNames(
+  um: BindingUndoManager,
+  tr: Transaction,
+  step: UndoManager['undoStack'][number],
+): void {
+  iterateStructsByIdSet(tr, step.deletes, old => {
+    if (
+      !(old instanceof Item) ||
+      old.redone === null ||
+      nameOf(old) !== MARKER
+    ) {
+      return;
+    }
+    const restored = um.doc.store.getItem(old.redone);
+    if (
+      !(restored instanceof Item) ||
+      restored.deleted ||
+      nameOf(restored) !== MARKER ||
+      !tr.insertSet.hasId(restored.id) ||
+      typeOf(restored).getAttr(GROUP_KEY) === undefined ||
+      typeOf(restored).getAttr(HEAD_ID) !== undefined
+    ) {
+      return;
+    }
+    typeOf(restored).setAttr(HEAD_ID, markerName(old));
+  });
+  // An item's name is first written with its first block. Undoing that block
+  // takes the name away: harmless where it is the marker's own id, but a
+  // restored marker has another id, and other blocks may name the old one.
+  const names: [YNode, string][] = [];
+  iterateStructsByIdSet(tr, tr.deleteSet, gone => {
+    if (
+      gone instanceof Item &&
+      gone.parentSub === HEAD_ID &&
+      gone.content instanceof ContentAny
+    ) {
+      const marker = gone.parent as YNode;
+      const name: unknown = gone.content.arr[0];
+      const item = marker._item;
+      if (
+        typeof name === 'string' &&
+        item !== null &&
+        !item.deleted &&
+        name !== markerName(item)
+      ) {
+        names.push([marker, name]);
+      }
+    }
+  });
+  for (const [marker, name] of names) {
+    if (marker.getAttr(HEAD_ID) === undefined) {
+      marker.setAttr(HEAD_ID, name);
+    }
+  }
 }
 
 /**
@@ -488,6 +591,7 @@ function sameSchemaRecords(a: SchemaRecords, b: SchemaRecords): boolean {
  * against the records as they are (see Binding.admitsIn).
  */
 const undoAdmits = new WeakMap<BindingUndoManager, () => boolean>();
+const undoNamesItems = new WeakMap<BindingUndoManager, () => boolean>();
 
 /** Codes of the warnings that can say why the binding is read only. */
 const READ_ONLY_CAUSE_CODES: ReadonlySet<string> = new Set([
@@ -585,6 +689,401 @@ const undoSteps = new WeakMap<
 
 /** Transactions of an undo or redo refused inside them: not captured. */
 const refusedHistory = new WeakSet<Transaction>();
+
+/**
+ * What an undo history needs from the binding that owns it (see
+ * UndoHistory#attach): the binding as the origin its stacks track, its
+ * write permission, its delete filter's rule and the selections its steps
+ * keep.
+ */
+type UndoOwner = {
+  readonly origin: object;
+  readonly admits: () => boolean;
+  readonly keptByUndo: (item: Item) => boolean;
+  readonly namesItems: () => boolean;
+  readonly cursor: (fromStep: boolean) => YCursor | null;
+};
+
+/**
+ * A binding's undo history: its BindingUndoManager and what it keeps from
+ * garbage collection for it (D88, UndoKeeps). Owned by one binding at a
+ * time. A binding started with undo makes one and disposes of it when it
+ * stops, unless it detached it first (YBinding#detachUndo): then it lives on,
+ * owned by no one (its stacks track no origin, its steps are refused, its
+ * keeps stay), until a binding on the same root adopts it (`undo.adopt`) or
+ * the handle is disposed (D141).
+ */
+class UndoHistory {
+  readonly um: BindingUndoManager;
+  private readonly keeps = new UndoKeeps();
+  private owner: UndoOwner | null = null;
+  /** A release queued until Yjs is idle (see release). */
+  private queued: 'empty' | 'always' | null = null;
+  /** Disposed, or its document destroyed: it keeps nothing again. */
+  disposed = false;
+  private readonly stops: (() => void)[] = [];
+
+  constructor(
+    readonly doc: YDoc,
+    readonly root: YNode,
+    captureTimeout: number,
+  ) {
+    const um = new BindingUndoManager(
+      root,
+      () => this.owner !== null && this.owner.admits(),
+      {
+        captureTimeout,
+        // Steps are refused while no binding owns the history: no delete
+        // runs then.
+        deleteFilter: item =>
+          this.owner === null || !this.owner.keptByUndo(item),
+        // The owner's origin, while there is one (see attach).
+        trackedOrigins: new Set(),
+      },
+      // While no binding owns the history it captures nothing, also a write
+      // with an origin or in a scope the app added to the UndoManager: that
+      // would clear the redo stack the next owner goes on with.
+      () => this.owner !== null,
+      () => this.owner !== null && this.owner.namesItems(),
+    );
+    this.um = um;
+    undoHistories.set(um, this);
+    // A layout migration (a change of the root's epoch) replaced items the
+    // undo stacks name: clear them once every capture of its transaction has
+    // run (D102). Earlier, the migration's own capture would stay. Also while
+    // no binding owns the history.
+    this.stops.push(onYMigrationEpoch(doc, () => um.clear(), root));
+    // Undo reads the format items of the changes on its stacks, and the
+    // ends of each run it deleted (see Ident.endsOf), after a
+    // collaborator deleted them:
+    // keep those from garbage collection (Item.keep, as UndoManager keeps
+    // the items a change deletes) so a collected item's key and value
+    // stay readable (#9623). The flag is local; while an item is kept,
+    // this document still holds its content (D88).
+    // What this history keeps is released when both stacks are empty
+    // (after a clear, an undo that leaves nothing to redo, or a write the
+    // stacks did not capture) and when it is disposed. Another
+    // binding on the same document, or an UndoManager, may keep the same
+    // item: it stays kept until every binding that kept it released it.
+    // Releasing collects nothing: an item deleted while kept keeps its
+    // content until the document reloads, as Yjs leaves the items an
+    // UndoManager step kept (any UndoManager on the document may still
+    // restore it). A history handed from one binding to the next keeps its
+    // items in between (D141).
+    doc.on('destroy', this.onDestroy);
+    um.on('stack-cleared', () => {
+      this.release(true);
+      this.keeps.keepAgain();
+    });
+    doc.on('afterTransaction', this.keepFormats);
+    this.stops.push(() => doc.off('afterTransaction', this.keepFormats));
+    // Each step keeps the selection from before it, which undoing it
+    // restores (as @lexical/history does): a local edit's from before the
+    // edit, and the step an undo or redo pushes to the other stack the
+    // selection from when it was undone or redone. Keyed by the history, so
+    // a binding that adopts it reads them.
+    um.on('stack-item-added', ({stackItem, origin}) => {
+      const owner = this.owner;
+      stackItem.meta.set(
+        this,
+        owner === null ? null : owner.cursor(origin === um),
+      );
+      this.stepItem = origin === um ? stackItem : null;
+    });
+  }
+
+  /**
+   * The item the undo or redo in progress pushed to the other stack, while
+   * its transaction is read (see stampStep).
+   */
+  private stepItem: UndoManager['undoStack'][number] | null = null;
+
+  /** An undo or redo starts: nothing it pushed yet. */
+  startStep(): void {
+    this.stepItem = null;
+  }
+
+  /**
+   * The selection from when the step in progress was undone or redone, read
+   * once its transaction's pending updates committed (readChange's
+   * `before`): the item it pushed keeps it. The capture that pushed it may
+   * have run before that read, with an earlier selection: on a history a
+   * binding adopted, the UndoManager's afterTransaction listener was
+   * registered before the adopter's own (D141).
+   */
+  stampStep(cursor: YCursor | null): void {
+    if (this.stepItem !== null) {
+      this.stepItem.meta.set(this, cursor);
+      this.stepItem = null;
+    }
+  }
+
+  /** `owner`'s from now on: its origin is the one the stacks track. */
+  attach(owner: UndoOwner): void {
+    this.owner = owner;
+    this.um.addTrackedOrigin(owner.origin);
+  }
+
+  /**
+   * Owned by no one: nothing is captured or undone, and what it keeps
+   * stays kept. The next edit of an adopter starts a step of its own.
+   */
+  detach(): void {
+    this.stepItem = null;
+    const owner = this.owner;
+    if (owner !== null) {
+      this.um.removeTrackedOrigin(owner.origin);
+      this.owner = null;
+    }
+    this.um.stopCapturing();
+    if (owner !== null) {
+      this.released = true;
+    }
+  }
+
+  /** Called when the binding that owned it lets it go (see onUndoReleased). */
+  readonly ownerListeners = new Set<() => void>();
+  /** Let go by its owner, and not told yet (see notifyReleased). */
+  private released = false;
+
+  /**
+   * Tells the listeners (onUndoReleased) that the owner let it go. The
+   * owner calls it once it has cleared its own fields (`undoManager` is
+   * null), so a listener reads the state after the release; a listener that
+   * throws is rethrown later and stops neither the others nor the owner.
+   */
+  notifyReleased(): void {
+    if (!this.released) {
+      return;
+    }
+    this.released = false;
+    for (const listener of [...this.ownerListeners]) {
+      try {
+        listener();
+      } catch (error) {
+        rethrowLater(error);
+      }
+    }
+    if (this.disposed) {
+      this.ownerListeners.clear();
+    }
+  }
+
+  /** Release what it keeps and stop listening (idempotent). */
+  dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.detach();
+    this.disposed = true;
+    this.release(false);
+    for (const stop of this.stops.splice(0)) {
+      stop();
+    }
+    this.um.destroy();
+  }
+
+  private readonly onDestroy = (): void => {
+    // Its owner lets it go when it stops, without a detach (dispose returns
+    // early once disposed): tell the listeners then all the same.
+    if (this.owner !== null) {
+      this.released = true;
+    }
+    this.disposed = true;
+    this.queued = null;
+    this.releaseNow();
+  };
+
+  private inTransaction(): boolean {
+    return (
+      this.doc._transaction !== null || this.doc._transactionCleanups.length > 0
+    );
+  }
+
+  private releaseNow(): void {
+    this.keeps.release();
+    if (this.disposed) {
+      this.doc.off('destroy', this.onDestroy);
+      this.keeps.releaseRekept();
+    }
+  }
+
+  /**
+   * Released only between transactions: inside one (another
+   * UndoManager's stack event, a listener) the transaction's own
+   * collection, which runs after its listeners, would still collect an
+   * item it deleted that another UndoManager has just kept.
+   * A queued release keeps the stronger request (dispose releases
+   * whatever the stacks hold), and a document destroyed meanwhile
+   * releases at once (its listeners, the queued one too, are gone).
+   */
+  private release(onlyWhenEmpty: boolean): void {
+    const keeps = this.keeps;
+    const um = this.um;
+    if (!keeps.keepsAny && (!this.disposed || !keeps.rekeepsAny)) {
+      if (this.disposed) {
+        this.doc.off('destroy', this.onDestroy);
+      }
+      return;
+    }
+    if (onlyWhenEmpty && (um.undoStack.length > 0 || um.redoStack.length > 0)) {
+      return;
+    }
+    if (this.inTransaction() && !this.doc.isDestroyed) {
+      if (this.queued === null) {
+        this.doc.once('afterAllTransactions', () => {
+          const always = this.queued === 'always';
+          this.queued = null;
+          this.release(!always);
+        });
+      }
+      if (this.queued !== 'always') {
+        this.queued = onlyWhenEmpty ? 'empty' : 'always';
+      }
+      return;
+    }
+    this.releaseNow();
+  }
+
+  private readonly keepFormats = (tr: Transaction): void => {
+    // A listener call already under way when the history was disposed
+    // keeps nothing.
+    if (!tr.local || this.disposed) {
+      return;
+    }
+    const um = this.um;
+    if (tr.origin === um) {
+      // An undo or redo that leaves both stacks empty (one that changes
+      // nothing pops its step without an event).
+      this.release(true);
+    }
+    const owner = this.owner;
+    if (tr.origin !== um && (owner === null || tr.origin !== owner.origin)) {
+      return;
+    }
+    const ends: Item[] = [];
+    iterateStructsByIdSet(tr, tr.deleteSet, s => {
+      if (
+        s instanceof Item &&
+        s.content instanceof ContentFormat &&
+        s.content.value !== null
+      ) {
+        if (!isEndValue(s.content.value)) {
+          // A paired run's own ends, by id (no end is guessed).
+          pushAll(ends, endsOf(s));
+        }
+      }
+    });
+    for (const end of ends) {
+      this.keeps.keep(end);
+    }
+    iterateStructsByIdSet(tr, tr.insertSet, s => {
+      if (s instanceof Item && s.content instanceof ContentFormat) {
+        this.keeps.keep(s);
+      }
+    });
+    // A write the stacks did not capture (a capture filter, an origin no
+    // longer tracked) leaves nothing an undo could read.
+    this.release(true);
+  };
+}
+
+/** Each handle's history, until a binding adopts it or it is disposed. */
+const handleHistories = new WeakMap<YUndoHandle, UndoHistory>();
+
+/** The history each binding's UndoManager belongs to. */
+const undoHistories = new WeakMap<UndoManager, UndoHistory>();
+
+/**
+ * Calls `listener` whenever the binding that owns `um`'s history lets it go:
+ * it detached it (YBinding#detachUndo) or stopped (dispose), once that
+ * binding's `undoManager` is null. For a view of
+ * the history that reports `canUndo` and `canRedo` (YCollabBinding.history),
+ * which read false from then on. Returns its removal.
+ * @internal
+ */
+export function onUndoReleased(
+  um: UndoManager,
+  listener: () => void,
+): () => void {
+  const history = undoHistories.get(um);
+  if (history === undefined) {
+    return () => {};
+  }
+  history.ownerListeners.add(listener);
+  return () => {
+    history.ownerListeners.delete(listener);
+  };
+}
+
+/**
+ * @experimental A binding's undo history, detached from it with
+ * `YBinding#detachUndo()`, for the next binding on the same document and
+ * root to adopt (`YBindingOptions.undo.adopt`): an app that unmounts an
+ * editor and binds a new one to the same live document (a tab switch) keeps
+ * the user's undo and redo. Until it is adopted, the history captures
+ * nothing and undoes nothing, and keeps from garbage collection what its
+ * steps read (D88), so a collection meanwhile does not corrupt them. One
+ * binding adopts it, once. Dispose of a handle no binding will adopt: that
+ * releases what it keeps. Destroying the document releases it too.
+ */
+export class YUndoHandle {
+  /** Set when a binding adopted it. */
+  private adopted = false;
+
+  /** @internal */
+  constructor(history: UndoHistory) {
+    handleHistories.set(this, history);
+  }
+
+  /**
+   * `'detached'` until a binding adopts it (`'adopted'`) or it is disposed,
+   * or its document destroyed (`'disposed'`).
+   */
+  get state(): 'detached' | 'adopted' | 'disposed' {
+    const history = handleHistories.get(this);
+    if (history === undefined) {
+      return this.adopted ? 'adopted' : 'disposed';
+    }
+    return history.disposed || history.doc.isDestroyed
+      ? 'disposed'
+      : 'detached';
+  }
+
+  /**
+   * Release what the history keeps and drop it. Does nothing once a
+   * binding adopted it (that binding owns it now), or a second time.
+   */
+  dispose(): void {
+    const history = handleHistories.get(this);
+    if (history !== undefined) {
+      handleHistories.delete(this);
+      history.dispose();
+    }
+  }
+
+  /** @internal The history, for a binding on `doc` and `root` to adopt. */
+  static claim(handle: YUndoHandle, doc: YDoc, root: YNode): UndoHistory {
+    invariant(
+      handle instanceof YUndoHandle,
+      '@lexical/y: undo.adopt takes a handle from binding.detachUndo()',
+    );
+    const state = handle.state;
+    invariant(
+      state === 'detached',
+      '@lexical/y: this undo history was %s already: a handle from binding.detachUndo() is adopted once, by one binding',
+      state,
+    );
+    const history = handleHistories.get(handle)!;
+    invariant(
+      history.doc === doc && history.root === root,
+      '@lexical/y: undo.adopt takes the history of a binding on the same document and root',
+    );
+    handleHistories.delete(handle);
+    handle.adopted = true;
+    return history;
+  }
+}
 
 /** The floor a test set (see setMinLayoutForTests), null: MIN_LAYOUT. */
 let minLayoutForTests: number | null = null;
@@ -791,6 +1290,15 @@ export interface YBindingOptions {
   root?: YNode;
   /** Undo capture timeout in ms (default 500); null disables undo. */
   captureTimeout?: number | null;
+  /**
+   * `adopt`: the undo history another binding on the same document and root
+   * detached (`binding.detachUndo()`), to go on with instead of an empty
+   * one: an editor bound again to a document that stayed live (a tab
+   * switch) keeps the user's undo and redo. A handle is adopted once, by one
+   * binding; a second adoption, a disposed handle, another document or root,
+   * or `captureTimeout: null` throws.
+   */
+  undo?: {readonly adopt: YUndoHandle};
   /**
    * Required: called when `status` changes, once the binding's work is done
    * and Yjs is idle (like warnings, never inside a Yjs observer or
@@ -1075,6 +1583,15 @@ function boundRootsOf(doc: Doc): Map<YNode, Set<object>> {
     boundRoots.set(doc, roots);
   }
   return roots;
+}
+
+/**
+ * @internal Test-only: how many bindings are registered on `root`. Not
+ * exported by the package.
+ */
+export function boundBindingsForTests(doc: Doc, root: YNode): number {
+  const on = boundRootsOf(doc).get(root);
+  return on === undefined ? 0 : on.size;
 }
 
 /** Register `binding` as running on `root`; returns its removal (once). */
@@ -1380,7 +1897,7 @@ function $reordersTextOfBefore(
       const el = prevMap.get(parent);
       list = [];
       if ($isElementNode(el)) {
-        for (let k = el.__first; k !== null; ) {
+        for (let k = el.__first; k !== null;) {
           list.push(k);
           const next = prevMap.get(k);
           k = next === undefined ? null : next.__next;
@@ -1653,6 +2170,12 @@ export class YBinding {
   private state: State;
   private readonly options: YBindingOptions;
   private disposers: (() => void)[] = [];
+  /** The undo history this binding owns while started (see startInner). */
+  private undoHistory: UndoHistory | null = null;
+  /** Its disposal, among the disposers (taken out by detachUndo). */
+  private undoHistoryStop: (() => void) | null = null;
+  /** A history adopted (options.undo), until the binding starts. */
+  private adoptedHistory: UndoHistory | null = null;
   /** Origin of the initialization transaction (not tracked by undo). */
   private readonly initOrigin = new InitOrigin(this);
   /** Origin of follow-up writes and pin records (not tracked by undo). */
@@ -1712,10 +2235,21 @@ export class YBinding {
   private releaseStep: UndoManager['undoStack'][number] | null = null;
   /**
    * Stored nodes a user's edit wrote with a value holding an array hole (see
-   * Writer#holed), for the author's normalization too: they take what every
-   * reader parses from the stored null (colWidths: 0), which is written.
+   * Writer#holed), and, for the root's NodeState (D142), each attribute
+   * name stored in another form, prefixed with ROOT_HOLE (an app's edit in
+   * a read's update's too), for the author's normalization: they take what
+   * every reader parses from the stored value (colWidths: 0), which is
+   * written.
    */
   private readonly storedHoles = new Set<NodeKey>();
+  /** Those of storedHoles only an app's edit in a read's update wrote. */
+  private readonly untrackedHoles = new Set<NodeKey>();
+  /**
+   * Whether the normalization being written is only root NodeState read
+   * back after an app's edit in a read's update: written out of the undo
+   * history (see $writeCommit).
+   */
+  private normalizeUntracked = false;
   /** The binding's own updates waiting for the editor (see runPending). */
   private readonly pending = new Set<PendingWork>();
   /** Whether the author's normalization is queued (see queueNormalize). */
@@ -1858,8 +2392,22 @@ export class YBinding {
   private schemaSeenIn: Transaction | null = null;
   /** A status change not reported to `onStatus` yet (see flushWarnings). */
   private pendingStatus: YBindingStatus | null = null;
-  /** How many of the class and value notes this binding has reported. */
+  /** How many of the class notes this binding has reported (see noteOnce). */
   private notesSeen = 0;
+  /** The messages of the value notes this binding has reported. */
+  private readonly valuesNoted = new Set<string>();
+  /**
+   * Takes the warnings about values that this binding's own work finds (see
+   * $noteValue and guard): queued once per message.
+   */
+  private readonly valueNotes: ValueNoteCollector = {
+    noteValue: (code, message, data) => {
+      if (!this.valuesNoted.has(message)) {
+        this.valuesNoted.add(message);
+        this.pendingWarnings.push(new LexicalWarning(code, message, data));
+      }
+    },
+  };
   /** Counts remote transactions (a local write's self-check is skipped when one landed during it). */
   private remoteSeq = 0;
   /** Origin of read-only scans (no changes). */
@@ -1936,6 +2484,21 @@ export class YBinding {
     return false;
   }
 
+  /**
+   * The nodes the commit being listened to replaced without marking them
+   * (see $replacedNodes), computed once for both of its readers (see
+   * $replacedIn), and dropped when the listener returns.
+   */
+  /**
+   * Whether BlockIdExtension is turned off (null: no BlockIdExtension), and
+   * what the last commit saw of it (see noteBlockIdsMode).
+   */
+  private blockIdsDisabled: (() => boolean) | null = null;
+  private lastBlockIdsDisabled: boolean | null = null;
+  private replaced: {
+    payload: UpdatePayload;
+    result: [Map<NodeKey, boolean>, Set<NodeKey>] | null;
+  } | null = null;
   private isUnderRoot(type: YNode): boolean {
     for (let t: YNode | null = type; t !== null; t = t.parent) {
       if (t === this._root) {
@@ -2236,9 +2799,24 @@ export class YBinding {
     this._doc = doc;
     this.options = options;
     this._root = options.root || doc.get(DEFAULT_ROOT_NAME);
+    if (options.undo !== undefined) {
+      invariant(
+        options.captureTimeout !== null,
+        '@lexical/y: undo.adopt needs undo on: leave captureTimeout out or set a number, not null',
+      );
+    }
+    assertOwnYjsDoc(doc, this._root);
+    // Claimed before the root is registered: a refused adoption (the app
+    // retries with the same handle) leaves no binding registered on it.
+    if (options.undo !== undefined) {
+      this.adoptedHistory = YUndoHandle.claim(
+        options.undo.adopt,
+        doc,
+        this._root,
+      );
+    }
     this.registerRoot();
     noteBoundRoot(this._root);
-    assertOwnYjsDoc(doc, this._root);
     this.state = new State(editor, doc, this._root);
     if (__DEV__) {
       registerBindingOrigins([
@@ -2263,6 +2841,20 @@ export class YBinding {
         tr.origin !== this.followUpOrigin
           ? this.takeCursor()
           : null;
+      if (tr.origin === this._undoManager && this._undoManager !== null) {
+        // The selection from when a step is undone or redone, which the
+        // step it pushes to the other stack keeps (UndoHistory's
+        // stack-item-added), taken before any afterTransaction listener
+        // runs: on an adopted history the UndoManager's capture was
+        // registered by the binding that made it, so it runs before this
+        // binding's own afterTransaction listener (D141). The read takes it
+        // again once the step's pending updates committed (readChange's
+        // `before`, which also stamps the item the step pushed).
+        this.undoneCursor = this.pendingCursor;
+        if (this.undoHistory !== null) {
+          this.undoHistory.startStep();
+        }
+      }
       this.noteChange(tr);
     };
   }
@@ -2276,6 +2868,12 @@ export class YBinding {
     // This binding's root, registered again where it stopped before (see
     // ownsUnderRoot).
     this.registerRoot();
+    // A warning about a value found in an update or read of the editor
+    // (this binding's transforms, an update it queued) is this binding's
+    // (see $noteValue).
+    this.disposers.push(
+      registerEditorValueNotes(this._editor, this.valueNotes),
+    );
     // The copy fix-up and index of paired runs, while this binding runs
     // (see Ident.installIdentity).
     this.disposers.push(installIdentity(this._doc));
@@ -2293,6 +2891,10 @@ export class YBinding {
         : node =>
             !blockIds.output.disabled.peek() &&
             blockIds.output.$isIdentifiedBlock(node);
+    this.blockIdsDisabled =
+      blockIds === undefined ? null : () => blockIds.output.disabled.peek();
+    this.lastBlockIdsDisabled =
+      this.blockIdsDisabled === null ? null : this.blockIdsDisabled();
     // With transforms, BlockIdExtension's naming update changes what remote
     // changes bring, in ways the binding does not write; what they derive
     // (the start of a list they split) can differ between clients, which
@@ -2324,6 +2926,12 @@ export class YBinding {
       this._editor._recordNodeMoves = recordedMoves;
       this._editor._recordTextEdits = recordedTextEdits;
     });
+    // The node map's clones record what each update writes for changedKeys
+    // (see trackWrites); the listener below asks again after each commit.
+    trackWrites(this._editor.getEditorState()._nodeMap, true);
+    this.disposers.push(() =>
+      trackWrites(this._editor.getEditorState()._nodeMap, false),
+    );
     // Fail closed: not editable until the layout record has been read.
     this.wasEditable = this._editor.isEditable();
     this._editor.setEditable(false);
@@ -2359,12 +2967,30 @@ export class YBinding {
     this.disposers.push(
       this._editor.registerUpdateListener(payload =>
         this.guard(() => {
+          // The next update's clone of this state records what it writes
+          // (see trackWrites).
+          trackWrites(payload.editorState._nodeMap, true);
           if (!this.task.committed) {
             this.task.committed = true;
             queueMicrotask(endOfTask(this.task));
           }
           this.noteCompositionStart(payload.tags);
-          withPins(this._pins, () => this.onUpdate(payload));
+          this.noteBlockIdsMode();
+          if (payload.dirtyElements.size > 0 || payload.dirtyLeaves.size > 0) {
+            // A commit that writes no node (a caret move) changed no element.
+            this._editor.read(payload.editorState, () =>
+              $noteUnsettled(
+                this.state,
+                payload,
+                $mayReplaceUnmarked(payload) ? this.$replacedIn(payload) : null,
+              ),
+            );
+          }
+          try {
+            withPins(this._pins, () => this.onUpdate(payload));
+          } finally {
+            this.replaced = null;
+          }
           if (this.deferred.length > 0) {
             // The update the remote changes were applied in has committed,
             // and is written (see deferChange).
@@ -2404,163 +3030,35 @@ export class YBinding {
       ),
     );
     this.registerTransforms();
-    // A layout migration (a change of the root's epoch) replaced items the
-    // undo stacks name: clear them once every capture of its transaction has
-    // run (D102). Earlier, the migration's own capture would stay.
-    this.disposers.push(
-      onYMigrationEpoch(
-        this._doc,
-        () => {
-          if (this._undoManager !== null) {
-            this._undoManager.clear();
-          }
-        },
-        this._root,
-      ),
-    );
     if (this.options.captureTimeout !== null) {
-      const um = new BindingUndoManager(
-        this._root,
-        () => this.writesEdits() && this.admitsIn(null),
-        {
-          captureTimeout: this.options.captureTimeout ?? 500,
-          deleteFilter: item => !this.isKeptByUndo(item),
-          trackedOrigins: new Set([this]),
-        },
-      );
-      this._undoManager = um;
-      // Undo reads the format items of the changes on its stacks, and the
-      // ends of each run it deleted (see Ident.endsOf), after a
-      // collaborator deleted them:
-      // keep those from garbage collection (Item.keep, as UndoManager keeps
-      // the items a change deletes) so a collected item's key and value
-      // stay readable (#9623). The flag is local; while an item is kept,
-      // this document still holds its content (D88).
-      // What this binding keeps is released when both stacks are empty
-      // (after a clear, an undo that leaves nothing to redo, or a write the
-      // stacks did not capture) and when the binding is disposed. Another
-      // binding on the same document, or an UndoManager, may keep the same
-      // item: it stays kept until every binding that kept it released it.
-      // Releasing collects nothing: an item deleted while kept keeps its
-      // content until the document reloads, as Yjs leaves the items an
-      // UndoManager step kept (any UndoManager on the document may still
-      // restore it).
-      // This listening lifetime: a binding started again after a dispose
-      // owns its keeps anew, apart from a release the old one queued.
-      const keeps = new UndoKeeps();
-      const keep = (item: Item | null) => keeps.keep(item);
-      // Released only between transactions: inside one (another
-      // UndoManager's stack event, a listener) the transaction's own
-      // collection, which runs after its listeners, would still collect an
-      // item it deleted that another UndoManager has just kept.
-      // A queued release keeps the stronger request (dispose releases
-      // whatever the stacks hold), and a document destroyed meanwhile
-      // releases at once (its listeners, the queued one too, are gone).
-      let queued: 'empty' | 'always' | null = null;
-      let disposed = false;
-      const inTransaction = () =>
-        this._doc._transaction !== null ||
-        this._doc._transactionCleanups.length > 0;
-      const releaseNow = () => {
-        keeps.release();
-        if (disposed) {
-          this._doc.off('destroy', onDestroy);
-          keeps.releaseRekept();
-        }
-      };
-      const release = (onlyWhenEmpty: boolean) => {
-        if (!keeps.keepsAny && (!disposed || !keeps.rekeepsAny)) {
-          if (disposed) {
-            this._doc.off('destroy', onDestroy);
-          }
-          return;
-        }
-        if (
-          onlyWhenEmpty &&
-          (um.undoStack.length > 0 || um.redoStack.length > 0)
-        ) {
-          return;
-        }
-        if (inTransaction() && !this._doc.isDestroyed) {
-          if (queued === null) {
-            this._doc.once('afterAllTransactions', () => {
-              const always = queued === 'always';
-              queued = null;
-              release(!always);
-            });
-          }
-          if (queued !== 'always') {
-            queued = onlyWhenEmpty ? 'empty' : 'always';
-          }
-          return;
-        }
-        releaseNow();
-      };
-      const onDestroy = () => {
-        disposed = true;
-        queued = null;
-        releaseNow();
-      };
-      this._doc.on('destroy', onDestroy);
-      const releaseWhenEmpty = () => release(true);
-      um.on('stack-cleared', () => {
-        releaseWhenEmpty();
-        keeps.keepAgain();
+      // A history another binding detached (options.undo), or a new one.
+      const captureTimeout = this.options.captureTimeout ?? 500;
+      let history = this.adoptedHistory;
+      this.adoptedHistory = null;
+      if (history !== null && history.disposed) {
+        // Its document was destroyed meanwhile.
+        history = null;
+      }
+      if (history === null) {
+        history = new UndoHistory(this._doc, this._root, captureTimeout);
+      } else {
+        history.um.captureTimeout = captureTimeout;
+      }
+      history.attach({
+        admits: () => this.writesEdits() && this.admitsIn(null),
+        cursor: fromStep => (fromStep ? this.undoneCursor : this.writeCursor),
+        keptByUndo: item => this.isKeptByUndo(item),
+        namesItems: () => this.blockItemTypes().length > 0,
+        origin: this,
       });
-      this.disposers.push(() => {
-        disposed = true;
-        release(false);
-      });
-      const keepFormats = (tr: Transaction) => {
-        // A listener call already under way when the binding was disposed
-        // keeps nothing.
-        if (!tr.local || disposed) {
-          return;
-        }
-        if (tr.origin === um) {
-          // An undo or redo that leaves both stacks empty (one that changes
-          // nothing pops its step without an event).
-          releaseWhenEmpty();
-        }
-        if (tr.origin !== this && tr.origin !== um) {
-          return;
-        }
-        const ends: Item[] = [];
-        iterateStructsByIdSet(tr, tr.deleteSet, s => {
-          if (
-            s instanceof Item &&
-            s.content instanceof ContentFormat &&
-            s.content.value !== null
-          ) {
-            if (!isEndValue(s.content.value)) {
-              // A paired run's own ends, by id (no end is guessed).
-              pushAll(ends, endsOf(s));
-            }
-          }
-        });
-        ends.forEach(keep);
-        iterateStructsByIdSet(tr, tr.insertSet, s => {
-          if (s instanceof Item && s.content instanceof ContentFormat) {
-            keep(s);
-          }
-        });
-        // A write the stacks did not capture (a capture filter, an origin no
-        // longer tracked) leaves nothing an undo could read.
-        releaseWhenEmpty();
+      this.undoHistory = history;
+      this._undoManager = history.um;
+      const owned = history;
+      const stop = () => {
+        owned.dispose();
       };
-      this._doc.on('afterTransaction', keepFormats);
-      this.disposers.push(() => this._doc.off('afterTransaction', keepFormats));
-      // Each step keeps the selection from before it, which undoing it
-      // restores (as @lexical/history does): a local edit's from before the
-      // edit, and the step an undo or redo pushes to the other stack the
-      // selection from when it was undone or redone.
-      um.on('stack-item-added', ({stackItem, origin}) => {
-        stackItem.meta.set(
-          this,
-          origin === um ? this.undoneCursor : this.writeCursor,
-        );
-      });
-      this.disposers.push(() => um.destroy());
+      this.undoHistoryStop = stop;
+      this.disposers.push(stop);
     }
     this.noteTransforms();
     this.evaluate();
@@ -2912,9 +3410,63 @@ export class YBinding {
     return kept;
   }
 
+  /**
+   * @experimental Hand this binding's undo history (its undo and redo stacks,
+   * and what it keeps from garbage collection for them) to the next binding
+   * on the same document and root: pass the handle as that binding's
+   * `undo.adopt`. Call it right before `dispose()`, when the editor goes away
+   * but the document stays live (a tab switch). From then on this binding has
+   * no undo (`undoManager` is null, `undo()` returns false). Until a binding
+   * adopts it, the history captures and undoes nothing and keeps its items;
+   * `handle.dispose()` releases them, for a history nothing will adopt.
+   * Listeners, origins and scope the app added to the `UndoManager` stay on
+   * it: remove them with the editor. It tells the editor it has nothing to
+   * undo or redo (`CAN_UNDO_COMMAND`, `CAN_REDO_COMMAND`), so call it outside
+   * a read (`editor.read`), as any command dispatch. Returns null when the
+   * binding has no undo history: not started, `captureTimeout: null`, or
+   * after an earlier `detachUndo()` or `dispose()`.
+   */
+  detachUndo(): YUndoHandle | null {
+    const history = this.undoHistory;
+    if (history === null) {
+      return null;
+    }
+    const um = history.um;
+    invariant(
+      !um.undoing && !um.redoing,
+      '@lexical/y: detachUndo() was called during an undo or redo; call it once the step has returned',
+    );
+    const stop = this.undoHistoryStop;
+    if (stop !== null) {
+      const at = this.disposers.indexOf(stop);
+      if (at !== -1) {
+        this.disposers.splice(at, 1);
+      }
+    }
+    history.detach();
+    this.undoHistory = null;
+    this.undoHistoryStop = null;
+    this._undoManager = null;
+    // A step's follow-ups no longer fold into it (see stepFold), and no
+    // later write joins the step a composition ended (see releaseStep).
+    this.stepFold = null;
+    this.releaseStep = null;
+    // Made, and the release told, before the editor runs its command
+    // handlers: one that throws does not lose the handle.
+    const handle = new YUndoHandle(history);
+    history.notifyReleased();
+    // This editor has nothing to undo or redo any more (YCollabExtension
+    // reported its history's state to it).
+    this._editor.dispatchCommand(CAN_UNDO_COMMAND, false);
+    this._editor.dispatchCommand(CAN_REDO_COMMAND, false);
+    return handle;
+  }
+
   /** Disconnect from the document and the editor (`start` returns this). */
   dispose(): void {
     this.started = false;
+    // Told it was let go once the fields below are cleared (notifyReleased).
+    const ownHistory = this.undoHistory;
     // This binding's own registration only, once (see registerRoot).
     if (this.unregisterRoot !== null) {
       this.unregisterRoot();
@@ -2979,8 +3531,19 @@ export class YBinding {
     this.rerunScope = null;
     this.releaseStep = null;
     this.storedHoles.clear();
+    this.untrackedHoles.clear();
     this.registrationPasses.length = 0;
     this._undoManager = null;
+    this.undoHistory = null;
+    this.undoHistoryStop = null;
+    if (ownHistory !== null) {
+      ownHistory.notifyReleased();
+    }
+    // Adopted but never started: what it keeps is released with it.
+    if (this.adoptedHistory !== null) {
+      this.adoptedHistory.dispose();
+      this.adoptedHistory = null;
+    }
     this.flushWarnings();
   }
 
@@ -3064,8 +3627,10 @@ export class YBinding {
       let seeded = false;
       const seedSchema = this.schemaRecords();
       if (seed !== null) {
-        // The seed's exact bytes, under the id derived from them, the
-        // binding's only items under another client id than the document's;
+        // The seed's exact bytes, under the id derived from them (with the
+        // root's NodeState after it, under an id hashed from its own bytes,
+        // the binding's only items under another client id than the
+        // document's);
         // read back like any document's content, so the editor shows what
         // is stored (and the state maps it), with its selection kept.
         // Inside an app's outer transaction (which an app UndoManager may
@@ -3073,6 +3638,11 @@ export class YBinding {
         // the seed's bytes unchanged (see Ident.protectRecordAfter). Outside
         // one, the initialization's own origin is never tracked.
         const outer = this._doc._transaction;
+        // The root's NodeState (D142), built on the same document as the
+        // seed, is applied right after it in its transaction: one update,
+        // admitted with it, and not part of its bytes (two clients that
+        // seed the same content merge it whatever their root NodeState).
+        const rootState = seed.rootState;
         this.transact(tr => {
           if (
             this.rootPristine() &&
@@ -3084,7 +3654,20 @@ export class YBinding {
               markBindingWrite(tr);
             }
             seeded = true;
+            // Which names the root holds is decided here, as the write is
+            // admitted: root NodeState that arrived since it was built (an
+            // update applied as this transaction began) is kept, and the
+            // write is built again on the document as it is now.
+            const atAdmission =
+              this.rootStateSnapshot() === seed.rootStateAt &&
+              (seed.rootStateId === null ||
+                !this._doc.store.clients.has(seed.rootStateId))
+                ? rootState
+                : bytesOf(seed.rebuildRootState());
             applyUpdate(this._doc, seed.bytes, this.initOrigin);
+            if (atAdmission !== null) {
+              applyUpdate(this._doc, atAdmission, this.initOrigin);
+            }
           }
         }, this.initOrigin);
         if (!seeded) {
@@ -3113,7 +3696,7 @@ export class YBinding {
           seeded = true;
           // The canonical seed (see Ident.withSeeding).
           withSeeding(this._doc, () =>
-            this.$writeInitial(this.state, this._root, tr, editorState),
+            this.$writeInitial(this.state, this._root, tr, editorState, true),
           );
           // (As for the seed above.)
           if (tr.origin !== this.initOrigin) {
@@ -3155,6 +3738,7 @@ export class YBinding {
     root: YNode,
     tr: Transaction,
     editorState: EditorState,
+    withRootState = false,
   ): void {
     // A new document records its layout from the start, and only that one
     // (IDENTITY_LAYOUT_VERSION); its content's formats are written as
@@ -3184,10 +3768,96 @@ export class YBinding {
         this.seer,
       );
       writer.$writeContainer(cs, $getRoot());
+      if (withRootState) {
+        // Where no seed is written (see seedUpdate): the root's NodeState
+        // with the content, after it (D142).
+        writer.$writeRootState('all');
+      }
     });
     // The seed's runs still open at their container's end (see
     // Ident.finishSeedRuns).
     finishSeedRuns(tr);
+  }
+
+  /**
+   * The root's NodeState in the initial content, as an update of its own on
+   * `base` (the document the seed is written on, see seedUpdate: none for a
+   * pristine root), or null where there is nothing to write (D142): each
+   * root attribute (see $rootStateAttrs) whose value `base` does not
+   * already store, in name order, each value in canonical form (see
+   * canonicalJSON). It is written into a copy of `base` under a fixed client
+   * id, and its bytes (names, values, the items they are written after, the
+   * root they are on) hashed into a client id, under which it is written
+   * again the same way: built from fixed inputs only, so two clients that
+   * seed the same root NodeState on the same base write the same items,
+   * which merge into one copy, and an id holds only byte-identical items
+   * (an id the document or the seed already holds, a collision, is not
+   * used: the next one hashed from it is). Applied in the seed's own
+   * transaction, right after the seed (see initializeInner): one update,
+   * admitted once; the seed's bytes do not depend on it.
+   */
+  private rootStateUpdate(
+    editorState: EditorState,
+    base: Uint8Array | null,
+    rootName: string | null,
+    rootItem: Item | null,
+    seedClients: ReadonlySet<number>,
+  ): {bytes: Uint8Array; clientID: number} | null {
+    const desired = this._editor.read(editorState, () =>
+      $rootStateAttrs($getRoot()),
+    );
+    // A name the root already holds a value under (another client's root
+    // NodeState, arrived before its seed, or on a root that held content)
+    // is kept: the initial content does not change what the document
+    // already says (as a seed writes no content into a root that holds
+    // some).
+    const current = rootStateEntries(this._root.getAttrs() as Attrs);
+    const names = Object.keys(desired)
+      .filter(k => !Object.prototype.hasOwnProperty.call(current, k))
+      .sort();
+    if (names.length === 0) {
+      return null;
+    }
+    const values = names.map(k => canonicalJSON(desired[k]));
+    // On a pristine root the seed is written on an empty document, but the
+    // root may hold items under these names already (another client's root
+    // NodeState, deleted ones included): written on the document then, so
+    // that each value comes after them (its left origin), as a write of the
+    // key does, and shows.
+    const onto =
+      base === null && names.some(k => this._root._map.has(k))
+        ? encodeStateAsUpdate(this._doc)
+        : base;
+    const write = (clientID: number): Uint8Array => {
+      const scratch = createYDoc(onto, {gc: false});
+      const before = encodeStateVector(scratch);
+      scratch.clientID = clientID;
+      const sroot: YNode =
+        rootItem === null
+          ? scratch.get(rootName!)
+          : storedTypeOf(scratch, rootItem.id.client, rootItem.id.clock);
+      scratch.transact(() => {
+        names.forEach((name, i) => sroot.setAttr(name, values[i] as never));
+      });
+      const bytes = encodeStateAsUpdate(scratch, before);
+      scratch.destroy();
+      return bytes;
+    };
+    const bytes = write(ROOT_STATE_PASS_ID);
+    // An id no struct of the document, the seed or the base has (each
+    // holds what the seed's transaction applies to, or applies): Yjs skips
+    // an item whose id it already holds, which would drop the write. The
+    // next candidate is hashed from the last, so two clients that write
+    // the same bytes on documents that both lack an id pick the same one.
+    const taken = (id: number) =>
+      id === ROOT_STATE_PASS_ID ||
+      this._doc.store.clients.has(id) ||
+      seedClients.has(id);
+    let id = initClientID([BASE_LAYOUT_VERSION + '\u0000' + 's:', bytes]);
+    while (taken(id)) {
+      id = initClientID([BASE_LAYOUT_VERSION + '\u0000' + 's+', String(id)]);
+    }
+    return {bytes: write(id), clientID: id};
   }
 
   /**
@@ -3230,6 +3900,10 @@ export class YBinding {
     bytes: Uint8Array;
     cursor: YCursor | null;
     items: SelectedAnchor[];
+    rootState: Uint8Array | null;
+    rootStateAt: string;
+    rootStateId: number | null;
+    rebuildRootState: () => {bytes: Uint8Array; clientID: number} | null;
   } | null {
     const rootItem = this._root._item;
     for (let t: YNode | null = this._root; t !== null; t = t.parent) {
@@ -3251,22 +3925,40 @@ export class YBinding {
       }
     }
     const rootName: string | null = name;
+    // Root NodeState (`s:` attributes, D142) is not content: the seed's
+    // items name none of them, so a root that holds only those (another
+    // client's root NodeState, arrived before its seed) is pristine, and
+    // two clients seeding it write the same bytes.
     const pristine =
       rootItem === null &&
       this._root._start === null &&
-      this._root._map.size === 0;
+      [...this._root._map.keys()].every(k => k.startsWith(STATE_PREFIX));
     // The document as it is, which the write of any other root goes on.
     const base = pristine ? null : encodeStateAsUpdate(this._doc);
-    const baseVector = pristine ? null : encodeStateVector(this._doc);
+    // Its state vector, for the seed's id, without the root's NodeState
+    // (D142): another client's, arrived before its seed, changes no item
+    // the seed's items name, so it must not change the seed's id.
+    const baseVector = pristine
+      ? null
+      : encodeStateVector(this.vectorWithoutRootState() ?? this._doc);
     // The scratch document a write goes into, and the write itself.
-    const scratchFor = (clientID: number) => {
+    let scrubbedDeletes: Map<number, [number, number][]> | null = null;
+    const scratchFor = (clientID: number, hashed = false) => {
       const scratch = createYDoc(base, {gc: false});
-      const before = base === null ? null : encodeStateVector(scratch);
-      scratch.clientID = clientID;
       const sroot =
         rootItem === null
           ? scratch.get(rootName!)
           : storedTypeOf(scratch, rootItem.id.client, rootItem.id.clock);
+      if (hashed && base !== null) {
+        // The pass the id is hashed from runs on the document as it would be
+        // without the root's NodeState items (D142): root NodeState that
+        // arrived before the seed (under the pass's own client id too) must
+        // change neither its clocks, its vector nor its deletes (this
+        // scratch document is only hashed).
+        scrubbedDeletes = scrubRootState(scratch, sroot);
+      }
+      const before = base === null ? null : encodeStateVector(scratch);
+      scratch.clientID = clientID;
       const sstate = this.state.configuredLike(scratch, sroot);
       scratch.transact(tr =>
         withSeeding(scratch, () =>
@@ -3294,11 +3986,66 @@ export class YBinding {
         this.$selectedAnchors(sstate, selected),
       );
       const bytes = encode();
+      // Every client id the seed's document holds (the seed's own, the
+      // base's).
+      const seedClients = new Set(scratch.store.clients.keys());
       scratch.destroy();
-      return {bytes, cursor, items};
+      // The root's NodeState, on the same document as the seed (D142), and
+      // what the root held under its names then (see rootStateSnapshot).
+      // Built again as the write is admitted, on the document as it is
+      // then (its tombstones and client ids included), where the root's
+      // NodeState or the id the write took changed since.
+      const rebuildRootState = () =>
+        this.rootStateUpdate(
+          editorState,
+          encodeStateAsUpdate(this._doc),
+          rootName,
+          rootItem,
+          seedClients,
+        );
+      const rootStateAt = this.rootStateSnapshot();
+      const rootState = this.rootStateUpdate(
+        editorState,
+        base,
+        rootName,
+        rootItem,
+        seedClients,
+      );
+      return {
+        bytes,
+        cursor,
+        items,
+        rebuildRootState,
+        rootState: rootState === null ? null : rootState.bytes,
+        rootStateAt,
+        // The client id the write is under, as it was chosen (the update
+        // alone may not tell it: applied to an empty document, an item
+        // whose parent or origin is elsewhere stays pending).
+        rootStateId: rootState === null ? null : rootState.clientID,
+      };
     };
-    const first = scratchFor(1);
-    const content = first.encode();
+    const first = scratchFor(1, true);
+    // The deletes the id is hashed from leave out the root's NodeState
+    // items' (D142): an overwritten value of another client's root
+    // NodeState, arrived before its seed, must not change the seed's id.
+    // Nor the document's pending structs and deletes where they are root
+    // NodeState's alone (an update whose dependencies have not arrived),
+    // which the update carries otherwise: pending structs that are all
+    // attribute items of this root under `s:` names (as their parent info
+    // says), and pending deletes that all target root NodeState items. Any
+    // other pending material stays in the hash, as before D142 (this
+    // scratch document is only hashed).
+    if (base !== null) {
+      this.dropPendingRootState(first.scratch, rootName, rootItem);
+    }
+    // With the deletes of the root NodeState items made skipped ranges, as
+    // a peer that holds the structs after them, and not the items, holds
+    // them (pending deletes, which the update carries).
+    const deletes = scrubbedDeletes as Map<number, [number, number][]> | null;
+    const content: Uint8Array =
+      deletes === null || deletes.size === 0
+        ? first.encode()
+        : mergeUpdates([first.encode(), deletesOnlyV1(deletes)]);
     const clientID = initClientID(
       baseVector === null
         ? [BASE_LAYOUT_VERSION + '\u0000' + 'r:' + rootName + '\u0000', content]
@@ -3316,6 +4063,180 @@ export class YBinding {
     }
     first.scratch.destroy();
     return result(scratchFor(clientID));
+  }
+
+  /**
+   * The document's state vector as it would be without the root's NodeState
+   * items (`s:` attributes of the root type, D142, a deleted one included),
+   * or null where the root holds none (the document's own then). Built as
+   * Yjs builds a state vector (a client's clock is the end of its last
+   * struct, or where its first skipped range starts), with each such item
+   * counted as a skipped range, so trailing ones are left out, and a client
+   * whose structs are all such items or skipped is left out too.
+   */
+  private vectorWithoutRootState(): Map<number, number> | null {
+    const root = this._root;
+    let holds = false;
+    for (const key of root._map.keys()) {
+      if (key.startsWith(STATE_PREFIX)) {
+        holds = true;
+        break;
+      }
+    }
+    if (!holds) {
+      return null;
+    }
+    // Each client's clock as Yjs's vector gives it (the end of its last
+    // struct, or where its first skipped range starts when structs follow
+    // it), with each root NodeState item counted as a skipped range: the
+    // vector of the same document without those items.
+    const out = new Map<number, number>();
+    this._doc.store.clients.forEach((structs, client) => {
+      let gapAt: number | null = null;
+      let lastEnd: number | null = null;
+      for (const struct of structs) {
+        const gap =
+          struct instanceof Skip ||
+          (struct instanceof Item &&
+            struct.parent === root &&
+            typeof struct.parentSub === 'string' &&
+            struct.parentSub.startsWith(STATE_PREFIX));
+        if (gap) {
+          if (gapAt === null) {
+            gapAt = struct.id.clock;
+          }
+          continue;
+        }
+        if (gapAt !== null) {
+          out.set(client, gapAt);
+          return;
+        }
+        lastEnd = struct.id.clock + struct.length;
+      }
+      if (lastEnd !== null) {
+        out.set(client, lastEnd);
+      }
+    });
+    return out;
+  }
+
+  /**
+   * Drops `scratch`'s pending structs where every one of them is an
+   * attribute item of the root (named `rootName`, or stored by `rootItem`)
+   * under an `s:` name, as its parent info says (a struct with an origin
+   * carries none, and stays), and its pending deletes where every range of
+   * them targets a root NodeState item: one the document holds, or one of
+   * those pending structs.
+   */
+  private dropPendingRootState(
+    scratch: Doc,
+    rootName: string | null,
+    rootItem: Item | null,
+  ): void {
+    const store = scratch.store;
+    const pendingIds = new Map<number, [number, number][]>();
+    if (store.pendingStructs !== null) {
+      let all = true;
+      for (const struct of decodeUpdateV2(store.pendingStructs.update)
+        .structs) {
+        if (struct instanceof Skip) {
+          continue;
+        }
+        const parent: unknown = struct instanceof Item ? struct.parent : null;
+        const ofRoot =
+          struct instanceof Item &&
+          typeof struct.parentSub === 'string' &&
+          struct.parentSub.startsWith(STATE_PREFIX) &&
+          (rootItem === null
+            ? parent === rootName
+            : parent !== null &&
+              typeof parent === 'object' &&
+              (parent as {client?: unknown}).client === rootItem.id.client &&
+              (parent as {clock?: unknown}).clock === rootItem.id.clock);
+        if (!ofRoot) {
+          all = false;
+          break;
+        }
+        const ranges = pendingIds.get(struct.id.client) ?? [];
+        ranges.push([struct.id.clock, struct.id.clock + struct.length]);
+        pendingIds.set(struct.id.client, ranges);
+      }
+      if (!all) {
+        return;
+      }
+      store.pendingStructs = null;
+    }
+    if (store.pendingDs !== null) {
+      const held = this.rootStateItemIds() ?? new Map();
+      const covered = (client: number, start: number, end: number) => {
+        let at = start;
+        const ranges = [
+          ...(held.get(client) ?? []),
+          ...(pendingIds.get(client) ?? []),
+        ].sort((a, b) => a[0] - b[0]);
+        for (const [a, b] of ranges) {
+          if (a <= at && b > at) {
+            at = b;
+          }
+        }
+        return at >= end;
+      };
+      let all = true;
+      decodeUpdateV2(store.pendingDs).ds.clients.forEach((ranges, client) => {
+        for (const range of ranges.getIds()) {
+          if (!covered(client, range.clock, range.clock + range.len)) {
+            all = false;
+          }
+        }
+      });
+      if (all) {
+        store.pendingDs = null;
+      }
+    }
+  }
+
+  /**
+   * The root's NodeState items as they are (each name with the id of the
+   * item it holds), as one string: equal exactly where the root's
+   * NodeState did not change.
+   */
+  private rootStateSnapshot(): string {
+    const out: string[] = [];
+    for (const [key, item] of this._root._map) {
+      if (key.startsWith(STATE_PREFIX)) {
+        out.push(
+          `${key}\u0000${item.id.client}:${item.id.clock}:${item.deleted}`,
+        );
+      }
+    }
+    return out.sort().join('\u0001');
+  }
+
+  /**
+   * The ids of the root's NodeState items (`s:` attributes of the root
+   * type, D142, each value an attribute ever held, deleted ones included),
+   * per client, as sorted `[clock, end]` ranges; null where the root holds
+   * none.
+   */
+  private rootStateItemIds(): Map<number, [number, number][]> | null {
+    const out = new Map<number, [number, number][]>();
+    for (const [key, last] of this._root._map) {
+      if (!key.startsWith(STATE_PREFIX)) {
+        continue;
+      }
+      for (let item: Item | null = last; item !== null; item = item.left) {
+        const ranges = out.get(item.id.client) ?? [];
+        ranges.push([item.id.clock, item.id.clock + item.length]);
+        out.set(item.id.client, ranges);
+      }
+    }
+    if (out.size === 0) {
+      return null;
+    }
+    for (const ranges of out.values()) {
+      ranges.sort((a, b) => a[0] - b[0]);
+    }
+    return out;
   }
 
   /** Older layouts' roots that hold content. */
@@ -3420,25 +4341,38 @@ export class YBinding {
   ): void {
     const nodeMap = editorState._nodeMap;
     const seen = new Set<string>();
-    const visit = (node: LexicalNode | undefined) => {
-      if (node === undefined || !$isElementNode(node) || $isRootNode(node)) {
-        return;
-      }
-      const type = node.getType();
+    const record = (type: string, pin: Pin) => {
       if (seen.has(type) || pins.has(type)) {
         return;
       }
       seen.add(type);
-      const klass = node.constructor as Klass<LexicalNode>;
-      const kind = storageKindOf(klass);
-      const pin: Pin =
-        kind === 'group' || kind === 'format'
-          ? {by: identityOf(klass), kind}
-          : {kind};
       pins.set(type, pin);
       root.setAttr(
         PIN_PREFIX + type,
-        pin.by === undefined ? kind : kind + '|' + pin.by.join(','),
+        pin.by === undefined ? pin.kind : pin.kind + '|' + pin.by.join(','),
+      );
+    };
+    const visit = (node: LexicalNode | undefined) => {
+      if (node === undefined || !$isElementNode(node) || $isRootNode(node)) {
+        return;
+      }
+      const holder =
+        node.__parent === null ? undefined : nodeMap.get(node.__parent);
+      if (
+        holder !== undefined &&
+        isHeadLineClass(holder.constructor as Klass<LexicalNode>) &&
+        (holder as ElementNode).__first === node.__key
+      ) {
+        // A head line's head: stored as the line's own content (D149).
+        return;
+      }
+      const klass = node.constructor as Klass<LexicalNode>;
+      const kind = storageKindOf(klass);
+      record(
+        node.getType(),
+        kind === 'group' || kind === 'format'
+          ? {by: identityOf(klass), kind}
+          : {kind},
       );
     };
     withPins(this._pins, () => {
@@ -3507,8 +4441,13 @@ export class YBinding {
         {...malformed, reason: 'malformed', supported: LAYOUT_VERSION},
       );
       this.setStatus('readonly');
-    } else if (readRequirements(this._root).unknown.length > 0) {
-      const features = readRequirements(this._root).unknown;
+    } else if (
+      readRequirements(this._root).unknown.length > 0 ||
+      this.missingLineCodec()
+    ) {
+      const features = this.missingLineCodec()
+        ? [OWNED_LINES]
+        : readRequirements(this._root).unknown;
       this.warn(
         UNSUPPORTED_LAYOUT_WARNING,
         `the document requires ${features.join(', ')}, which this version does not support, so this editor is read only: upgrade the binding on every client of the document`,
@@ -3687,6 +4626,9 @@ export class YBinding {
    * the document is not read again.
    */
   private readsRecordedLayout(): boolean {
+    if (this.missingLineCodec()) {
+      return false;
+    }
     if (this._status !== 'active') {
       return false;
     }
@@ -4021,6 +4963,45 @@ export class YBinding {
     );
   }
 
+  /** See blockItemTypes: an editor's node classes do not change. */
+  private blockItems: readonly string[] | null = null;
+
+  /** The types of this editor's list items that can hold blocks. */
+  private blockItemTypes(): readonly string[] {
+    if (this.blockItems === null) {
+      const klasses = [...this._editor._nodes.values()].map(
+        info => info.replaceWithKlass ?? info.klass,
+      );
+      const specs = klasses.map(getGroupSpec);
+      this.blockItems = klasses
+        .filter(
+          klass =>
+            isHeadLineClass(klass) &&
+            specs.some(
+              spec => spec !== null && isGroupItemClass(spec.items, klass),
+            ),
+        )
+        .map(klass => klass.getType());
+    }
+    return this.blockItems;
+  }
+
+  /**
+   * Whether the document has items that hold blocks of a type whose items
+   * hold none in this editor (see OWNED_LINES_TYPE_PREFIX), or does not say
+   * of which types they are.
+   */
+  private missingLineCodec(): boolean {
+    if (this._root.getAttr(OWNED_LINES_KEY) !== true) {
+      return false;
+    }
+    const types = Object.keys(this._root.getAttrs())
+      .filter(key => key.startsWith(OWNED_LINES_TYPE_PREFIX))
+      .map(key => key.slice(OWNED_LINES_TYPE_PREFIX.length));
+    const own = this.blockItemTypes();
+    return types.length === 0 || !types.every(type => own.includes(type));
+  }
+
   /**
    * Whether the root's layout record, as it is now, is one this binding
    * writes: from the floor (MIN_LAYOUT) to LAYOUT_VERSION, well formed.
@@ -4032,6 +5013,9 @@ export class YBinding {
    * a write made then would be written to a document it does not admit.
    */
   private recordAdmits(): boolean {
+    if (this.missingLineCodec()) {
+      return false;
+    }
     const version = recordedLayout(this._root);
     return (
       version !== null &&
@@ -4320,11 +5304,14 @@ export class YBinding {
     }
   }
 
-  /** Run the binding's own work; queued warnings are passed on after it. */
+  /**
+   * Run the binding's own work; queued warnings are passed on after it. A
+   * warning about a value found in it is this binding's (see $noteValue).
+   */
   private guard<T>(fn: () => T): T {
     this.busy++;
     try {
-      return fn();
+      return withValueNotes(this.valueNotes, fn);
     } finally {
       this.busy--;
       this.flushWarnings();
@@ -4341,20 +5328,27 @@ export class YBinding {
    * development), never into Yjs or a provider.
    */
   private flushWarnings(): void {
-    // Warnings about classes and values (see noteOnce), found by any
-    // binding: each binding reports each once, a class's only where its
-    // editor has the class.
+    // Warnings about classes (see noteOnce), found by any binding: each
+    // binding reports each once, where its editor has the class. A value's
+    // found outside every binding's work is noted the same way (see
+    // $noteValue), and reported once with the ones this binding's own work
+    // found, which are queued already.
     const [notes, seen] = notesSince(this.notesSeen);
     this.notesSeen = seen;
     for (const note of notes) {
-      if (
-        note.code !== NESTED_FALLBACK_WARNING ||
-        this._editor._nodes.has(note.data.type)
-      ) {
-        this.pendingWarnings.push(
-          new LexicalWarning(note.code, note.message, note.data),
-        );
+      if (note.code === NESTED_FALLBACK_WARNING) {
+        if (!this._editor._nodes.has(note.data.type)) {
+          continue;
+        }
+      } else if (this.valuesNoted.has(note.message)) {
+        // A value this binding has reported already (see $noteValue).
+        continue;
+      } else {
+        this.valuesNoted.add(note.message);
       }
+      this.pendingWarnings.push(
+        new LexicalWarning(note.code, note.message, note.data),
+      );
     }
     const doc = this._doc;
     if (
@@ -5043,6 +6037,13 @@ export class YBinding {
         if ([...keys].some(k => k.startsWith(PIN_PREFIX))) {
           this.loadPins();
         }
+        // The root's NodeState (D142), read as the root's attributes.
+        const stateKeys = new Set(
+          [...keys].filter(k => k.startsWith(STATE_PREFIX)),
+        );
+        if (stateKeys.size > 0) {
+          attrKeys.set(type, stateKeys);
+        }
         return;
       }
       const isOurs =
@@ -5136,6 +6137,9 @@ export class YBinding {
         this.pendingCursor = null;
         if (undoing) {
           this.undoneCursor = cursor;
+          if (this.undoHistory !== null) {
+            this.undoHistory.stampStep(cursor);
+          }
           cursor = this.stepCursor ?? cursor;
         }
         // A re-read of a naming update's change is tagged as that update
@@ -5173,7 +6177,7 @@ export class YBinding {
     setRebuilt(reader.rebuilt);
     // What a composition held back whose hold has ended (see $holds) shows
     // first, before this change is read with the composition now going on.
-    if (state.hidden !== null && !this.$holds(state.hidden)) {
+    if (state.hidden !== null && !this.$holds(state.hidden, tr)) {
       this.$release(state, reader);
     }
     reader.composingKey = this.$composingOwner();
@@ -5779,7 +6783,7 @@ export class YBinding {
     // Attached as the read left it (a node it removed is collected by
     // Lexical as it commits: no change).
     const attached = (node: LexicalNode | undefined): boolean => {
-      for (let at = node; at !== undefined; ) {
+      for (let at = node; at !== undefined;) {
         if (at.__key === 'root') {
           return true;
         }
@@ -5799,7 +6803,7 @@ export class YBinding {
       if (!$isElementNode(node)) {
         return false;
       }
-      for (let key = node.__first; key !== null; ) {
+      for (let key = node.__first; key !== null;) {
         const child = get(key);
         if (child === undefined) {
           return false;
@@ -5849,7 +6853,11 @@ export class YBinding {
         (after !== undefined &&
           then !== undefined &&
           readEnd.nodes.has(key) &&
-          sameAll(after, then))
+          sameAll(after, then) &&
+          // The root's NodeState as each key's StateConfig compares it
+          // (D142): JSON leaves out or folds values it cannot write as they
+          // are (Infinity, -0, an array hole, a symbol).
+          !($isRootNode(after) && rootStateChanges(then, after).size > 0))
       ) {
         continue;
       }
@@ -6109,6 +7117,7 @@ export class YBinding {
           return null;
         }
         if ($isRootNode(node)) {
+          // Its children's order; its NodeState is compared below.
           return JSON.stringify(node.getChildrenKeys());
         }
         return JSON.stringify($deepJSON(node, null, null, true));
@@ -6118,7 +7127,15 @@ export class YBinding {
         return true;
       }
     }
-    return false;
+    // The root's NodeState (D142), as each key's StateConfig compares it (a
+    // value that is not stored as it is counts like any other).
+    const readRoot = readState._nodeMap.get('root');
+    const nowRoot = editorState._nodeMap.get('root');
+    return (
+      readRoot !== undefined &&
+      nowRoot !== undefined &&
+      rootStateChanges(readRoot, nowRoot).size > 0
+    );
   }
 
   /**
@@ -6218,9 +7235,14 @@ export class YBinding {
     if (node === null || !node.isAttached()) {
       return null;
     }
-    const owner = $isTextNode(node) ? $ownerOf(node) : null;
+    let owner = $isTextNode(node) ? $ownerOf(node) : null;
     if (owner === null) {
       return null;
+    }
+    // The head of a head line is its line's content (D149): the line is
+    // composed in.
+    if ($isHeadOf(owner)) {
+      owner = owner.getParent()!;
     }
     const ownerKey = owner.getKey();
     const unit = this.state.unitByKey.get(ownerKey);
@@ -6325,7 +7347,7 @@ export class YBinding {
    * in it (a local edit, as Enter or Backspace across lines, can take held
    * content out of it).
    */
-  private $holds(hidden: Hidden): boolean {
+  private $holds(hidden: Hidden, pending?: Transaction): boolean {
     if (hidden.missed) {
       return false;
     }
@@ -6341,6 +7363,52 @@ export class YBinding {
     const inLine = new Set<Item>();
     // The binding's view, once: this check changes nothing it depends on.
     const view = this.seer();
+    // Before reading a remote transaction that deleted this composing line's
+    // marker to join it into the next surviving line (`composedLine` in
+    // `Reader#$materialize`), allow held items to walk to that surviving line's
+    // end so we do not release prematurely while `reader.composingKey` is null.
+    // The post-read `$holds(state.hidden)` check (without `pending`) still
+    // validates containment once the join has materialized.
+    let pendingJoinedEnd: Item | null = null;
+    if (
+      unit !== undefined &&
+      unit.end !== null &&
+      isGoneIn(view, unit.end) &&
+      pending !== undefined &&
+      pending.deleteSet.hasId(unit.end.id)
+    ) {
+      const units = unit.cs.units;
+      const k = units.indexOf(unit);
+      if (k >= 0) {
+        let j = k + 1;
+        while (
+          j < units.length &&
+          units[j].end !== null &&
+          isGoneIn(view, units[j].end!)
+        ) {
+          j++;
+        }
+        if (
+          j < units.length &&
+          units[j].end !== null &&
+          units[j].kind === 'line'
+        ) {
+          let merged = true;
+          for (
+            let p = unit.end.right;
+            merged && p !== null && p !== units[j].end;
+            p = p.right
+          ) {
+            if (isShownEndIn(view, p, hidden) && !state.unitByEnd.has(p)) {
+              merged = false;
+            }
+          }
+          if (merged) {
+            pendingJoinedEnd = units[j].end!;
+          }
+        }
+      }
+    }
     for (const [parent, items] of this.hiddenItems(hidden)) {
       for (const it of items) {
         if (isGoneIn(view, it)) {
@@ -6365,7 +7433,9 @@ export class YBinding {
         if (
           end === null
             ? unit.end !== null
-            : !inLine.has(end) && end !== unit.end
+            : !inLine.has(end) &&
+              end !== unit.end &&
+              (pendingJoinedEnd === null || end !== pendingJoinedEnd)
         ) {
           return false;
         }
@@ -6852,6 +7922,11 @@ export class YBinding {
       commit.skip ||
       (dirtyElements.size === 0 && dirtyLeaves.size === 0)
     ) {
+      if (!commit.remote && (dirtyElements.size > 0 || dirtyLeaves.size > 0)) {
+        // A local change not written: what it changed is written by the
+        // whole write of its containers (see State#wholeNext).
+        this.noteUnwritten(payload);
+      }
       if (
         this.emptyHeld.size > 0 &&
         this.writesEdits() &&
@@ -6875,12 +7950,16 @@ export class YBinding {
         )
       : new Set<NodeKey>();
     if (commit.userEdit) {
-      const replaced = $replacedNodes(
-        dirtyElements,
-        dirtyLeaves,
-        prevEditorState,
-        editorState,
-      );
+      const replaced =
+        dirtyElements === payload.dirtyElements &&
+        dirtyLeaves === payload.dirtyLeaves
+          ? this.$replacedIn(payload)
+          : $replacedNodes(
+              dirtyElements,
+              dirtyLeaves,
+              prevEditorState,
+              editorState,
+            );
       if (replaced !== null) {
         [dirtyElements, dirtyLeaves] = replaced;
       }
@@ -6952,9 +8031,8 @@ export class YBinding {
    * others and a fresh reader do not; reported (UNSUPPORTED_EDIT_WARNING,
    * `'unstorable'`). A node the collapsed caret or the composition is in is
    * held (emptyHeld) and checked again on each later local commit, a commit
-   * that only moves the selection included. NodeState on
-   * the root is not stored either, but is left as it is: apps keep document
-   * metadata there and share it themselves.
+   * that only moves the selection included. (NodeState on the root is
+   * stored, as root attributes, D142.)
    */
   private readBackUnstored(
     editorState: EditorState,
@@ -7008,6 +8086,86 @@ export class YBinding {
       'a local update left an empty text node Lexical keeps (not mergeable simple text), which the document does not store: the editor reads it back',
       {reason: 'unstorable'},
     );
+  }
+
+  /**
+   * After BlockIdExtension is turned on or off, which changes what the
+   * writer stores for every identified block without changing a node, every
+   * stored container's next structural write writes all of it (see
+   * State#wholeNext), as before that write wrote only what changed.
+   */
+  private noteBlockIdsMode(): void {
+    const disabled = this.blockIdsDisabled;
+    if (disabled === null) {
+      return;
+    }
+    const now = disabled();
+    if (now !== this.lastBlockIdsDisabled) {
+      this.lastBlockIdsDisabled = now;
+      this.state.wholeNext.add('root');
+      for (const key of this.state.csByKey.keys()) {
+        this.state.wholeNext.add(key);
+      }
+    }
+  }
+
+  /**
+   * A commit the binding does not write (SKIP_COLLAB_TAG, or a local change
+   * kept while it does not write): the stored containers that held or hold
+   * a node it changed (the root where none does) are written whole at their
+   * next structural write (see State#wholeNext). Why: the nodes it changed
+   * are noted unsettled, but a later line write settles a line by its own
+   * fields, not its place, so a windowed write could leave a node it moved
+   * or removed as stored, or drop it (Writer#$structureWindow).
+   */
+  private noteUnwritten(payload: UpdatePayload): void {
+    const replaced = this.$replacedIn(payload);
+    const [elements, leaves] =
+      replaced === null
+        ? [payload.dirtyElements, payload.dirtyLeaves]
+        : replaced;
+    const prev = payload.prevEditorState._nodeMap;
+    const now = payload.editorState._nodeMap;
+    const note = (key: NodeKey) => {
+      if (prev.get(key) === now.get(key)) {
+        return;
+      }
+      let found = false;
+      for (const map of [now, prev]) {
+        const container = this.state.containerKeyIn(map, key);
+        if (container !== null) {
+          this.state.wholeNext.add(container);
+          found = true;
+        }
+      }
+      if (!found) {
+        this.state.wholeNext.add('root');
+      }
+    };
+    for (const key of elements.keys()) {
+      note(key);
+    }
+    for (const key of leaves) {
+      note(key);
+    }
+  }
+
+  /** $replacedNodes of the commit `payload`, once per commit. */
+  private $replacedIn(
+    payload: UpdatePayload,
+  ): [Map<NodeKey, boolean>, Set<NodeKey>] | null {
+    const memo = this.replaced;
+    if (memo !== null && memo.payload === payload) {
+      return memo.result;
+    }
+    const result = $replacedNodes(
+      payload.dirtyElements,
+      payload.dirtyLeaves,
+      payload.prevEditorState,
+      payload.editorState,
+    );
+    this.replaced = {payload, result};
+    return result;
   }
 
   /**
@@ -7223,7 +8381,8 @@ export class YBinding {
       plan.structural.size === 0 &&
       plan.inline.size === 0 &&
       plan.lines.size === 0 &&
-      plan.attrs.size === 0
+      plan.attrs.size === 0 &&
+      plan.rootState === undefined
     ) {
       if (commit.followUp) {
         this.$checkFollowUp(
@@ -7241,7 +8400,10 @@ export class YBinding {
     // A follow-up and BlockIdExtension's naming are no one's edit: out of
     // the undo history.
     const origin =
-      commit.userEdit || commit.normalize ? this : this.followUpOrigin;
+      commit.userEdit || (commit.normalize && !this.normalizeUntracked)
+        ? this
+        : this.followUpOrigin;
+    this.normalizeUntracked = false;
     const seq = this.remoteSeq;
     // The selection before this change, for the undo step it may start
     // (as relative positions on the content before it is written).
@@ -7344,9 +8506,23 @@ export class YBinding {
         transformed,
         localKeys,
       );
-      if (commit.userEdit && writer.holed.size > 0) {
-        for (const key of writer.holed) {
+      // Root NodeState stored in another form (D142) is read back after an
+      // app's edit in a read's update too (D111), as after a user's edit.
+      const holed = commit.userEdit
+        ? [...writer.holed]
+        : commit.recordOwnSchema
+          ? [...writer.holed].filter(isRootHole)
+          : [];
+      if (holed.length > 0) {
+        for (const key of holed) {
           this.storedHoles.add(key);
+          // Out of the undo history after an app's edit in a read's update,
+          // as that edit is (see normalizeUntracked).
+          if (commit.userEdit) {
+            this.untrackedHoles.delete(key);
+          } else {
+            this.untrackedHoles.add(key);
+          }
         }
         this.pending.add('normalize');
       }
@@ -7495,7 +8671,7 @@ export class YBinding {
     const near = new Map<CS, Set<NodeKey>>();
     const whole = new Set<CS>();
     const note = (key: NodeKey, map: Map<NodeKey, LexicalNode>): void => {
-      for (let child = map.get(key); child !== undefined; ) {
+      for (let child = map.get(key); child !== undefined;) {
         const parent = child.__parent;
         if (parent === null) {
           // A named slot's node is shown by its host: compared where the
@@ -7601,7 +8777,7 @@ export class YBinding {
     ): string => {
       const out: NodeKey[] = [];
       if ($isElementNode(n)) {
-        for (let c = n.__first; c !== null; ) {
+        for (let c = n.__first; c !== null;) {
           out.push(c);
           const cn = get(c);
           c = cn === undefined ? null : cn.__next;
@@ -7620,6 +8796,11 @@ export class YBinding {
         prev === undefined ||
         now === undefined ||
         prev.__parent !== now.__parent ||
+        // The root's NodeState (D142), as each key's StateConfig compares
+        // it: JSON leaves out a value it cannot write (a symbol, a
+        // function). (A block's NodeState is compared by its JSON alone,
+        // which has that gap.)
+        ($isRootNode(now) && rootStateChanges(prev, now).size > 0) ||
         this._editor.read(prevEditorState, () => shallow(prev)) !==
           this._editor.read(editorState, () => shallow(now)) ||
         kids(prev, c => prevMap.get(c)) !==
@@ -7897,6 +9078,7 @@ export class YBinding {
                     lines: new Set(state.unitByKey.keys()),
                     merged: plan.merged,
                     removedText: plan.removedText,
+                    rootState: plan.rootState,
                     structural: new Set(),
                   };
                   for (const [key, cs] of state.csByKey) {
@@ -8066,6 +9248,7 @@ export class YBinding {
               lines: new Set(state.unitByKey.keys()),
               merged: plan.merged,
               removedText: plan.removedText,
+              rootState: plan.rootState,
               structural: new Set(),
             };
             for (const [key, cs] of state.csByKey) {
@@ -8208,7 +9391,7 @@ export class YBinding {
       this.toSettle.add(id);
     }
     for (const node of unsettled.claimants) {
-      for (let n: LexicalNode | null = node; n !== null; ) {
+      for (let n: LexicalNode | null = node; n !== null;) {
         const cs = state.csByKey.get(n.getKey());
         if (cs !== undefined) {
           settling.add(cs);
@@ -8248,15 +9431,13 @@ export class YBinding {
     // Skipped when a remote change was applied during the write (remoteSeq
     // moved), or before it and not read yet (see Unread): the shared content
     // is not what was written.
-    if (
-      !(
-        check &&
-        writer !== null &&
-        this.remoteSeq === seq &&
-        this.unread === null &&
-        Math.random() < (this.options.selfCheckSample ?? 1)
-      )
-    ) {
+    if (!(
+      check &&
+      writer !== null &&
+      this.remoteSeq === seq &&
+      this.unread === null &&
+      Math.random() < (this.options.selfCheckSample ?? 1)
+    )) {
       return;
     }
     const problems = $checkWrite(writer);
@@ -8284,6 +9465,20 @@ export class YBinding {
         sampleWholeContainer(cs)
       ) {
         pushAll(problems, checkContainer(state, cs, editorState));
+      }
+    }
+    if (plan.rootState !== undefined) {
+      // The root's NodeState the write changed (D142).
+      const keys = plan.rootState;
+      const difference = this._editor.read(editorState, () =>
+        $rootStateDifference(
+          $getRoot(),
+          rootStateEntries(this._root.getAttrs() as Attrs),
+          keys,
+        ),
+      );
+      if (difference !== null) {
+        problems.push(difference);
       }
     }
     if (problems.length > 0) {
@@ -8381,7 +9576,7 @@ export class YBinding {
     into: Set<CS>,
   ): boolean {
     const state = this.state;
-    for (let n = map.get(key); n !== undefined; ) {
+    for (let n = map.get(key); n !== undefined;) {
       const parent: NodeKey | null =
         n.__parent ?? (n as {__slotHost?: null | NodeKey}).__slotHost ?? null;
       if (parent === null) {
@@ -8932,6 +10127,7 @@ export class YBinding {
       this.rerunScope = null;
       this.releaseStep = null;
       this.storedHoles.clear();
+      this.untrackedHoles.clear();
       this.registrationPasses.length = 0;
       return;
     }
@@ -9371,6 +10567,7 @@ export class YBinding {
   /** The author's normalization itself, inside an update. */
   private $normalize(): void {
     this.rerunScope = null;
+    this.normalizeUntracked = false;
     // The lines holding characters of a line whose re-typing was not
     // written, once its hold has ended: their transforms run again, in an
     // update of their own (see heldIds).
@@ -9417,14 +10614,23 @@ export class YBinding {
       this.untransformed.clear();
       this.untransformedText.clear();
       this.storedHoles.clear();
+      this.untrackedHoles.clear();
       return;
     }
     const entries = [...this.untransformed];
     const texts = [...this.untransformedText];
     const holed = [...this.storedHoles];
+    // Only root NodeState read back after an app's edit in a read's update
+    // (D111): written out of the undo history, as that edit was (blocks
+    // read back nothing there).
+    this.normalizeUntracked =
+      entries.length === 0 &&
+      texts.length === 0 &&
+      holed.every(key => this.untrackedHoles.has(key));
     this.untransformed.clear();
     this.untransformedText.clear();
     this.storedHoles.clear();
+    this.untrackedHoles.clear();
     $addUpdateTag(HISTORY_MERGE_TAG);
     $addUpdateTag(NORMALIZE_TAG);
     const fold = this.stepFold;
@@ -9433,11 +10639,43 @@ export class YBinding {
       // (see stepFold).
       fold.state = this._editor._pendingEditorState;
     }
+    const rootHoles: Attrs = {};
+    const stored = rootStateEntries(attrsOfIn(this.seer(), this._root));
     for (const key of holed) {
       // What every reader parses from what was stored (see storedHoles).
+      if (isRootHole(key)) {
+        // A root NodeState value (D142), as stored.
+        const name = key.slice(ROOT_HOLE.length);
+        if (Object.prototype.hasOwnProperty.call(stored, name)) {
+          rootHoles[name] = stored[name];
+        }
+        continue;
+      }
       const node = $getNodeByKey(key);
       if (node !== null && node.isAttached() && this.state.yByKey.has(key)) {
         $applyStoredAttrs(node, $nodeAttrs(node));
+      }
+    }
+    if (Object.keys(rootHoles).length > 0) {
+      const values = rootStateFromAttrs(rootHoles, this._editor);
+      const state = $getWritableNodeState($getRoot());
+      const known = state.getInternalState()[1];
+      for (const key of Object.keys(values)) {
+        // Through the key's StateConfig where the root uses one (its value
+        // is there, not among the unknown entries).
+        let config = state.sharedNodeState.sharedConfigMap.get(key);
+        if (config === undefined) {
+          for (const c of known.keys()) {
+            if (c.key === key) {
+              config = c;
+            }
+          }
+        }
+        if (config === undefined) {
+          state.updateFromUnknown(key, values[key]);
+        } else {
+          state.updateFromKnown(config, config.parse(values[key]));
+        }
       }
     }
     for (const key of texts) {
@@ -9544,7 +10782,9 @@ export class YBinding {
     if (
       item.parent === this._root &&
       typeof item.parentSub === 'string' &&
-      (item.parentSub.startsWith(LAYOUT_PREFIX) ||
+      (item.parentSub === OWNED_LINES_KEY ||
+        item.parentSub.startsWith(OWNED_LINES_TYPE_PREFIX) ||
+        item.parentSub.startsWith(LAYOUT_PREFIX) ||
         item.parentSub.startsWith(SCHEMA_PREFIX))
     ) {
       return true;
@@ -9659,7 +10899,9 @@ export class YBinding {
     this.scanStackItem(stack);
     const top = stack[stack.length - 1];
     this.stepCursor =
-      top === undefined ? null : ((top.meta.get(this) as YCursor) ?? null);
+      top === undefined || this.undoHistory === null
+        ? null
+        : ((top.meta.get(this.undoHistory) as YCursor) ?? null);
     try {
       // Queued undos run later: admitted then, as any write (see
       // recordAdmits); the UndoManager checks the same (BindingUndoManager).
@@ -10330,11 +11572,23 @@ export class YBinding {
     if ($isTextNode(node)) {
       offset = point.offset;
     } else if ($isElementNode(node)) {
-      const child = node.getChildAtIndex(point.offset);
+      let el: ElementNode = node;
+      let child = node.getChildAtIndex(point.offset);
+      if ($isHeadLine(el)) {
+        // On a head line, beside its head: the start or the end of it, which
+        // holds the line's content (D149). Between its blocks: no position,
+        // as between blocks of the document.
+        const beside = child ?? el.getLastChild();
+        if (!$isHeadOf(beside)) {
+          return null;
+        }
+        el = beside as ElementNode;
+        child = child === null ? null : el.getFirstChild();
+      }
       if (child === null) {
         // At the end of an element: the end of a line, or of the content of
         // a container or wrapper whose last child is the target.
-        const last = node.getLastChild();
+        const last = el.getLastChild();
         if (last === null) {
           // An empty line: at its marker, which is also where a point at the
           // end of a line with text can be stored, so a caret or a range's
@@ -10342,7 +11596,9 @@ export class YBinding {
           // emptyLinePositions). A range's start edge is not: moved before
           // what a collaborator types into the line, it would grow the range
           // over their text.
-          const unit = state.unitByKey.get(node.getKey());
+          // An empty head (D149) is an empty line.
+          const line = $isHeadOf(el) ? el.getParent()! : el;
+          const unit = state.unitByKey.get(line.getKey());
           if (unit === undefined || unit.end === null) {
             return null;
           }
@@ -10361,12 +11617,16 @@ export class YBinding {
       }
       preferLeft = false;
     }
-    const parent = $ownerOf(target);
+    let parent = $ownerOf(target);
     if (parent === null) {
       return null;
     }
+    // The head of a head line holds the line's own atoms (D149).
+    if ($isHeadOf(parent)) {
+      parent = parent.getParent()!;
+    }
     owner = parent;
-    offset += $atomsBefore(parent, target);
+    offset += $atomsBefore(parent, target, this.isShownRun);
     const unit = state.unitByKey.get(owner.getKey());
     // A line without a marker (see Unit) ends where its container does, or
     // at the block node after it.
@@ -10566,7 +11826,7 @@ export class YBinding {
       return false;
     }
     const parent = node.getParent();
-    return parent !== null && parent.isShadowRoot();
+    return parent !== null && parent.isShadowRoot() && !$isHeadLine(parent);
   };
 
   private $resolvePosition(
@@ -10903,18 +12163,28 @@ function $wrapperOffsets(owner: ElementNode): Map<NodeKey, number> {
       }
     }
   };
-  visit(owner);
+  visit($contentOf(owner));
   return out;
 }
 
-function $atomsBefore(owner: ElementNode, target: LexicalNode): number {
+/** The element that holds a line's stored content: a head line's head. */
+function $contentOf(line: ElementNode): ElementNode {
+  const head = $isHeadLine(line) ? line.getFirstChild() : null;
+  return $isHeadOf(head) ? (head as ElementNode) : line;
+}
+
+function $atomsBefore(
+  owner: ElementNode,
+  target: LexicalNode,
+  isShownRun: (node: LexicalNode) => boolean = () => false,
+): number {
   let n = 0;
   const visit = (el: ElementNode): boolean => {
     for (const c of el.getChildren()) {
       if (c.is(target)) {
         return true;
       }
-      if ($isWrapper(c)) {
+      if ($isWrapper(c) || isShownRun(c)) {
         if (visit(c as ElementNode)) {
           return true;
         }
@@ -10924,7 +12194,7 @@ function $atomsBefore(owner: ElementNode, target: LexicalNode): number {
     }
     return false;
   };
-  visit(owner);
+  visit($contentOf(owner));
   return n;
 }
 
@@ -10969,7 +12239,8 @@ function $pointAtAtom(
     }
     return null;
   };
-  const found = visit(owner);
+  const content = $contentOf(owner);
+  const found = visit(content);
   if (found !== null) {
     return found;
   }
@@ -10978,8 +12249,8 @@ function $pointAtAtom(
     return {key: t.getKey(), offset: $atomSize(t), type: 'text'};
   }
   return {
-    key: owner.getKey(),
-    offset: owner.getChildrenSize(),
+    key: content.getKey(),
+    offset: content.getChildrenSize(),
     type: 'element',
   };
 }
@@ -11065,6 +12336,24 @@ export function $replacedNodes(
 }
 
 /**
+ * Asks Lexical's copy-on-write node map (its GenMap) to have its clones
+ * record the keys each update writes to them (`_base`), which changedKeys
+ * reads. Lexical records them only for a map that asks, and a clone asks as
+ * its source did, so turning it on for the editor's current map after each
+ * commit covers the next update. A plain `Map` (a small document's), or a
+ * GenMap of a Lexical without `_tracksWrites`, has nothing to turn on.
+ */
+function trackWrites(
+  map: ReadonlyMap<NodeKey, LexicalNode>,
+  on: boolean,
+): void {
+  const genMap = map as {_tracksWrites?: boolean};
+  if (typeof genMap._tracksWrites === 'boolean') {
+    genMap._tracksWrites = on;
+  }
+}
+
+/**
  * The keys at which two node maps can hold different nodes, or null when
  * only a comparison of the whole maps tells. Lexical's node map of a large
  * document is copy-on-write (its GenMap): a map made from another shares
@@ -11077,11 +12366,28 @@ function changedKeys(
   prev: ReadonlyMap<NodeKey, LexicalNode>,
   next: ReadonlyMap<NodeKey, LexicalNode>,
 ): Iterable<NodeKey>[] | null {
-  type CopyOnWrite = {_old?: unknown; _nursery?: Map<NodeKey, unknown>};
+  type CopyOnWrite = {
+    _old?: unknown;
+    _nursery?: Map<NodeKey, unknown>;
+    _nurseryId?: object;
+    _base?: {nurseryId: object; written: Set<NodeKey>};
+  };
   const a = prev as CopyOnWrite;
   const b = next as CopyOnWrite;
   if (a._old === undefined || a._old !== b._old) {
     return null;
+  }
+  // The usual commit: the next map is a clone of the previous one, which
+  // has not been written since (its nursery is still the one they shared:
+  // a write would have copied it, under a new id). The two can then differ
+  // only at the keys written to the clone, a few for a typed character,
+  // where the nurseries hold every key written since the last compaction
+  // (up to half the document's nodes), and reading them made each key cost
+  // that. A map whose clones record no `_base` (see trackWrites), or a
+  // Lexical without it, takes the nurseries, as before.
+  const base = b._base;
+  if (base !== undefined && base.nurseryId === a._nurseryId) {
+    return [base.written];
   }
   const keys: Iterable<NodeKey>[] = [];
   if (a._nursery !== undefined) {
@@ -11091,6 +12397,143 @@ function changedKeys(
     keys.push(b._nursery.keys());
   }
   return keys;
+}
+
+const isRootHole = (key: string): boolean => key.startsWith(ROOT_HOLE);
+
+/**
+ * The client id root NodeState in the initial content is first written
+ * under, whose bytes are hashed into the id it is stored under (see
+ * YBinding#rootStateUpdate).
+ */
+const ROOT_STATE_PASS_ID = 1;
+
+/** The bytes of a root NodeState write, or null where there is none. */
+const bytesOf = (
+  write: {bytes: Uint8Array; clientID: number} | null,
+): Uint8Array | null => (write === null ? null : write.bytes);
+
+/** `n` as an unsigned LEB128 varint (lib0's writeVarUint), into `out`. */
+function pushVarUint(out: number[], n: number): void {
+  let rest = n;
+  while (rest > 127) {
+    out.push((rest % 128) | 128);
+    rest = Math.floor(rest / 128);
+  }
+  out.push(rest);
+}
+
+/**
+ * An update in format V1 with no structs and the deletes `ranges` (per
+ * client, `[clock, len]` ranges): no clients of structs, then the delete
+ * set, per client (highest id first) its id, its ranges count and each
+ * range's clock and length.
+ */
+function deletesOnlyV1(
+  ranges: ReadonlyMap<number, [number, number][]>,
+): Uint8Array<ArrayBuffer> {
+  const out: number[] = [0];
+  const clients = [...ranges].filter(([, r]) => r.length > 0);
+  clients.sort((x, y) => y[0] - x[0]);
+  pushVarUint(out, clients.length);
+  for (const [client, list] of clients) {
+    const sorted = [...list].sort((x, y) => x[0] - y[0]);
+    pushVarUint(out, client);
+    pushVarUint(out, sorted.length);
+    for (const [clock, len] of sorted) {
+      pushVarUint(out, clock);
+      pushVarUint(out, len);
+    }
+  }
+  return new Uint8Array(out);
+}
+
+/**
+ * `doc` (a scratch copy of the document, only hashed) as it would be
+ * without the root NodeState items of `root` (`s:` attributes, D142): each
+ * client's last such items (and the gaps before them) are removed, and one
+ * followed by other structs becomes a skipped range, as a struct of that
+ * client not delivered is (store.skips); each is unlinked from its key's
+ * entries. A write on it then takes the clocks, the state vector and the
+ * delete set it would take on that document.
+ */
+function scrubRootState(
+  doc: Doc,
+  root: YNode,
+): Map<number, [number, number][]> {
+  // The deleted items made skipped ranges: a struct of another type that
+  // follows them carries their deletes in a full state of the document,
+  // which a peer holds as pending deletes of those ranges (see seedUpdate).
+  const deletes = new Map<number, [number, number][]>();
+  const store = doc.store;
+  const isRootState = (struct: unknown): struct is Item =>
+    struct instanceof Item &&
+    struct.parent === root &&
+    typeof struct.parentSub === 'string' &&
+    struct.parentSub.startsWith(STATE_PREFIX);
+  const unlink = (item: Item) => {
+    const key = item.parentSub!;
+    if (item.right !== null) {
+      item.right.left = item.left;
+    } else if (item.left !== null) {
+      root._map.set(key, item.left);
+    } else {
+      root._map.delete(key);
+    }
+    if (item.left !== null) {
+      item.left.right = item.right;
+    }
+  };
+  for (const [client, structs] of [...store.clients]) {
+    if (!structs.some(isRootState)) {
+      continue;
+    }
+    while (structs.length > 0) {
+      const last = structs[structs.length - 1];
+      if (last instanceof Skip) {
+        structs.pop();
+      } else if (isRootState(last)) {
+        unlink(last);
+        structs.pop();
+      } else {
+        break;
+      }
+    }
+    const out: typeof structs = [];
+    for (const struct of structs) {
+      let next: (typeof structs)[number] = struct;
+      if (isRootState(struct)) {
+        unlink(struct);
+        if (struct.deleted) {
+          const ranges = deletes.get(client) ?? [];
+          ranges.push([struct.id.clock, struct.length]);
+          deletes.set(client, ranges);
+        }
+        next = new Skip(createID(client, struct.id.clock), struct.length);
+      }
+      const prev = out[out.length - 1];
+      if (next instanceof Skip && prev instanceof Skip) {
+        out[out.length - 1] = new Skip(
+          createID(client, prev.id.clock),
+          prev.length + next.length,
+        );
+      } else {
+        out.push(next);
+      }
+    }
+    store.skips.clients.delete(client);
+    if (out.length === 0) {
+      store.clients.delete(client);
+      continue;
+    }
+    store.clients.set(client, out);
+    for (const struct of out) {
+      if (struct instanceof Skip) {
+        store.skips.add(client, struct.id.clock, struct.length);
+      }
+    }
+  }
+  return deletes;
 }
 
 /**
@@ -11517,6 +12960,104 @@ function $splitLineBreaks(node: TextNode): void {
           >[0]);
         }
         part.replace(br);
+      }
+    }
+  }
+}
+
+/**
+ * Whether commit `payload` may have replaced nodes it did not mark dirty (a
+ * state set whole, see $replacedNodes), which only $replacedNodes finds, by
+ * reading the node maps' nurseries. A remote change the binding reads is
+ * written by its own updates, which mark every node they write, so its
+ * commit replaced none, unless the binding set a state whole (see
+ * showAgain), which marks only the root. Why: on `main` a read never reached
+ * $replacedNodes, and after a large edit the scan cost about one lookup per
+ * block for each collaborator keystroke read.
+ */
+function $mayReplaceUnmarked(payload: UpdatePayload): boolean {
+  if (!payload.tags.has(COLLABORATION_TAG)) {
+    return true;
+  }
+  const {dirtyElements, dirtyLeaves} = payload;
+  return (
+    dirtyLeaves.size === 0 &&
+    dirtyElements.size === 1 &&
+    dirtyElements.has('root')
+  );
+}
+
+/**
+ * The elements an update changed (cloned: not only marked dirty because a
+ * child changed), for the next structural write of their container (see
+ * State#unsettled).
+ */
+function $noteUnsettled(
+  state: State,
+  payload: UpdatePayload,
+  replaced: [Map<NodeKey, boolean>, Set<NodeKey>] | null,
+): void {
+  const prev = payload.prevEditorState._nodeMap;
+  const now = payload.editorState._nodeMap;
+  // A state set whole marks only its root (see $replacedNodes).
+  const dirtyElements = replaced === null ? payload.dirtyElements : replaced[0];
+  for (const key of dirtyElements.keys()) {
+    const latest = now.get(key);
+    if (prev.get(key) === latest) {
+      continue;
+    }
+    if (latest === undefined) {
+      // A removed container, and every container it held, is written no
+      // more: their entries go (were one set again whole, $replacedNodes
+      // marks its nodes). Lexical marks only the removed node itself, so
+      // the nodes it held that no unit stores (a link, a nested list) are
+      // no longer noted either, as for the removed node below.
+      const stack = [key];
+      while (stack.length > 0) {
+        const k = stack.pop()!;
+        state.unsettled.delete(k);
+        if (k !== key && !state.unitByKey.has(k) && !state.yByKey.has(k)) {
+          const container = state.containerKeyIn(prev, k);
+          const noted =
+            container === null ? undefined : state.unsettled.get(container);
+          if (noted !== undefined) {
+            noted.delete(k);
+          }
+        }
+        const node = prev.get(k);
+        if ($isElementNode(node)) {
+          for (let c = node.__first; c !== null;) {
+            if (!now.has(c)) {
+              stack.push(c);
+            }
+            const child = prev.get(c);
+            c = child === undefined ? null : child.__next;
+          }
+        }
+      }
+    }
+    if (
+      latest === undefined &&
+      !state.unitByKey.has(key) &&
+      !state.yByKey.has(key)
+    ) {
+      // Removed, and no unit stores it (a remote change read removed
+      // both): a later write has nothing of it to look at, so it is no
+      // longer noted. Otherwise every node a collaborator removed would
+      // stay noted.
+      const container = state.containerKeyIn(prev, key);
+      const noted =
+        container === null ? undefined : state.unsettled.get(container);
+      if (noted !== undefined) {
+        noted.delete(key);
+      }
+      continue;
+    }
+    // In the container that holds it now, and in the one that held it.
+    for (const map of [now, prev]) {
+      const container = state.containerKeyIn(map, key);
+      if (container !== null) {
+        state.noteUnsettled(container, key);
       }
     }
   }

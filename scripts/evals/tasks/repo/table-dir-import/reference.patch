@@ -1,0 +1,335 @@
+diff --git a/.changeset/table-dir-import.md b/.changeset/table-dir-import.md
+new file mode 100644
+index 000000000..6acae1edf
+--- /dev/null
++++ b/.changeset/table-dir-import.md
+@@ -0,0 +1,7 @@
++---
++'@lexical/table': patch
++---
++
++[fix] Keep the `dir` attribute of a pasted or imported table, its rows and its cells, through `importDOM` and through the `DOMImportExtension` rules
++
++Verify: paste or import `<table dir="rtl">` with `dir="rtl"` rows and cells: the table, rows and cells come in right to left. A pasted table with `dir="ltr"` (as Google Sheets writes it) is now explicitly left to right, so its rows no longer get `dir="auto"`.
+diff --git a/packages/lexical-table/src/LexicalTableCellNode.ts b/packages/lexical-table/src/LexicalTableCellNode.ts
+index f872bc99e..eba291e5b 100644
+--- a/packages/lexical-table/src/LexicalTableCellNode.ts
++++ b/packages/lexical-table/src/LexicalTableCellNode.ts
+@@ -13,6 +13,7 @@ import {
+   $isInlineElementOrDecoratorNode,
+   $isLineBreakNode,
+   $isTextNode,
++  $setDirectionFromDOM,
+   addClassNamesToElement,
+   type DOMConversionOutput,
+   type DOMExportOutput,
+@@ -419,6 +420,7 @@ export function $convertTableCellNodeElement(
+   if (isValidVerticalAlign(verticalAlign)) {
+     tableCellNode.__verticalAlign = verticalAlign;
+   }
++  $setDirectionFromDOM(tableCellNode, domNode_);
+ 
+   const style = domNode_.style;
+   const textDecoration = ((style && style.textDecoration) || '').split(' ');
+diff --git a/packages/lexical-table/src/LexicalTableNode.ts b/packages/lexical-table/src/LexicalTableNode.ts
+index 513b2958a..b37dd8cb0 100644
+--- a/packages/lexical-table/src/LexicalTableNode.ts
++++ b/packages/lexical-table/src/LexicalTableNode.ts
+@@ -17,6 +17,7 @@ import {
+   $getDocument,
+   $getEditor,
+   $getNearestNodeFromDOMNode,
++  $setDirectionFromDOM,
+   addClassNamesToElement,
+   arrayValue,
+   type BaseSelection,
+@@ -623,9 +624,11 @@ export class TableNode extends ElementNode {
+     // here came from the super call, and moving rather than re-deriving keeps
+     // this in step with whatever ElementNode.exportDOM writes next.
+     //
+-    // Nothing restores an indent for a table on import, but the indent still
+-    // belongs in the export: it is what ElementNode.exportDOM emits for every
+-    // other element, and it is what renders the indent outside of Lexical.
++    // Of the two, only the direction makes the round trip back in —
++    // $convertTableElement reads it with $setDirectionFromDOM, and nothing
++    // restores an indent for a table. The indent still belongs in the export:
++    // it is what ElementNode.exportDOM emits for every other element, and it is
++    // what renders the indent outside of Lexical.
+     if (
+       isHTMLElement(element) &&
+       isHTMLTableElement(exportedElement) &&
+@@ -930,6 +933,7 @@ export function $convertTableElement(
+       tableNode.setColWidths(columns);
+     }
+   }
++  $setDirectionFromDOM(tableNode, domNode);
+   return {
+     after: children => $descendantsMatching(children, $isTableRowNode),
+     node: tableNode,
+diff --git a/packages/lexical-table/src/LexicalTableRowNode.ts b/packages/lexical-table/src/LexicalTableRowNode.ts
+index 9fcf8ca41..6d9eeeb0b 100644
+--- a/packages/lexical-table/src/LexicalTableRowNode.ts
++++ b/packages/lexical-table/src/LexicalTableRowNode.ts
+@@ -10,6 +10,7 @@ import {$descendantsMatching} from '@lexical/utils';
+ import {
+   $applyNodeReplacement,
+   $getDocument,
++  $setDirectionFromDOM,
+   addClassNamesToElement,
+   type BaseSelection,
+   type DOMConversionOutput,
+@@ -137,7 +138,7 @@ export function $convertTableRowElement(domNode: Node): DOMConversionOutput {
+ 
+   return {
+     after: children => $descendantsMatching(children, $isTableCellNode),
+-    node: $createTableRowNode(height),
++    node: $setDirectionFromDOM($createTableRowNode(height), domNode_),
+   };
+ }
+ 
+diff --git a/packages/lexical-table/src/TableImportExtension.ts b/packages/lexical-table/src/TableImportExtension.ts
+index 2099e6115..1d0051ce4 100644
+--- a/packages/lexical-table/src/TableImportExtension.ts
++++ b/packages/lexical-table/src/TableImportExtension.ts
+@@ -22,6 +22,7 @@ import {
+   $isInlineElementOrDecoratorNode,
+   $isLineBreakNode,
+   $isTextNode,
++  $setDirectionFromDOM,
+   IS_BOLD,
+   IS_ITALIC,
+   IS_STRIKETHROUGH,
+@@ -154,6 +155,7 @@ const TableRule = defineImportRule({
+         node.setColWidths(columns);
+       }
+     }
++    $setDirectionFromDOM(node, el);
+     return [
+       node.splice(
+         0,
+@@ -172,7 +174,7 @@ const TableRowRule = defineImportRule({
+       ? parseFloat(el.style.height)
+       : undefined;
+     return [
+-      $createTableRowNode(height).splice(
++      $setDirectionFromDOM($createTableRowNode(height), el).splice(
+         0,
+         0,
+         $descendantsMatching(ctx.$importChildren(el), $isTableCellNode),
+@@ -216,6 +218,7 @@ const TableCellRule = defineImportRule({
+       }
+     }
+     const cell = $createTableCellNode(headerState, el.colSpan, width);
++    $setDirectionFromDOM(cell, el);
+     cell.__rowSpan = el.rowSpan;
+     const backgroundColor = el.style.backgroundColor;
+     if (backgroundColor !== '') {
+diff --git a/packages/lexical-table/src/__tests__/unit/LexicalTableNode.test.tsx b/packages/lexical-table/src/__tests__/unit/LexicalTableNode.test.tsx
+index daad18119..f04bf6089 100644
+--- a/packages/lexical-table/src/__tests__/unit/LexicalTableNode.test.tsx
++++ b/packages/lexical-table/src/__tests__/unit/LexicalTableNode.test.tsx
+@@ -9,7 +9,7 @@
+ import type {TableNode} from '@lexical/table';
+ 
+ import {$insertDataTransferForRichText} from '@lexical/clipboard';
+-import {$generateHtmlFromNodes} from '@lexical/html';
++import {$generateHtmlFromNodes, $generateNodesFromDOM} from '@lexical/html';
+ import {TablePlugin} from '@lexical/react/LexicalTablePlugin';
+ import {
+   $createTableCellNode,
+@@ -22,6 +22,7 @@ import {
+   $isScrollableTablesActive,
+   $isTableCellNode,
+   $isTableNode,
++  $isTableRowNode,
+ } from '@lexical/table';
+ import {$dfs} from '@lexical/utils';
+ import {
+@@ -65,7 +66,7 @@ const editorConfig = Object.freeze({
+ function wrapTableHtml(expected: string): string {
+   return expected
+     .replace(
+-      /<table( dir="auto")?/g,
++      /<table( dir="(?:auto|ltr|rtl)")?/g,
+       `<div$1 class="table-scrollable-wrapper"><table`,
+     )
+     .replace(/<\/table>/g, `</table></div>`);
+@@ -134,10 +135,11 @@ describe('LexicalTableNode tests', () => {
+       function expectReconciledTableHtmlToBeEqual(
+         actual: string,
+         expected: string,
++        dir: 'auto' | 'ltr' | 'rtl' = 'auto',
+       ): void {
+         return expectTableHtmlToBeEqual(
+           actual,
+-          expected.replace(/<table/g, '<table dir="auto"'),
++          expected.replace(/<table/g, `<table dir="${dir}"`),
+         );
+       }
+ 
+@@ -799,6 +801,9 @@ describe('LexicalTableNode tests', () => {
+               },
+               {discrete: true},
+             );
++            // The pasted table carries dir="ltr", which importDOM now
++            // preserves, so the table is explicitly ltr rather than auto and
++            // its rows no longer bidi-auto-detect.
+             expectReconciledTableHtmlToBeEqual(
+               testEnv.innerHTML,
+               html`
+@@ -808,7 +813,7 @@ describe('LexicalTableNode tests', () => {
+                     <col style="width: 189px" />
+                     <col style="width: 171px" />
+                   </colgroup>
+-                  <tr dir="auto" style="height: 21px;">
++                  <tr style="height: 21px;">
+                     <td dir="auto" style="vertical-align: bottom">
+                       <p dir="auto">
+                         <strong data-lexical-text="true">Surface</strong>
+@@ -825,7 +830,7 @@ describe('LexicalTableNode tests', () => {
+                       </p>
+                     </td>
+                   </tr>
+-                  <tr dir="auto" style="height: 21px;">
++                  <tr style="height: 21px;">
+                     <td dir="auto" style="vertical-align: bottom">
+                       <p dir="auto">
+                         <span data-lexical-text="true">Lexical</span>
+@@ -845,6 +850,7 @@ describe('LexicalTableNode tests', () => {
+                   </tr>
+                 </table>
+               `,
++              'ltr',
+             );
+           }, 15000);
+ 
+@@ -1902,4 +1908,72 @@ describe('LexicalTableNode tests', () => {
+       <TablePluginWrapper />,
+     );
+   });
++
++  describe('importDOM preserves the dir attribute', () => {
++    initializeUnitTest(testEnv => {
++      test.for(['rtl', 'ltr', null] as const)('dir=%s', expected => {
++        const attr = expected === null ? '' : ` dir="${expected}"`;
++        const inputHtml = `<table${attr}><tr${attr}><td${attr}>a</td></tr></table>`;
++        const {editor} = testEnv;
++        editor.update(
++          () => {
++            const dom = new DOMParser().parseFromString(inputHtml, 'text/html');
++            $getRoot()
++              .clear()
++              .append(...$generateNodesFromDOM(editor, dom));
++          },
++          {discrete: true},
++        );
++        editor.read(() => {
++          const table = $assertNodeType(
++            $getRoot().getFirstChild(),
++            $isTableNode,
++          );
++          const row = $assertNodeType(table.getFirstChild(), $isTableRowNode);
++          const cell = $assertNodeType(row.getFirstChild(), $isTableCellNode);
++          expect(table.getDirection()).toBe(expected);
++          expect(row.getDirection()).toBe(expected);
++          expect(cell.getDirection()).toBe(expected);
++        });
++      });
++
++      test('round trips the dir attribute through exportDOM', () => {
++        const {editor} = testEnv;
++        let exported = '';
++        editor.update(
++          () => {
++            const table = $createTableNodeWithDimensions(1, 1, false);
++            table.setDirection('rtl');
++            $assertNodeType(
++              table.getFirstChild(),
++              $isTableRowNode,
++            ).setDirection('rtl');
++            $getRoot().clear().append(table);
++          },
++          {discrete: true},
++        );
++        editor.read(() => {
++          exported = $generateHtmlFromNodes(editor);
++        });
++        editor.update(
++          () => {
++            const dom = new DOMParser().parseFromString(exported, 'text/html');
++            $getRoot()
++              .clear()
++              .append(...$generateNodesFromDOM(editor, dom));
++          },
++          {discrete: true},
++        );
++        editor.read(() => {
++          const table = $assertNodeType(
++            $getRoot().getFirstChild(),
++            $isTableNode,
++          );
++          const row = $assertNodeType(table.getFirstChild(), $isTableRowNode);
++          expect(table.getDirection()).toBe('rtl');
++          expect(row.getDirection()).toBe('rtl');
++        });
++      });
++    });
++  });
+ });
+diff --git a/packages/lexical-table/src/__tests__/unit/TableExportAttributes.test.ts b/packages/lexical-table/src/__tests__/unit/TableExportAttributes.test.ts
+index 110542452..1b86fbd74 100644
+--- a/packages/lexical-table/src/__tests__/unit/TableExportAttributes.test.ts
++++ b/packages/lexical-table/src/__tests__/unit/TableExportAttributes.test.ts
+@@ -71,8 +71,9 @@ describe('TableNode.exportDOM direction', () => {
+ describe('TableNode.exportDOM indent', () => {
+   // The padding renders the indent outside of Lexical and data-lexical-indent
+   // records it exactly; both are written by ElementNode.exportDOM and both used
+-  // to be lost to the scroll wrapper. Note that nothing restores a table's
+-  // indent on import, which is a gap that predates this.
++  // to be lost to the scroll wrapper. Note that neither comes back on import —
++  // $convertTableElement restores the direction but nothing restores a table's
++  // indent, which is a gap that predates this.
+   test('exports the indent with scrollable tables active', () => {
+     const html = exportTable(true, table => table.setIndent(2));
+     expect(html).toContain('data-lexical-indent="2"');
+diff --git a/packages/lexical-table/src/__tests__/unit/TableImportExtension.test.ts b/packages/lexical-table/src/__tests__/unit/TableImportExtension.test.ts
+index 00b2faf1b..74121f06d 100644
+--- a/packages/lexical-table/src/__tests__/unit/TableImportExtension.test.ts
++++ b/packages/lexical-table/src/__tests__/unit/TableImportExtension.test.ts
+@@ -127,4 +127,36 @@ describe('TableImportExtension', () => {
+       expect(cell.getTextContent()).toBe('a');
+     });
+   });
++
++  test('dir is imported for table, row, and cell', () => {
++    using editor = buildEditor();
++    importInto(
++      editor,
++      '<table dir="rtl"><tr dir="rtl"><td dir="rtl">a</td><th dir="ltr">b</th></tr></table>',
++    );
++    editor.read(() => {
++      const table = $rootTable();
++      expect(table.getDirection()).toBe('rtl');
++      const row = $rows(table)[0];
++      expect(row.getDirection()).toBe('rtl');
++      const cells = $cells(row);
++      expect(cells[0].getDirection()).toBe('rtl');
++      expect(cells[1].getDirection()).toBe('ltr');
++    });
++  });
++
++  test('an absent or invalid dir leaves the direction unset', () => {
++    using editor = buildEditor();
++    importInto(
++      editor,
++      '<table dir="auto"><tr><td dir="nonsense">a</td></tr></table>',
++    );
++    editor.read(() => {
++      const table = $rootTable();
++      expect(table.getDirection()).toBe(null);
++      const row = $rows(table)[0];
++      expect(row.getDirection()).toBe(null);
++      expect($cells(row)[0].getDirection()).toBe(null);
++    });
++  });
+ });

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "typed-arrow-extension",
+  "harness": "repo",
+  "title": "Add a typing shortcut a React app can turn on",
+  "records": "Building new editor behavior as a legacy React plugin component, a register function callers must wire in, or a plugin kept beside the new extension, instead of an extension.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/8478",
+    "https://github.com/meta/lexical/pull/8331",
+    "https://github.com/meta/lexical/pull/8692"
+  ],
+  "prompt": "People using our editor type `-->` and expect an arrow, the way Google Docs and Word turn it into one. Please add this to Lexical: as you type `-->`, it becomes `→`. It is small, so keep it in `@lexical/extension` rather than a new package. Our app is written in React, so it should be easy to turn on from there; it needs no options.\n\nPlease make the change so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "an extension turns --> into an arrow"
+}

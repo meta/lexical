@@ -157,8 +157,7 @@ describe('ExtensionComponent type compatibility', () => {
     >(undefined as unknown as Dep);
     assertType<undefined | React.ComponentType<RequiredProps>>(
       undefined as unknown as
-        | undefined
-        | NonNullable<Dep>['output']['Component'],
+        undefined | NonNullable<Dep>['output']['Component'],
     );
     expect(typeof useOptionalExtensionDependency).toBe('function');
   });
@@ -172,8 +171,7 @@ describe('ExtensionComponent type compatibility', () => {
     >(undefined as unknown as Dep);
     assertType<undefined | React.ComponentType<RequiredProps>>(
       undefined as unknown as
-        | undefined
-        | NonNullable<Dep>['output']['Component'],
+        undefined | NonNullable<Dep>['output']['Component'],
     );
     // The hook is keyed by the extension name at runtime.
     assertType<Parameters<typeof usePeerExtensionDependency>[0]>(

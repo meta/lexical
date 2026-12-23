@@ -45,6 +45,39 @@ In the snippet above,
 
 Once this is done, Lexical will replace all ParagraphNode instances with CustomParagraphNode instances. One important use case for this feature is overriding the serialization behavior of core nodes. Check out the full example below.
 
+## Replacing a node and keeping its type
+
+A replacement class usually declares a type of its own (`'custom-paragraph'`), and its nodes serialize with it, so only an editor that registers it can read them. A replacement class may instead keep the type of the class it replaces: its `$config()` names the same type and `extends` that class.
+
+```ts
+class BlockListItemNode extends ListItemNode {
+  $config() {
+    return this.config('listitem', {children: 'block', extends: ListItemNode});
+  }
+}
+
+const editor = createEditor({
+  nodes: [
+    ListNode,
+    ListItemNode,
+    {
+      replace: ListItemNode,
+      with: (node: ListItemNode) =>
+        new BlockListItemNode(node.__value, node.__checked),
+      withKlass: BlockListItemNode,
+    },
+  ],
+});
+```
+
+It then takes the place of the replaced class under that type, and need not be listed in `nodes` on its own (listing it, or the replaced class, again changes nothing):
+
+- the editor constructs it for `$create`, for the `$create*` factories of the replaced class, and for JSON of that type;
+- its own `$config()` declarations and `$transform` apply, and node transforms and mutation listeners registered for the replaced class fire for it;
+- its nodes serialize with the shared type, so an editor that does not register the replacement still reads them (as nodes of the replaced class).
+
+This is how an editor opts in to a different shape of a node for all its nodes of that type, as [`ListItemBlocksExtension`](/docs/api/modules/lexical_list#listitemblocksextension) does for list items.
+
 ## Replacing TextNode
 
 Replacing `TextNode` turns all of the editor's text into your subclass. Lexical

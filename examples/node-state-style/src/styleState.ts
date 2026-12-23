@@ -95,12 +95,10 @@ function isEqual(a: StyleObject, b: StyleObject): boolean {
     return true;
   }
   for (const k in a) {
-    if (
-      !(
-        k in b &&
-        isEqualValue(a[k as keyof StyleObject], b[k as keyof StyleObject])
-      )
-    ) {
+    if (!(
+      k in b &&
+      isEqualValue(a[k as keyof StyleObject], b[k as keyof StyleObject])
+    )) {
       return false;
     }
   }
@@ -245,8 +243,7 @@ export function $selectionHasStyle(): boolean {
 
 export function $patchSelectedTextStyle(
   styleObjectOrCallback:
-    | StyleObject
-    | ((prevStyles: StyleObject) => StyleObject),
+    StyleObject | ((prevStyles: StyleObject) => StyleObject),
 ): boolean {
   let selection = $getSelection();
   if (!selection) {

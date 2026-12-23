@@ -23,6 +23,7 @@ import {
   $createTextNode,
   $getEditor,
   $getNodeByKey,
+  $getRoot,
   $getSelection,
   $getWritableNodeState,
   $isDecoratorNode,
@@ -30,6 +31,7 @@ import {
   $isLineBreakNode,
   $isParagraphNode,
   $isRangeSelection,
+  $isRootNode,
   $isTextNode,
   $parseSerializedNode,
   $setSelection,
@@ -37,11 +39,12 @@ import {
   type Klass,
   type LexicalNode,
   type NodeKey,
+  type RootNode,
   type SerializedLexicalNode,
   TextNode,
 } from 'lexical';
 
-import {$appendAll, spliceAll} from './Arrays';
+import {$appendAll, pushAll, spliceAll} from './Arrays';
 import {$innerBlockIdsOf, BlockIdSettler, NO_IDS} from './BlockIds';
 import {type Formats} from './Cursor';
 import {groupKeySig, groupSig} from './Groups';
@@ -65,11 +68,14 @@ import {
   $foreignFlatKeys,
   $groupFields,
   $isGroupNode,
+  $isHeadLine,
+  $isHeadOf,
   $isWrapper,
   $levelItemFields,
   $lineAttrs,
   $lineBreakAttrs,
   $nodeAttrs,
+  $rootStateAttrs,
   $schemaJSON,
   $setTextFields,
   $textAttrs,
@@ -93,6 +99,7 @@ import {
   type GroupSpec,
   hasOwn,
   INLINE_PREFIX,
+  isGroupItemClass,
   isUnsafeKey,
   joinSetMembers,
   joinSetMembersInJSON,
@@ -109,6 +116,9 @@ import {
   ownedFieldsOf,
   ownsMarkerAttr,
   ownsNodeAttr,
+  rootStateEntries,
+  rootStateFromAttrs,
+  sameItemClass,
   SEGMENT_KEY,
   SET_MEMBER_SEPARATOR,
   stableStringify,
@@ -124,7 +134,7 @@ import {
   wrappersFromAttrs,
   type WrapperValue,
 } from './Schema';
-import {copyStart, Folder, frontierOf, shownAttrs} from './Seen';
+import {attrsOfIn, copyStart, Folder, frontierOf, shownAttrs} from './Seen';
 import {
   heldRuns,
   isGoneIn,
@@ -140,9 +150,12 @@ import {$holds, $readSlots, $replaceStored, SLOT_PREFIX} from './Slots';
 import {
   type CS,
   EMPTY_FORMATS,
+  HEAD_ID,
   isEndItem,
   type Kind,
+  markerName,
   nameOf,
+  OWNER,
   type State,
   typeOf,
   type Unit,
@@ -392,8 +405,8 @@ export class Reader {
    * (set by the binding, see Hidden#marker).
    */
   attrsBefore:
-    | ((y: YNode, keys: ReadonlySet<string>) => Map<string, unknown>)
-    | null = null;
+    ((y: YNode, keys: ReadonlySet<string>) => Map<string, unknown>) | null =
+    null;
   /**
    * The transaction being read (set by the binding for a remote change):
    * the format items it inserted and deleted were never shown (see $hold).
@@ -523,6 +536,9 @@ export class Reader {
   private $readFullInner(cs: CS, el: ElementNode): void {
     this.fresh.add(cs.y);
     this.rebuilt.add(cs);
+    if (cs.y === this.state.root && $isRootNode(el)) {
+      this.$readRootState(el);
+    }
     if (cs.kind === 'i') {
       this.$setChildren(
         el,
@@ -552,6 +568,30 @@ export class Reader {
     const {units, tops} = this.$materialize(cs, el, parsed, old);
     this.$setChildren(el, tops);
     this.$commitUnits(cs, 0, old.length, units, old);
+  }
+
+  /**
+   * Give the root node `root` the NodeState the root type stores (its `s:`
+   * attributes, see rootStateFromAttrs), as a remote read gives a stored
+   * node its attributes: a key this editor does not know stays unknown
+   * NodeState, written back as it is (D10). Nothing changes where the root
+   * already shows what is stored (D142).
+   */
+  private $readRootState(root: RootNode): void {
+    const stored = rootStateEntries(attrsOfIn(this.view, this.state.root));
+    const shown = $rootStateAttrs(root, false);
+    const keys = new Set([...Object.keys(stored), ...Object.keys(shown)]);
+    let same = true;
+    for (const k of keys) {
+      if (!equalValue(stored[k], shown[k])) {
+        same = false;
+        break;
+      }
+    }
+    if (same) {
+      return;
+    }
+    this.$updateStored(root, () => $applyRootState(root, stored));
   }
 
   /**
@@ -692,6 +732,11 @@ export class Reader {
     const fullReads = new Set<CS>();
     for (const [y, keys] of attrKeys) {
       if (y === state.root) {
+        // Its records are the binding's (see YBinding#readChange); its
+        // NodeState entries are the root node's (D142).
+        if ([...keys].some(k => k.startsWith(STATE_PREFIX))) {
+          this.$readRootState($getRoot());
+        }
         continue;
       }
       if (y.name === MARKER) {
@@ -713,6 +758,13 @@ export class Reader {
         continue;
       }
       this.$applyNodeAttrs(node, y);
+      const block = y._item === null ? undefined : state.unitByEnd.get(y._item);
+      if (keys.has(OWNER) && block !== undefined) {
+        // Another item holds this block now (a join, an undo): regroup it.
+        const set = markerUnits.get(block.cs) ?? new Set<Unit>();
+        set.add(block);
+        markerUnits.set(block.cs, set);
+      }
       if ([...keys].some(k => k.startsWith(SLOT_PREFIX))) {
         // Its named slots changed (the node may have been retyped above).
         const now = $getNodeByKey(state.keyByY.get(y) ?? key!);
@@ -1026,7 +1078,7 @@ export class Reader {
       const rest = new Set<Unit>();
       for (const u of affected) {
         if (!(u.kind === 'line' && this.$readLineInPlace(u))) {
-          if (u.kind !== 'node') {
+          if (u.kind !== 'node' || this.attrChanged.has(u)) {
             rest.add(u);
           }
         }
@@ -1096,19 +1148,61 @@ export class Reader {
   }
 
   /**
+   * When the composing line's own marker is gone (e.g. a peer joined it into
+   * the next line), returns the surviving next line's end marker if
+   * `$materialize` will reuse the composing line node for the merged line
+   * (same rule as `composedLine` in `$materialize`); null otherwise.
+   */
+  private joinedComposingEnd(unit: Unit, hidden: Hidden | null): Item | null {
+    const view = this.view;
+    if (unit.end === null || !isGoneIn(view, unit.end)) {
+      return null;
+    }
+    const units = unit.cs.units;
+    const k = units.indexOf(unit);
+    if (k < 0) {
+      return null;
+    }
+    let j = k + 1;
+    while (
+      j < units.length &&
+      units[j].end !== null &&
+      isGoneIn(view, units[j].end!)
+    ) {
+      j++;
+    }
+    if (
+      j >= units.length ||
+      units[j].end === null ||
+      units[j].kind !== 'line'
+    ) {
+      return null;
+    }
+    const targetEnd = units[j].end!;
+    for (let p = unit.end.right; p !== null && p !== targetEnd; p = p.right) {
+      if (isShownEndIn(view, p, hidden) && !this.state.unitByEnd.has(p)) {
+        return null;
+      }
+    }
+    return targetEnd;
+  }
+
+  /**
    * Hold back what a remote change did to the line (`unit`) or inline
    * container (null) being composed (see Hidden): the items it inserted,
    * those it deleted that were held back already, and, with `attrs`, the
    * attributes it set on the line's marker. Returns whether all of it is
    * held; the line is otherwise read for the rest, without what is held.
    * A change that removes something the editor shows (Yjs does not keep
-   * it) is read whole, its inserts too, so the line never shows a word it
-   * replaced without its replacement; lines it makes before the line are
-   * not the line's, and are read (see $linesBefore). In a document read as
-   * paired runs, a format item it deletes is not such a thing: the line
-   * goes on showing it until the hold ends (see Hidden#keeps), as it goes
-   * on without the format items the change inserted; one the change both
-   * inserted and deleted was never shown. Content it deletes is read whole.
+   * it) must read the line now, its content inserts too, so the line never
+   * shows a word it replaced without its replacement; lines it makes before
+   * the line are not the line's, and are read (see $linesBefore). On a
+   * remote change that must read the line now while composing a TextNode,
+   * in-line `ContentFormat` changes (re-tokenization, wrappers, text formats
+   * and node state) and marker attribute changes are still held back until
+   * composition ends so the composing TextNode and its live DOM text node
+   * are never replaced, reparented or split mid-composition. Local undo/redo
+   * transactions (`change.local`) bypass this selective hold on forced reads.
    */
   private $hold(unit: Unit | null, items: Item[], attrs: boolean): boolean {
     const state = this.state;
@@ -1120,19 +1214,16 @@ export class Reader {
       return false;
     }
     let hidden = state.hidden;
+    let mustRead = false;
     // An item the hold keeps whose run this change makes reach past the
     // line (what bounded it is gone now, or its other half is back): it
     // shows no more, and the line reads the change at once.
     if (hidden !== null && hidden.keepsAny()) {
-      let dropped = false;
       for (const it of [...hidden.keptItems()]) {
         if (!this.runInLine(it)) {
           hidden.drop(it);
-          dropped = true;
+          mustRead = true;
         }
-      }
-      if (dropped) {
-        return false;
       }
     }
     // Deleted format items the line goes on showing (see Hidden#keeps).
@@ -1140,7 +1231,8 @@ export class Reader {
     for (const it of items) {
       if (it.deleted && !isHeld(it, hidden)) {
         if (!(it.content instanceof ContentFormat)) {
-          return false;
+          mustRead = true;
+          continue;
         }
         if (this.change === null || !this.change.insertSet.hasId(it.id)) {
           if (!this.runInLine(it)) {
@@ -1150,7 +1242,8 @@ export class Reader {
             // is removed, and its run would reach on past the line. The
             // line reads the removal now, as it reads any removal outside
             // paired runs.
-            return false;
+            mustRead = true;
+            continue;
           }
           kept.push(it);
         }
@@ -1158,22 +1251,114 @@ export class Reader {
     }
     const before =
       unit === null ? null : this.$linesBefore(unit, new Set(items));
-    const held = items.filter(
-      it => !it.deleted && (before === null || !before.has(it)),
-    );
+    const view = this.view;
+    const isRemote = this.change === null || !this.change.local;
+    const composedKey = state.editor._compositionKey;
+    const composedNode =
+      composedKey === null ? null : $getNodeByKey(composedKey);
+    const hasComposedText = $isTextNode(composedNode);
+    const end =
+      unit === null ||
+      before !== null ||
+      (unit.end !== null && isGoneIn(view, unit.end))
+        ? null
+        : unit.end;
+    const hasLiveSplit =
+      mustRead &&
+      unit !== null &&
+      items.some(it => isShownEndIn(view, it, hidden) && it !== unit.end);
+    let held: Item[];
+    const holdMarker = !mustRead || (isRemote && hasComposedText);
+    if (mustRead) {
+      if (!isRemote || !hasComposedText) {
+        held = [];
+        kept.length = 0;
+      } else {
+        const targetEnd =
+          unit === null ? null : (end ?? this.joinedComposingEnd(unit, hidden));
+        const inTargetLine = (it: Item): boolean => {
+          if (unit === null) {
+            return true;
+          }
+          if (targetEnd === null) {
+            return false;
+          }
+          for (let p: Item | null = it; p !== null; p = p.right) {
+            if (p === targetEnd) {
+              return true;
+            }
+            if (isShownEndIn(view, p, hidden)) {
+              return false;
+            }
+          }
+          return false;
+        };
+        held = items.filter(
+          it =>
+            !it.deleted &&
+            it.content instanceof ContentFormat &&
+            (before === null || !before.has(it)) &&
+            inTargetLine(it),
+        );
+        const filteredKept = kept.filter(inTargetLine);
+        kept.length = 0;
+        for (const it of filteredKept) {
+          kept.push(it);
+        }
+      }
+    } else {
+      held = items.filter(
+        it => !it.deleted && (before === null || !before.has(it)),
+      );
+    }
+    const sameAttr = (a: unknown, b: unknown): boolean =>
+      a === b ||
+      (a !== undefined &&
+        b !== undefined &&
+        stableStringify(a) === stableStringify(b));
+    // Reconcile any existing held marker attributes against the marker's live
+    // stored values so a later revert/undo (even on a transaction that starts
+    // no new hold) never leaves a stale `marker.now` to be written back over
+    // the revert when composition ends. Track keys that reverted back to `was`
+    // so the `changed` loop below does not re-add them with their pre-revert
+    // value as a new `was`.
+    const reconciled = new Set<string>();
+    if (
+      hidden !== null &&
+      hidden.marker !== null &&
+      end !== null &&
+      attrs &&
+      hidden.marker.ends.has(end)
+    ) {
+      const nowAttrs = typeOf(end).getAttrs() as Attrs;
+      for (const k of [...hidden.marker.now.keys()]) {
+        const cur = nowAttrs[k];
+        if (sameAttr(cur, hidden.marker.was.get(k))) {
+          reconciled.add(k);
+          hidden.marker.was.delete(k);
+          hidden.marker.now.delete(k);
+        } else {
+          hidden.marker.now.set(k, cur);
+        }
+      }
+      if (hidden.marker.was.size === 0) {
+        hidden.marker = null;
+      }
+    }
     // The marker's attributes this client owns, with the values they had
     // (the line is read for lines made before it, its marker too); a change
     // of attributes it does not own changes nothing it shows.
-    const end = unit === null || before !== null ? null : unit.end;
     const changed =
-      attrs && end !== null && this.attrsBefore !== null
+      attrs &&
+      holdMarker &&
+      end !== null &&
+      !hasLiveSplit &&
+      this.attrsBefore !== null
         ? this.$ownedChanges(end, hidden)
         : null;
-    if (
-      held.length > 0 ||
-      kept.length > 0 ||
-      (changed !== null && changed.size > 0)
-    ) {
+    const hasNewMarkerChange =
+      changed !== null && [...changed.keys()].some(k => !reconciled.has(k));
+    if (held.length > 0 || kept.length > 0 || hasNewMarkerChange) {
       if (hidden === null) {
         hidden = new Hidden(this.composingKey!);
         state.hidden = hidden;
@@ -1184,7 +1369,7 @@ export class Reader {
       for (const it of kept) {
         hidden.keep(it);
       }
-      if (changed !== null && changed.size > 0) {
+      if (hasNewMarkerChange && changed !== null) {
         const marker = hidden.marker || {
           ends: new Set<Item>(),
           now: new Map<string, unknown>(),
@@ -1192,16 +1377,29 @@ export class Reader {
         };
         const now = typeOf(end!).getAttrs() as Attrs;
         for (const [k, v] of changed) {
+          if (reconciled.has(k)) {
+            continue;
+          }
           if (!marker.was.has(k)) {
             marker.was.set(k, v);
           }
-          marker.now.set(k, now[k]);
+          const cur = now[k];
+          if (sameAttr(cur, marker.was.get(k))) {
+            marker.was.delete(k);
+            marker.now.delete(k);
+          } else {
+            marker.now.set(k, cur);
+          }
         }
-        marker.ends.add(end!);
-        hidden.marker = marker;
+        if (marker.was.size > 0) {
+          marker.ends.add(end!);
+          hidden.marker = marker;
+        } else if (hidden.marker === marker) {
+          hidden.marker = null;
+        }
       }
     }
-    return before === null && (!attrs || changed !== null);
+    return !mustRead && before === null && (!attrs || changed !== null);
   }
 
   /**
@@ -1373,36 +1571,61 @@ export class Reader {
       b < len &&
       units[a].first !== null &&
       units[a].first === units[b].first;
-    for (;;) {
-      let changed = false;
-      while (j < len && units[j].end !== null && units[j].end!.deleted) {
-        j++;
-        changed = true;
+    // Widen to units with an end on both sides, and to whole tops: a region
+    // next to a unit without one (text before a block node) would be read
+    // from the container's start, or to its end.
+    const widen = () => {
+      for (;;) {
+        let changed = false;
+        while (j < len && units[j].end !== null && units[j].end!.deleted) {
+          j++;
+          changed = true;
+        }
+        if (j < len && units[j].end === null && j < len - 1) {
+          j++;
+          changed = true;
+        }
+        while (
+          i > 0 &&
+          (units[i - 1].end === null || units[i - 1].end!.deleted)
+        ) {
+          i--;
+          changed = true;
+        }
+        while (i > 0 && i < len && sameTop(i - 1, i)) {
+          i--;
+          changed = true;
+        }
+        while (j < len - 1 && sameTop(j, j + 1)) {
+          j++;
+          changed = true;
+        }
+        if (!changed) {
+          break;
+        }
       }
-      if (j < len && units[j].end === null && j < len - 1) {
-        j++;
-        changed = true;
-      }
+    };
+    if (this.state.displaced.size > 0) {
+      // A block can show in an item stored anywhere before it in these lists
+      // (D150): read them whole.
+      const inLists = (u: Unit) =>
+        u.sig !== '' ||
+        (u.end !== null &&
+          !u.end.deleted &&
+          typeof typeOf(u.end).getAttr(OWNER) === 'string');
       while (
         i > 0 &&
-        (units[i - 1].end === null || units[i - 1].end!.deleted)
+        (i >= len || inLists(units[i])) &&
+        inLists(units[i - 1])
       ) {
         i--;
-        changed = true;
       }
-      while (i > 0 && i < len && sameTop(i - 1, i)) {
-        i--;
-        changed = true;
-      }
-      while (j < len - 1 && sameTop(j, j + 1)) {
+      while (j < len - 1 && inLists(units[j]) && inLists(units[j + 1])) {
         j++;
-        changed = true;
-      }
-      if (!changed) {
-        break;
       }
     }
     for (;;) {
+      widen();
       const tail = j >= len;
       const left = i > 0 ? units[i - 1].end : null;
       const startItem = left === null ? cs.y._start : left.right;
@@ -1424,6 +1647,27 @@ export class Reader {
         startFormats,
         this.state.hidden,
       );
+      // A block that names an item (D149) is read with the list before it,
+      // whole: its item can be any of that list's.
+      const owned = (u: {readonly end: Item | null} | undefined) =>
+        u !== undefined &&
+        u.end !== null &&
+        !u.end.deleted &&
+        typeof typeOf(u.end).getAttr(OWNER) === 'string';
+      if (i > 0 && owned(parsed[0])) {
+        const top = units[i - 1].first;
+        do {
+          i--;
+        } while (i > 0 && units[i - 1].first === top);
+        continue;
+      }
+      if (j + 1 < len && owned(units[j + 1])) {
+        const top = units[j + 1].first;
+        do {
+          j++;
+        } while (j + 1 < len && units[j + 1].first === top);
+        continue;
+      }
       // Groups next to the region may merge with it.
       const isGroupItem = (p: Parsed | undefined) =>
         p !== undefined &&
@@ -1450,7 +1694,11 @@ export class Reader {
         }
         continue;
       }
-      if (i > 0 && units[i - 1].sig !== '' && isGroupItem(parsed[0])) {
+      if (
+        i > 0 &&
+        (units[i - 1].sig !== '' || owned(units[i - 1])) &&
+        isGroupItem(parsed[0])
+      ) {
         const top = units[i - 1].first;
         while (i > 0 && units[i - 1].first === top) {
           i--;
@@ -1462,7 +1710,8 @@ export class Reader {
         !tail &&
         lastJ + 1 < len &&
         units[lastJ + 1].sig !== '' &&
-        isGroupItem(parsed[parsed.length - 1])
+        (isGroupItem(parsed[parsed.length - 1]) ||
+          owned(parsed[parsed.length - 1]))
       ) {
         const top = units[lastJ + 1].first;
         while (j + 1 < len && units[j + 1].first === top) {
@@ -1587,14 +1836,31 @@ export class Reader {
     old: Unit[],
   ): void {
     const keep = new Set(fresh);
+    const unsettled = this.state.unsettled.get(cs.key);
     for (const u of old) {
       if (!keep.has(u)) {
         this.state.dropUnit(u);
+        // A node no unit stores any more is no longer noted (a fresh unit
+        // notes it again below). The first child a group's lines name stays:
+        // its other lines may still store it.
+        if (
+          unsettled !== undefined &&
+          u.key !== null &&
+          !this.state.unitByKey.has(u.key)
+        ) {
+          unsettled.delete(u.key);
+        }
       }
     }
     for (const u of fresh) {
       this.state.setUnit(u);
       this.settler.$placeUnit(u);
+      if (u.key !== null) {
+        this.state.noteUnsettled(cs.key, u.key);
+      }
+      if (u.first !== null) {
+        this.state.noteUnsettled(cs.key, u.first);
+      }
     }
     spliceAll(cs.units, from, to - from, fresh);
     // A container that is a group itself (stored as a node) recomputes its
@@ -1611,7 +1877,11 @@ export class Reader {
     }
     const hidden = this.state.hidden;
     let attrs = shownMarkerAttrs(u.end, hidden);
-    if (attrs[TYPE_KEY] !== line.getType()) {
+    if (
+      attrs[TYPE_KEY] !== line.getType() ||
+      (this.attrChanged.has(u) &&
+        ($isHeadLine(line) || OWNER in attrs || $isHeadLine(line.getParent())))
+    ) {
       return false;
     }
     attrs = this.settler.$lineIdInPlace(line, attrs, u.end);
@@ -1629,16 +1899,22 @@ export class Reader {
     const first = left === null ? u.cs.y._start : left.right;
     // The line being composed reads as it shows (see Reader#held); every
     // other line, and what this one hands on (below), as stored.
-    this.$setChildren(
+    const children = this.$readInlineAs(
+      line.getKey(),
+      first,
+      u.end,
+      u.start || EMPTY_FORMATS,
       line,
-      this.$readInlineAs(
-        line.getKey(),
-        first,
-        u.end,
-        u.start || EMPTY_FORMATS,
-        line,
-      ),
     );
+    // The blocks after its head are units of their own, not read here.
+    if ($isHeadLine(line)) {
+      for (const block of line.getChildren()) {
+        if (!$isHeadOf(block)) {
+          children.push(block);
+        }
+      }
+    }
+    this.$setChildren(line, children);
     // Whether it keeps the id it derives, as a line placed anew does (see
     // $commitUnits): the attributes just applied can change that (a quote
     // that comes to hold paragraphs is no identified block in a cell).
@@ -1721,7 +1997,7 @@ export class Reader {
       this.state.unknownTypes.add(g);
     }
     const spec = ginfo === undefined ? null : getGroupSpec(ginfo.klass);
-    if (spec !== null && spec.items.includes(info.klass)) {
+    if (spec !== null && isGroupItemClass(spec.items, info.klass)) {
       // What this editor's classes read: the group fields it owns (see
       // ownsMarkerAttr), as its writes give them.
       const lineFields = ownedFieldsOf(info.klass, false);
@@ -1779,7 +2055,11 @@ export class Reader {
   private $defaultGroup(item: Klass<LexicalNode>): GroupSpec | null {
     for (const {klass} of this.state.editor._nodes.values()) {
       const spec = getGroupSpec(klass);
-      if (spec !== null && spec.klass === klass && spec.items.includes(item)) {
+      if (
+        spec !== null &&
+        spec.klass === klass &&
+        isGroupItemClass(spec.items, item)
+      ) {
         return spec;
       }
     }
@@ -1857,6 +2137,10 @@ export class Reader {
     }
     type Entry = {unit: Unit; nodes: LexicalNode[]; group: GroupItem | null};
     const entries: Entry[] = [];
+    // The children of each item that holds blocks, set once its blocks are
+    // known: set without them first, the item would let go of a block being
+    // composed in, and the selection and the composition would leave it.
+    const heads = new Map<NodeKey, LexicalNode[]>();
     for (const p of parsed) {
       if (p.kind === 'node') {
         const y = typeOf(p.end!);
@@ -1950,7 +2234,7 @@ export class Reader {
         if (
           info !== undefined &&
           getLineSpec(info.klass) !== null &&
-          !containerGroup.items.includes(info.klass)
+          !isGroupItemClass(containerGroup.items, info.klass)
         ) {
           attrs = {[TYPE_KEY]: containerGroup.items[0].getType()};
         }
@@ -1977,6 +2261,7 @@ export class Reader {
       // A line the change did not touch (pulled in to regroup) keeps its
       // node, attributes and content.
       const untouched =
+        !$isHeadLine(existing) &&
         merged === null &&
         affected !== null &&
         prevUnit !== undefined &&
@@ -2009,28 +2294,30 @@ export class Reader {
           ? undefined
           : state.hidden.starts.get(prevUnit);
       if (!untouched) {
-        this.$setChildren(
+        const children = this.$readInlineAs(
+          split !== undefined && prevUnit !== undefined
+            ? prevUnit.key
+            : line.getKey(),
+          p.startItem,
+          p.stop,
+          split === undefined ? p.start : split.shown || EMPTY_FORMATS,
           line,
-          this.$readInlineAs(
-            split !== undefined && prevUnit !== undefined
-              ? prevUnit.key
-              : line.getKey(),
-            p.startItem,
-            p.stop,
-            split === undefined ? p.start : split.shown || EMPTY_FORMATS,
-            line,
-            merged !== null && prevUnit !== undefined && prevUnit.key !== null
-              ? (() => {
-                  const into = $getNodeByKey(prevUnit.key);
-                  return $isElementNode(into) && !into.is(line)
-                    ? into.getChildren()
-                    : undefined;
-                })()
-              : $isElementNode(existing) && !existing.is(line)
-                ? existing.getChildren()
-                : undefined,
-          ),
+          merged !== null && prevUnit !== undefined && prevUnit.key !== null
+            ? (() => {
+                const into = $getNodeByKey(prevUnit.key);
+                return $isElementNode(into) && !into.is(line)
+                  ? into.getChildren()
+                  : undefined;
+              })()
+            : $isElementNode(existing) && !existing.is(line)
+              ? existing.getChildren()
+              : undefined,
         );
+        if ($isHeadLine(line)) {
+          heads.set(line.getKey(), children);
+        } else {
+          this.$setChildren(line, children);
+        }
       }
       const unit: Unit = prevUnit || {
         cs,
@@ -2088,9 +2375,80 @@ export class Reader {
       entries.push({group, nodes: [line], unit});
       parsedPrevEnd = p.end;
     }
+    // Every stored unit stays a unit, for the diff and positions. A block
+    // that names an item before it in the same list goes into that item,
+    // even past items a collaborator added between; one whose item is not
+    // there is a block of its own (D149, D150).
+    const all = entries.slice();
+    entries.length = 0;
+    const attached: [Unit, Unit][] = [];
+    const holders = new Map<string, {entry: Entry; parts: LexicalNode[]}>();
+    let last: Entry | null = null;
+    const attach = (entry: Entry, parts: LexicalNode[]) => {
+      const children = heads.get(entry.nodes[0].getKey());
+      if (children !== undefined) {
+        pushAll(children, parts);
+      }
+    };
+    const attachAll = () => {
+      holders.forEach(h => attach(h.entry, h.parts));
+      holders.clear();
+    };
+    for (const e of all) {
+      const {end} = e.unit;
+      const attrs = end === null ? {} : (typeOf(end).getAttrs() as Attrs);
+      const owner = attrs[OWNER];
+      const holder =
+        typeof owner === 'string' &&
+        e.group === null &&
+        e.nodes.length === 1 &&
+        !$isHeadLine(e.nodes[0])
+          ? holders.get(owner)
+          : undefined;
+      if (holder !== undefined) {
+        const node = e.nodes[0];
+        holder.parts.push(node);
+        attached.push([e.unit, holder.entry.unit]);
+        this.state.dangling.delete(node.getKey());
+        if (holder.entry === last) {
+          this.state.displaced.delete(node.getKey());
+        } else {
+          this.state.displaced.add(node.getKey());
+        }
+        continue;
+      }
+      if (typeof owner === 'string' && e.nodes.length === 1) {
+        this.state.dangling.add(e.nodes[0].getKey());
+      }
+      entries.push(e);
+      const isItem = $isHeadLine(e.nodes[0]);
+      if (e.group === null && !isItem) {
+        attachAll();
+      }
+      last = isItem ? e : null;
+      if (last !== null && end !== null) {
+        // Without a stored name (one of two first blocks undone), its
+        // marker's id: the name the other block uses.
+        const given = attrs[HEAD_ID];
+        const name = typeof given === 'string' ? given : markerName(end);
+        // A join can leave an item's old marker to the line before it, and
+        // write the item's name on its new one: that one is the item.
+        const before = holders.get(name);
+        if (typeof given === 'string' || before === undefined) {
+          if (before !== undefined) {
+            attach(before.entry, before.parts);
+          }
+          holders.set(name, {entry: last, parts: []});
+        }
+      }
+    }
+    attachAll();
+    for (const [key, children] of heads) {
+      this.$setChildren($getNodeByKey(key) as ElementNode, children);
+    }
     // Tops: consecutive group items form groups.
     const tops: LexicalNode[] = [];
-    for (let k = 0; k < entries.length; ) {
+    for (let k = 0; k < entries.length;) {
       const e = entries[k];
       if (e.group === null) {
         for (const n of e.nodes) {
@@ -2122,7 +2480,11 @@ export class Reader {
       }
       k = m;
     }
-    return {tops, units: entries.map(e => e.unit)};
+    for (const [child, owner] of attached) {
+      child.first = owner.first;
+      child.last = owner.last;
+    }
+    return {tops, units: all.map(e => e.unit)};
   }
 
   private $buildGroups(
@@ -2238,7 +2600,7 @@ export class Reader {
           own !== null &&
           pool.levelKeys.has(own.getKey()) &&
           !pool.lines.has(own.getKey()) &&
-          klassOf(own) === spec.items[0]
+          sameItemClass(klassOf(own), spec.items[0])
         ) {
           wrapper = own;
         } else {
@@ -2250,7 +2612,7 @@ export class Reader {
               pool.lines.has(wrapper.getKey()) ||
               wrapper.is(g) ||
               wrapper.isParentOf(g) ||
-              klassOf(wrapper) !== spec.items[0])
+              !sameItemClass(klassOf(wrapper), spec.items[0]))
           );
         }
         if (wrapper !== undefined) {
@@ -3372,6 +3734,9 @@ export class Reader {
     ) {
       state.refresh.add(holder.getKey());
     }
+    if (el !== null && $isHeadLine(el)) {
+      return [$headOf(el, top, topItems, shown, this.settler)];
+    }
     if (el !== null && el.isShadowRoot()) {
       return $inShadowRoot(top, topItems, shown, this.settler);
     }
@@ -3592,6 +3957,14 @@ function $restoreNode(node: LexicalNode, was: Record<string, unknown>): void {
     }
   }
   Object.assign(writable, was);
+}
+
+/**
+ * Give the root node `root` the NodeState stored as the root type's `s:`
+ * attributes `attrs` (see rootStateFromAttrs), as a reader shows it.
+ */
+export function $applyRootState(root: RootNode, attrs: Attrs): void {
+  $setStateInOrder(root, rootStateFromAttrs(attrs, $getEditor()));
 }
 
 /**
@@ -4112,6 +4485,60 @@ function lineJSON(
     json.$ = state;
   }
   return json;
+}
+
+/**
+ * The head of head line `line` holding `children`, the line's own content.
+ * Reuses the line's head, or a paragraph a read made (`shown`). It is a
+ * default paragraph, as a fresh read makes it: the line owns its fields (its
+ * alignment and direction; its text format and style are the line's, D151).
+ */
+function $headOf(
+  line: ElementNode,
+  children: LexicalNode[],
+  items: Item[],
+  shown: ElementNode[],
+  settler: BlockIdSettler,
+): ElementNode {
+  const first = line.getFirstChild();
+  const head =
+    shown.find(p => p.is(first)) ?? shown[0] ?? $createParagraphNode();
+  const {__textFormat: textFormat, __textStyle: textStyle} = line.getLatest();
+  const st = (head.exportJSON() as {$?: Record<string, unknown>}).$;
+  const ownState =
+    st !== undefined && Object.keys(st).some(k => k !== blockIdState.key);
+  if (
+    head.__format !== 0 ||
+    head.__indent !== 0 ||
+    head.__dir !== null ||
+    head.__textFormat !== textFormat ||
+    head.__textStyle !== textStyle ||
+    ownState
+  ) {
+    const w = head.getWritable();
+    w.__format = 0;
+    w.__indent = 0;
+    w.__dir = null;
+    w.__textFormat = textFormat;
+    w.__textStyle = textStyle;
+    if (ownState) {
+      w.__state = undefined;
+    }
+  }
+  $detachFromKids(head, children);
+  for (const c of head.getChildren()) {
+    if (!children.includes(c)) {
+      c.remove();
+    }
+  }
+  head.splice(0, head.getChildrenSize(), children);
+  settler.noteInlineRun(head, children.length > 0 ? items[0] : null);
+  for (const p of shown) {
+    if (!p.is(head)) {
+      settler.noteInlineRun(p, null);
+    }
+  }
+  return head;
 }
 
 /**

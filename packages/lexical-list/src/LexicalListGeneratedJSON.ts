@@ -82,13 +82,7 @@ export function afterCloneListNode(node: ListNode, prevNode: ListNode): void {
 export const GENERATED_LIST: GeneratedJSONFactory = fields => {
   const LIST_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const LIST_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -96,13 +90,7 @@ export const GENERATED_LIST: GeneratedJSONFactory = fields => {
   };
 
   const LIST_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   const LIST_LISTTYPE_ALIAS = aliasTableOf(fields, 'listType', 0) as {
     readonly [key: string]: 'bullet' | 'number';
@@ -234,13 +222,7 @@ export function afterCloneListItemNode(
 export const GENERATED_LISTITEM: GeneratedJSONFactory = fields => {
   const LISTITEM_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const LISTITEM_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -248,13 +230,7 @@ export const GENERATED_LISTITEM: GeneratedJSONFactory = fields => {
   };
 
   const LISTITEM_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from ListItemNode's serialization schema. Do not edit by hand. */
   function exportListItemNode(node: ListItemNode): {[key: string]: unknown} {

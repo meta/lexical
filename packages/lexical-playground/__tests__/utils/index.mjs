@@ -113,6 +113,7 @@ async function initializePlayground({
   shouldAllowHighlightingWithBrackets,
   selectionAlwaysOnDisplay,
   isShadowDOM,
+  listItemBlocks,
 }) {
   const appSettings = {};
   appSettings.isRichText = IS_RICH_TEXT;
@@ -149,6 +150,9 @@ async function initializePlayground({
     !!shouldAllowHighlightingWithBrackets;
 
   appSettings.selectionAlwaysOnDisplay = !!selectionAlwaysOnDisplay;
+  if (listItemBlocks) {
+    appSettings.listItemBlocks = true;
+  }
   // The playground app defaults `selectBlock` to true (see appSettings.ts),
   // but the e2e harness pins it to false unless a spec opts in (e.g.
   // SelectBlock.spec.mjs), so the rest of the suite keeps the legacy
@@ -330,7 +334,7 @@ async function exposeLexicalEditor(page, pageError = null) {
       Boolean,
     ),
   );
-  await leftFrame.evaluate(() => {
+  const version = await leftFrame.evaluate(() => {
     // querySelector does not pierce shadow roots, so descend into any open
     // shadow trees to support the "Render in Shadow DOM" playground setting.
     const findEditorElement = root => {
@@ -349,7 +353,11 @@ async function exposeLexicalEditor(page, pageError = null) {
       return null;
     };
     window.lexicalEditor = findEditorElement(document).__lexicalEditor;
+    return window.lexicalEditor.constructor.version;
   });
+  if (process.env.E2E_EXPECT_PRODUCTION === 'true') {
+    expect(version, 'served Lexical editor build').toMatch(/\+prod\.esm$/);
+  }
 }
 
 export const test = base.extend({
@@ -1101,9 +1109,8 @@ export async function freezeCollabUndoGrouping(page) {
   });
 }
 
-// Fair time for the browser to process a newly inserted image
-export async function sleepInsertImage(count = 1) {
-  return await sleep(1000 * count);
+export async function waitForInsertedImages(page, count = 1) {
+  await expect(locate(page, '.editor-image img')).toHaveCount(count);
 }
 
 /**

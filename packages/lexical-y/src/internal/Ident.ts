@@ -49,6 +49,7 @@ import {
   LAYOUT_VERSION,
 } from './constants';
 import {owned} from './Owned';
+import {isCoveredName, isEndValue, storedEndTarget} from './PairedNames';
 import {markBindingWrite} from './RawWrites';
 import {type HeldView, isGoneIn, isHiddenIn} from './Shown';
 import {type View} from './Unread';
@@ -371,32 +372,6 @@ export function rootOf(type: YNode): YNode {
   return root;
 }
 
-/**
- * The names whose runs are paired, by stored name (the frozen list, the same
- * for every reader): every name the binding writes on text. Text formats
- * (`f:`), wrappers (`w:`: links), fields (`p:`: style, color), NodeState
- * (`s:`: a flat value, or a member entry of a set-valued one such as a
- * comment id), and the node type (`t`) and segment (`k`) keys. Any other
- * name is not the binding's: it reads by the plain-value rules, and no
- * write of the binding stores, changes or deletes an item of it.
- */
-function isCoveredName(key: string): boolean {
-  if (key.length === 1) {
-    return key === 't' || key === 'k';
-  }
-  if (key.charCodeAt(1) !== 58 /* : */) {
-    return false;
-  }
-  switch (key.charCodeAt(0)) {
-    case 102: // f
-    case 112: // p
-    case 115: // s
-    case 119: // w
-      return true;
-    default:
-      return false;
-  }
-}
 type KeyInfo = {
   readonly covered: boolean;
   readonly shadow: string;
@@ -437,28 +412,10 @@ function keyInfo(key: string): KeyInfo {
   return info;
 }
 export const covered = isCoveredName;
+export {isEndValue};
 
 const SHADOW = '\u0002';
 export const isShadowKey = (k: string): boolean => k.charCodeAt(0) === 2;
-
-/**
- * Whether a covered item's value is an end, valid or not: any array but
- * `[]`. Well formed only as `[d]` (a positive safe integer) or
- * `[client, clock]` (non-negative safe integers); see storedTarget. Every
- * other array is reserved (a raw writer's, or an end of a later layout this
- * release does not read): it names no run, so it reads as an end whose run
- * is not open (a clearer, see stepPaired), and no write of the binding
- * rewrites, re-points or deletes it (see repairCopies,
- * Cursor#format). Every value that is not an array is a value, an
- * object keyed by array indices and a typed array included. The binding
- * stores no raw array as a value (a whole-container write stores one as
- * `{json}`, see Canonical's storedValue).
- */
-export const isEndValue = (v: unknown): v is unknown[] =>
-  Array.isArray(v) && v.length > 0;
-
-const isCount = (x: unknown, min: number): boolean =>
-  typeof x === 'number' && Number.isSafeInteger(x) && x >= min;
 
 export const isNullRunValue = (v: unknown): boolean =>
   Array.isArray(v) && v.length === 0;
@@ -480,19 +437,6 @@ export function endValue(endId: ID, opener: ID): number[] {
     : [opener.client, opener.clock];
 }
 
-/** The id the stored value of end `end` names, null when malformed. */
-function storedTarget(end: Item): ID | null {
-  const v = (end.content as ContentFormat).value as unknown as unknown[];
-  if (v.length === 1 && isCount(v[0], 1)) {
-    const clock = end.id.clock - (v[0] as number);
-    return clock >= 0 ? createID(end.id.client, clock) : null;
-  }
-  if (v.length === 2 && isCount(v[0], 0) && isCount(v[1], 0)) {
-    return createID(v[0] as number, v[1] as number);
-  }
-  return null;
-}
-
 /**
  * The id of the opener end item `end` names, null when its value is
  * malformed. An undo's copy of an end that the fix-up has not repaired yet
@@ -508,7 +452,7 @@ export function endTarget(end: Item): ID | null {
       return repairedTarget(doc, first, end);
     }
   }
-  return storedTarget(end);
+  return storedEndTarget(end);
 }
 
 /**
@@ -955,9 +899,9 @@ function originalOf(doc: Doc, first: Item, copy: Item): Item | null {
 function repairedTarget(doc: Doc, first: Item, copy: Item): ID | null {
   const original = originalOf(doc, first, copy);
   if (original === null) {
-    return storedTarget(first);
+    return storedEndTarget(first);
   }
-  const id = storedTarget(original);
+  const id = storedEndTarget(original);
   let target = id === null ? null : itemAt(doc, id);
   while (target !== null && target.redone !== null) {
     target = itemAt(doc, target.redone);

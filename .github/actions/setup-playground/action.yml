@@ -22,12 +22,12 @@ runs:
         path: |
           packages/lexical-playground/build
           packages/*/dist
-        key: build-${{ inputs.prod == 'true' && 'prod' || 'dev' }}-${{ inputs.node-version }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+        key: build-${{ inputs.prod == 'true' && 'prod-v2' || 'dev' }}-${{ inputs.node-version }}-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
         fail-on-cache-miss: ${{ inputs.fail-on-cache-miss == 'true' && 'true' || ''}}
     - name: Build
       shell: bash
       if: steps.build-cache.outputs.cache-hit != 'true'
-      run: pnpm run ${{ inputs.prod == 'prod' && 'prepare-ci-prod' || 'prepare-ci' }}
+      run: pnpm run ${{ inputs.prod == 'true' && 'prepare-ci-prod' || 'prepare-ci' }}
     - name: Save build cache
       if: steps.build-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v5

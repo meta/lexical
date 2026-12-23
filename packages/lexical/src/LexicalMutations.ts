@@ -41,15 +41,57 @@ import {
 // The time between a text entry event and the mutation observer firing.
 const TEXT_MUTATION_VARIANCE = 100;
 
-let isProcessingMutations = false;
-let lastTextEntryTimeStamp = 0;
+// The editors whose mutations are being flushed.
+const processingMutationsEditors = new WeakSet<LexicalEditor>();
+// The editor each root element belongs to, and the time of the latest text
+// entry in it. The time is kept by root element so that it survives an
+// editor reset and a change of the root element's editor.
+const rootElementEditors = new WeakMap<HTMLElement, LexicalEditor>();
+const rootElementTextEntryTimeStamps = new WeakMap<HTMLElement, number>();
+// The time of the latest text entry outside every root element on its path,
+// such as in a plain input or behind a closed shadow root that no editor root
+// contains. It counts for every editor, as it cannot be told which editor the
+// text went to.
+let lastUnownedTextEntryTimeStamp = 0;
 
-export function getIsProcessingMutations(): boolean {
-  return isProcessingMutations;
+export function getIsProcessingMutations(editor: LexicalEditor): boolean {
+  return processingMutationsEditors.has(editor);
 }
 
-function updateTimeStamp() {
-  lastTextEntryTimeStamp = performance.now();
+export function setTextEntryRootElement(
+  editor: LexicalEditor,
+  prevRootElement: null | HTMLElement,
+  nextRootElement: null | HTMLElement,
+): void {
+  if (
+    prevRootElement !== null &&
+    rootElementEditors.get(prevRootElement) === editor
+  ) {
+    rootElementEditors.delete(prevRootElement);
+  }
+  if (nextRootElement !== null) {
+    rootElementEditors.set(nextRootElement, editor);
+  }
+}
+
+function updateTimeStamp(event: Event) {
+  const now = performance.now();
+  for (const node of event.composedPath()) {
+    if (isHTMLElement(node) && rootElementEditors.has(node)) {
+      rootElementTextEntryTimeStamps.set(node, now);
+      return;
+    }
+  }
+  lastUnownedTextEntryTimeStamp = now;
+}
+
+function getLastTextEntryTimeStamp(editor: LexicalEditor): number {
+  const rootElement = editor._rootElement;
+  const own =
+    rootElement !== null
+      ? rootElementTextEntryTimeStamps.get(rootElement) || 0
+      : 0;
+  return Math.max(own, lastUnownedTextEntryTimeStamp);
 }
 
 function initTextEntryListener(editor: LexicalEditor): void {
@@ -159,14 +201,15 @@ function flushMutations(
   observer: MutationObserver,
   rerenderText?: boolean,
 ): void {
-  isProcessingMutations = true;
+  processingMutationsEditors.add(editor);
   const shouldFlushTextMutations =
     // Not while the browser makes an insertion the editor left to it: the
     // editor's input listener reads that text, and an input listener that
     // runs before it (React has one above the root) lets this run first,
     // however long after the text entry.
     editor._inputState.unprocessedBeforeInputData === null &&
-    performance.now() - lastTextEntryTimeStamp > TEXT_MUTATION_VARIANCE;
+    performance.now() - getLastTextEntryTimeStamp(editor) >
+      TEXT_MUTATION_VARIANCE;
   // The revert's update joins a pending state when there is one (whether a
   // commit, the observer or setEditorState starts it). After an update made
   // with skipTransforms, it runs none either: they would run over what that
@@ -370,7 +413,7 @@ function flushMutations(
       skipTransforms ? {skipTransforms} : undefined,
     );
   } finally {
-    isProcessingMutations = false;
+    processingMutationsEditors.delete(editor);
   }
 }
 

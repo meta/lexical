@@ -18,7 +18,7 @@ import {
 // shadow host resolves to an ancestor of rootElement, so it fails this check
 // (the host is above rootElement, never below it).
 function isWithinComposedTree(node: Node | null, rootElement: HTMLElement) {
-  for (let current: Node | null = node; current !== null; ) {
+  for (let current: Node | null = node; current !== null;) {
     if (current === rootElement) {
       return true;
     }

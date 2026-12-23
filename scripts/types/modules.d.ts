@@ -6,11 +6,10 @@
  *
  */
 
-// Ambient stubs for the Hermes Flow-tooling modules used by the flow scripts.
+// Ambient stubs for the Flow parser tooling modules used by the flow scripts.
 // They ship no TypeScript declarations and have no @types package, so they
 // resolve as untyped here (the scripts type-check verifies our own logic, not
 // these APIs). Other third-party modules (minimist, semver, @babel/core) have
 // real @types packages installed instead.
-declare module 'hermes-estree';
-declare module 'hermes-parser';
-declare module 'hermes-transform';
+declare module 'flow-parser';
+declare module 'flow-transform';

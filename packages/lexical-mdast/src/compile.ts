@@ -27,6 +27,78 @@ import {
 // not read it as a hook.
 const CJK_FRIENDLY_VARIANT = '__lexicalCjkFriendlyVariant';
 
+// The extensions that lexical marked: frozen copies of its syntax, which
+// hold frozen copies of their hooks and constructs. The micromark objects
+// that the copies are made from are not touched, and the marked syntax cannot
+// be changed in place: a write to it throws in strict mode code and is
+// ignored elsewhere.
+let markedSyntax: WeakSet<MicromarkExtension> | null = null;
+
+/**
+ * A frozen copy of `construct`, an object in a hook, once each: its own
+ * enumerable fields. Functions and any object among them are held as they
+ * are; lexical's syntax has no container construct, so no `continuation`.
+ */
+function freezeConstruct(
+  construct: unknown,
+  copies: Map<object, object>,
+): unknown {
+  if (typeof construct !== 'object' || construct === null) {
+    return construct;
+  }
+  let copy = copies.get(construct);
+  if (!copy) {
+    copy = Object.freeze({...construct});
+    copies.set(construct, copy);
+  }
+  return copy;
+}
+
+/**
+ * A frozen copy of `extension`, with its hooks and constructs copied and
+ * frozen too, and `key` defined as what `value` makes of the copy. Lexical
+ * marks the copy, so the micromark objects that `extension` holds, which
+ * other code may share, are not touched.
+ */
+function mark(
+  extension: MicromarkExtension,
+  key: string,
+  value: (copy: MicromarkExtension) => unknown,
+): MicromarkExtension {
+  const copies = new Map<object, object>();
+  const copy: MicromarkExtension = {};
+  for (const [hook, record] of Object.entries(extension)) {
+    let held: unknown = record;
+    if (typeof record === 'object' && record !== null) {
+      const codes: Record<string, unknown> = {};
+      for (const [code, constructs] of Object.entries(record)) {
+        codes[code] = Array.isArray(constructs)
+          ? Object.freeze(constructs.map(item => freezeConstruct(item, copies)))
+          : freezeConstruct(constructs, copies);
+      }
+      held = Object.freeze(codes);
+    }
+    (copy as Record<string, unknown>)[hook] = held;
+  }
+  Object.defineProperty(copy, key, {value: value(copy)});
+  markedSyntax ||= new WeakSet();
+  markedSyntax.add(Object.freeze(copy));
+  return copy;
+}
+
+/**
+ * Whether `extension` is one that lexical marked, and so holds the hooks and
+ * constructs it held then: they are frozen, so no write changes them. A copy
+ * of it, such as a spread, is not one that lexical marked. A field put into a
+ * prototype they hold, such as `Object.prototype`, is not told apart, nor is
+ * a function that reads state of its closure otherwise than before.
+ *
+ * @internal
+ */
+export function isAsMarked(extension: MicromarkExtension): boolean {
+  return markedSyntax !== null && markedSyntax.has(extension);
+}
+
 /**
  * The GFM strikethrough syntax that `MdastStrikethroughExtension`
  * contributes, which a CJK-friendly import swaps for its own.
@@ -35,10 +107,11 @@ const CJK_FRIENDLY_VARIANT = '__lexicalCjkFriendlyVariant';
  * @__NO_SIDE_EFFECTS__
  */
 export function getStrikethroughSyntax(): MicromarkExtension {
-  const syntax = gfmStrikethrough();
-  return Object.defineProperty(syntax, CJK_FRIENDLY_VARIANT, {
-    value: () => cjkFriendlyStrikethrough(syntax),
-  });
+  return mark(
+    gfmStrikethrough(),
+    CJK_FRIENDLY_VARIANT,
+    syntax => () => cjkFriendlyStrikethrough(syntax),
+  );
 }
 
 /**
@@ -70,7 +143,7 @@ const REFERENCE_AGNOSTIC = '__lexicalReferenceAgnostic';
 export function referenceAgnostic(
   factory: () => MicromarkExtension,
 ): MicromarkExtension {
-  return Object.defineProperty(factory(), REFERENCE_AGNOSTIC, {value: true});
+  return mark(factory(), REFERENCE_AGNOSTIC, () => true);
 }
 
 /** Whether {@link referenceAgnostic} marked `extension`. */
@@ -109,7 +182,7 @@ const REFERENCE_NEUTRAL = '__lexicalReferenceNeutral';
 export function referenceNeutral(
   factory: () => MicromarkExtension,
 ): MicromarkExtension {
-  return Object.defineProperty(factory(), REFERENCE_NEUTRAL, {value: true});
+  return mark(factory(), REFERENCE_NEUTRAL, () => true);
 }
 
 /**

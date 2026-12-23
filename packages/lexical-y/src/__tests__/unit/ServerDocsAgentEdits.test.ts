@@ -481,10 +481,8 @@ describe('server page: agent edits', () => {
     for (const [name, $make, edited] of SHAPES.slice(0, 8)) {
       for (const changed of [false, true]) {
         const seen = seedYState(config, () => $getRoot().append($make()));
-        const id = readYState(
-          seen,
-          config,
-          () => $getBlockId($getRoot().getFirstChildOrThrow())!,
+        const id = readYState(seen, config, () =>
+          $getBlockId($getRoot().getFirstChildOrThrow())!,
         );
         // The latest state: the agent's read, or that read with its first
         // text node changed by a collaborator.
@@ -710,10 +708,8 @@ describe('server page: agent edits', () => {
       () => void $block(4).insertAfter($createParagraphNode()),
       {writer: collaborator},
     ).state;
-    const newId = readYState(
-      added,
-      config,
-      () => $getBlockId($getRoot().getLastChild()!)!,
+    const newId = readYState(added, config, () =>
+      $getBlockId($getRoot().getLastChild()!)!,
     );
     const refused = await answerById(memoryStore(added), config, blocks, [
       {id: newId, text: 'New'},
@@ -848,10 +844,8 @@ describe('server page: agent edits', () => {
       block.__note = 'original note';
       $getRoot().append(block);
     });
-    const id = readYState(
-      seen,
-      older,
-      () => $getBlockId($getRoot().getFirstChildOrThrow())!,
+    const id = readYState(seen, older, () =>
+      $getBlockId($getRoot().getFirstChildOrThrow())!,
     );
     const latest = editYState(
       seen,
@@ -1076,10 +1070,8 @@ describe('server page: agent edits', () => {
         $createParagraphNode().append($createTextNode('The quick brown fox.')),
       ),
     );
-    const id = readYState(
-      seen,
-      config,
-      () => $getBlockId($getRoot().getFirstChild()!)!,
+    const id = readYState(seen, config, () =>
+      $getBlockId($getRoot().getFirstChild()!)!,
     );
     const outcomes = new Map<string, Set<string>>();
     // Fresh writers each round, so both client-id orders occur.
@@ -1155,10 +1147,8 @@ describe('server page: agent edits', () => {
           $getRoot().getChildAtIndex(1) as ElementNode
         ).getFirstChildOrThrow() as ElementNode
       ).getChildren() as ElementNode[];
-    const id = readYState(
-      seen,
-      config,
-      () => $getBlockId($cells()[0].getFirstChildOrThrow())!,
+    const id = readYState(seen, config, () =>
+      $getBlockId($cells()[0].getFirstChildOrThrow())!,
     );
     const cases: [string, () => void, boolean][] = [
       ['untouched', () => {}, true],
@@ -1219,10 +1209,8 @@ describe('server page: agent edits', () => {
     });
     const $slot = (name: string) =>
       $getSlot($getRoot().getLastChildOrThrow(), name) as ElementNode;
-    const id = readYState(
-      seen,
-      config,
-      () => $getBlockId($slot('left').getFirstChildOrThrow())!,
+    const id = readYState(seen, config, () =>
+      $getBlockId($slot('left').getFirstChildOrThrow())!,
     );
     const cases: [string, () => void, boolean][] = [
       ['untouched', () => {}, true],

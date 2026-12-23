@@ -22,8 +22,7 @@ import type {
  * Any ContextSymbol for {@link ContextConfig} (DOM render or DOM import).
  */
 export type AnyContextSymbol =
-  | typeof DOMRenderContextSymbol
-  | typeof DOMImportContextSymbol;
+  typeof DOMRenderContextSymbol | typeof DOMImportContextSymbol;
 
 /**
  * Context with a phantom type for its purpose (such as {@link DOMRenderContextSymbol}).
@@ -68,8 +67,7 @@ export type ContextConfigPair<Ctx extends AnyContextSymbol, V> = readonly [
  * Set or update a context value, constructed with {@link contextValue} or {@link contextUpdater}
  */
 export type ContextPairOrUpdater<Ctx extends AnyContextSymbol, V> =
-  | ContextConfigPair<Ctx, V>
-  | ContextConfigUpdater<Ctx, V>;
+  ContextConfigPair<Ctx, V> | ContextConfigUpdater<Ctx, V>;
 
 export type AnyContextConfigPairOrUpdater<Ctx extends AnyContextSymbol> =
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -207,8 +205,7 @@ export type AnyDOMRenderMatch = DOMRenderMatch<any>;
  * than using a guard.
  */
 export type NodeMatch<T extends LexicalNode> =
-  | Klass<T>
-  | ((node: LexicalNode) => node is T);
+  Klass<T> | ((node: LexicalNode) => node is T);
 
 /**
  * Used to define overrides for the render and export

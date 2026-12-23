@@ -7,8 +7,17 @@
  * @flow strict
  */
 
-import type {LexicalCommand, LexicalEditor, NodeKey, TextNode} from 'lexical';
+import type {CommandListenerPriority, LexicalEditor, TextNode} from 'lexical';
+
+import {MenuOption} from '@lexical/react/LexicalMenuOption';
 import * as React from 'react';
+
+export {
+  getScrollParent,
+  PUNCTUATION,
+  SCROLL_TYPEAHEAD_OPTION_INTO_VIEW_COMMAND,
+  useBasicTypeaheadTriggerMatch,
+} from '@lexical/react/LexicalTypeaheadMenuPluginUtils';
 
 export type MenuTextMatch = {
   leadOffset: number,
@@ -18,22 +27,11 @@ export type MenuTextMatch = {
 
 export type MenuResolution = {
   match?: MenuTextMatch,
-  getRect: () => ClientRect,
+  getRect: () => DOMRect,
 };
 
-export const PUNCTUATION: string =
-  '\\.,\\+\\*\\?\\$\\@\\|#{}\\(\\)\\^\\-\\[\\]\\\\/!%\'"~=<>_:;';
-
-declare export class MenuOption {
-  key: string;
-  ref: {current: HTMLElement | null};
-  title: string;
-  constructor(key: string): void;
-  setRefElement(element: HTMLElement | null): void;
-}
-
-export type MenuRenderFn<TOption> = (
-  anchorElementRef: {current: HTMLElement | null},
+export type MenuRenderFn<TOption extends MenuOption> = (
+  anchorElementRef: React.RefObject<HTMLElement | null>,
   itemProps: {
     selectedIndex: number | null,
     selectOptionAndCleanUp: (option: TOption) => void,
@@ -41,24 +39,21 @@ export type MenuRenderFn<TOption> = (
     options: TOption[],
   },
   matchingString: string,
-) => React$Portal | React.MixedElement | null;
+) => React.Portal | React.JSX.Element | null;
 
-declare export var SCROLL_TYPEAHEAD_OPTION_INTO_VIEW_COMMAND: LexicalCommand<{
-  index: number,
-  option: MenuOption,
-}>;
+export type TriggerFn = (
+  text: string,
+  editor: LexicalEditor,
+) => MenuTextMatch | null;
 
-declare export function getScrollParent(
-  element: HTMLElement,
-  includeHidden: boolean,
-): HTMLElement | HTMLBodyElement;
+declare export hook useDynamicPositioning(
+  resolution: MenuResolution | null,
+  targetElement: HTMLElement | null,
+  onReposition: () => void,
+  onVisibilityChange?: (isInView: boolean) => void,
+): void;
 
-declare export hook useBasicTypeaheadTriggerMatch(
-  trigger: string,
-  options: {minLength?: number, maxLength?: number},
-): TriggerFn;
-
-export type TypeaheadMenuPluginProps<TOption> = {
+export type TypeaheadMenuPluginProps<TOption extends MenuOption> = {
   onQueryChange: (matchingString: string | null) => void,
   onSelectOption: (
     option: TOption,
@@ -70,15 +65,16 @@ export type TypeaheadMenuPluginProps<TOption> = {
   triggerFn: TriggerFn,
   menuRenderFn?: MenuRenderFn<TOption>,
   onOpen?: (resolution: MenuResolution) => void,
-  onClose?: () => void | Promise<void>,
+  onClose?: () => void | PromiseLike<void>,
   anchorClassName?: string,
+  commandPriority?: CommandListenerPriority,
+  parent?: HTMLElement,
+  preselectFirstItem?: boolean,
+  ignoreEntityBoundary?: boolean,
 };
 
-export type TriggerFn = (
-  text: string,
-  editor: LexicalEditor,
-) => MenuTextMatch | null;
+declare export function LexicalTypeaheadMenuPlugin<TOption extends MenuOption>(
+  props: TypeaheadMenuPluginProps<TOption>,
+): React.JSX.Element | null;
 
-declare export function LexicalTypeaheadMenuPlugin<TOption>(
-  options: TypeaheadMenuPluginProps<TOption>,
-): React.MixedElement | null;
+export {MenuOption};

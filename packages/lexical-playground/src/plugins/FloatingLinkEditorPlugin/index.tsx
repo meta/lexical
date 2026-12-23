@@ -315,8 +315,7 @@ function FloatingLinkEditor({
 
   const handleLinkSubmission = (
     event:
-      | React.KeyboardEvent<HTMLInputElement>
-      | React.MouseEvent<HTMLElement>,
+      React.KeyboardEvent<HTMLInputElement> | React.MouseEvent<HTMLElement>,
   ) => {
     event.preventDefault();
     if (lastSelection !== null) {

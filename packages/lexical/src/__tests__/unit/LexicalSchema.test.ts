@@ -23,6 +23,7 @@ import {
   aliasedValue,
   type AnySerializationSchema,
   arrayValue,
+  type BaseStaticNodeConfig,
   booleanValue,
   type CompactSerializedEditorState,
   createState,
@@ -2816,13 +2817,9 @@ describe('a union member knows its own domain', () => {
   });
 
   test('nodeSchema checks a schema the node’s own $config consumes', () => {
-    // The position every real schema is written in, and the one the check was
-    // switched off for. Scanning a class for the member a declaration names
-    // means asking what type each member has, and `$config()`'s is inferred
-    // from the very schema being checked — a cycle TypeScript answers by
-    // dropping the constraint. So every `@ts-expect-error` above passed while
-    // the same mistake on a real node compiled; `ScannableKeys` skips the two
-    // members whose types come from the schema, and the check runs again.
+    // A schema checked against a class that never uses it, as above, would
+    // miss a cycle through the inferred return type of `$config()`. The
+    // accessor scan skips `$config`, `exportJSON` and `updateFromJSON`.
     class InlineNode extends ElementNode {
       __label = '';
       getLabel(): string {
@@ -2865,10 +2862,9 @@ describe('a union member knows its own domain', () => {
         });
       }
     }
-    // And when the schema is a binding the class refers to, which is how every
-    // node in the tree spells it.
+    // A separate schema, as in TabNode.
     const aboveSchema = nodeSchema<AboveNode>()({
-      // @ts-expect-error -- nor is __lable a field of AboveNode
+      // @ts-expect-error -- __lable is not a field of AboveNode
       label: withField(stringValue(), {field: '__lable'}),
     });
     class AboveNode extends ElementNode {
@@ -2878,6 +2874,10 @@ describe('a union member knows its own domain', () => {
           extends: ElementNode,
           json: aboveSchema,
         });
+      }
+      // Inferring this return type from $config can hide the typo above.
+      helper(): BaseStaticNodeConfig {
+        return this.$config();
       }
     }
     expect(typeof InlineNode).toBe('function');

@@ -117,7 +117,7 @@ other clients cannot move to Yjs 14, or when you need the
 # below; use the extensions and the provider your app needs.
 npm i --save-exact @lexical/y@nightly @lexical/extension@nightly \
   lexical@nightly @lexical/rich-text@nightly @lexical/list@nightly \
-  @y/y@14.0.0-rc.29 @y/websocket@4.0.0-rc.2
+  @y/y@14.0.0-rc.31 @y/websocket@4.0.0-rc.2
 ```
 
 **`@lexical/y` supports exactly one Yjs version: install the `@y/y`
@@ -148,7 +148,7 @@ fails earlier, when the app is built or loaded, because it lacks the
 "node_modules/@y/y/src/index.js" for import "Node"` (other bundlers word it
 their own way), and native ES modules throw `SyntaxError: The requested module
 '@y/y' does not provide an export named 'Node'`. One that provides
-everything the binding uses passes the check (`14.0.0-rc.25` to `rc.28`
+everything the binding uses passes the check (`14.0.0-rc.25` to `rc.29`
 do), and so would a later one that kept the same shape with different
 behaviour, which is why the peer dependency names one version.
 
@@ -282,7 +282,12 @@ content with random values" in [Limits](#limits)).
   pending is part of it). Two clients that initialize the same content in a
   document at once write it once, when they would write the same items
   (clients with different block id configurations, or different
-  `schemaVersion`s, write different ones, so the content shows twice). That
+  `schemaVersion`s, write different ones, so the content shows twice). Root
+  NodeState in the initial content is written right after it in the same
+  transaction, but is not part of the content's bytes, so it does not keep
+  the content from merging: equal root
+  NodeState is written once, and different values of one key resolve as two
+  writes of that key do. That
   holds for a root inside another shared type and for a root that held
   content before, when both clients loaded the same state of the document
   (the initial content of such a root is written on a copy of the whole
@@ -437,6 +442,40 @@ step it undoes (as `HistoryExtension` does), and a redo the one from when it
 was undone. Called while the editor
 is updating (from a command handler, an update or its `$onUpdate`), it runs
 right after that update commits, in an update of its own.
+
+An app that unmounts an editor while its document stays live (switching
+tabs) and binds a new editor to the same document and root can hand the undo
+history over, detaching it right before `binding.dispose()` and adopting it
+in the new binding:
+
+```ts
+// Null when there is no history to hand over (no undo, not started, or
+// already detached or disposed).
+const handle = binding.detachUndo();
+binding.dispose();
+const next = new YBinding(editor, doc, {
+  ...options,
+  undo: handle === null ? undefined : {adopt: handle},
+});
+```
+
+The new binding goes on with the same undo and redo stacks (and the same
+`UndoManager` object), and the format items their steps read stay kept from
+garbage collection in between, so a collaborator's change that deletes them
+while no editor is mounted does not change what an undo does. Each step keeps
+its selection across the handoff: an undo puts back the one from before its
+step, and a redo the one from when it was undone. Until a binding adopts it,
+the history captures and undoes nothing, also a write with an origin or in a
+scope the app added to the `UndoManager`. `detachUndo()` tells the binding's
+editor it has nothing to undo or redo (`CAN_UNDO_COMMAND`,
+`CAN_REDO_COMMAND`), so call it outside a read. A handle is adopted once, by
+one binding on the same document and root (anything else throws);
+`handle.dispose()` releases what it keeps when nothing will adopt it, and
+destroying the document releases it too. Listeners, origins and scope an app
+added to the `UndoManager` stay on it: remove them with the editor. Only
+`new YBinding` takes a handle (`undo.adopt`): `YCollabExtension`, `yCollab`
+and `createYBinding` do not yet, though their bindings can `detachUndo()`.
+
 `binding.getCursor()` and `binding.$resolveCursor()` convert the selection
 to and from Yjs relative positions for an awareness-based cursor UI; the
 binding does not render remote cursors itself.
@@ -515,8 +554,8 @@ for developers (what happened and what to do): render your own text from
 | `STORAGE_MISMATCH_WARNING` | A node type is stored in a way its class cannot be (one warning per type), including a stored line that a node replacement builds as a class that cannot be stored as a line: the binding could not write edits to it. Read only. | `'declaration-changed'`: `type`, `stored`, `declared`, and `replacement` (the replacement's type) when a node replacement causes it; `'malformed'`: `type`, `key`, `found` |
 | `UNSUPPORTED_SLOTS_WARNING` | Named slots where the document cannot store them. Not written; read only. | `'stored-host'`, `'root'`: `types` |
 | `UNSUPPORTED_CONFIG_WARNING` | `BlockIdExtension` with `repairTransforms: true`, or a document with Yjs's format cleanup on (not from `createYDoc`), see [Set up an editor](#set-up-an-editor); or a document below `MIN_LAYOUT` with no `layoutUpgrade` declared (`'missing-layout-upgrade'`, with the `'older'` layout warning, see [Layout upgrades](#layout-upgrades)). Nothing is written; read only. | `'repair-transforms'`: `options`; `'cleanup-formatting'`; `'missing-layout-upgrade'` |
-| `NESTED_FALLBACK_WARNING` | A class that declares a line, format or group is stored as a node of its own (see [How content is stored](#how-content-is-stored)). Once per binding, class and reason. | `'merge-override'`: `type`, `method`; `'undeclared-properties'`: `type`, `properties`; `'inline-slots'`, `'inline-incomplete-schema'`, `'type-name'`, `'merge-incomplete-schema'`, `'merge-slots'`, `'group-children'`, `'group-state-merge'`, `'group-incomplete-schema'`: `type` |
-| `UNSYNCED_VALUE_WARNING` | A property or NodeState value is not plain JSON, so it is not synchronized. Once per binding and property. | `'not-json'`: `property` |
+| `NESTED_FALLBACK_WARNING` | A class that declares a line, format or group is stored as a node of its own (see [How content is stored](#how-content-is-stored)). Reported by every binding whose editor registers the class, once per binding, class and reason. | `'merge-override'`: `type`, `method`; `'undeclared-properties'`: `type`, `properties`; `'inline-slots'`, `'inline-incomplete-schema'`, `'type-name'`, `'merge-incomplete-schema'`, `'merge-slots'`, `'group-children'`, `'group-state-merge'`, `'group-incomplete-schema'`: `type` |
+| `UNSYNCED_VALUE_WARNING` | A property or NodeState value is not plain JSON, so it is not synchronized. Reported only by the binding, or headless call, whose own read or write met the value (not by the bindings of other documents in the process), once per binding and property. | `'not-json'`: `property` |
 | `UNSUPPORTED_EDIT_WARNING` | A local update changed the editor while the binding is read only (`'read-only'`, reported once each time it goes read only), or, on an active binding, a write refused at write time because the layout or schema record changed inside its transaction (`'refused-at-write'`, each such write, not retried; the binding may stay active, so it is not a read-only state). Not written; what it changed is read again, or, once the document cannot be read, the editor shows again the last state it showed before the update. With `'held-composition'`, the binding stays active: a local change that inserts no character would have deleted or left behind text a collaborator wrote in the line being composed with an IME, which the composition holds back; it is not written and is read again (undone): every non-character change in the refused update, including NodeState, is undone, and the composition goes on. A change that inserts a character is always written. With `'unstorable'`, a written local update left an empty text node Lexical keeps (not mergeable simple text), which the document does not store (each such update): the update is written, and the container holding the empty node is read again. With `'other'` and `detailCode: 'held-line-retokenize'`, the binding stays active: a local update re-typed the line being composed (a transform's tokens for it, such as a code highlighter's) while the composition's hold shows that line as a block its shared counterpart no longer is (a collaborator changed its type, or joined it into the line before it); the re-typing is not written, the rest of the update is, and the line is read again as stored; its transforms then run again on it as the composer's own edit, and what they change in that line, in place, is saved (once per composition; see [Limits](#limits)). | `'read-only'`; `'refused-at-write'`: `record` (`'layout'` or `'schema'`, see below); `'held-composition'`; `'unstorable'`; `'other'`: `detailCode` (`'held-line-retokenize'`) |
 | `SELF_CHECK_WARNING` | The self-check (`selfCheck`) found the editor and the document disagree. | `'local'`, `'remote'`: `problems` |
 | `RECOVERED_READ_WARNING` | A change could not be read; the editor was rebuilt from the document. | `'remote-change'`, `'reread'`: `error` |
@@ -699,6 +738,19 @@ _A link: the characters carry its URL._
 tables, rows and cells, decorators, custom containers. An element holds its
 own sequence.
 
+NodeState on the root (`$setState($getRoot(), …)`, where Lexical keeps
+document-level values such as a title) is stored on the root itself, one
+attribute per key, and reaches every client, a fresh load and a server's
+headless read. Each key merges on its own: two collaborators who set
+different keys at once both keep theirs, and when they set the same key,
+one value wins on every client. A set-valued state (`arraySetValue`) merges
+by member, as on any node. A key holding one object (or one JSON string)
+is one value: two collaborators who change different entries of it at once
+keep one of the two. Where collaborators edit entries independently (a list
+of options, say), use a set-valued state or one key per entry. Keep values
+that belong to one client (its own view settings, say) out of root
+NodeState: every collaborator gets them.
+
 ```mermaid
 block-beta
   columns 5
@@ -765,6 +817,33 @@ older clients stop writing. The stored names are
 specified in the
 [package README](https://github.com/meta/lexical/tree/main/packages/lexical-y#wire-format-layout-1).
 
+### Lists whose items hold blocks
+
+With `ListItemBlocksExtension` (`@lexical/list`), every list item of the
+editor is a `BlockListItemNode`: its text in a head paragraph, then any
+blocks it holds (more paragraphs, a table, a code block, a quote),
+`li > paragraph block*`. A list item without extra blocks is stored as
+before, so a document needs no migration:
+
+- The item and its first paragraph are one line, whose marker carries the
+  item's fields (type, indent, checked, alignment, direction, block id).
+  Each block after it is a line or node of its own, stored right after the
+  item, that names the item it belongs to. `describeStorage` shows
+  `listitem: line` and `list: group`, as for items without blocks.
+- The first extra block written in a document records that it needs a reader
+  of such blocks. An older release, or an editor without the extension, then
+  opens the document read only and changes nothing. A document whose items
+  hold only text stays editable in all of them. Register the extension in
+  every client before any of them adds a block to an item.
+- The item owns its line's fields: alignment, direction and NodeState set on
+  the head move to the item, and every reader shows the head as a plain
+  paragraph with the item's text format and style.
+- Tab, Enter in the head, list type changes, removing the list and joining an
+  item into the one before it write markers alone: what collaborators type in
+  the item's blocks is kept.
+- A block whose item a collaborator deleted at the same time shows as a block
+  of its own. Undoing the delete puts it back in the item.
+
 ## Wire format
 
 The Yjs content under the binding's root is private to the binding: the
@@ -814,7 +893,9 @@ a writer that adds a requirement also raises the layout record, or relies
 on its server's fence to keep those clients out. The root also
 records the layout versions the document needs
 (`lexical-y:1`, a record that only grows) and, per type, the storage kind its
-first write chose (`k:<type>`).
+first write chose (`k:<type>`). The root node's own NodeState is a root
+attribute `s:<key>` per key (a set-valued state, `s:<key>\u001f<member>` per
+member), next to these records.
 
 ```mermaid
 block-beta
@@ -1212,8 +1293,8 @@ with `createYDoc()` from `@lexical/y/server` (or set
 `doc.cleanupFormatting = false`, as that script does):
 
 ```bash
-npm i --save-exact @y/y@14.0.0-rc.29 @y/protocols@1.0.6-rc.1 \
-  lib0@1.0.0-rc.36 ws @lexical/y@nightly
+npm i --save-exact @y/y@14.0.0-rc.31 @y/protocols@1.0.6-rc.1 \
+  lib0@1.0.0-rc.37 ws @lexical/y@nightly
 ```
 
 To persist a room, load its stored state with `createYDoc(stored)` before
@@ -1240,7 +1321,7 @@ missing update arrives, and an edit it makes in that moment makes the
 spread permanent, on every client
 ([#9645](https://github.com/meta/lexical/issues/9645)).
 
-Causal order includes each client's own order. With Yjs 14.0.0-rc.29, a client
+Causal order includes each client's own order. With Yjs 14.0.0-rc.31, a client
 that receives an update past a gap in another client's clocks (a relay that
 reorders and batches updates) can show a character, and anything typed after
 it, that a plain `Y.applyUpdate` of that client's own `encodeStateAsUpdate`
@@ -1275,15 +1356,6 @@ live sync path: sync step 2 is the same batched
 `encodeStateAsUpdate(doc, stateVector)`, which a provider applies with
 `Y.applyUpdate`, so a peer syncing live from such a client still holds that
 text pending until the missing updates arrive.
-
-Also with Yjs 14.0.0-rc.29, a client's document can emit an update that
-cannot be decoded ([yjs/yjs#825](https://github.com/yjs/yjs/issues/825);
-a fix is proposed in [yjs/yjs#826](https://github.com/yjs/yjs/pull/826)):
-every peer fails to apply it, and that client's own `encodeStateAsUpdate`
-throws from then on, so a provider can no longer sync or store its state.
-It reproduces with Yjs alone (a long soak session hit it once). Reload such
-a client from the server's state; a Yjs release that includes the fix
-avoids it.
 
 Use **yrs 0.28 or later** (for the 53-bit client ids above). Earlier, yrs
 0.23.4 through 0.25.0 can also drop part of a
@@ -1342,8 +1414,10 @@ here (`String(epoch)` for a number); two are compared, never parsed.
 4. `const verdict = await session.serverEpoch(epoch)` whenever the server
    names its epoch: before the provider syncs, on every connect and
    reconnect, and when the server says the room was replaced or upgraded.
-   `'same'`: sync. `'moved'`: the document is frozen and captured, and
-   `stopSync` was called.
+   `'same'`: sync. `'moved'`: the document is frozen and captured (or
+   `verdict.capture` is `null` when it held nothing the server lacked or a
+   sibling tab already captured the same restored rows), and `stopSync` was
+   called.
 5. `verdict.markSynced()` (a `'same'` verdict's) when the server holds
    everything the document holds. Only a confirmed epoch carries it: on a
    document of a replaced room it would make the unsynced edits the base,
@@ -1847,6 +1921,11 @@ and a capture that has no editor JSON returns an error that names `migrate`.
   seen twice rather than never. A store of your own whose `claimCapture` does not set `claimedAt`
   has every unresolved claim count as old; one that ignores `retake` never
   takes a claim again.
+- **Root NodeState is not in the report or the replay.**
+  `describeUnsyncedEdits` and the replay compare top-level blocks, so a
+  change of NodeState on the root (`$setState($getRoot(), …)`) in edits
+  that did not sync is neither reported nor replayed. An app that needs to
+  recover such a value keeps it itself.
 - **The offline entry imports `@lexical/y/headless`**, so a page that uses
   the session ships the headless editor too. A bundler drops it from a page
   that imports the store alone.
@@ -1865,9 +1944,24 @@ not merge as a user might expect:
   a later update. A slot set while the binding is read only, on a node that
   cannot hold stored slots, is not written, and the re-read of what that
   update changed removes it.
-- **NodeState on the root** is not stored and does not reach other clients:
-  it stays on the editor that set it. An app that keeps document metadata
-  there shares it itself.
+- **Text inserted inside a marked range.** A NodeState value on text (a
+  comment id, a suggestion id) is a pair around its characters, so text a
+  collaborator inserts inside the range at the same time shows the value
+  too. That is what a comment wants. For a pending deletion of
+  [Suggesting mode](./suggestions.md#limits) it means that text typed
+  concurrently inside the range is under the deletion: `@lexical/mark` keeps
+  such text when it is itself a pending insertion, and ordinary text typed
+  in Editing mode is deleted when the deletion is accepted. There is no way
+  yet to declare a key that does not extend over concurrent insertions.
+- **Concurrent edits of list items that hold blocks.** A paragraph added to
+  an item that a collaborator deletes at the same time shows outside the list
+  until the delete is undone. Merging two items into one line while a
+  collaborator adds a paragraph to the second can join their text outside the
+  list. A block moved to an earlier place is written again there: what a
+  collaborator types in it at the same time stays as a paragraph of its own,
+  and what they type in a table, or a quote that holds blocks, while it is
+  moved in either direction is lost. A list item cannot
+  start with a table or a heading: it gets an empty first paragraph.
 - **A shadow-root quote's paragraphs.** `$createQuoteNode({shadowRoot:
   true})` declares inline content, so it is stored as one line, its
   paragraphs as nodes inside that line. Enter in one of them writes the
@@ -1964,8 +2058,12 @@ not merge as a user might expect:
   composition is not disturbed. Then all of it shows where it is, also after
   Enter or a paste made while composing. What removes something from the
   line (a deletion, a join, a `MarkNode` comment, which moves the text into
-  it) shows at once: the text node being composed keeps its key, unless its
-  class changes (a code block made a heading). A collaborator who replaces the
+  it) shows at once. On a collaborator's update that deletes shown content
+  while the composition is in a text node, the deletion and replacement text
+  apply in place while in-line text formats, re-tokenization, wrappers stored
+  as formats, node state, and block-type/marker attribute changes wait until
+  the composition ends (DECISIONS.md D139), so the composing text node keeps
+  its key, class, and live DOM text node until commit or cancel. A collaborator who replaces the
   line with a new block (holding the same text, or its own nodes with their
   text changed) and adds another block after it in one update gives
   the new block a new line marker (DECISIONS.md D118): the node being composed
@@ -2051,6 +2149,12 @@ not merge as a user might expect:
   formatted text is typed and deleted over and over, where edits also get
   slower (a comment added and its word deleted 3,000 times at one place:
   41 ms per edit, against 27 ms when a delete still removed those items).
+  No client removes those items, at the delete or later: it cannot know
+  that no collaborator still relies on them. The server that stores the
+  document can remove the eligible ones, either while the room is closed
+  and reopened under a new incarnation or behind a barrier that stops every
+  write to it and leaves no unsent offline copy (see
+  [Compacting empty format runs](./y-server.md#compacting-empty-format-runs)).
 - **Deleted format items a client can undo.** While a client can undo a
   format change, it keeps that change's format items, even after a
   collaborator deletes them, so its undo still reads them; it lets them go
@@ -2066,7 +2170,9 @@ not merge as a user might expect:
   it reloads (about 100 to 180 bytes for a small table); one deleted after
   the binding stops is collected, when the undo history was cleared before
   it stopped (see the next item), unless an undo or redo restored content
-  in it and that kept it (see the item after). When the binding stops it lets them go,
+  in it and that kept it (see the item after). A history detached with
+  `binding.detachUndo()` keeps them until a binding adopts it and stops, or
+  the handle is disposed. When the binding stops it lets them go,
   also where another undo manager on the document still relies on them,
   which then finds them unkept, as after a clear of a Yjs `UndoManager`.
 - **An undo manager destroyed without a clear.** When the binding stops
@@ -2221,6 +2327,25 @@ not merge as a user might expect:
   root that held content before, or a root inside another shared type, after
   the clients loaded different states of the document. Seed new documents in one place (on the server with `seedYState`, for
   example), or give the initial blocks fixed ids.
+- **A partial update at initialization.** `initialize()` on a root that is
+  empty but not pristine (one inside another shared type, or one that held
+  content) derives its content's client id from the document it writes on:
+  its state vector, its deletes and its pending updates (an update whose
+  dependencies have not arrived). Two clients that initialize the same
+  content there write it twice when one of them holds a partial view of
+  the other's changes: a pending update, or an update that lacks an earlier
+  delete (the update event of one change, without the deletes that came
+  before it). That already happens for any deleted item; root NodeState
+  adds its own cases: a change of root NodeState whose earlier value has
+  not arrived (a client's later update delivered before its seed, or a
+  relay that splits updates by client), or a later change delivered without
+  the delete of an earlier root NodeState value. The second client then
+  also writes its own initial root NodeState, which can win over the first
+  client's later change (the title the first client set after initializing
+  is lost). Root NodeState that arrives whole, or only as values set for
+  the first time, does not change the id. For nested or reused rooms on a
+  transport that can deliver updates before the provider's sync completes,
+  initialize after that sync completes, or have one client initialize.
 - **Client ids add up.** A document keeps every client id that ever wrote
   to it, in its state vector (which every sync sends) and in the
   bookkeeping Yjs does each time it loads the document. A browser tab writes
@@ -2269,7 +2394,12 @@ not merge as a user might expect:
   write stored, and its rewrite, when the rewrite takes longer than the
   undo manager's `captureTimeout` (a very long line).
 - **Large lists.** A structural edit in a list costs time proportional to
-  the list on every client.
+  the list on every client. Outside a list, an Enter, a join or a paste
+  writes only the blocks around it, but the first such edit in a container
+  after the document is loaded, after a collaborator's change reaches most
+  of it, after an update tagged `SKIP_COLLAB_TAG` changes it, or after
+  `BlockIdExtension` is turned on or off costs time proportional to the
+  container.
 - **Older app versions.** Clients of different `schemaVersion`s never
   edit a document together: the older one is read only (see
   [Versioning your schema](#versioning-your-schema)). What follows applies
@@ -2312,7 +2442,7 @@ not merge as a user might expect:
 - **Yjs versions the run-time check cannot tell apart.** `@y/y` exposes no
   version at run time, so `@lexical/y` refuses a `@y/y` that lacks an
   export, member or event it uses (see [Install](#install)), but one with
-  the same ones passes (`14.0.0-rc.25` to `rc.28` do), even if its
+  the same ones passes (`14.0.0-rc.25` to `rc.29` do), even if its
   functions behave differently, and so does a provider that bundles its own
   copy of Yjs and applies updates to your document after the binding
   started. The exact version is the peer dependency's to enforce: install

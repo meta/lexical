@@ -708,7 +708,6 @@ test.describe('CodeBlock', () => {
       test(`${key} key should exit from the code block inside the layout`, async ({
         page,
       }) => {
-        await initialize({page});
         await focusEditor(page);
 
         await page.keyboard.type('/');

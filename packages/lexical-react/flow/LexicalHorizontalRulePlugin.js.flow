@@ -7,6 +7,4 @@
  * @flow strict
  */
 
-type Props = Readonly<{}>;
-
-declare export function HorizontalRulePlugin(props: Props): null;
+declare export function HorizontalRulePlugin(): null;

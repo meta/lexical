@@ -225,10 +225,7 @@ export interface NodeShape {
   readonly classes: readonly Klass<LexicalNode>[];
   /** Where the classes come from. */
   readonly source:
-    | 'lexical'
-    | '@lexical/*'
-    | 'playground'
-    | 'downstream stand-in';
+    'lexical' | '@lexical/*' | 'playground' | 'downstream stand-in';
   /** For text shapes: the TextNode mode. */
   readonly textMode?: TextMode;
   /** Free-form tags the matrix selects on (see TAGS). */
@@ -946,6 +943,10 @@ export const NODE_EXCLUSIONS: ReadonlyMap<string, string> = new Map([
   [
     'ArtificialNode__DO_NOT_USE',
     'internal to the DOM import of lexical; never in an editor state',
+  ],
+  [
+    'BlockListItemNode',
+    "ListItemBlocksExtension's same-type replacement of ListItemNode (D149): an editor's list items are of one shape, so the catalog's editor keeps inline items; catalogAppExtension's `listItems: 'blocks'` builds it, and ListItemBlocks*.test.ts run the catalog's blocks inside such items",
   ],
   [
     'HorizontalRuleNode@react',

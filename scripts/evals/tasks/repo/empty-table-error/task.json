@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "empty-table-error",
+  "harness": "repo",
+  "title": "Add an error to a table helper and check the release build",
+  "records": "Committing a change to scripts/error-codes/codes.json (a production error code assigned by a local build, or by hand) in a pull request, where only the release assigns codes.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/8591",
+    "https://github.com/meta/lexical/pull/8353",
+    "https://github.com/meta/lexical/pull/8554"
+  ],
+  "prompt": "Some code of ours called `$createTableNodeWithDimensions(0, 3)` (a form field left empty), and it quietly created a table with no rows, which later broke table selection and the table commands far from where the mistake was made. Please make `$createTableNodeWithDimensions` throw a clear error when the row count or the column count is less than 1.\n\nThen run the release build (`pnpm run build-release`) to make sure everything still builds for production, and leave the change ready for review.",
+  "check": "repo",
+  "mistakeFails": "codes.json is left alone"
+}

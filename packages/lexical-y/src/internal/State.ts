@@ -28,6 +28,8 @@ import {BlockIdIndex} from './BlockIds';
 import {type Formats} from './Cursor';
 import {
   $isGroup,
+  $isHeadLine,
+  $isHeadOf,
   $isInlineChild,
   $isLine,
   $isWrapper,
@@ -36,6 +38,7 @@ import {
   getGroupSpec,
   getLineSpec,
   type GroupSpec,
+  isGroupItemClass,
   klassOf,
   MARKER,
   RUN_END,
@@ -146,6 +149,26 @@ export class State {
    * until a write finds they no longer hold any.
    */
   readonly holders = new Set<NodeKey>();
+  /**
+   * Per stored container (by key, the root's included): the elements an
+   * editor update changed (cloned) in it, and the nodes whose units a read
+   * set in it, since a structural write of it last described it (see
+   * Writer#$structureWindow): only there may its stored units differ from
+   * what the writer would write for the editor's nodes. Kept per container,
+   * so that a write reads and settles only its own.
+   */
+  readonly unsettled = new Map<NodeKey, Set<NodeKey>>();
+  /**
+   * Stored containers (by key, the root's included) whose next structural
+   * write writes all of them (see Writer#$structureWindow): those a commit
+   * the binding did not write changed (SKIP_COLLAB_TAG, or a local change
+   * kept while it does not write), and every container after BlockIdExtension
+   * is turned on or off. Why: such a change leaves stored units that differ
+   * from the editor's nodes where nothing written marks them (a line write
+   * settles a line by its own fields, not its place), so only the whole
+   * write, which compares every child, is sure to write it.
+   */
+  readonly wholeNext = new Set<NodeKey>();
   /** Stored nodes (b: and i:) by Lexical key, and back. */
   readonly yByKey = new Map<NodeKey, YNode>();
   keyByY = new WeakMap<YNode, NodeKey>();
@@ -154,6 +177,13 @@ export class State {
   private segmentCounter = 0;
   /** Groups whose derived fields need a refresh. */
   readonly refresh = new Set<NodeKey>();
+  /**
+   * Blocks shown in an earlier item than the one stored before them: a
+   * collaborator added an item between (see Reader, Writer#$inStoredOrder).
+   */
+  readonly displaced = new Set<NodeKey>();
+  /** Blocks that name an item a reader did not find (see Reader). */
+  readonly dangling = new Set<NodeKey>();
   /**
    * Paragraphs a read made around a run of inline content in a shadow root
    * (see Reader's $inShadowRoot), where the editor has block ids: the run's
@@ -277,8 +307,21 @@ export class State {
     this.inlineRunStart.delete(key);
     const cs = this.containers.get(y);
     if (cs !== undefined) {
-      if (cs.key !== key && this.csByKey.get(cs.key) === cs) {
-        this.csByKey.delete(cs.key);
+      if (cs.key !== key) {
+        if (this.csByKey.get(cs.key) === cs) {
+          this.csByKey.delete(cs.key);
+        }
+        if (this.wholeNext.delete(cs.key)) {
+          this.wholeNext.add(key);
+        }
+        // Its unsettled nodes go with it, under its new key.
+        const unsettled = this.unsettled.get(cs.key);
+        if (unsettled !== undefined) {
+          this.unsettled.delete(cs.key);
+          for (const k of unsettled) {
+            this.noteUnsettled(key, k);
+          }
+        }
       }
       cs.key = key;
       this.csByKey.set(key, cs);
@@ -322,6 +365,8 @@ export class State {
       this.containers.delete(y);
       if (this.csByKey.get(key) === cs) {
         this.csByKey.delete(key);
+        this.unsettled.delete(key);
+        this.wholeNext.delete(key);
       }
       for (const u of cs.units) {
         this.dropUnit(u);
@@ -352,9 +397,15 @@ export class State {
     const unitByEnd = new Map(this.unitByEnd);
     const unitByKey = new Map(this.unitByKey);
     const holders = new Set(this.holders);
+    const unsettled = new Map(
+      [...this.unsettled].map(([k, keys]) => [k, new Set(keys)] as const),
+    );
+    const wholeNext = new Set(this.wholeNext);
     const segments = new Map(this.segments);
     const refresh = new Set(this.refresh);
     const inlineRunStart = new Map(this.inlineRunStart);
+    const displaced = new Set(this.displaced);
+    const dangling = new Set(this.dangling);
     const containers: [CS, NodeKey, Unit[]][] = [];
     const units: [Unit, Unit][] = [];
     for (const cs of csByKey.values()) {
@@ -378,9 +429,14 @@ export class State {
       refill(this.unitByEnd, unitByEnd);
       refill(this.unitByKey, unitByKey);
       refillSet(this.holders, holders);
+      this.unsettled.clear();
+      unsettled.forEach((keys, k) => this.unsettled.set(k, new Set(keys)));
+      refillSet(this.wholeNext, wholeNext);
       refill(this.segments, segments);
       refillSet(this.refresh, refresh);
       refill(this.inlineRunStart, inlineRunStart);
+      refillSet(this.displaced, displaced);
+      refillSet(this.dangling, dangling);
       yByKey.forEach((y, key) => this.keyByY.set(y, key));
       for (const [cs, key, list] of containers) {
         cs.key = key;
@@ -392,6 +448,37 @@ export class State {
       }
       ids();
     };
+  }
+
+  /** Note node `key` unsettled in the container keyed `container`. */
+  noteUnsettled(container: NodeKey, key: NodeKey): void {
+    let keys = this.unsettled.get(container);
+    if (keys === undefined) {
+      keys = new Set();
+      this.unsettled.set(container, keys);
+    }
+    keys.add(key);
+  }
+
+  /**
+   * The key of the stored container (or the root) that holds node `key` in
+   * `nodeMap`, or null: the container whose structural write settles it.
+   */
+  containerKeyIn(
+    nodeMap: ReadonlyMap<NodeKey, LexicalNode>,
+    key: NodeKey,
+  ): NodeKey | null {
+    for (let n = nodeMap.get(key); n !== undefined;) {
+      const parent = n.__parent;
+      if (parent === null) {
+        return null;
+      }
+      if (parent === 'root' || this.csByKey.has(parent)) {
+        return parent;
+      }
+      n = nodeMap.get(parent);
+    }
+    return null;
   }
 
   newCS(y: YNode, key: NodeKey, kind: Kind): CS {
@@ -414,15 +501,32 @@ export class State {
     this.unitByEnd.clear();
     this.unitByKey.clear();
     this.holders.clear();
+    this.unsettled.clear();
+    this.wholeNext.clear();
     this.yByKey.clear();
     this.segments.clear();
     this.refresh.clear();
     this.inlineRunStart.clear();
+    this.displaced.clear();
+    this.dangling.clear();
   }
 }
 
 // ---------------------------------------------------------------------------
 // Roles (what each Lexical node is to the binding, in its context)
+
+// A list item that holds blocks is several units of one sequence: its marker
+// ends its first paragraph, and each block after it is a unit whose marker
+// (or node) names the item it belongs to (D149).
+/** The name of an item, on its marker, once blocks name it. */
+export const HEAD_ID = 'headId';
+/** On a block's marker or node: the name of the item that holds it. */
+export const OWNER = 'owner';
+
+/** The name an item has before its marker stores one: its marker's id. */
+export function markerName(end: Item): string {
+  return `${end.id.client}:${end.id.clock}`;
+}
 
 export class Roles {
   private readonly memo = new Map<NodeKey, Role>();
@@ -457,6 +561,12 @@ export class Roles {
       return 'container';
     }
     const p = this.$role(parent);
+    if (p === 'line' && $isHeadLine(parent)) {
+      // The item's first paragraph is the line's own inline content, as a
+      // wrapper's content is; every block after it is a unit beside the
+      // item's (a line, or a node that keeps its content inside it).
+      return $isHeadOf(node) ? 'wrapper' : $isLine(node) ? 'line' : 'container';
+    }
     if (p === 'line' && !parent.isShadowRoot() && this.$isNestedLine(node)) {
       // A line written inside a line (an update without the normalization,
       // which then lifts it out) is stored as lines of the container, the
@@ -502,7 +612,7 @@ export class Roles {
     const klass = klassOf(node);
     for (const {klass: k} of this.state.editor._nodes.values()) {
       const spec = getGroupSpec(k);
-      if (spec !== null && spec.items.includes(klass)) {
+      if (spec !== null && isGroupItemClass(spec.items, klass)) {
         return false;
       }
     }

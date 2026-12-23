@@ -30,6 +30,7 @@ import {
   GROUP_FIELD_PREFIX,
   GROUP_KEY,
   type GroupSpec,
+  isGroupItemClass,
   klassOf,
   LEVEL_KEY,
   OUTER_KEY,
@@ -435,7 +436,7 @@ export function $dropLevelId(
       let w = node.getParent(), g = w === null ? null : w.getParent();
       w !== null &&
       g !== null &&
-      spec.items.includes(klassOf(w)) &&
+      isGroupItemClass(spec.items, klassOf(w)) &&
       getGroupSpec(klassOf(g)) === spec;
       w = g.getParent(), g = w === null ? null : w.getParent()
     ) {
@@ -1286,7 +1287,7 @@ export class BlockIdSettler {
 
   /** The end item of the first line under a group (descending into it). */
   private $firstLineEnd(group: ElementNode): Item | null {
-    for (let n: LexicalNode | null = group.getFirstChild(); n !== null; ) {
+    for (let n: LexicalNode | null = group.getFirstChild(); n !== null;) {
       const u = this.state.unitByKey.get(n.getKey());
       if (u !== undefined && u.end !== null) {
         return u.end;
@@ -1410,7 +1411,7 @@ function $touchChanged(
     }
     // What it held went with it (Lexical marks only the node removed).
     if ($isElementNode(prev)) {
-      for (let c = prev.__first; c !== null; ) {
+      for (let c = prev.__first; c !== null;) {
         const child = before.get(c);
         if (child === undefined) {
           break;
@@ -1522,7 +1523,7 @@ function $storedIdNow(state: State, node: LexicalNode): unknown {
   }
   let groups = 0;
   let line: Unit | undefined;
-  for (let n: LexicalNode | null = first; n !== null; ) {
+  for (let n: LexicalNode | null = first; n !== null;) {
     const u = state.unitByKey.get(n.getKey());
     if (u !== undefined && u.key === n.getKey()) {
       line = u;
@@ -1549,7 +1550,11 @@ function $storedIdNow(state: State, node: LexicalNode): unknown {
   const spec = ginfo === undefined ? null : getGroupSpec(ginfo.klass);
   const t = attrs[TYPE_KEY];
   const info = nodes.get(typeof t === 'string' ? t : 'paragraph');
-  if (spec === null || info === undefined || !spec.items.includes(info.klass)) {
+  if (
+    spec === null ||
+    info === undefined ||
+    !isGroupItemClass(spec.items, info.klass)
+  ) {
     return undefined;
   }
   const lv = attrs[LEVEL_KEY];
@@ -1609,7 +1614,7 @@ function $pathOf(n: LexicalNode, pass: SettlePass): number[] {
   let path = pass.paths.get(n.getKey());
   if (path === undefined) {
     path = [];
-    for (let x: LexicalNode | null = n; x !== null && !$isRootNode(x); ) {
+    for (let x: LexicalNode | null = n; x !== null && !$isRootNode(x);) {
       const parent: ElementNode | null = x.getParent();
       let i = pass.index.get(x.getKey());
       if (i === undefined && parent !== null) {

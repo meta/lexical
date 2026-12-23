@@ -42,7 +42,7 @@ import npmToWwwName from '../www/npmToWwwName.mjs';
  * package) or, for `types`, a `.d.ts`.
  *
  * @typedef {Record<'types' | 'development' | 'production' | 'default', string> & Record<`types@${string}`, string>} ExportConditions
- * @typedef {ExportConditions & { source?: string; browser?: ExportConditions }} NpmModuleExports
+ * @typedef {ExportConditions & { source?: string; browser?: ExportConditions; workerd?: ExportConditions }} NpmModuleExports
  * @typedef {readonly [string, NpmModuleExports]} NpmModuleExportEntry
  */
 

@@ -641,6 +641,87 @@ describe('MdastTableExtension', () => {
     });
   });
 
+  it.each<[name: string, url: string, text: string, expected: string]>([
+    // An autolink does not read the escape of a pipe in an email.
+    [
+      'an email with a pipe',
+      'mailto:a|b@c.de',
+      'a|b@c.de',
+      '[a\\|b@c.de](mailto:a\\|b@c.de)',
+    ],
+    // The import reads a backslash and a pipe in an autolink as a pipe.
+    [
+      'a URL with a backslash before a pipe',
+      'https://a.dev/a\\|b',
+      'https://a.dev/a\\|b',
+      '[https://a.dev/a\\\\\\|b](https://a.dev/a\\\\\\|b)',
+    ],
+    [
+      'a URL with three backslashes before a pipe',
+      'https://a.dev/a\\\\\\|b',
+      'https://a.dev/a\\\\\\|b',
+      '[https://a.dev/a' +
+        '\\'.repeat(7) +
+        '|b](https://a.dev/a' +
+        '\\'.repeat(7) +
+        '|b)',
+    ],
+    [
+      'a URL with a pipe',
+      'https://a.dev/a|b',
+      'https://a.dev/a|b',
+      '<https://a.dev/a\\|b>',
+    ],
+    [
+      'a URL with two backslashes before a pipe',
+      'https://a.dev/a\\\\|b',
+      'https://a.dev/a\\\\|b',
+      '<https://a.dev/a\\\\\\|b>',
+    ],
+  ])(
+    'writes a link in a cell as an autolink only when its escaped pipes read back: %s',
+    (_name, url, text, expected) => {
+      using editor = createEditor();
+      editor.update(
+        () => {
+          $convertFromMarkdownString(table('| a |', '| - |', '| b |', '', 'c'));
+          $assertNodeType($cells()[1][0].getFirstChild(), $isElementNode)
+            .clear()
+            .append($createLinkNode(url).append($createTextNode(text)));
+          // Out of the cell, after it, the link reads back as an autolink.
+          $assertNodeType($getRoot().getLastChild(), $isElementNode)
+            .clear()
+            .append($createLinkNode(url).append($createTextNode(text)));
+        },
+        {discrete: true},
+      );
+      const markdown = editor.read(() => $convertToMarkdownString());
+      expect(markdown.split('\n')[2]).toBe(`| ${expected} |`);
+      expect(markdown.split('\n')[4]).toBe(`<${text}>`);
+      editor.update(() => $convertFromMarkdownString(markdown), {
+        discrete: true,
+      });
+      editor.read(() => {
+        const link = $assertNodeType(
+          $assertNodeType(
+            $cells()[1][0].getFirstChildOrThrow(),
+            $isElementNode,
+          ).getFirstChild(),
+          $isLinkNode,
+        );
+        expect([link.getURL(), link.getTextContent()]).toEqual([url, text]);
+        const after = $assertNodeType(
+          $assertNodeType(
+            $getRoot().getLastChild(),
+            $isElementNode,
+          ).getFirstChild(),
+          $isLinkNode,
+        );
+        expect([after.getURL(), after.getTextContent()]).toEqual([url, text]);
+      });
+    },
+  );
+
   it('escapes the pipes in raw HTML in a cell after any backslashes', () => {
     using editor = buildEditorFromExtensions(
       defineExtension({

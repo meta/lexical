@@ -61,6 +61,7 @@ declare export class HeadingNode extends ElementNode {
     restoreSelection?: boolean,
   ): ParagraphNode;
   collapseAtStart(): true;
+  exportJSON(compact?: false): SerializedHeadingNode;
 }
 declare export function $createHeadingNode(
   headingTag: HeadingTagType,

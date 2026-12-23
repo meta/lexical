@@ -44,8 +44,8 @@ afterEach(() => {
   }
 });
 
-const LISTS = ['list/number-start-5', 'list/bullet-nested'].map(
-  n => NODE_SHAPES.find(s => s.name === n)!,
+const LISTS = ['list/number-start-5', 'list/bullet-nested'].map(n =>
+  NODE_SHAPES.find(s => s.name === n)!,
 );
 const BETWEEN = NODE_SHAPES.find(s => s.name === 'text/normal')!;
 const DOCS: NodeShape[][] = shapesWith('slots').flatMap(slot =>

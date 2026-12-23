@@ -19,7 +19,7 @@ import {
 } from '@lexical/code-shiki';
 import {INSERT_HORIZONTAL_RULE_COMMAND} from '@lexical/extension';
 import {$isLinkNode, TOGGLE_LINK_COMMAND} from '@lexical/link';
-import {$isListNode, ListNode} from '@lexical/list';
+import {$isListItemHead, $isListNode, ListNode} from '@lexical/list';
 import {ExtensionComponent} from '@lexical/react/ExtensionComponent';
 import {INSERT_EMBED_COMMAND} from '@lexical/react/LexicalAutoEmbedPlugin';
 import {useLexicalFocusManagerRef} from '@lexical/react/useLexicalFocusManagerRef';
@@ -35,6 +35,7 @@ import {$getNearestNodeOfType, $isEditorIsNestedEditor} from '@lexical/utils';
 import {
   $addUpdateTag,
   $findMatchingParent,
+  $getEffectiveTextFormat,
   $getNodeByKey,
   $getRoot,
   $getSelection,
@@ -63,6 +64,7 @@ import {
   SELECTION_CHANGE_COMMAND,
   SKIP_DOM_SELECTION_TAG,
   SKIP_SELECTION_FOCUS_TAG,
+  TEXT_TYPE_TO_FORMAT,
   type TextFormatType,
   UNDO_COMMAND,
 } from 'lexical';
@@ -559,6 +561,11 @@ function $findTopLevelElement(node: LexicalNode) {
   if (topLevelElement === null) {
     topLevelElement = node.getTopLevelElementOrThrow();
   }
+  // The head of a list item that holds blocks is the item's line: the
+  // block is its list.
+  if ($isListItemHead(topLevelElement)) {
+    return $findTopLevelElement(topLevelElement.getParentOrThrow());
+  }
   return topLevelElement;
 }
 
@@ -734,18 +741,24 @@ export default function ToolbarPlugin({
       );
     }
     if ($isRangeSelection(selection) || $isTableSelection(selection)) {
+      // Include a format change requested while the browser composes, which
+      // applies to the text typed after the composition.
+      const effectiveFormat = $isRangeSelection(selection)
+        ? $getEffectiveTextFormat(selection)
+        : null;
+      const hasFormat = (type: TextFormatType) =>
+        effectiveFormat !== null
+          ? (effectiveFormat & TEXT_TYPE_TO_FORMAT[type]) !== 0
+          : selection.hasFormat(type);
       // Update text format
-      updateToolbarState('isBold', selection.hasFormat('bold'));
-      updateToolbarState('isItalic', selection.hasFormat('italic'));
-      updateToolbarState('isUnderline', selection.hasFormat('underline'));
-      updateToolbarState(
-        'isStrikethrough',
-        selection.hasFormat('strikethrough'),
-      );
-      updateToolbarState('isSubscript', selection.hasFormat('subscript'));
-      updateToolbarState('isSuperscript', selection.hasFormat('superscript'));
-      updateToolbarState('isHighlight', selection.hasFormat('highlight'));
-      updateToolbarState('isCode', selection.hasFormat('code'));
+      updateToolbarState('isBold', hasFormat('bold'));
+      updateToolbarState('isItalic', hasFormat('italic'));
+      updateToolbarState('isUnderline', hasFormat('underline'));
+      updateToolbarState('isStrikethrough', hasFormat('strikethrough'));
+      updateToolbarState('isSubscript', hasFormat('subscript'));
+      updateToolbarState('isSuperscript', hasFormat('superscript'));
+      updateToolbarState('isHighlight', hasFormat('highlight'));
+      updateToolbarState('isCode', hasFormat('code'));
       updateToolbarState(
         'fontSize',
         $getSelectionStyleValueForProperty(
@@ -754,9 +767,9 @@ export default function ToolbarPlugin({
           `${DEFAULT_FONT_SIZE}px`,
         ),
       );
-      updateToolbarState('isLowercase', selection.hasFormat('lowercase'));
-      updateToolbarState('isUppercase', selection.hasFormat('uppercase'));
-      updateToolbarState('isCapitalize', selection.hasFormat('capitalize'));
+      updateToolbarState('isLowercase', hasFormat('lowercase'));
+      updateToolbarState('isUppercase', hasFormat('uppercase'));
+      updateToolbarState('isCapitalize', hasFormat('capitalize'));
     }
     if ($isNodeSelection(selection)) {
       const nodes = selection.getNodes();

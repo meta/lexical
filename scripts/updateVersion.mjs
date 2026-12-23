@@ -369,13 +369,19 @@ function exportEntry(
 }
 
 /**
- * Add a browser condition for a particular entry point in the package.json
+ * Add browser and workerd conditions for a particular entry point in the
+ * package.json
  *
  * @param {NpmModuleExports} exports
  * @returns {NpmModuleExports} The export map for this file
  */
 function withBrowser(exports) {
-  const {source, browser: _ignored, ...conditions} = exports;
+  const {
+    source,
+    browser: _ignoredBrowser,
+    workerd: _ignoredWorkerd,
+    ...conditions
+  } = exports;
   const browser = /** @type {ExportConditions} */ (
     Object.fromEntries(
       Object.entries(conditions).map(([k, v]) => {
@@ -390,7 +396,17 @@ function withBrowser(exports) {
   );
   // Keep `source` first so a consumer that opts in with
   // `resolve.conditions: ['source', ...]` always wins over `browser`.
-  return {...(source ? {source} : null), browser, ...conditions};
+  // Cloudflare's wrangler resolves `workerd` and then `browser`, but workerd
+  // has no global window, so `workerd` must come first and select the
+  // non-browser build, which must therefore run on workerd (with
+  // `nodejs_compat`).
+  return {
+    ...(source ? {source} : null),
+    workerd: conditions,
+    // eslint-disable-next-line sort-keys-fix/sort-keys-fix -- order matters
+    browser,
+    ...conditions,
+  };
 }
 
 /**

@@ -58,6 +58,10 @@ const OFF = 0;
 const WARN = 1;
 const ERROR = 2;
 
+const BASE_RESTRICTED_SYNTAX = [ERROR, 'WithStatement'];
+const BROWSER_DISPOSAL_MESSAGE =
+  'Avoid explicit resource management in browser tests for WebKit compatibility. Use onTestFinished(() => editor.dispose()) instead.';
+
 // A read of an EditorState with no editor runs node methods with no active
 // editor, so one that calls $getEditor() throws (#9934). EditorStates are
 // recognized by name, since the lint has no types.
@@ -98,6 +102,12 @@ export default [
       '**/.wxt/',
       '**/*.www.cjs',
       '**/typedoc-sidebar.cjs',
+      // The evaluation's app and the files a task's workspace starts with are
+      // the agent's project, checked by the evaluation itself, not by Lexical.
+      'scripts/evals/app/',
+      'scripts/evals/tasks/*/*/files/',
+      'scripts/evals/tasks/*/*/reference/',
+      'scripts/evals/tasks/*/*/mistake/',
       '**/.next/',
     ],
   },
@@ -238,7 +248,7 @@ export default [
       'no-only-tests/no-only-tests': ERROR,
       'no-proto': ERROR,
       'no-restricted-globals': [ERROR].concat(restrictedGlobals),
-      'no-restricted-syntax': [ERROR, 'WithStatement'],
+      'no-restricted-syntax': BASE_RESTRICTED_SYNTAX,
       'no-script-url': ERROR,
       'no-self-compare': WARN,
       'no-sequences': WARN,
@@ -599,6 +609,46 @@ export default [
     rules: {
       'react-hooks/globals': OFF,
       'react-hooks/immutability': OFF,
+    },
+  },
+
+  // Vitest browser tests and their helpers run in the page, unlike Node/jsdom
+  // unit tests and the Playwright specs that drive the page from Node.
+  {
+    files: [
+      '{packages,dev-examples,examples}/**/__tests__/browser/**/*.{ts,tsx}',
+    ],
+    rules: {
+      '@typescript-eslint/no-restricted-types': [
+        ERROR,
+        {
+          types: {
+            AsyncDisposable: BROWSER_DISPOSAL_MESSAGE,
+            Disposable: BROWSER_DISPOSAL_MESSAGE,
+          },
+        },
+      ],
+      'no-restricted-properties': [
+        ERROR,
+        {
+          message: BROWSER_DISPOSAL_MESSAGE,
+          object: 'Symbol',
+          property: 'dispose',
+        },
+        {
+          message: BROWSER_DISPOSAL_MESSAGE,
+          object: 'Symbol',
+          property: 'asyncDispose',
+        },
+      ],
+      'no-restricted-syntax': [
+        ...BASE_RESTRICTED_SYNTAX,
+        {
+          message: BROWSER_DISPOSAL_MESSAGE,
+          selector:
+            'VariableDeclaration[kind="using"], VariableDeclaration[kind="await using"]',
+        },
+      ],
     },
   },
 

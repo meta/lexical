@@ -327,7 +327,12 @@ describe.each(settings)(
 
     for (const [anchor, focus, expected] of [
       [0, 3, 'paragraph("ab\ufffd"{1} "\ufffdcd\u3066")'],
-      [3, 6, 'paragraph("ab\ufffd" "\ufffdcd\u3066"{1})'],
+      // Remote bolding on [3, 6) splits the surrogate pair (deleting the emoji)
+      // while A is composing at the end of the line. Content replacement applies
+      // immediately while B's remote bold format is held until composition ends
+      // (matching non-surrogate hold-back so the composing DOM node is not
+      // replaced by `<strong>`), so A's composed character lands after the bold run.
+      [3, 6, 'paragraph("ab\ufffd" "\ufffdcd"{1} "\u3066")'],
     ] as const) {
       test(`a collaborator composes at the end of the line while the author bolds [${anchor}, ${focus})`, async () => {
         const t = await setup(

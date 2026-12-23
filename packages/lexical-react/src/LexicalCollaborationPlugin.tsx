@@ -20,6 +20,7 @@ import {
   createYjsBinding,
   type ExcludedProperties,
   type Provider,
+  registerBinding__EXPERIMENTAL,
   type SyncCursorPositionsFn,
 } from '@lexical/yjs';
 import {type JSX, useEffect, useRef, useState} from 'react';
@@ -213,6 +214,10 @@ export function CollaborationPlugin({
     if (binding === undefined) {
       return;
     }
+    // A remount tears the binding down and runs this again: set up again
+    // what it registers on the editor (the gate on blocks in list items)
+    // before the editor's next update.
+    registerBinding__EXPERIMENTAL(binding);
     return () => {
       binding.root.destroy(binding);
     };
