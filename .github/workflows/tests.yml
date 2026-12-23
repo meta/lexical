@@ -7,6 +7,7 @@ on:
     paths-ignore:
       - 'examples/**'
       - 'packages/lexical-website/**'
+      - 'packages/lexical-website-astro/**'
   pull_request:
     types: [opened, synchronize, reopened]
   merge_group:

@@ -1,0 +1,29 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+// Each Tab says its label on its panel: the row of tabs is made from them.
+const panels = await Astro.slots.render('default');
+const labels = Array.from(
+  panels.matchAll(/<div role="tabpanel" data-label="([^"]*)"/g),
+  match => match[1],
+);
+let index = 0;
+const html = panels.replaceAll('<div role="tabpanel"', found =>
+  index++ === 0 ? found : `${found} hidden`,
+);
+---
+
+<div class="tabs-container">
+  <ul role="tablist" class="tabs">
+    {labels.map((label, n) => (
+      <li role="tab" tabindex={n === 0 ? 0 : -1} aria-selected={n === 0 ? 'true' : 'false'} class:list={['tabs__item', {'tabs__item--active': n === 0}]} set:html={label} />
+    ))}
+  </ul>
+  <div class="margin-top--md" set:html={html} />
+</div>
