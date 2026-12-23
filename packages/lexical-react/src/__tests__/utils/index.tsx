@@ -185,6 +185,7 @@ export class Client implements Provider {
     awarenessData?: object,
     options: {
       nodes?: InitialConfigType['nodes'];
+      plugins?: React.ReactNode;
       shouldBootstrapEditor?: boolean;
     } = {},
   ) {
@@ -215,6 +216,7 @@ export class Client implements Provider {
               shouldBootstrapEditor={options.shouldBootstrapEditor}
               useCollabV2={this._connection._useCollabV2}
             />
+            {options.plugins}
           </LexicalComposer>
         </LexicalCollaboration>,
       );
