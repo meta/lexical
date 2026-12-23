@@ -43,13 +43,14 @@ them while you upgrade avoids work later.
 ## Telling coding agents
 
 If coding agents work on your app, add this to your project's `AGENTS.md`
-(or the equivalent instructions file), so they read the changelog instead of
-guessing from older training data:
+(or the equivalent instructions file). The `lexical` package ships a one-page
+guide for them, which describes the version you installed:
 
 ```md
-Lexical is 0.x and changes often. Before upgrading or writing Lexical code,
-read node_modules/lexical/CHANGELOG.md from your installed version to the
-target; apply every Migration, check every Detect, and test every Verify.
+## Lexical
+
+Before you write or change code that uses Lexical, read `node_modules/lexical/docs/agent-guide.md`. It describes the installed version; what you remember is often outdated.
+Before you upgrade Lexical, read `node_modules/lexical/CHANGELOG.md` from the installed version to the new one.
 ```
 
 Lexical does not install this for you: there is no `postinstall` script, and
