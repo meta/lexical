@@ -60,7 +60,17 @@ class NotSimpleTextNode extends TextNode {
   }
 }
 
-type ReplacementClass = typeof DocumentedTextNode | typeof NotSimpleTextNode;
+// Keeps the type of the class it replaces, so TextNode's own check applies.
+class SameTypeTextNode extends TextNode {
+  $config() {
+    return this.config('text', {extends: TextNode});
+  }
+}
+
+type ReplacementClass =
+  | typeof DocumentedTextNode
+  | typeof NotSimpleTextNode
+  | typeof SameTypeTextNode;
 
 function replacing(klass: ReplacementClass): LexicalNodeReplacement {
   return {
@@ -231,6 +241,25 @@ describe('TextNode replacement and isSimpleText()', () => {
       ['not-simple-text', 'token', '@luke'],
       ['not-simple-text', 'token', '@leia'],
     ]);
+  });
+
+  it('without an override, a replacement that keeps the text type is simple text', async () => {
+    const {editor, onQueryChange} = await render(SameTypeTextNode);
+
+    await typeQuery(editor);
+    expect(onQueryChange).toHaveBeenLastCalledWith('al');
+
+    await appendAdjacentText(editor);
+    expect(readTextNodes(editor)).toEqual([
+      ['text', 'normal', 'abcd'],
+      ['text', 'token', '@luke'],
+      ['text', 'token', '@leia'],
+    ]);
+    editor.read(() => {
+      for (const node of $getRoot().getAllTextNodes()) {
+        expect(node).toBeInstanceOf(SameTypeTextNode);
+      }
+    });
   });
 
   it('with the documented override, a subclass of the replacement is not merged into its neighbors', async () => {

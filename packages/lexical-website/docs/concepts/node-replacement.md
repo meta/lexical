@@ -82,8 +82,10 @@ This is how an editor opts in to a different shape of a node for all its nodes o
 
 Replacing `TextNode` turns all of the editor's text into your subclass. Lexical
 treats text as plain ("simple") text only when `TextNode.isSimpleText()`
-returns true, and by default that is only true for the `text` type itself, not
-for subclasses. So unless your replacement overrides `isSimpleText()`:
+returns true, and by default that is only true for nodes of the `text` type. A
+replacement that [keeps that type](#replacing-a-node-and-keeping-its-type) is
+therefore already simple text. If your replacement has a type of its own, then
+unless it overrides `isSimpleText()`:
 
 - when Lexical normalizes the document, it does not merge adjacent text that
   has the same format, style and NodeState, and it does not remove empty text;
@@ -91,7 +93,7 @@ for subclasses. So unless your replacement overrides `isSimpleText()`:
   (`LexicalTypeaheadMenuPlugin`: mentions, the component picker), hashtags
   (`HashtagPlugin`) and automatic links (`AutoLinkPlugin`).
 
-Override `isSimpleText()` so that your replacement is simple text in normal
+Override `isSimpleText()` so that such a replacement is simple text in normal
 mode, the same way `TextNode` checks for its own `text` type and normal mode:
 
 ```ts
