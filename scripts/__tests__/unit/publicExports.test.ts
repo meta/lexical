@@ -419,6 +419,24 @@ describe('without a head commit', () => {
     expect(status).toBe(1);
   });
 
+  it("doesn't blame the branch for what main removed in an uncommitted merge", () => {
+    const {api, commit, git, root, write} = fixture();
+    write(api, 'export const oldName = 1; export const kept = 1;');
+    const start = commit();
+    // Main removed an export, and a release has since deleted its changeset.
+    write(api, 'export const kept = 1;');
+    git('update-ref', 'refs/remotes/origin/main', commit());
+    git('checkout', '-q', '-b', 'topic', start);
+    write('packages/lexical/src/other.ts', 'export const other = 1;');
+    commit();
+    git('merge', '-q', '--no-commit', '--no-ff', 'origin/main');
+    expect(run(root).output).not.toContain('oldName');
+    expect(run(root).status).toBe(0);
+    // It still reports what the branch itself removes.
+    write(api, 'export {};');
+    expect(run(root).output).toContain('lexical: kept');
+  });
+
   it('leaves the base to the workflow in CI', () => {
     const {api, commit, git, root, write} = fixture();
     git('update-ref', 'refs/remotes/origin/main', commit());
