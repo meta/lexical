@@ -386,33 +386,27 @@ function $structureMerges(link: LinkNode, next: LinkNode): boolean {
 }
 
 /**
- * Puts the content of a block lifted out of `link` in a copy of the link:
- * its children, or, for a block that holds blocks (a shadow root, such as a
- * list item that holds blocks), the children of each of its blocks, so that
- * no block ends up inside a link. Returns whether a copy was made.
+ * Puts the inline content of a block lifted out of `link` in copies of the
+ * link. A block inside it (a table cell's paragraph, a list's item) gets the
+ * same, at any depth, so that no block ends up inside a link. A link in it
+ * stays as it is: links do not nest.
  */
-function $wrapBlockContentInLink(link: LinkNode, block: ElementNode): boolean {
-  const children = block.getChildren();
-  if (children.length === 0) {
-    return false;
-  }
-  if (block.isShadowRoot()) {
-    let wrapped = false;
-    for (const child of children) {
-      if (
-        $isElementNode(child) &&
-        !child.isInline() &&
-        $wrapBlockContentInLink(link, child)
-      ) {
-        wrapped = true;
+function $wrapBlockContentInLink(link: LinkNode, block: ElementNode): void {
+  let innerLink: LinkNode | null = null;
+  for (const child of block.getChildren()) {
+    if ($isElementNode(child) && !child.isInline()) {
+      $wrapBlockContentInLink(link, child);
+      innerLink = null;
+    } else if ($isLinkNode(child)) {
+      innerLink = null;
+    } else {
+      if (innerLink === null) {
+        innerLink = $copyNode(link);
+        child.insertBefore(innerLink);
       }
+      innerLink.append(child);
     }
-    return wrapped;
   }
-  const innerLink = $copyNode(link);
-  innerLink.append(...children);
-  block.append(innerLink);
-  return true;
 }
 
 /**
@@ -445,9 +439,8 @@ export function $linkNodeTransform(link: LinkNode): void {
   for (const caret of liftsBlocks ? $getChildCaret(link, 'next') : []) {
     const node = caret.origin;
     if ($isElementNode(node) && !node.isInline()) {
-      if ($wrapBlockContentInLink(link, node)) {
-        transformed = true;
-      }
+      $wrapBlockContentInLink(link, node);
+      transformed = true;
       $insertNodeToNearestRootAtCaret(node, $rewindSiblingCaret(caret), {
         $shouldSplit: () => false,
       });
