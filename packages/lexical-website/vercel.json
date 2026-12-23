@@ -1,0 +1,27 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "if [ \"$VERCEL_ENV\" = preview ] && [ \"$VERCEL_GIT_COMMIT_REF\" = zurfyx/website-astro ]; then pnpm -C ../lexical-website-astro run build && rm -rf build && cp -r ../lexical-website-astro/dist build; else pnpm run build; fi",
+  "redirects": [
+    {
+      "source": "/2024-recap{/}?",
+      "destination": "https://github.com/meta/lexical/discussions/7220",
+      "permanent": false
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "/sitemap-index.xml",
+      "permanent": true
+    }
+  ],
+  "headers": [
+    {
+      "source": "/_astro/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ]
+}
