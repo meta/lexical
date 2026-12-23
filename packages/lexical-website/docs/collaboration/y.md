@@ -843,6 +843,17 @@ before, so a document needs no migration:
   the item's blocks is kept.
 - A block whose item a collaborator deleted at the same time shows as a block
   of its own. Undoing the delete puts it back in the item.
+- A list in a shadow-root quote (or in another container that declares inline
+  content), and a list of a class that `describeStorage` shows as `nested`, is
+  stored as a node of its own. Its items hold blocks the same way, and a block
+  whose item is gone shows there as a list item of its own. If someone edits
+  such a paragraph or heading, or adds, removes or moves an item or a block of
+  the list, before the delete is undone, it can stay an item of its own, as
+  plain text.
+- Do not use the extension with `0.54.1-nightly.20261223.0`. In the lists
+  above, that build shows an item's blocks as items and loses words: an edit
+  beside an item that holds blocks can delete it for everyone. It does so to
+  the other clients of a room too, also where they run a later release.
 
 ## Wire format
 
@@ -2242,11 +2253,14 @@ not merge as a user might expect:
     without running transforms: a transform never rewrites what a client
     read. Seed and edit documents with the same extensions as the clients.
   - A list item that holds its nested list next to other content (text, a
-    second list) stays so until a local edit changes that item (its
-    children, or the item itself; typing in its text does not). Lexical's
-    commands, its paste and `NodeStructureExtension`, which every
-    `@lexical/y` editor runs, give a nested list an item of its own; only
-    writers without that normalization store this shape.
+    second list), or in one of its paragraphs, stays so until a local edit
+    changes that item (its children, or the item itself; typing in its text
+    does only where the list is in a paragraph). Lexical's commands, its
+    paste and `NodeStructureExtension`, which every `@lexical/y` editor runs,
+    give a nested list an item of its own (the item it is taken out of can
+    stay behind empty). Writers without that normalization store this shape,
+    and so do concurrent edits in a list stored as a node of its own (one
+    person nests an item while another types in it or deletes it).
   - A remote change read while the editor's DOM holds a text edit in one of
     its text nodes (a spellcheck or autocorrect replacement, an input
     method), made in the same task, is transformed in that editor: Lexical

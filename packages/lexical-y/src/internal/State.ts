@@ -182,7 +182,10 @@ export class State {
    * collaborator added an item between (see Reader, Writer#$inStoredOrder).
    */
   readonly displaced = new Set<NodeKey>();
-  /** Blocks that name an item a reader did not find (see Reader). */
+  /**
+   * Blocks that name an item a reader did not find, or none in a list stored
+   * as a node (see Reader).
+   */
   readonly dangling = new Set<NodeKey>();
   /**
    * Paragraphs a read made around a run of inline content in a shadow root
