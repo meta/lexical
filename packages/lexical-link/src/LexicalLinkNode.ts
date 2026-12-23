@@ -386,33 +386,44 @@ function $structureMerges(link: LinkNode, next: LinkNode): boolean {
 }
 
 /**
- * Puts the content of a block lifted out of `link` in a copy of the link:
- * its children, or, for a block that holds blocks (a shadow root, such as a
- * list item that holds blocks), the children of each of its blocks, so that
- * no block ends up inside a link. Returns whether a copy was made.
+ * Puts the content of a block lifted out of `link` in copies of the link:
+ * its children, or, for a block that holds blocks (a shadow root such as a
+ * table cell, or a list, whose children are its items), the content of each
+ * of them, so that no block ends up inside a link. A link among them stays as
+ * it is. Returns whether a copy was made.
  */
 function $wrapBlockContentInLink(link: LinkNode, block: ElementNode): boolean {
   const children = block.getChildren();
   if (children.length === 0) {
     return false;
   }
-  if (block.isShadowRoot()) {
+  const $isBlock = (node: LexicalNode): node is ElementNode =>
+    $isElementNode(node) && !node.isInline();
+  if (block.isShadowRoot() || children.some($isBlock)) {
     let wrapped = false;
     for (const child of children) {
-      if (
-        $isElementNode(child) &&
-        !child.isInline() &&
-        $wrapBlockContentInLink(link, child)
-      ) {
+      if ($isBlock(child) && $wrapBlockContentInLink(link, child)) {
         wrapped = true;
       }
     }
     return wrapped;
   }
-  const innerLink = $copyNode(link);
-  innerLink.append(...children);
-  block.append(innerLink);
-  return true;
+  let innerLink: LinkNode | null = null;
+  let wrapped = false;
+  for (const child of children) {
+    if ($isLinkNode(child)) {
+      // Content with a link of its own keeps it: links do not nest.
+      innerLink = null;
+      continue;
+    }
+    if (innerLink === null) {
+      innerLink = $copyNode(link);
+      child.insertBefore(innerLink);
+      wrapped = true;
+    }
+    innerLink.append(child);
+  }
+  return wrapped;
 }
 
 /**
