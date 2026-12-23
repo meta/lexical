@@ -613,7 +613,8 @@ export class Writer {
   /**
    * Containers where a follow-up's change was not written (see followUp),
    * or where the editor holds a block id that is not written (see
-   * $levelFields): read again.
+   * $levelFields) or shows a block in another item than readers do (see
+   * $showsInAnother): read again.
    */
   readonly refused = new Set<CS>();
   /**
@@ -3025,6 +3026,43 @@ export class Writer {
         put(OWNER, owner);
       }
     }
+    if (this.$showsInAnother(newUnits, names)) {
+      // Read again, so that its author sees what every reader does.
+      this.refused.add(newUnits[0].cs);
+    }
+  }
+
+  /**
+   * Whether a block among the new units shows in another item than readers
+   * show it in. They give it to the last item that states its name (as those
+   * in `names` do) stored before it (D150), and of two copies of an item, made
+   * by two people who moved it at once, one can come to be stored between the
+   * other and its block. The block is not moved back: written again, it would
+   * lose or repeat what is typed in it at once.
+   */
+  private $showsInAnother(
+    newUnits: Unit[],
+    names: Map<NodeKey, string>,
+  ): boolean {
+    if (this.state.displaced.size === 0) {
+      return false;
+    }
+    /** The last item so far of each name. */
+    const items = new Map<string, NodeKey>();
+    for (const {key} of newUnits) {
+      const node = key === null || isPartKey(key) ? null : $getNodeByKey(key);
+      const item = $isHeadLine(node) || node === null ? node : node.getParent();
+      const name = item === null ? undefined : names.get(item.getKey());
+      if (item === null || name === undefined) {
+        continue;
+      }
+      if (item === node) {
+        items.set(name, item.getKey());
+      } else if (items.get(name) !== item.getKey()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /**
