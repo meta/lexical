@@ -115,15 +115,16 @@ other clients cannot move to Yjs 14, or when you need the
 ```bash
 # @lexical/rich-text, @lexical/list and @y/websocket are for the example
 # below; use the extensions and the provider your app needs.
-npm i --save-exact @lexical/y@nightly @lexical/extension@nightly \
-  lexical@nightly @lexical/rich-text@nightly @lexical/list@nightly \
-  @y/y@14.0.0-rc.31 @y/websocket@4.0.0-rc.2
+npm i --save-exact @lexical/y @lexical/extension lexical \
+  @lexical/rich-text @lexical/list @y/websocket@4.0.0-rc.2 \
+  @y/y@$(npm view @lexical/y peerDependencies.@y/y)
 ```
 
 **`@lexical/y` supports exactly one Yjs version: install the `@y/y`
 version it names** (its exact peer dependency, also exported as
 `SUPPORTED_YJS_VERSION`), and only one copy of it. npm's `latest` tag points
-at an older release candidate, so name the version. The exact version is
+at an older release candidate, so name the version: the command above asks
+npm for it (`npm view`). The exact version is
 enforced by that peer dependency: `@y/y` exposes no version at run time, so
 `@lexical/y` cannot compare it there. What it checks at run time is the
 Yjs it writes through: `createYDoc`, `YBinding` (and so `YCollabExtension`)
@@ -166,13 +167,25 @@ also need TypeScript 5.2 or later with `moduleResolution` set to `bundler`,
 reads a stub instead, and every import fails with "Module '@lexical/y' has
 no exported member" rather than an error that names the setting.
 
-- **`@nightly` until a Lexical release includes `@lexical/y`.** Until then,
-  `npm install @lexical/y` does not install a working copy, so install every Lexical package of your app from the
-  same nightly, in one command so that they resolve to the same version.
-  Each nightly `@lexical/y` depends on the `lexical` of its own nightly, so
-  a `lexical` from another version puts
+- **Keep every Lexical package of your app on the same version.** Install
+  them in one command, as above. Each `@lexical/y` depends on the `lexical` of
+  its own version, so a `lexical` from another version puts
   [two copies of Lexical](/docs/concepts/one-lexical-per-app) in the app.
-  Once a release includes it, install that release (without `@nightly`).
+- **Use the nightly for what is not released yet.** This guide follows `main`,
+  so it can describe something the latest release does not have. To get it,
+  write `@nightly` after the name of every Lexical package in the command,
+  the one inside `npm view` included. An app already on the nightly stays on
+  it until the next release: the command above would take it back to the
+  latest release.
+  Not in 0.54.0: `binding.detachUndo()`, NodeState stored on the root,
+  [lists whose items hold blocks](#lists-whose-items-hold-blocks) and
+  [`compactYEmptyRuns`](./y-server.md#compacting-empty-format-runs).
+- **Known problem in 0.54.0.** With the `@y/y` it needs (14.0.0-rc.29), a
+  client's document can emit an update that cannot be decoded
+  ([yjs/yjs#825](https://github.com/yjs/yjs/issues/825)): every peer fails to
+  apply it, and that client can no longer sync or store its state. It is rare
+  (a long soak session hit it once). Reload such a client from the server's
+  state. The nightly has the fix (14.0.0-rc.31), and so will the next release.
 - **Name the version of the `@y/*` packages you install.** The `latest`
   tags of `@y/websocket` (4.0.0-0) and `@y/protocols` (1.0.6-0) are builds
   for the earlier `yjs@14.0.0-*` prereleases, not `@y/y`: npm installs that
@@ -1305,8 +1318,8 @@ with `createYDoc()` from `@lexical/y/server` (or set
 `doc.cleanupFormatting = false`, as that script does):
 
 ```bash
-npm i --save-exact @y/y@14.0.0-rc.31 @y/protocols@1.0.6-rc.1 \
-  lib0@1.0.0-rc.37 ws @lexical/y@nightly
+npm i --save-exact @lexical/y @y/protocols@1.0.6-rc.1 lib0@1.0.0-rc.37 ws \
+  @y/y@$(npm view @lexical/y peerDependencies.@y/y)
 ```
 
 To persist a room, load its stored state with `createYDoc(stored)` before
@@ -1333,7 +1346,8 @@ missing update arrives, and an edit it makes in that moment makes the
 spread permanent, on every client
 ([#9645](https://github.com/meta/lexical/issues/9645)).
 
-Causal order includes each client's own order. With Yjs 14.0.0-rc.31, a client
+Causal order includes each client's own order. With Yjs 14.0.0-rc.29 through
+rc.31, a client
 that receives an update past a gap in another client's clocks (a relay that
 reorders and batches updates) can show a character, and anything typed after
 it, that a plain `Y.applyUpdate` of that client's own `encodeStateAsUpdate`
