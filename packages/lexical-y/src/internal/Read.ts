@@ -235,6 +235,13 @@ type GroupItem = {
   wrappers: (Attrs | null)[];
 };
 
+/** A stored unit of a region being read, with the nodes it shows as. */
+type Entry = {
+  unit: Unit;
+  nodes: LexicalNode[];
+  group: GroupItem | null;
+};
+
 type Pool = {
   groups: Map<string, ElementNode[]>;
   levels: ElementNode[];
@@ -2135,7 +2142,6 @@ export class Reader {
         }
       }
     }
-    type Entry = {unit: Unit; nodes: LexicalNode[]; group: GroupItem | null};
     const entries: Entry[] = [];
     // The children of each item that holds blocks, set once its blocks are
     // known: set without them first, the item would let go of a block being
@@ -2375,12 +2381,27 @@ export class Reader {
       entries.push({group, nodes: [line], unit});
       parsedPrevEnd = p.end;
     }
+    return this.$placeEntries(entries, heads, pool);
+  }
+
+  /**
+   * The tops and the units of a region's `all`, each with its nodes made: the
+   * blocks that name an item go into it (`heads`, the children of the items
+   * that hold blocks, set here), and consecutive group items form groups.
+   *
+   * Apart from $materialize, which a container's read calls again for each
+   * container inside it: what it keeps on the stack is there once per level.
+   */
+  private $placeEntries(
+    all: Entry[],
+    heads: Map<NodeKey, LexicalNode[]>,
+    pool: Pool,
+  ): {tops: LexicalNode[]; units: Unit[]} {
     // Every stored unit stays a unit, for the diff and positions. A block
     // that names an item before it in the same list goes into that item,
     // even past items a collaborator added between; one whose item is not
     // there is a block of its own (D149, D150).
-    const all = entries.slice();
-    entries.length = 0;
+    const entries: Entry[] = [];
     const attached: [Unit, Unit][] = [];
     const holders = new Map<string, {entry: Entry; parts: LexicalNode[]}>();
     let last: Entry | null = null;
