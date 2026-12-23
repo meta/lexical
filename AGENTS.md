@@ -14,7 +14,9 @@ applicable `AGENTS.md` down the path, even if not auto-loaded:
 1. **What happens to an app that upgrades and changes nothing?** Preserve its
    defaults, even if the request doesn't mention compatibility. Make new
    behavior opt-in: add an option that's off by default or a separate extension
-   the app must install. Test both an unchanged caller and one that opts in.
+   the app must install. Don't add an option or code path if an existing one
+   fits: each needs tests and support. Test both an unchanged caller and one
+   that opts in.
    Fix a broken contract by default. Check docs, tests and callers for that
    contract: a report that calls the old behavior a bug isn't enough. If
    intent is unclear, preserve the default and flag the decision for review.
@@ -110,7 +112,7 @@ in its owning package. Use `buildEditorFromExtensions`, `configExtension`
 for overrides, `nodes: () => [...]` for nodes and `register` for behavior.
 Return cleanup with `mergeRegister`. See [ListExtension](packages/lexical-list/src/LexicalListExtension.ts)
 for an off-by-default transform and [signals](packages/lexical-website/docs/extensions/signals.md)
-for runtime toggles. Installing a separate extension can itself be the opt-in.
+for runtime toggles.
 For new React code, tests and examples use `LexicalExtensionComposer` with a
 stable extension. Check [editor ownership](packages/lexical-react/AGENTS.md).
 
