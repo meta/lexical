@@ -205,6 +205,17 @@ type records its kind on the root (`k:<type>`); a later client whose class
 derives another kind uses the recorded one when it can, and opens read only
 otherwise.
 
+A block that always holds blocks as a shadow root and declares a `head`
+(`$config`'s `head`, a line class such as `ParagraphNode`) is a `line` too:
+a head line, such as `BlockListItemNode`. Its head's inline content is the
+line's, and each block after the head is a line (or a `b:<type>` node) of the
+same sequence, right after it, that names its item: `owner` on the block is
+the item's name, `headId` on the item's marker, else that marker's Yjs id
+(`<client>:<clock>`). The first such block records
+`lexical-y-require:owned-lines-v1` and `lexical-y-owned-lines:<item type>` on
+the root. How a reader finds a block's
+item is part of the format (DECISIONS.md D149, D150).
+
 ## Wire format
 
 **Private: read it, never write it.** The Yjs content under the binding's

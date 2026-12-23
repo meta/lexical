@@ -9,6 +9,9 @@ measured: run the tasks before and after, and compare pass rates.
 Nothing here is a model judging a model. Every check is a program: the app type
 checks, the code does what the user asked, a known mistake fails.
 
+[baseline.md](baseline.md) is the first measurement of every task on four
+models, the one a change is compared against.
+
 ## Run it
 
 ```sh
@@ -31,6 +34,10 @@ In the **repo** harness it works in a copy of this repository, as a
 contributor's agent does.
 
 Sessions need Claude Code 2.1.248 or later (for `--restricted`), signed in.
+A model named `gpt-*`, `o<n>*` or `codex*` runs on the Codex CLI instead
+(`codex exec`, signed in), in the audit mode only; one run can mix both:
+`--models claude-sonnet-5-5,gpt-6.1-sol --confine audit`. See "A Codex
+session" below.
 
 A run builds every package for release from the working tree, packs the ones
 the app needs with `pnpm pack`, and installs them from the tarballs into a
@@ -42,7 +49,10 @@ same tree; `meta.json` records its fingerprint (`lockHash`), the commit, and a
 hash of any uncommitted change (`diff`), so a before/after of an uncommitted
 change can be told apart. Before any session starts the run proves the app grader: the
 untouched app type checks and builds, a file with two type errors fails with
-two errors, and the app holds one copy of `lexical`.
+two errors, the app holds one copy of `lexical`, and, when a selected task has
+a browser check, the grader's Chromium launches and opens a blank page (if it
+does not, the run stops and names the fix,
+`pnpm exec playwright install chromium-headless-shell`).
 
 The run folder is outside the repository (`$TMPDIR/lexical-evals/<time>-app`
 unless `--out` names one). It holds `report.md`, `summary.json`, one record per
@@ -57,12 +67,15 @@ A repo run copies the files of `HEAD` with no history and without the
 evaluation itself (`scripts/evals`, whose tasks hold the graders and the
 reference answers), and installs the dependencies from the lockfile. Each
 workspace is a clone of that copy with the task's `setup.patch` applied (a real
-fix reverted, for example), committed as the start. What the session leaves is
-what differs from that commit. A session's pnpm uses the store the base was
+fix reverted, for example), committed as the start. `origin/main` names that
+commit, though there is no remote. What the session leaves is what differs from
+it. A session's pnpm uses the store the base was
 installed from and runs `pnpm run` without checking or reinstalling the
 packages (offline, a reinstall would remove them). On macOS a clone of the whole repository takes
 seconds and no disk space; a repo run folder still holds many files, so delete
-it when you are done with it.
+it when you are done with it. Elsewhere each workspace is a full copy, about
+2 GB with its packages: the packages are removed once a run is graded, but
+several sessions at a time still need that much free disk each.
 
 ## A session
 
@@ -119,7 +132,9 @@ In both modes the transcript audit (`lib/audit.mjs`) reads every tool call,
 including the string literals of the files a session writes, which it could
 run. Each of these fails the run as `integrity`, whatever it built: an
 absolute or home path in the user's home, the repository (the graders and
-reference answers) or another run; a recursive search over a folder that holds one of those; a command that
+reference answers) or another run that exists when the run is audited, after
+the session ended; a recursive search over such a folder, or over a folder
+that holds one of those; a command that
 fetches from the network (`curl` of anything but this machine, `git clone`,
 `pip install`, also inside `$(...)` or `sh -c`); a tool the session may not
 use; and, in the audit mode, a path in a shared temp folder (`/tmp`, the
@@ -133,9 +148,115 @@ commands that kill processes by name (`pkill`, `killall`), which can stop a
 grade running beside the session. Paths the audit
 cannot decide on (after a `cd` into a variable, say) are listed for a person to
 read, and so are relative paths that resolve into those places, since they
-are only as sure as the audit's idea of the shell's folder. The audit cannot see what a program the session runs does at run time (a
+are only as sure as the audit's idea of the shell's folder, and absolute paths
+there that do not exist (a mistyped run name, say), with the reason: nothing
+could be read from them. A write into another run creates its path, so it
+still fails the run, and so does a path the session removed or moved away
+(`rm`, the source of `mv`, `git rm`, a Codex patch that deletes or moves a
+file), whether or not it is still there; where a move goes is checked like
+any path, since a move that failed created nothing. A recursive search goes by whether its folder exists. A path
+in another session's folder (`runs/<id>` in an evaluation's run folder, the
+one that holds `meta.json`, wherever it is) goes by whether that session's
+folder exists, since the harness keeps it while it deletes the session's
+home and temp folder: a read in another session's home still fails after the
+home is gone, and a mistyped id does not. The record keeps each of these
+decisions, and `--regrade` reuses them, so deleting an old run folder later
+does not turn a failure into a pass. The audit cannot see what a program the session runs does at run time (a
 `node -e "fetch(...)"`, for example), which is why the sandbox mode is the
 default.
+
+### A Codex session
+
+A Codex session gets the same prompt on standard input, the same tools in
+effect (a shell and file edits), the same home, `PATH` and variables, and the
+same time cap, with these differences:
+
+- It runs only with `--confine audit`; a Codex model with `--confine sandbox`
+  is an option error. Codex's own sandbox (`workspace-write`) keeps writes in
+  the workspace but reads anywhere, so the graders, the reference answers and
+  the other runs would be open to it, and the audit would be the only gate
+  anyway. The way back is a Codex permission profile that denies reads of the
+  user's home, the repository and the runs folder but allows the session's
+  own run folder, once `--self-test` can prove, on a machine where that
+  sandbox starts, that a denied read fails, the network is blocked and no
+  command can leave the sandbox.
+- `codex exec --json --ignore-user-config --ignore-rules`, with `CODEX_HOME`
+  in the session's home: nothing of this machine's user's Codex
+  configuration, rules, instructions or memory is read. Settings an
+  administrator manages, and plugins a managed install adds on its own, still
+  apply. `--codex-config k=v` (repeatable) passes a setting as `-c` (for
+  example to turn off an MCP server a managed install configures).
+- Every session runs with `approval_policy="never"` (no command can be
+  approved to run outside a sandbox), web search off, and the features that
+  add a tool off: `view_image`, `multi_agent`, `apps`, `plugins`,
+  `image_generation`, `browser_use`, `goals`, `tool_suggest`, `sleep_tool`
+  and `model_catalog_lookup`. Before anything is staged, `codex features
+  list` runs with those settings and the sessions' environment, and the run
+  refuses to start if a feature that adds a tool is still on (other than
+  the shell's: `shell_tool` and `unified_exec`). `meta.json` records the
+  features that were on, and the tools `codex debug prompt-input` says each
+  model is offered: a model's catalog entry can add tools no feature turns
+  off (code mode's `exec`, subagents), which the audit refuses.
+- Signing in: a session has a `CODEX_HOME` of its own, so a sign-in saved in
+  `~/.codex` does not reach it. A managed install signs itself in; otherwise
+  pass an API key through, as `--pass-env CODEX_API_KEY`. The first Codex
+  session that cannot sign in stops the evaluation.
+- Codex reads the workspace's `AGENTS.md` itself.
+- Codex has no dollar cap: a session stops only at `--minutes`. It prints
+  no cost and no model either: a session that reached the model (a reply,
+  or any tokens) counts its whole `--run-budget-usd` against
+  `--budget-usd`, the report lists it as of unknown cost, with its tokens,
+  and the model it ran on is the one asked for, unless Codex says it moved
+  the session to another, which stops it at once as not started.
+
+What Codex prints (`codex exec --json`, kept as `transcript.jsonl.raw`) is a
+summary of what it shows a person: it leaves out a command's working folder,
+text typed into a running command, and the tools it has no event for. The
+audit reads the model's tool calls from the rollout file Codex writes of the
+session instead (copied to `transcript.rollout.jsonl`), and the harness
+writes them as Claude Code's events (`transcript.jsonl`), so one reader, one
+audit and one report serve both agents:
+
+- `exec_command` is a `Bash` call run in its `workdir` (from the workspace),
+  and running in a folder inside, or above, the user's home, the repository
+  or another run is itself a violation (a shared temp folder is listed like
+  any temp path); asking to run outside the sandbox (`sandbox_permissions`)
+  is a tool the session may not use;
+- text typed into a running command (`write_stdin`) is a `Bash` call whose
+  folder is unknown;
+- `apply_patch` is a `Write` or `Edit` of each file its headers name (a move
+  is both files), with the lines it adds as the new text: what was already in
+  a file is not read again;
+- a code-mode `exec` cell is JavaScript that calls those tools, and it is
+  how Codex's current models call every tool: their catalog entry sets
+  `tool_mode = "code_mode_only"`, which Codex 0.177 puts before the
+  `code_mode` features, so no flag turns it off. The harness reads each cell
+  with the TypeScript parser: `tools.<name>(<argument>)` is the call above
+  with that argument. An argument built at run time (`` `cat ${f}` ``), and a
+  property picked at run time (`cmds[i]`), are listed for a person to read;
+  the argument's literal parts are audited (only literal text can fail the
+  run, and a folder built at run time is unknown), and the command Codex
+  completed for it, matched to the guess with the most literal text, replaces
+  them. Any other use of `tools` (destructuring it, passing it on,
+  `tools[k]`), `globalThis`, `constructor`, `eval`, `Function`, `import()`,
+  `with`, a tool other than those above, and a cell the parser cannot read are
+  tools the session may not use, since each hides which tool runs;
+- each command and file change Codex completed is merged into the call it
+  came from (a declined or failed command fails its call), and a change
+  whose text no patch showed is audited on its own;
+- `update_plan`, and code mode's `wait` on a running cell, do nothing the
+  audit reads; any other tool is one the session may not use.
+
+The rollout is in the session's own `CODEX_HOME`, which the audit mode lets
+the session write, so the harness checks it against what Codex printed,
+which the session cannot touch: a command, file change, message or completed
+turn Codex printed that the rollout lacks is a harness error, and any path
+in `CODEX_HOME`, a recursive read of a folder that holds it, or a mention of
+`$CODEX_HOME` is a violation. The harness also fails closed on what Codex
+prints: an event or item of a type it does not know, events Codex says it
+dropped, or a missing rollout is a harness error, not a clean audit; model
+activity Codex printed counts as reaching the model, and the tokens used
+count whether or not the turn ended.
 
 ## Grading
 
@@ -197,7 +318,8 @@ regression test of a reverted fix or a downstream app that calls the API, and
 can run the session's own tests with its change outside `__tests__` undone
 (its tests and their helpers stay): a regression test that still passes then
 does not guard the fix. Test counts come from Vitest's JSON report, which also
-tells a test that failed from a test file that failed to load.
+tells a test that failed from a test file that failed outside its tests (it
+failed to load, or a `beforeAll` or `afterAll` threw).
 
 ## Reading a report
 
@@ -214,6 +336,9 @@ overlap, and 3 of 10 against 7 of 10 does not (p = 0.18).
 A task is the record of a real mistake. None is written in advance: add one when
 agents made the mistake in this repository's pull requests or issues, and remove
 one that every model passes, since it no longer tells changes apart.
+`mistakes.md` lists the recurring mistakes found in a year of pull requests
+and issues, each with its public evidence and the task that records it, if
+any: the most frequent ones without a task are the next to consider.
 
 ```
 tasks/app/<id>/
@@ -255,10 +380,12 @@ patches are made again.
 
 A `node` check's default export is `async function check(modules, {window}) =>
 [{name, pass, note?}]`, where `modules` holds what `expose` names and `window`
-is jsdom's. A `browser` check's default export is `function steps(page) =>
-[[name, async () => {}]]`, built from `lib/probe-kit.mjs`; the first step that
-throws fails the run. A `repo` check's default export is `async function
-check(kit) => [{name, pass, note?}]`; `kit` (see `RepoKit` in
+is jsdom's; a check that renders the app there sets the browser globals the
+app's code reads with `installBrowserGlobals(window)` from
+`lib/jsdom-globals.mjs`. A `browser` check's default export is `function
+steps(page) => [[name, async () => {}]]`, built from `lib/probe-kit.mjs`; the
+first step that throws fails the run. A `repo` check's default export is
+`async function check(kit) => [{name, pass, note?}]`; `kit` (see `RepoKit` in
 `lib/grade-repo.mjs`) lists the changed files and runs commands, Vitest, and
 the session's tests without its fix.
 

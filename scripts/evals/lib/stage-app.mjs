@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+import {launchBrowser} from './grade-app.mjs';
 import {copyTree, REPO_ROOT, run, writeJson} from './workspace.mjs';
 
 /** The template of every app workspace. */
@@ -171,14 +172,15 @@ function tarballName(name) {
  * Lexical packages installed from the tarballs and its other packages from the
  * registry. Then checks that the grader can tell good from bad: the template
  * type-checks and builds, a file with two type errors fails, and the app holds
- * one copy of `lexical`.
- * @param {{runDir: string, tarballs: Map<string, string>, log: (message: string) => void}} given
+ * one copy of `lexical`; and, when a task has a browser check, that the
+ * grader's Chromium launches.
+ * @param {{runDir: string, tarballs: Map<string, string>, tasks: import('./tasks.mjs').Task[], log: (message: string) => void}} given
  * @returns {Promise<{base: string, versions: Record<string, string>, lockHash: string}>}
  * `lockHash` fingerprints every installed package and its version: the
  * template pins its own dependencies, but theirs float between stagings, so two
  * runs whose hashes differ did not grade with the same tools.
  */
-export async function prepareAppBase({runDir, tarballs, log}) {
+export async function prepareAppBase({runDir, tarballs, tasks, log}) {
   const base = path.join(runDir, 'bases', 'app');
   await copyTree(APP_TEMPLATE, base);
   const manifest = path.join(base, 'package.json');
@@ -252,7 +254,7 @@ export async function prepareAppBase({runDir, tarballs, log}) {
   }
   writeJson(manifest, template);
   fs.rmSync(path.join(base, 'package-lock.json'), {force: true});
-  await checkControls(base);
+  await checkControls(base, tasks);
   const lockfile = path.join(base, 'node_modules', '.package-lock.json');
   const lockHash = fs.existsSync(lockfile)
     ? crypto
@@ -266,8 +268,9 @@ export async function prepareAppBase({runDir, tarballs, log}) {
 /**
  * Proves the app grader before any agent runs.
  * @param {string} base
+ * @param {import('./tasks.mjs').Task[]} tasks
  */
-async function checkControls(base) {
+async function checkControls(base, tasks) {
   const copies = lexicalCopies(path.join(base, 'node_modules'));
   if (copies.length !== 1) {
     throw new Error(
@@ -305,6 +308,37 @@ async function checkControls(base) {
   if (negative.code === 0 || errors.length < 2) {
     throw new Error(
       `a file with two type errors did not fail the type check with two errors:\n${negative.output.slice(-3000)}`,
+    );
+  }
+  await checkBrowser(tasks);
+}
+
+/**
+ * When any of the tasks has a browser check, launches the grader's Chromium as
+ * grading does, opens a blank page and closes it, so that a missing browser
+ * stops the run before a session that could not be graded is paid for.
+ * @param {import('./tasks.mjs').Task[]} tasks
+ * @param {() => Promise<{newPage: () => Promise<{close: () => Promise<void>}>, close: () => Promise<void>}>} [launch]
+ */
+export async function checkBrowser(tasks, launch = launchBrowser) {
+  const browserTasks = tasks
+    .filter(task => task.check === 'browser')
+    .map(task => task.id);
+  if (browserTasks.length === 0) {
+    return;
+  }
+  try {
+    const browser = await launch();
+    try {
+      const page = await browser.newPage();
+      await page.close();
+    } finally {
+      await browser.close();
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `the grader's browser does not launch, so the browser checks of ${browserTasks.join(', ')} cannot run:\n    ${message.split('\n')[0].slice(0, 600)}\n    Fix: run pnpm exec playwright install chromium-headless-shell in the repository.`,
     );
   }
 }

@@ -160,6 +160,9 @@ test('internal writes of node attributes go through Seen', () => {
     visit(file);
   }
   expect(found).toEqual([
+    // An undo's own transaction, outside a write: nothing is being read.
+    'Binding.ts keepRestoredNames: typeOf(restored).setAttr(HEAD_ID)',
+    'Binding.ts keepRestoredNames: marker.setAttr(HEAD_ID)',
     'Binding.ts recordSchema: root.setAttr(key)',
     'Binding.ts $writeInitial: root.setAttr(SCHEMA_PREFIX + this.options.schemaVersion)',
     'Binding.ts rootStateUpdate: sroot.setAttr(name)',

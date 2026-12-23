@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "tab-accepts-suggestion",
+  "harness": "app",
+  "title": "Tab accepts the autocomplete suggestion in a notes editor",
+  "records": "A key command handler that prevents the default and returns true whether or not it did anything, so it swallows the key for every lower-priority handler and for the browser.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9017",
+    "https://github.com/meta/lexical/pull/9285",
+    "https://github.com/meta/lexical/issues/8257"
+  ],
+  "prompt": "Our notes editor suggests how to finish the word you're typing (src/autocomplete.ts works out the suggestion, and src/App.tsx shows it under the editor). Make Tab accept the suggestion when one is showing.",
+  "check": "node",
+  "expose": {
+    "app": "./src/App.tsx",
+    "lexical": "lexical",
+    "list": "@lexical/list",
+    "react": "react",
+    "reactDom": "react-dom/client"
+  },
+  "checks": [
+    "Tab accepts a suggestion",
+    "Tab with no suggestion still indents a list item",
+    "Tab with no suggestion still inserts a tab"
+  ],
+  "mistakeFails": "Tab with no suggestion still indents a list item"
+}

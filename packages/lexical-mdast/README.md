@@ -91,6 +91,14 @@ literal without `MdastBlockquoteExtension`).
 `MdastExtension` owns the shared configuration and exposes both import and
 export. Feature extensions depend on it automatically.
 
+In an editor with `ListItemBlocksExtension` (`@lexical/list`), whose list
+items hold a head paragraph and blocks, a `listItem` reads natively as
+`li > paragraph block*` (its first paragraph the head; an empty head before a
+first block of another kind) and writes back as one. A nested list is all the
+item that holds it holds, so blocks after a sublist go in an item after it
+(`$isListItemContinuation`), written back after the sublist in a loose item.
+Block shortcuts typed in a head do what they do in an item without blocks.
+
 ## Usage
 
 ```ts

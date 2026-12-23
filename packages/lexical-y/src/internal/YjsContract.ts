@@ -165,6 +165,9 @@ export function yjsMembers() {
     AbstractContent: {
       getContent: (c: AbstractContent) => isFunction(c.getContent),
     },
+    ContentAny: {
+      arr: (c: ContentAny) => Array.isArray(c.arr),
+    },
     ContentFormat: {
       key: (c: ContentFormat) => typeof c.key === 'string',
       value: (c: ContentFormat) => isSet(c.value),
@@ -274,6 +277,8 @@ export function yjsMembers() {
       origin: (tr: Transaction) => isSet(tr.origin),
     },
     UndoManager: {
+      // A history handed to another binding (UndoHistory#attach, detach).
+      addTrackedOrigin: (u: UndoManager) => isFunction(u.addTrackedOrigin),
       canRedo: (u: UndoManager) => isFunction(u.canRedo),
       canUndo: (u: UndoManager) => isFunction(u.canUndo),
       captureTimeout: (u: UndoManager) => typeof u.captureTimeout === 'number',
@@ -288,6 +293,8 @@ export function yjsMembers() {
       redo: (u: UndoManager) => isFunction(u.redo),
       redoStack: (u: UndoManager) => Array.isArray(u.redoStack),
       redoing: (u: UndoManager) => u.redoing === false,
+      removeTrackedOrigin: (u: UndoManager) =>
+        isFunction(u.removeTrackedOrigin),
       stopCapturing: (u: UndoManager) => isFunction(u.stopCapturing),
       undo: (u: UndoManager) => isFunction(u.undo),
       undoStack: (u: UndoManager) => Array.isArray(u.undoStack),
@@ -932,7 +939,12 @@ function probeMembers(y: YjsExports, found: string[]): void {
         sample('YNode', it.content.type);
       }
     }
-    root._map.forEach(item => contents.push(item.content));
+    root._map.forEach(item => {
+      contents.push(item.content);
+      if (item.content instanceof y.ContentAny) {
+        sample('ContentAny', item.content);
+      }
+    });
     for (const content of contents) {
       const klass = (content as {constructor: {name: string}}).constructor;
       sample('AbstractContent', content, klass, klass.name || '?');

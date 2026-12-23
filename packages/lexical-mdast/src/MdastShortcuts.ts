@@ -19,9 +19,12 @@ import {
   $createListItemNode,
   $createListNode,
   $getTaskListItemChecked,
+  $isBlockListItemNode,
+  $isListItemHead,
   $isListItemNode,
   $isListNode,
   $setTaskListItemChecked,
+  type ListItemNode,
 } from '@lexical/list';
 import {
   $createHeadingNode,
@@ -219,7 +222,7 @@ function $applyBlock(paragraph: ElementNode, match: MdastBlockMatch): boolean {
       typeof firstItem.checked === 'boolean'
         ? firstItem.checked
         : undefined;
-    const item = $append($createListItemNode(checked), remaining);
+    const item = $createListItemWith(checked, remaining);
     $append(list, [item]);
     target = list;
     selectInto = item;
@@ -289,6 +292,21 @@ function $applyInline(
 }
 
 /**
+ * A new list item holding `content`, the inline content of the line a list
+ * marker was typed on: directly, or in its head where list items hold blocks
+ * (`ListItemBlocksExtension`).
+ */
+function $createListItemWith(
+  checked: boolean | undefined,
+  content: LexicalNode[],
+): ListItemNode {
+  const item = $createListItemNode(checked);
+  return $isBlockListItemNode(item)
+    ? $append(item, [$append($createParagraphNode(), content)])
+    : $append(item, content);
+}
+
+/**
  * Matches a GFM task-list checkbox marker (`[ ] `, `[x] `) typed at line
  * start. Exactly one character is required between the brackets, matching
  * micromark's gfm-task-list-item grammar — `[]` is not a checkbox.
@@ -317,8 +335,11 @@ function $tryCheckbox(
   }
   const checked = match[1].toLowerCase() === 'x';
 
-  if ($isListItemNode(parent)) {
-    const list = parent.getParent();
+  // The item whose line the text is: the item itself, or the item a head
+  // paragraph leads (a list item that holds blocks).
+  const lineItem = $isListItemHead(parent) ? parent.getParent() : parent;
+  if ($isListItemNode(lineItem)) {
+    const list = lineItem.getParent();
     if (!$isListNode(list) || list.getListType() === 'number') {
       return false;
     }
@@ -333,10 +354,10 @@ function $tryCheckbox(
             $getTaskListItemChecked(item) !== undefined,
         );
     if (hasTaskItems) {
-      $setTaskListItemChecked(parent, checked);
+      $setTaskListItemChecked(lineItem, checked);
     } else {
       list.setListType('check');
-      parent.setChecked(checked);
+      lineItem.setChecked(checked);
     }
     return true;
   }
@@ -345,7 +366,7 @@ function $tryCheckbox(
     $stripLeading(parent, match[0].length);
     const remaining = parent.getChildren();
     const list = $createListNode('check');
-    const item = $append($createListItemNode(checked), remaining);
+    const item = $createListItemWith(checked, remaining);
     $append(list, [item]);
     parent.replace(list);
     item.selectStart();
@@ -355,6 +376,13 @@ function $tryCheckbox(
   return false;
 }
 
+/**
+ * A paragraph whose block markers convert it. A list item's head (the
+ * paragraph that holds the text of a list item that holds blocks) is not
+ * one: it is the item's line, and block markers do nothing there, as in a
+ * list item that holds its text directly (its parent, a list, holds no
+ * blocks).
+ */
 function $isShortcutParagraph(
   node: LexicalNode,
   anchorNode: TextNode,
@@ -362,7 +390,8 @@ function $isShortcutParagraph(
   return (
     $isParagraphNode(node) &&
     $isBlockContainer(node.getParent()) &&
-    node.getFirstChild() === anchorNode
+    node.getFirstChild() === anchorNode &&
+    !$isListItemHead(node)
   );
 }
 

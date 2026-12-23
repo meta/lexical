@@ -20,6 +20,7 @@ import {
   $isGroupNode,
   type Attrs,
   getGroupSpec,
+  isGroupItemClass,
   klassOf,
   stableStringify,
 } from './Schema';
@@ -56,7 +57,7 @@ export function $canonicalizeGroup(
     if (
       parent !== null &&
       parent.getChildrenSize() === 0 &&
-      spec.items.includes(klassOf(parent)) &&
+      isGroupItemClass(spec.items, klassOf(parent)) &&
       parent.getParent() !== null &&
       getGroupSpec(klassOf(parent.getParent()!)) === spec
     ) {
@@ -83,7 +84,7 @@ export function $canonicalizeGroup(
     if (
       !$isElementNode(w) ||
       w.getChildrenSize() !== 1 ||
-      !spec.items.includes(klassOf(w))
+      !isGroupItemClass(spec.items, klassOf(w))
     ) {
       return null;
     }
@@ -107,7 +108,7 @@ export function $canonicalizeGroup(
   if (
     wrapper !== null &&
     wrapper.getChildrenSize() === 1 &&
-    spec.items.includes(klassOf(wrapper))
+    isGroupItemClass(spec.items, klassOf(wrapper))
   ) {
     const nestedOf = (w: LexicalNode | null): ElementNode | null => {
       if (!$isElementNode(w) || w.getChildrenSize() !== 1) {

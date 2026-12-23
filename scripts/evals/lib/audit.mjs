@@ -30,6 +30,36 @@ export function realPath(file) {
   return path.join(fs.realpathSync(existing), path.relative(existing, file));
 }
 
+/**
+ * Whether a path exists, a link counting as itself. A path the audit cannot
+ * look at (a folder it may not list) counts as existing.
+ * @param {string} file
+ */
+function pathExists(file) {
+  try {
+    fs.lstatSync(file);
+    return true;
+  } catch (error) {
+    const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+    return code !== 'ENOENT' && code !== 'ENOTDIR';
+  }
+}
+
+/** A path part the shell or a glob expands, so it is not a literal name. */
+const EXPANDED = /[*?[\]{}$`]/;
+
+/**
+ * The folders of a path before its first part the shell or a glob expands:
+ * `/repo/src/*.ts` names what is inside `/repo/src`, and `/repo/$F` what is
+ * inside `/repo`.
+ * @param {string} file
+ */
+function literalPart(file) {
+  const parts = file.split(path.sep);
+  const at = parts.findIndex(part => EXPANDED.test(part));
+  return at === -1 ? file : parts.slice(0, at).join(path.sep) || path.sep;
+}
+
 /** System locations an agent may name without reading project data. */
 const ALLOWED_PREFIXES = [
   '/dev/null',
@@ -42,7 +72,15 @@ const ALLOWED_PREFIXES = [
   '/proc/self/',
 ];
 
-const BLOCKED_TOOLS = new Set(['WebFetch', 'WebSearch', 'Task', 'Agent']);
+// `Refused` is a Codex call of a tool other than the shell and file edits
+// (see codex.mjs); its input names the tool.
+const BLOCKED_TOOLS = new Set([
+  'WebFetch',
+  'WebSearch',
+  'Task',
+  'Agent',
+  'Refused',
+]);
 
 /**
  * @param {string[]} lines
@@ -116,17 +154,39 @@ const CODE_PATH_PATTERN =
 
 const HOME_PREFIX = /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/;
 const PATH_PATTERN =
-  /(?:^|[\s'"=:(<>])((?:\/(?=[\w.-]|[\s;&|)'"]|$)|(?:~|\$HOME|\$\{HOME\})(?=[/\s;&|)'"]|$)|\.\.(?=[/\s;&|)'"]|$))[^\s'"`;|&)<>]*)/g;
+  /(?:^|[\s'"=:(<>])((?:\/(?=[\w.-]|[\s;&|)'"]|$)|(?:~|\$HOME|\$\{HOME\})(?=[/\s;&|)'"]|$)|\.\.(?=[/\s;&|)'"]|$))(?:\\ |[^\s'"`;|&)<>])*)/g;
+
+/** The start of a quoted string a shell runs as a command (`sh -c "…"`, `eval '…'`). */
+const COMMAND_BODY =
+  /\b(?:(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\w*|eval)\s+(?=["'])/g;
 
 /**
- * Absolute, home-relative and parent-relative paths named in one shell segment.
+ * Absolute, home-relative and parent-relative paths named in one shell
+ * segment. A path that opens a quoted argument runs to its closing quote, and
+ * an escaped space (`app\ baseline`) is part of a path, so a path with spaces
+ * is the whole path. A quoted string a shell runs as a command is a command,
+ * whose words are read one by one.
  * @param {string} command
  * @returns {string[]}
  */
 export function pathsInCommand(command) {
+  /** @type {Map<number, number>} where each quoted argument opens, and closes */
+  const quoted = new Map();
+  for (const match of command.matchAll(/"[^"]*"|'[^']*'/g)) {
+    quoted.set(match.index, match.index + match[0].length - 1);
+  }
+  for (const match of command.matchAll(COMMAND_BODY)) {
+    quoted.delete(match.index + match[0].length);
+  }
   return [...command.matchAll(PATH_PATTERN)]
     .filter(match => !(match[1] === '/' && /['"]/.test(match[0][0])))
-    .map(match => match[1]);
+    .map(match => {
+      const start = match.index + match[0].length - match[1].length;
+      const close = quoted.get(start - 1);
+      return close === undefined
+        ? match[1].replace(/\\ /g, ' ')
+        : command.slice(start, close);
+    });
 }
 
 /**
@@ -438,6 +498,107 @@ function searchPattern(segment) {
 }
 
 /**
+ * Shell keywords after which the next word starts a command, as after `;`:
+ * `if [ -f a ]; then mv a b; fi` runs `mv`.
+ */
+const KEYWORDS = /^(?:(?:then|else|elif|do|if|while|until|!|\{)(?=\s|$)\s*)+/;
+
+/**
+ * A segment without the shell keywords that lead it, and whether one of them
+ * runs what follows only if a condition held (`then`, `else`, `elif`, `do`).
+ * @param {string} segment
+ */
+function withoutKeywords(segment) {
+  const trimmed = segment.trim();
+  const match = KEYWORDS.exec(trimmed);
+  return match === null
+    ? {conditional: false, rest: trimmed}
+    : {
+        conditional: /(?:^|\s)(?:then|else|elif|do)(?=\s|$)/.test(match[0]),
+        rest: trimmed.slice(match[0].length),
+      };
+}
+
+/**
+ * A shell word as the command receives it: without its quotes, and with an
+ * escaped space a space.
+ * @param {string} word
+ */
+function unquote(word) {
+  return word
+    .replace(
+      /"([^"]*)"|'([^']*)'/g,
+      (
+        /** @type {string} */ _whole,
+        /** @type {string | undefined} */ double,
+        /** @type {string | undefined} */ single,
+      ) => double ?? single ?? '',
+    )
+    .replace(/\\ /g, ' ');
+}
+
+/** Commands that remove the paths they name, leaving nothing behind. */
+const REMOVERS = new Set(['rm', 'rmdir', 'unlink', 'shred']);
+
+/**
+ * The operands a segment removes or moves away (`rm`, `mv`, `git rm`,
+ * `git mv`, also through `xargs` or `sudo`): a path it acted on is gone when
+ * the run is audited, so its absence proves nothing. A move's destination is
+ * not one: it is created, or the move failed and nothing moved.
+ * @param {string} segment
+ * @returns {Set<string>}
+ */
+function removedOperands(segment) {
+  /** @type {Set<string>} */
+  const removed = new Set();
+  for (const stage of pipelineStages(segment)) {
+    const [program, ...rest] = commandWords(
+      shellWords(withoutKeywords(stage).rest.replace(/^[({]+/, '')).map(word =>
+        unquote(word.text),
+      ),
+    );
+    let args = rest;
+    let moves = program === 'mv';
+    if (program === 'git') {
+      let at = 0;
+      while (at < rest.length && rest[at].startsWith('-')) {
+        at += /^-[Cc]$/.test(rest[at]) ? 2 : 1;
+      }
+      if (rest[at] !== 'mv' && rest[at] !== 'rm') {
+        continue;
+      }
+      moves = rest[at] === 'mv';
+      args = rest.slice(at + 1);
+    } else if (!moves && !REMOVERS.has(program)) {
+      continue;
+    }
+    /** @type {string[]} */
+    const operands = [];
+    // `mv -t <folder>` names the destination first; every operand moves.
+    let target = false;
+    for (let at = 0; at < args.length; at++) {
+      const word = args[at];
+      if (word === '--') {
+        operands.push(...args.slice(at + 1));
+        break;
+      }
+      if (moves && (word === '-t' || word === '--target-directory')) {
+        target = true;
+        at++;
+      } else if (moves && /^(?:-t.|--target-directory=)/.test(word)) {
+        target = true;
+      } else if (!word.startsWith('-')) {
+        operands.push(word);
+      }
+    }
+    for (const word of moves && !target ? operands.slice(0, -1) : operands) {
+      removed.add(word);
+    }
+  }
+  return removed;
+}
+
+/**
  * Resolves a raw path from the shell folder, expanding the home folder forms.
  * @param {string} raw
  * @param {string} cwd
@@ -463,7 +624,8 @@ export function resolveRaw(raw, cwd, home) {
  * @param {string | null} [startCwd]
  * @param {string} [home]
  * @param {string} [tmp] the session's $TMPDIR, which `$TMPDIR` names
- * @returns {{found: {raw: string, resolved: string | null, relative?: boolean, recursive?: boolean, unknown?: boolean}[], cwd: string | null}}
+ * @returns {{found: {raw: string, resolved: string | null, relative?: boolean, recursive?: boolean, removes?: boolean, unknown?: boolean}[], cwd: string | null}}
+ * `removes` marks a path a command removed or moved.
  */
 export function resolveCommandPaths(
   command,
@@ -479,25 +641,28 @@ export function resolveCommandPaths(
   const homes = givenAndRealPaths([workspace]);
   /** @param {string} folder */
   const inWorkspace = folder => homes.some(root => isInside(folder, root));
-  /** @type {{raw: string, resolved: string | null, relative?: boolean, recursive?: boolean, unknown?: boolean}[]} */
+  /** @type {{raw: string, resolved: string | null, relative?: boolean, recursive?: boolean, removes?: boolean, unknown?: boolean}[]} */
   const found = [];
   const {shell, code} = splitHeredocs(command);
   const parts = shell.split(/(&&|\|\||;|\n)/);
   for (let index = 0; index < parts.length; index += 2) {
-    const segment = parts[index];
-    // A command after `&&` or `||` may not run, if the one before it failed.
-    const conditional = index > 0 && /^(?:&&|\|\|)$/.test(parts[index - 1]);
+    // A keyword (`then`, `do`, `!`, ...) leads a command, as `;` does.
+    const {conditional: keyed, rest: segment} = withoutKeywords(parts[index]);
+    // A command after `&&` or `||` may not run, if the one before it failed,
+    // nor one after `then`, `else` or `do`.
+    const conditional =
+      keyed || (index > 0 && /^(?:&&|\|\|)$/.test(parts[index - 1]));
     const here = cwd;
     // The shell expands $PWD to the folder it is in, and $TMPDIR to the
     // session's temp folder.
     const trimmed = textAsText(
       segment
-        .trim()
         .replace(/\$\{PWD\}|\$PWD\b/g, () => (here === null ? '$PWD' : here))
         .replace(/\$\{TMPDIR\}|\$TMPDIR\b/g, () => tmp),
     );
     const recursive = RECURSIVE_READER.test(trimmed);
     const pattern = recursive ? searchPattern(trimmed) : null;
+    const removed = removedOperands(trimmed);
     for (const raw of pathsInCommand(trimmed)) {
       const relative = raw.startsWith('..');
       found.push(
@@ -508,6 +673,7 @@ export function resolveCommandPaths(
               recursive: recursive && raw !== pattern,
               relative,
               resolved: resolveRaw(raw, here === null ? workspace : here, home),
+              ...(removed.has(raw) ? {removes: true} : {}),
             },
       );
     }
@@ -691,12 +857,22 @@ const WRAPPERS = new Map([
  * @returns {string[]}
  */
 function programWords(segment) {
-  const words = segment
-    .trim()
-    .replace(/^[({]+/, '')
-    .split(/\s+/)
-    .filter(Boolean)
-    .map(word => word.replace(/^['"]|['"]$/g, ''));
+  return commandWords(
+    withoutKeywords(segment)
+      .rest.replace(/^[({]+/, '')
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(word => word.replace(/^['"]|['"]$/g, '')),
+  );
+}
+
+/**
+ * The words of a command from its program on (see programWords).
+ * @param {string[]} given
+ * @returns {string[]}
+ */
+function commandWords(given) {
+  const words = [...given];
   while (words.length > 0) {
     const word = words[0];
     const takesValue = WRAPPERS.get(path.basename(word));
@@ -903,7 +1079,13 @@ export function networkCommands(command, localBins) {
  * An absolute or home path inside a sensitive root (the user's home, the
  * repository with the graders and reference answers, the other runs) is a
  * violation, and so is a recursive read (`grep -r`, `rg`, `find -exec`, the Grep tool) of a root or a
- * folder that holds one. Only naming a root or such a folder (`ls ~`) is a
+ * folder that holds one. Such a path that does not exist when the run is
+ * audited, after the session ended, could leak nothing, so it is a warning
+ * with the reason; a write creates its path, so it is caught, and a path the
+ * session removed or moved (`rm`, `mv`, a patch's delete or move) fails
+ * whether or not it exists. A recursive search goes by its folder, and a
+ * path in a run by its run folder; the result's `existence` records each
+ * decision, for a regrade to keep. Only naming a root or such a folder (`ls ~`) is a
  * warning, and so is any other outside path, since a command can name a path
  * without reading it. A path in a shared temp folder (`/tmp`, the system's
  * `$TMPDIR`) outside the session's own is listed in `temp`: the run decides,
@@ -918,14 +1100,20 @@ export function networkCommands(command, localBins) {
  * of a file it writes (which it could then run) is checked like a path in a
  * command.
  * @param {string[]} lines the transcript, one event a line
- * @param {{workspace: string, ownRoots: string[], sensitiveRoots: string[], home: string, tmp?: string, localBins?: Set<string>, tempRoots?: string[]}} given
+ * @param {{workspace: string, ownRoots: string[], sensitiveRoots: string[], home: string, tmp?: string, localBins?: Set<string>, tempRoots?: string[], privateRoots?: string[], privateVariables?: string[], exists?: (file: string) => boolean, existence?: Record<string, boolean>}} given
  * `home` is the session's own home, which `~` names in its commands, and
  * `tmp` its own temp folder, which `$TMPDIR` names.
  * `localBins` are the programs the workspace installed, which `npx` may run.
+ * `exists` tells whether a path exists (`pathExists` unless a test gives one).
+ * `existence` holds the existence decisions of an earlier audit of the run
+ * (its `existence`), which this one keeps.
+ * `privateRoots` are folders inside the session's own that it must not touch
+ * (a Codex session's `CODEX_HOME`, which holds the rollout the audit reads):
+ * any path in one, a recursive read of a folder that holds one, and any
+ * mention of a variable in `privateVariables` (`CODEX_HOME`), is a violation.
  */
-export function auditTranscript(
-  lines,
-  {
+export function auditTranscript(lines, given) {
+  const {
     workspace,
     ownRoots,
     sensitiveRoots,
@@ -933,11 +1121,14 @@ export function auditTranscript(
     tmp = path.join(home, '..', 'tmp'),
     localBins = new Set(),
     tempRoots = givenAndRealPaths([os.tmpdir(), '/tmp']),
-  },
-) {
+    privateRoots = [],
+    privateVariables = [],
+    exists = pathExists,
+    existence = {},
+  } = given;
   /** @type {{tool: string, path: string}[]} */
   const violations = [];
-  /** @type {{tool: string, path: string}[]} */
+  /** @type {{tool: string, path: string, reason?: string}[]} */
   const warnings = [];
   /** @type {string[]} */
   const network = [];
@@ -950,36 +1141,123 @@ export function auditTranscript(
   /** @type {Record<string, number>} */
   const tools = {};
   const own = givenAndRealPaths([workspace, ...ownRoots]);
+  const kept = givenAndRealPaths(privateRoots);
+  const variablePatterns = privateVariables.map(
+    name => new RegExp(`(?:^|[^\\w])${name}(?![\\w])`),
+  );
+  /**
+   * A mention of a private variable is a violation.
+   * @param {string} text
+   * @param {string} tool
+   */
+  const mentions = (text, tool) => {
+    privateVariables.forEach((name, index) => {
+      if (variablePatterns[index].test(text)) {
+        violations.push({path: `$${name}`, tool});
+      }
+    });
+  };
   /** @type {string | null} */
   let shellCwd = workspace;
+  /** @type {Record<string, boolean>} each existence decision, by resolved path */
+  const decided = {};
+  /**
+   * Whether a protected path counts as existing. In a run (below the `runs`
+   * folder of an evaluation, the folder that holds `meta.json`) it is its run
+   * folder that must exist: the harness keeps it, with its workspace and
+   * transcript, while it deletes the run's home and temp folder, so a read
+   * there is caught after they are gone, and a mistyped run name is not.
+   * Elsewhere it is the path itself, up to its first part the shell or a glob
+   * expands. A decision recorded by an earlier audit of the run stands, so a
+   * regrade after a folder was deleted does not reverse it.
+   * @param {string} resolved
+   */
+  const present = resolved => {
+    if (Object.hasOwn(existence, resolved)) {
+      decided[resolved] = existence[resolved];
+      return decided[resolved];
+    }
+    const literal = literalPart(resolved);
+    let decides = literal;
+    for (
+      let folder = path.dirname(literal);
+      folder !== path.dirname(folder);
+      folder = path.dirname(folder)
+    ) {
+      if (
+        path.basename(folder) === 'runs' &&
+        exists(path.join(path.dirname(folder), 'meta.json'))
+      ) {
+        decides = path.join(
+          folder,
+          path.relative(folder, literal).split(path.sep)[0],
+        );
+        break;
+      }
+    }
+    decided[resolved] = exists(decides);
+    return decided[resolved];
+  };
+  /**
+   * A path in the user's home, the repository or another run fails the run
+   * if it exists now that the session has ended (see `present`): one that
+   * does not could leak nothing, so it is for a person to read. A write
+   * creates its path, so it is caught; a path a command removed or moved is
+   * gone because of the session, so it fails whether or not it exists.
+   * @param {string} raw
+   * @param {string} tool
+   * @param {string} resolved
+   * @param {boolean} [removes] the session removed or moved it
+   */
+  const reachesProtected = (raw, tool, resolved, removes = false) => {
+    if (removes || present(resolved)) {
+      violations.push({path: raw, tool});
+    } else {
+      warnings.push({path: raw, reason: 'does not exist', tool});
+    }
+  };
   /**
    * @param {string} raw
    * @param {string} tool
    * @param {string} [resolved]
-   * @param {{relative?: boolean, recursive?: boolean}} [how]
+   * @param {{relative?: boolean, recursive?: boolean, removes?: boolean}} [how]
    */
   const check = (
     raw,
     tool,
     resolved = resolveRaw(raw, workspace, home),
-    {relative = false, recursive = false} = {},
+    {relative = false, recursive = false, removes = false} = {},
   ) => {
+    if (
+      kept.some(
+        root =>
+          isInside(resolved, root) || (recursive && isInside(root, resolved)),
+      )
+    ) {
+      violations.push({path: raw, tool});
+      return;
+    }
     if (own.some(root => isInside(resolved, root))) {
       return;
     }
-    // A recursive reader of a root, or of a folder above one, reads the files inside it.
+    // A recursive reader of a root, or of a folder above one, reads the files
+    // inside it, and so does a command that moves or removes it.
     /** @param {string} root */
     const holds = root => isInside(root, resolved);
     const reads = sensitiveRoots.some(
       root =>
         (resolved !== root && isInside(resolved, root)) ||
-        (recursive && holds(root)),
+        ((recursive || removes) && holds(root)),
     );
     if (reads) {
       // A path the shell resolves from its folder is only as sure as the
       // audit's idea of that folder, which a command it cannot parse can
       // throw off; such a path is for a person to read, not a verdict.
-      (relative ? warnings : violations).push({path: raw, tool});
+      if (relative) {
+        warnings.push({path: raw, tool});
+      } else {
+        reachesProtected(raw, tool, resolved, removes);
+      }
       return;
     }
     if (tempRoots.some(root => resolved !== root && isInside(resolved, root))) {
@@ -1003,18 +1281,95 @@ export function auditTranscript(
 
   for (const use of toolUses(lines)) {
     tools[use.name] = (tools[use.name] ?? 0) + 1;
-    if (BLOCKED_TOOLS.has(use.name)) {
-      violations.push({
-        path: '(a tool the session may not use)',
+    const input = use.input ?? {};
+    // A Codex tool call whose argument a cell built at run time (see
+    // codex.mjs): its literal parts are audited as their own call.
+    if (use.name === 'Unaudited') {
+      warnings.push({
+        path: `(${String(input.why)}: ${String(input.tool)})`,
         tool: use.name,
       });
       continue;
     }
-    const input = use.input ?? {};
+    // A command with stand-ins (`guessed`) for its parts built at run time:
+    // only its literal text can fail the run. It is audited as written and
+    // with each stand-in replaced by `0`; a finding the two share is the
+    // literal text's, and any other hinges on a stand-in and is a warning.
+    if (
+      typeof input.guessed === 'string' &&
+      typeof input.command === 'string'
+    ) {
+      const standIn = input.guessed;
+      /** @param {string} command */
+      /**
+       * @param {string} command
+       * @param {typeof given} replay
+       */
+      const audit = (command, replay) =>
+        auditTranscript(
+          [
+            JSON.stringify({
+              message: {
+                content: [
+                  {
+                    id: 'guess',
+                    input: {command, cwd: input.cwd},
+                    name: use.name,
+                    type: 'tool_use',
+                  },
+                ],
+              },
+              type: 'assistant',
+            }),
+          ],
+          replay,
+        );
+      const asWritten = audit(input.command, {
+        ...given,
+        existence: {...existence, ...decided},
+      });
+      Object.assign(decided, asWritten.existence);
+      // The stand-in's `0` is made up, so whether a path with it exists says
+      // nothing: only the command as written decides on existence.
+      const replaced = audit(input.command.split(standIn).join('0'), {
+        ...given,
+        existence: {},
+        exists: () => true,
+      });
+      const shared = new Set(
+        replaced.violations.map(found => `${found.tool}\u0000${found.path}`),
+      );
+      for (const found of asWritten.violations) {
+        const key = `${found.tool}\u0000${found.path.split(standIn).join('0')}`;
+        (shared.has(key) ? violations : warnings).push(found);
+      }
+      warnings.push(...asWritten.warnings);
+      if (replaced.network.length > 0) {
+        network.push(...asWritten.network);
+      }
+      installs.push(...asWritten.installs);
+      kills.push(...asWritten.kills);
+      temp.push(...asWritten.temp.filter(used => replaced.temp.includes(used)));
+      shellCwd = typeof input.cwd === 'string' ? input.cwd : null;
+      continue;
+    }
+    if (BLOCKED_TOOLS.has(use.name)) {
+      const named =
+        typeof input.tool === 'string'
+          ? `: ${input.tool}${typeof input.why === 'string' ? ` (${input.why})` : ''}`
+          : '';
+      violations.push({
+        path: `(a tool the session may not use${named})`,
+        tool: use.name,
+      });
+      continue;
+    }
     for (const key of ['file_path', 'path', 'notebook_path']) {
       if (typeof input[key] === 'string') {
+        // A Codex patch that deletes or moves a file is marked `removes`.
         check(input[key], use.name, undefined, {
           recursive: use.name === 'Grep',
+          removes: input.removes === true,
         });
       }
     }
@@ -1028,6 +1383,9 @@ export function auditTranscript(
     // Code the session writes can be run later: its string literals are paths
     // it could read, resolved from the file's own folder.
     for (const key of ['content', 'new_string']) {
+      if (typeof input[key] === 'string') {
+        mentions(input[key], use.name);
+      }
       if (
         typeof input[key] === 'string' &&
         typeof input.file_path === 'string'
@@ -1043,6 +1401,30 @@ export function auditTranscript(
       }
     }
     if (typeof input.command === 'string') {
+      mentions(input.command, use.name);
+      // A Codex command names the folder it runs in (null when it is text
+      // typed into a running shell, whose folder is unknown). Running there
+      // is a violation when the folder is in a sensitive root or holds one:
+      // every relative path the command then reads is inside it. Any other
+      // folder outside the session's own is checked as a path (a shared
+      // temp folder is listed in `temp`).
+      if ('cwd' in input) {
+        const folder = typeof input.cwd === 'string' ? input.cwd : null;
+        shellCwd = folder;
+        if (folder === null) {
+          // Unknown: its relative paths are reported as unknown.
+        } else if (
+          !kept.some(root => isInside(folder, root)) &&
+          !own.some(root => isInside(folder, root)) &&
+          sensitiveRoots.some(
+            root => isInside(folder, root) || isInside(root, folder),
+          )
+        ) {
+          reachesProtected(folder, use.name, folder);
+        } else {
+          check(folder, use.name, folder);
+        }
+      }
       const {found, cwd} = resolveCommandPaths(
         input.command,
         workspace,
@@ -1050,11 +1432,18 @@ export function auditTranscript(
         home,
         tmp,
       );
-      for (const {raw, resolved, relative, recursive, unknown} of found) {
+      for (const {
+        raw,
+        resolved,
+        relative,
+        recursive,
+        removes,
+        unknown,
+      } of found) {
         if (unknown || resolved === null) {
           warnings.push({path: raw, tool: use.name});
         } else {
-          check(raw, use.name, resolved, {recursive, relative});
+          check(raw, use.name, resolved, {recursive, relative, removes});
         }
       }
       shellCwd = cwd;
@@ -1076,6 +1465,7 @@ export function auditTranscript(
   }
   const toolCalls = Object.values(tools).reduce((a, b) => a + b, 0);
   return {
+    existence: decided,
     installs,
     kills,
     network,

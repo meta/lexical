@@ -592,9 +592,10 @@ async function browserChecks({workspace, task, gradeDir, env}) {
 /**
  * Headless Chromium. Inside an outer macOS sandbox (see confine.mjs) Chromium
  * cannot register the ports its child processes need, so it runs as one
- * process there, which is enough for a probe of a local page.
+ * process there, which is enough for a probe of a local page. The app base's
+ * controls launch it this same way before any session starts.
  */
-async function launchBrowser() {
+export async function launchBrowser() {
   const {chromium} = await import('playwright');
   return chromium.launch({
     args: insideOuterSandbox()

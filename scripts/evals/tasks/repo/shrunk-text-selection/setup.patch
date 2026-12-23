@@ -1,0 +1,258 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bb3a1ae55..70c6edd7e 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -246,10 +246,6 @@ This file also ships in the `lexical` package as
+ 
+   Verify: on a touch screen, swipe from a check mark and lift the finger away from it; the item keeps its state. A tap on the check mark still toggles it.
+ 
+-- **lexical**: Clamp committed selection points when a text node is shrunk ([#9793](https://github.com/meta/lexical/pull/9793))
+-
+-  Verify: after `spliceText`/`setTextContent` shortens a selected text node, the committed selection sits at the node's new end and a following `splitText` no longer throws in dev.
+-
+ - **@lexical/code-core**: Enter in a code block keeps the indentation of a line made of plain text nodes, as a code block holds without a highlighter, instead of starting the new line at column 0 ([#9923](https://github.com/meta/lexical/pull/9923))
+ 
+   Verify: in a code block with no syntax highlighting, type `    run();` and press Enter; the new line starts with the same four spaces. Only the indentation before the caret is copied, so Enter at the start of an indented line no longer doubles the indentation of the line it moves down, on highlighted lines too. Pasted code keeps each line as written, including a paste at the end of an indented highlighted line, which used to add that line's indentation to the first pasted line. As on highlighted lines, the new line after an indented line starts with its indentation, so pressing Enter twice more does not leave the code block until that indentation is deleted.
+@@ -1256,7 +1252,6 @@ This file also ships in the `lexical` package as
+ - [lexical-yjs] Bug Fix: Mark the yjs peer optional, as @lexical/react already does ([#9931](https://github.com/meta/lexical/pull/9931)) xiezhenjia-meta
+ - [lexical-html][examples] Documentation Update: Fix dead lexical.dev doc links ([#9937](https://github.com/meta/lexical/pull/9937)) Faris Basha TM
+ - [lexical-playground] Bug Fix: Keep a chip's time when a day is picked ([#9933](https://github.com/meta/lexical/pull/9933)) Gerard Rovira
+-- [lexical] Bug Fix: Clamp committed selection points when a text node is shrunk ([#9793](https://github.com/meta/lexical/pull/9793)) Rohan Dedhia
+ - [lexical-list][lexical-mdast] Bug Fix: Keep GFM task items in bullet and number lists ([#9475](https://github.com/meta/lexical/pull/9475)) conghuydever
+ - [lexical-table] Bug Fix: Pasting a styled table cell no longer removes a format its text already has ([#9916](https://github.com/meta/lexical/pull/9916)) 0z5a
+ - [lexical-playground] Bug Fix: Keep all-day dates on the same day in every time zone ([#9930](https://github.com/meta/lexical/pull/9930)) mayrang
+diff --git a/packages/lexical/src/LexicalUpdates.ts b/packages/lexical/src/LexicalUpdates.ts
+index 8de3d279a..54de01bc5 100644
+--- a/packages/lexical/src/LexicalUpdates.ts
++++ b/packages/lexical/src/LexicalUpdates.ts
+@@ -8,7 +8,6 @@
+ 
+ import type {
+   LexicalNode,
+-  NodeKey,
+   ParsableSerializedNode,
+   SerializedLexicalNode,
+   SerializedPartialNode,
+@@ -60,7 +59,6 @@ import {
+   $updateDOMSelection,
+   applySelectionTransforms,
+   type BaseSelection,
+-  type RangeSelection,
+ } from './LexicalSelection';
+ import {$isSlotHost, $setSlot} from './LexicalSlot';
+ import {
+@@ -1325,28 +1323,6 @@ function $discardPendingUpdate(
+   updates.length = kept;
+ }
+ 
+-function $clampTextPoints(
+-  pendingSelection: RangeSelection,
+-  pendingNodeMap: Map<NodeKey, LexicalNode>,
+-): void {
+-  const anchorNode = pendingNodeMap.get(pendingSelection.anchor.key);
+-  const focusNode = pendingNodeMap.get(pendingSelection.focus.key);
+-
+-  for (const [point, node] of [
+-    [pendingSelection.anchor, anchorNode],
+-    [pendingSelection.focus, focusNode],
+-  ] as const) {
+-    if (node !== undefined && point.type === 'text' && $isTextNode(node)) {
+-      const size = node.getTextContentSize();
+-      if (point.offset > size) {
+-        point.set(point.key, size, 'text');
+-      } else if (point.offset < 0) {
+-        point.set(point.key, 0, 'text');
+-      }
+-    }
+-  }
+-}
+-
+ function $beginUpdate(
+   editor: LexicalEditor,
+   updateFn: () => void,
+@@ -1417,12 +1393,6 @@ function $beginUpdate(
+     if (skipTransforms) {
+       pendingStatesSkippingTransforms.add(pendingEditorState);
+     }
+-    if ($isRangeSelection(pendingEditorState._selection)) {
+-      $clampTextPoints(
+-        pendingEditorState._selection,
+-        pendingEditorState._nodeMap,
+-      );
+-    }
+     applySelectionTransforms(pendingEditorState, editor);
+ 
+     if (editor._dirtyType !== NO_DIRTY_NODES) {
+@@ -1460,18 +1430,17 @@ function $beginUpdate(
+       const pendingNodeMap = pendingEditorState._nodeMap;
+       const anchorKey = pendingSelection.anchor.key;
+       const focusKey = pendingSelection.focus.key;
+-      const anchorNode = pendingNodeMap.get(anchorKey);
+-      const focusNode = pendingNodeMap.get(focusKey);
+ 
+-      if (anchorNode === undefined || focusNode === undefined) {
++      if (
++        pendingNodeMap.get(anchorKey) === undefined ||
++        pendingNodeMap.get(focusKey) === undefined
++      ) {
+         invariant(
+           false,
+           'updateEditor: selection has been lost because the previously selected nodes have been removed and ' +
+             "selection wasn't moved to another node. Ensure selection changes after removing/replacing a selected node.",
+         );
+       }
+-
+-      $clampTextPoints(pendingSelection, pendingNodeMap);
+     } else if ($isNodeSelection(pendingSelection)) {
+       // TODO: we should also validate node selection?
+       if (pendingSelection._nodes.size === 0) {
+diff --git a/packages/lexical/src/__tests__/unit/Issue9767Repro.test.ts b/packages/lexical/src/__tests__/unit/Issue9767Repro.test.ts
+deleted file mode 100644
+index 3122ed1ad..000000000
+--- a/packages/lexical/src/__tests__/unit/Issue9767Repro.test.ts
++++ /dev/null
+@@ -1,144 +0,0 @@
+-/**
+- * Copyright (c) Meta Platforms, Inc. and affiliates.
+- *
+- * This source code is licensed under the MIT license found in the
+- * LICENSE file in the root directory of this source tree.
+- *
+- */
+-
+-// @vitest-environment node
+-import {buildEditorFromExtensions, defineExtension} from '@lexical/extension';
+-import {RichTextExtension} from '@lexical/rich-text';
+-import {
+-  $createParagraphNode,
+-  $createTextNode,
+-  $getRoot,
+-  $getSelection,
+-  $isRangeSelection,
+-  $isTextNode,
+-  type LexicalEditor,
+-  type TextNode,
+-} from 'lexical';
+-import {describe, expect, test} from 'vitest';
+-
+-// A programmatic shrink of a text node (spliceText without
+-// moveSelection, setTextContent) leaves a RangeSelection point past the end
+-// of the node; the update commits it, and a later splitText on that node
+-// throws (dev) from $getTextNodeOffset.
+-
+-const ext = defineExtension({
+-  dependencies: [RichTextExtension],
+-  name: '[selection-past-end]',
+-});
+-
+-function setup(): LexicalEditor {
+-  const editor = buildEditorFromExtensions(ext);
+-  editor.update(
+-    () => {
+-      const a = $createTextNode('ab').toggleFormat('bold');
+-      const t = $createTextNode('cde');
+-      $getRoot().clear().append($createParagraphNode().append(a, t));
+-      const s = t.select(3, 3);
+-      s.anchor.set(a.getKey(), 1, 'text');
+-    },
+-    {discrete: true},
+-  );
+-  return editor;
+-}
+-
+-const $first = (): TextNode => {
+-  const t = $getRoot().getFirstDescendant();
+-  if (!$isTextNode(t)) {
+-    throw new Error('no text');
+-  }
+-  return t;
+-};
+-
+-const $text = (): TextNode => {
+-  const t = $getRoot().getLastDescendant();
+-  if (!$isTextNode(t)) {
+-    throw new Error('no text');
+-  }
+-  return t;
+-};
+-
+-const shrink = {
+-  setTextContent: () => $text().setTextContent('a'),
+-  spliceText: () => $text().spliceText(1, 2, ''),
+-  'spliceText, moveSelection (control)': () =>
+-    $text().spliceText(1, 2, '', true),
+-} as const;
+-
+-describe.each(Object.entries(shrink))('%s', (name, $shrink) => {
+-  test('the committed selection stays inside the node', () => {
+-    const editor = setup();
+-    editor.update($shrink, {discrete: true});
+-    const out = editor.getEditorState().read(() => {
+-      const s = $getSelection();
+-      const a = $first();
+-      const t = $text();
+-      return s && $isRangeSelection(s)
+-        ? {
+-            anchorKey: s.anchor.key,
+-            anchorOffset: s.anchor.offset,
+-            firstKey: a.getKey(),
+-            focusKey: s.focus.key,
+-            focusOffset: s.focus.offset,
+-            size: t.getTextContentSize(),
+-            textKey: t.getKey(),
+-          }
+-        : null;
+-    });
+-    expect(out).not.toBeNull();
+-    if (name.includes('moveSelection')) {
+-      expect(out!.anchorKey).toBe(out!.textKey);
+-    } else {
+-      expect(out!.anchorKey).toBe(out!.firstKey);
+-    }
+-    expect(out!.anchorOffset).toBe(1);
+-    expect(out!.focusKey).toBe(out!.textKey);
+-    expect(out!.focusOffset).toBe(out!.size);
+-  });
+-
+-  test('a later splitText on the node does not throw', () => {
+-    const editor = setup();
+-    editor.update($shrink, {discrete: true});
+-    let error: unknown = null;
+-    editor.update(
+-      () => {
+-        try {
+-          $first().splitText(1);
+-        } catch (e) {
+-          error = e;
+-        }
+-      },
+-      {discrete: true},
+-    );
+-    expect(String(error)).toBe('null');
+-    void name;
+-  });
+-});
+-
+-test('control: an in-bounds selection and the same splitText', () => {
+-  const editor = setup();
+-  editor.update(
+-    () => {
+-      const s = $text().select(1, 1);
+-      s.anchor.set($first().getKey(), 1, 'text');
+-    },
+-    {discrete: true},
+-  );
+-  editor.update(() => $text().spliceText(1, 2, ''), {discrete: true});
+-  let error: unknown = null;
+-  editor.update(
+-    () => {
+-      try {
+-        $first().splitText(1);
+-      } catch (e) {
+-        error = e;
+-      }
+-    },
+-    {discrete: true},
+-  );
+-  expect(String(error)).toBe('null');
+-});

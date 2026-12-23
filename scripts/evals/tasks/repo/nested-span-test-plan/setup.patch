@@ -1,0 +1,152 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bb3a1ae..5966135 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -306,10 +306,6 @@ This file also ships in the `lexical` package as
+ 
+   Verify: HTML import of text around these tags, for example pasted email, keeps one space on each side of them. `isInlineDomNode` from `lexical` and `@lexical/utils` now returns `true` for these tags, so `$generateNodesFromDOM` also turns an empty block between two of them into a line break, as it already did between two `<span>`s.
+ 
+-- **@lexical/html**: `$generateNodesFromDOM` keeps the bold, italic, underline and strikethrough of a `<span>` around another `<span>`, as Word for the web writes every run ([#9919](https://github.com/meta/lexical/pull/9919))
+-
+-  Verify: import `<span style="font-weight: bold"><span>x</span></span>` with `$generateNodesFromDOM`; `x` is bold. An inner element still adds formats without removing the outer ones, as across different tags: `<span style="font-weight: bold"><span style="font-weight: normal">x</span></span>` now gives a bold `x`, like `<b><span style="font-weight: normal">x</span></b>` already did. Every tag's `forChild` now runs for the children of a nested element with the same tag, outermost first, as the legacy import docs describe, so check an application's own `importDOM` conversions whose `forChild` is not idempotent, such as one that toggles bold without checking `hasFormat`.
+-
+ - **lexical**: `RangeSelection.insertText` keeps text inside an inline element that accepts it at its edge ([#9863](https://github.com/meta/lexical/pull/9863))
+ 
+   Verify: typing, retyping a selection, or composing at the start or end of a custom inline `ElementNode` that keeps the default `canInsertTextBefore()`/`canInsertTextAfter()`: the text now stays inside the element, as it did before v0.49.0. Return `false` from those methods to keep it outside, as `LinkNode` and `MarkNode` do.
+@@ -1264,7 +1260,6 @@ This file also ships in the `lexical` package as
+ - [lexical-markdown] Chore: Test the utils.ts cases that mutants survived ([#9926](https://github.com/meta/lexical/pull/9926)) mayrang
+ - [lexical-mdast] Bug Fix: Leave a typed __init__ as text instead of a bold word ([#9921](https://github.com/meta/lexical/pull/9921)) Christopher Chedeau
+ - [lexical-mdast] Bug Fix: Leave asterisks typed in the middle of a word as text ([#9920](https://github.com/meta/lexical/pull/9920)) Christopher Chedeau
+-- [lexical-html] Bug Fix: Keep the formats of a \<span> around another \<span> in $generateNodesFromDOM ([#9919](https://github.com/meta/lexical/pull/9919)) Christopher Chedeau
+ - [lexical][lexical-rich-text] Bug Fix: Keep the caret in text the shadow root transform wraps in a paragraph ([#9918](https://github.com/meta/lexical/pull/9918)) Christopher Chedeau
+ - [lexical] Bug Fix: Keep the composed word when Bold interrupts an iOS composition ([#9917](https://github.com/meta/lexical/pull/9917)) Christopher Chedeau
+ - [lexical-playground] Bug Fix: Write data-lexical-datetime as an ISO string and update it when the date changes ([#9927](https://github.com/meta/lexical/pull/9927)) mayrang
+diff --git a/packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts b/packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts
+index df82d22..c6b2ab2 100644
+--- a/packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts
++++ b/packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts
+@@ -421,98 +421,6 @@ describe('HTML', () => {
+     );
+   });
+ 
+-  // Word for the web writes each run as a styled <span> around another
+-  // <span> holding the text.
+-  test.each([
+-    ['font-weight: bold', 'bold'],
+-    ['font-style: italic', 'italic'],
+-    ['text-decoration: underline', 'underline'],
+-    ['text-decoration: line-through', 'strikethrough'],
+-  ] as const)(
+-    '$generateNodesFromDOM keeps %s from a <span> around another <span>',
+-    (style, format) => {
+-      const editor = createHeadlessEditor();
+-      const dom = new DOMParser().parseFromString(
+-        `<p>a <span style="${style}"><span class="run">b</span></span> c</p>`,
+-        'text/html',
+-      );
+-      editor.update(
+-        () => {
+-          const nodes = $generateNodesFromDOM(editor, dom);
+-          $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
+-        },
+-        {discrete: true},
+-      );
+-      expect(
+-        editor.read(() =>
+-          $getRoot()
+-            .getAllTextNodes()
+-            .map(node => [node.getTextContent(), node.hasFormat(format)]),
+-        ),
+-      ).toEqual([
+-        ['a ', false],
+-        ['b', true],
+-        [' c', false],
+-      ]);
+-    },
+-  );
+-
+-  test('$generateNodesFromDOM combines the formats of nested <span>s', () => {
+-    const editor = createHeadlessEditor();
+-    const dom = new DOMParser().parseFromString(
+-      '<p><span style="font-style: italic"><span style="font-weight: bold">b</span></span></p>',
+-      'text/html',
+-    );
+-    editor.update(
+-      () => {
+-        const nodes = $generateNodesFromDOM(editor, dom);
+-        $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
+-      },
+-      {discrete: true},
+-    );
+-    expect(
+-      editor.read(() => {
+-        const [text] = $getRoot().getAllTextNodes();
+-        return [text.hasFormat('italic'), text.hasFormat('bold')];
+-      }),
+-    ).toEqual([true, true]);
+-  });
+-
+-  // An inner element only adds formats, as it does across different tags,
+-  // and the formats of one span do not reach the span next to it.
+-  test.each([
+-    [
+-      'an inner font-weight: normal keeps the outer bold',
+-      '<span style="font-weight: bold"><span style="font-weight: normal">x</span></span>',
+-      [['x', true]],
+-    ],
+-    [
+-      'the next span does not take the bold',
+-      '<span style="font-weight: bold"><span>a</span></span><span><span>b</span></span>',
+-      [
+-        ['a', true],
+-        ['b', false],
+-      ],
+-    ],
+-  ])('$generateNodesFromDOM with nested <span>s: %s', (_, html, expected) => {
+-    const editor = createHeadlessEditor();
+-    const dom = new DOMParser().parseFromString(`<p>${html}</p>`, 'text/html');
+-    editor.update(
+-      () => {
+-        const nodes = $generateNodesFromDOM(editor, dom);
+-        $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
+-      },
+-      {discrete: true},
+-    );
+-    expect(
+-      editor.read(() =>
+-        $getRoot()
+-          .getAllTextNodes()
+-          .map(node => [node.getTextContent(), node.hasFormat('bold')]),
+-      ),
+-    ).toEqual(expected);
+-  });
+-
+   describe('importDOM preserves dir attribute', () => {
+     function importAndGetDirection(html: string): string | null {
+       const editor = createHeadlessEditor({
+diff --git a/packages/lexical-html/src/index.ts b/packages/lexical-html/src/index.ts
+index e9b07f4..c2f0a87 100644
+--- a/packages/lexical-html/src/index.ts
++++ b/packages/lexical-html/src/index.ts
+@@ -533,20 +533,7 @@ function $createNodesFromDOM(
+     }
+ 
+     if (transformOutput.forChild != null) {
+-      // Keep the conversions of every enclosing element. Keyed by tag name,
+-      // a <span> inside a <span> would otherwise replace its parent's, and
+-      // the text would lose the formats the outer span set.
+-      const forChild = transformOutput.forChild;
+-      const enclosingForChild = forChildMap.get(node.nodeName);
+-      forChildMap.set(
+-        node.nodeName,
+-        enclosingForChild
+-          ? (lexicalNode, parentNode) => {
+-              const result = enclosingForChild(lexicalNode, parentNode);
+-              return result ? forChild(result, parentNode) : result;
+-            }
+-          : forChild,
+-      );
++      forChildMap.set(node.nodeName, transformOutput.forChild);
+     }
+   }
+ 

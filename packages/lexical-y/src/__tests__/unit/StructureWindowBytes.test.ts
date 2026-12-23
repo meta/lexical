@@ -59,6 +59,7 @@ import {
   type Peer,
   setup,
 } from '../utils/harness';
+import {BLOCK_ITEM_NODES} from '../utils/listItemBlocks';
 
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -290,7 +291,11 @@ const CATALOG_DOCS = shapeDocs(
   PLAIN_SHAPES,
 );
 
-async function session(seed: number, windowed: boolean): Promise<string[]> {
+async function session(
+  seed: number,
+  windowed: boolean,
+  blockItems = false,
+): Promise<string[]> {
   STRUCTURE_WINDOW.enabled = windowed;
   // The same block ids in both runs (LEXICAL_Y_BLOCK_ID=1).
   const ids = rng(seed * 31 + 7);
@@ -318,8 +323,14 @@ async function session(seed: number, windowed: boolean): Promise<string[]> {
       },
       {
         ids: [11, 22],
-        nodes:
-          shapes.length > 0
+        nodes: blockItems
+          ? [
+              ...new Set([
+                ...BLOCK_ITEM_NODES,
+                ...(shapes.length > 0 ? CATALOG_NODES : []),
+              ]),
+            ]
+          : shapes.length > 0
             ? [...new Set([...NODES, ...CATALOG_NODES])]
             : undefined,
       },
@@ -403,4 +414,20 @@ test('a windowed structural write stores the same bytes as a whole one', async (
   // Many structural writes of these sessions take the window (the others
   // follow a collaborator's change, or change much of a short document).
   expect(windows * 5).toBeGreaterThan(writes);
+}, 600_000);
+
+// The same sessions with list items that hold blocks (BlockListItemNode,
+// D149): the same bytes, and no self-check disagreement.
+test('with list items that hold blocks, a windowed structural write stores the same bytes as a whole one', async () => {
+  const seeds = Number(process.env.LEXICAL_Y_WINDOW_SEEDS ?? 60);
+  const first = Number(process.env.LEXICAL_Y_WINDOW_FIRST ?? 1);
+  for (let seed = first; seed < first + seeds; seed++) {
+    const whole = await session(seed, false, true);
+    const windowed = await session(seed, true, true);
+    expect(
+      whole.filter(w => w.startsWith('self-check')),
+      `seed ${seed}`,
+    ).toEqual([]);
+    expect(windowed, `seed ${seed}`).toEqual(whole);
+  }
 }, 600_000);

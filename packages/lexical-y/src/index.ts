@@ -15,6 +15,7 @@ import {
   type YBindingStatus,
   type YCursor,
   type YQuiescedState,
+  type YUndoHandle,
 } from './internal/Binding';
 import {createYBinding, yCollab} from './internal/Collab';
 import {
@@ -126,6 +127,7 @@ export type {
   YStatus,
   YStorageMismatchData,
   YStoredAs,
+  YUndoHandle,
   YUnknownNodeTypesData,
   YUnreadableContentData,
   YUnsupportedConfigData,

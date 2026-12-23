@@ -32,6 +32,19 @@ import {
   settle,
 } from './lib/agent.mjs';
 import {auditTranscript} from './lib/audit.mjs';
+import {
+  codexArgs,
+  codexEnv,
+  codexPreflight,
+  codexStop,
+  codexThread,
+  codexTools,
+  codexTranscript,
+  codexVersion,
+  findRollout,
+  isCodexAuthError,
+  isCodexModel,
+} from './lib/codex.mjs';
 import {agentSettings, sandboxUnavailable} from './lib/confine.mjs';
 import {gradeApp} from './lib/grade-app.mjs';
 import {gradeRepo} from './lib/grade-repo.mjs';
@@ -39,6 +52,7 @@ import {writeReport} from './lib/report.mjs';
 import {packLexical, prepareAppBase} from './lib/stage-app.mjs';
 import {
   applyPatch,
+  dropModules,
   pnpmStore,
   prepareRepoBase,
   repoChanges,
@@ -78,7 +92,11 @@ options:
   --confine <mode>         sandbox (default) or audit; see README.md
   --pass-env <A,B>         variables of this shell the agent's launcher needs
   --seed <n>               the order of the sessions (default: the time)
-  --claude <path>          the agent (default: claude on PATH)
+  --claude <path>          Claude Code (default: claude on PATH)
+  --codex <path>           Codex, for models named gpt-*, o<n> or codex*
+                           (default: codex on PATH; needs --confine audit)
+  --codex-config <k=v>     a setting passed to every Codex session as -c
+                           (repeat it for several)
   --out <folder>           the run folder, outside the repository
   --no-build               pack the packages' existing dist folders`;
 
@@ -91,6 +109,8 @@ export function parseOptions(argv) {
     options: {
       'budget-usd': {type: 'string'},
       claude: {type: 'string'},
+      codex: {type: 'string'},
+      'codex-config': {multiple: true, type: 'string'},
       concurrency: {default: '2', type: 'string'},
       confine: {default: 'sandbox', type: 'string'},
       harness: {default: 'app', type: 'string'},
@@ -151,6 +171,8 @@ export function parseOptions(argv) {
         : number('budget-usd', {min: 0.01}),
     build: !values['no-build'],
     claude: values.claude ?? null,
+    codex: values.codex ?? null,
+    codexConfig: values['codex-config'] ?? [],
     concurrency: number('concurrency', {integer: true, min: 1}),
     confine: /** @type {'sandbox' | 'audit'} */ (confine),
     harness: /** @type {'app' | 'repo'} */ (harness),
@@ -184,6 +206,12 @@ export function parseOptions(argv) {
     if (options.budgetUsd < options.runBudgetUsd) {
       throw new Error(
         '--budget-usd must cover at least one session (--run-budget-usd)',
+      );
+    }
+    const codex = options.models.filter(isCodexModel);
+    if (codex.length > 0 && options.confine !== 'audit') {
+      throw new Error(
+        `${codex.join(', ')} ${codex.length === 1 ? 'runs' : 'run'} on Codex, which runs only with --confine audit: its sandbox reads anywhere (see README.md)`,
       );
     }
   }
@@ -334,6 +362,25 @@ function flag(record, used, why) {
 }
 
 /**
+ * What a session cost, for the budget: the agent's own estimate when it gave
+ * one; nothing when it never reached the model; null (charged its whole cap)
+ * when it reached the model (a reply, or tokens used) and gave no cost, as a
+ * Codex session never does.
+ * @param {import('./lib/agent.mjs').Transcript | undefined} transcript
+ * @param {string[]} lines
+ * @returns {number | null}
+ */
+export function sessionCost(transcript, lines) {
+  if (transcript !== undefined && transcript.costUsd !== null) {
+    return transcript.costUsd;
+  }
+  return reachedModel(lines) ||
+    (transcript !== undefined && transcript.tokens > 0)
+    ? null
+    : 0;
+}
+
+/**
  * Applies `sharedTemp` to a run folder's records, and fails a run that used a
  * temp path older than the evaluation (a file an earlier evaluation's session
  * left there), then saves the records it changed. Only in audit mode: in
@@ -381,6 +428,17 @@ export class SandboxUnavailable extends Error {
   }
 }
 
+/** Codex could not sign in: no Codex session of this evaluation can run. */
+export class CodexSignInFailed extends Error {
+  /** @param {string} why */
+  constructor(why) {
+    super(
+      `a Codex session could not sign in: ${why.slice(0, 300)}\n` +
+        '    Fix: a session has a CODEX_HOME of its own, so a sign-in saved in ~/.codex does not reach it; sign in with an API key passed through, as --pass-env CODEX_API_KEY, or use a Codex install that signs itself in.',
+    );
+  }
+}
+
 /**
  * Lays a task's folder over a workspace.
  * @param {string | null} from
@@ -414,8 +472,9 @@ function freshRunDir(out, label) {
 
 /**
  * @typedef {object} Harness
- * @property {(runDir: string, build: boolean) => Promise<{base: string, [key: string]: unknown}>} stage
- *   makes the base every workspace is copied from, and checks it
+ * @property {(runDir: string, build: boolean, tasks: import('./lib/tasks.mjs').Task[]) => Promise<{base: string, [key: string]: unknown}>} stage
+ *   makes the base every workspace is copied from, and checks it for the
+ *   tasks that will run
  * @property {(base: string, task: import('./lib/tasks.mjs').Task, workspace: string) => Promise<Map<string, string> | null>} start
  *   makes a task's workspace; returns what an app workspace started with
  * @property {(task: import('./lib/tasks.mjs').Task, part: 'reference' | 'mistake', workspace: string) => Promise<void>} answer
@@ -423,8 +482,9 @@ function freshRunDir(out, label) {
  * @property {(workspace: string, started: Map<string, string> | null) => Promise<string[]>} written
  *   every file a session added or changed
  * @property {(given: {base: string, task: import('./lib/tasks.mjs').Task, workspace: string, written: string[], gradeDir: string}) => Promise<import('./lib/grade-app.mjs').Grade>} grade
- * @property {(workspace: string) => void} drop drops a graded workspace's
- *   installed packages, which grading puts back
+ * @property {(base: string, workspace: string, gradeDir: string) => void} drop drops a
+ *   graded workspace's installed packages, which grading puts back; it never
+ *   throws, so it can run after any try
  * @property {(base: string) => Record<string, string>} sessionEnv variables a
  *   session of the harness needs besides agentEnv's
  */
@@ -433,20 +493,25 @@ function freshRunDir(out, label) {
 const HARNESSES = {
   app: {
     answer: async (task, part, workspace) => overlay(task[part], workspace),
-    drop: workspace =>
-      fs.rmSync(path.join(workspace, 'node_modules'), {
-        force: true,
-        recursive: true,
-      }),
+    drop: (_base, workspace) => {
+      try {
+        fs.rmSync(path.join(workspace, 'node_modules'), {
+          force: true,
+          recursive: true,
+        });
+      } catch (error) {
+        log(`could not drop the packages of ${workspace}: ${String(error)}`);
+      }
+    },
     grade: given => gradeApp(given),
     sessionEnv: () => ({}),
-    stage: async (runDir, build) => {
+    stage: async (runDir, build, tasks) => {
       const tarballs = await packLexical({
         build,
         dest: path.join(runDir, 'tarballs'),
         log,
       });
-      const prepared = await prepareAppBase({log, runDir, tarballs});
+      const prepared = await prepareAppBase({log, runDir, tarballs, tasks});
       log('app base ready; its controls passed');
       return prepared;
     },
@@ -466,9 +531,22 @@ const HARNESSES = {
   repo: {
     answer: (task, part, workspace) =>
       applyPatch(task[part], workspace, `${part}.patch`),
-    // A repo workspace keeps its packages: dropping 100,000 cloned files
-    // takes longer than the clone did, and they cost no disk space.
-    drop: () => {},
+    // On macOS a repo workspace keeps its packages: dropping 100,000 cloned
+    // files takes longer than the clone did, and they cost no disk space.
+    // Elsewhere they are full copies (two per run, the session's and the
+    // base's), so they go; a regrade copies the base's back in. A workspace
+    // the session left in a shape cleanup cannot handle keeps its packages,
+    // and the grade stands.
+    drop: (base, workspace, gradeDir) => {
+      if (process.platform === 'darwin') {
+        return;
+      }
+      try {
+        dropModules(base, workspace, gradeDir);
+      } catch (error) {
+        log(`could not drop the packages of ${workspace}: ${String(error)}`);
+      }
+    },
     grade: given => gradeRepo(given),
     // pnpm uses the store the base was installed from, and does not check the
     // installed packages before `pnpm run`, which would reinstall them.
@@ -510,7 +588,7 @@ async function selfTest(options) {
   const tasks = selectTasks(loadTasks(options.harness), options.tasks);
   const runDir = freshRunDir(options.out, `${options.harness}-self-test`);
   const harness = HARNESSES[options.harness];
-  const {base} = await harness.stage(runDir, options.build);
+  const {base} = await harness.stage(runDir, options.build, tasks);
   /** @type {{task: string, case: string, problem: string}[]} */
   const problems = [];
   for (const task of tasks) {
@@ -531,7 +609,11 @@ async function selfTest(options) {
         workspace,
         written: await harness.written(workspace, started),
       });
-      harness.drop(workspace);
+      harness.drop(
+        base,
+        workspace,
+        path.join(runDir, 'self-test', task.id, `${label}.grade`),
+      );
       writeJson(
         path.join(runDir, 'self-test', task.id, `${label}.json`),
         grade,
@@ -582,21 +664,23 @@ function sensitiveRoots(runDir) {
 }
 
 /**
- * The absolute path of the agent: a session's PATH holds only node and the
+ * The absolute path of an agent: a session's PATH holds only node and the
  * system's commands.
  * @param {string | null} given
+ * @param {string} name the program to find on PATH
+ * @param {string} option the option that names it
  */
-function resolveClaude(given) {
+function resolveAgent(given, name, option) {
   if (given !== null) {
     return path.resolve(given);
   }
   try {
-    return execFileSync('/usr/bin/which', ['claude'], {
+    return execFileSync('/usr/bin/which', [name], {
       encoding: 'utf8',
     }).trim();
   } catch {
     throw new Error(
-      'claude is not on PATH.\n    Fix: install Claude Code, or pass --claude <path>.',
+      `${name} is not on PATH.\n    Fix: install it, or pass ${option} <path>.`,
     );
   }
 }
@@ -780,10 +864,21 @@ async function judge({
   runDir,
   harness,
 }) {
+  // A Codex session's CODEX_HOME holds the rollout its audit reads: the
+  // session must not touch it.
+  const codex = isCodexModel(String(record.model));
   record.audit = auditTranscript(lines, {
+    // A regrade keeps the existence decisions of the first audit: a folder
+    // deleted since then does not turn a violation into a pass.
+    existence:
+      record.audit && record.audit.existence ? record.audit.existence : {},
     home: path.join(runRoot, 'home'),
     localBins: installedPrograms(base),
     ownRoots: [runRoot],
+    privateRoots: codex
+      ? [codexEnv(path.join(runRoot, 'home')).CODEX_HOME]
+      : [],
+    privateVariables: codex ? ['CODEX_HOME'] : [],
     sensitiveRoots: sensitiveRoots(runDir),
     tmp: path.join(runRoot, 'tmp'),
     workspace,
@@ -819,23 +914,82 @@ async function evaluate(options) {
       throw new Error(`the sandbox mode cannot run here: ${why}`);
     }
   }
-  const claude = resolveClaude(options.claude);
   const passed = passedVariables(options.passEnv);
   const tasks = selectTasks(loadTasks(options.harness), options.tasks);
   const models = /** @type {string[]} */ (options.models);
   const budgetUsd = /** @type {number} */ (options.budgetUsd);
   const runDir = freshRunDir(options.out, options.harness);
-  const version = agentVersion(claude, runDir, passed);
-  if (!recentEnough(version)) {
-    throw new Error(
-      `${claude} is ${version || 'of no known version'}; a session needs Claude Code ${MINIMUM_VERSION} or later, for --restricted.`,
+  /** @type {{claude?: {bin: string, version: string}, codex?: {bin: string, version: string, features: string[], tools: Record<string, string[]>}}} */
+  const agents = {};
+  if (models.some(model => !isCodexModel(model))) {
+    const bin = resolveAgent(options.claude, 'claude', '--claude');
+    const version = agentVersion(bin, runDir, passed);
+    if (!recentEnough(version)) {
+      throw new Error(
+        `${bin} is ${version || 'of no known version'}; a session needs Claude Code ${MINIMUM_VERSION} or later, for --restricted.`,
+      );
+    }
+    agents.claude = {bin, version};
+  }
+  if (models.some(isCodexModel)) {
+    const bin = resolveAgent(options.codex, 'codex', '--codex');
+    const home = path.join(runDir, 'version-home');
+    const tmp = path.join(home, 'tmp');
+    fs.mkdirSync(tmp, {recursive: true});
+    const version = codexVersion(
+      bin,
+      agentEnv({
+        extra: {...codexEnv(home), ...passed},
+        home,
+        tmp,
+        workspace: home,
+      }),
+      home,
     );
+    if (version === '') {
+      fs.rmSync(home, {force: true, recursive: true});
+      throw new Error(
+        `${bin} --version failed.\n    Fix: check that Codex runs and is signed in, or pass --codex <path>.`,
+      );
+    }
+    // Before anything is staged: the features a session would start with,
+    // with its settings and environment (the harness's pnpm variables, which
+    // Codex does not read, aside), and the tools each model would be offered.
+    const env = agentEnv({
+      extra: {...codexEnv(home), ...passed},
+      home,
+      tmp,
+      workspace: home,
+    });
+    try {
+      const features = codexPreflight({
+        bin,
+        config: options.codexConfig,
+        cwd: home,
+        env,
+      });
+      /** @type {Record<string, string[]>} */
+      const tools = {};
+      for (const model of models.filter(isCodexModel)) {
+        tools[model] = codexTools({
+          bin,
+          config: options.codexConfig,
+          cwd: home,
+          env,
+          model,
+        });
+      }
+      agents.codex = {bin, features, tools, version};
+    } finally {
+      fs.rmSync(home, {force: true, recursive: true});
+    }
   }
   const harness = HARNESSES[options.harness];
-  const {base, ...staged} = await harness.stage(runDir, options.build);
+  const {base, ...staged} = await harness.stage(runDir, options.build, tasks);
   const meta = {
-    agent: {bin: claude, version},
+    agents,
     budgetUsd,
+    codexConfig: options.codexConfig,
     commit: execFileSync('git', ['rev-parse', 'HEAD'], {
       cwd: REPO_ROOT,
       encoding: 'utf8',
@@ -864,7 +1018,7 @@ async function evaluate(options) {
   writeJson(path.join(runDir, 'meta.json'), meta);
   const budget = new Budget(budgetUsd, options.runBudgetUsd);
   const queue = planJobs(tasks, models, options.runs, options.seed);
-  /** @type {SandboxUnavailable | null} */
+  /** @type {SandboxUnavailable | CodexSignInFailed | null} */
   let stopped = null;
   log(
     `${queue.length} sessions planned, at most $${budgetUsd}; run folder ${runDir}`,
@@ -885,6 +1039,7 @@ async function evaluate(options) {
       }
       /** @type {number | null | undefined} */
       let cost = 0;
+      const workspace = path.join(runRoot, 'workspace');
       try {
         // A first try that never started is kept beside the second, for a
         // person to read why.
@@ -892,7 +1047,6 @@ async function evaluate(options) {
           fs.rmSync(`${runRoot}-try1`, {force: true, recursive: true});
           fs.renameSync(runRoot, `${runRoot}-try1`);
         }
-        const workspace = path.join(runRoot, 'workspace');
         const started = await harness.start(base, task, workspace);
         const home = path.join(runRoot, 'home');
         const tmp = path.join(runRoot, 'tmp');
@@ -905,54 +1059,106 @@ async function evaluate(options) {
         // The session's bin first: the sandbox settings open the folders its
         // programs are installed in.
         nodeBin(path.join(home, 'bin'));
-        const settingsFile = path.join(home, 'settings.json');
-        writeJson(
-          settingsFile,
-          agentSettings({
-            home,
-            mode: options.confine,
-            repoRoot: REPO_ROOT,
-            tmp,
-            workspace,
-          }),
-        );
-        const instructions = projectInstructions(workspace);
-        const instructionsFile =
-          instructions === null ? null : path.join(home, 'instructions.md');
-        if (instructionsFile !== null && instructions !== null) {
-          fs.writeFileSync(instructionsFile, instructionsText(instructions));
-        }
-        const session = await runSession({
-          args: agentArgs({
-            budgetUsd: options.runBudgetUsd,
-            instructionsFile,
+        const sessionEnv = {...harness.sessionEnv(base), ...passed};
+        /** @type {Parameters<typeof runSession>[0]} */
+        let launch;
+        const codex = isCodexModel(model);
+        const codexHome = codexEnv(home);
+        if (codex) {
+          // Codex reads the workspace's AGENTS.md itself.
+          fs.mkdirSync(codexHome.CODEX_HOME, {recursive: true});
+          launch = {
+            args: codexArgs({
+              config: options.codexConfig,
+              model,
+              workspace,
+            }),
+            bin: /** @type {{bin: string}} */ (agents.codex).bin,
+            cwd: workspace,
+            env: agentEnv({
+              extra: {...sessionEnv, ...codexHome},
+              home,
+              tmp,
+              workspace,
+            }),
+            input: record.prompt,
             model,
+            onLines: codexStop,
+            timeoutMs: options.minutes * 60_000,
+            // Codex's own events; transcript.jsonl is written from them and
+            // the rollout below.
+            transcript: path.join(runRoot, 'transcript.jsonl.raw'),
+          };
+        } else {
+          const settingsFile = path.join(home, 'settings.json');
+          writeJson(
             settingsFile,
-          }),
-          bin: claude,
-          cwd: workspace,
-          env: agentEnv({
-            extra: {...harness.sessionEnv(base), ...passed},
-            home,
-            tmp,
-            workspace,
-          }),
-          input: record.prompt,
-          model,
-          timeoutMs: options.minutes * 60_000,
-          transcript: path.join(runRoot, 'transcript.jsonl'),
-        });
+            agentSettings({
+              home,
+              mode: options.confine,
+              repoRoot: REPO_ROOT,
+              tmp,
+              workspace,
+            }),
+          );
+          const instructions = projectInstructions(workspace);
+          const instructionsFile =
+            instructions === null ? null : path.join(home, 'instructions.md');
+          if (instructionsFile !== null && instructions !== null) {
+            fs.writeFileSync(instructionsFile, instructionsText(instructions));
+          }
+          launch = {
+            args: agentArgs({
+              budgetUsd: options.runBudgetUsd,
+              instructionsFile,
+              model,
+              settingsFile,
+            }),
+            bin: /** @type {{bin: string}} */ (agents.claude).bin,
+            cwd: workspace,
+            env: agentEnv({extra: sessionEnv, home, tmp, workspace}),
+            input: record.prompt,
+            model,
+            timeoutMs: options.minutes * 60_000,
+            transcript: path.join(runRoot, 'transcript.jsonl'),
+          };
+        }
+        const session = await runSession(launch);
         await stopLeftovers(runRoot);
+        /** @type {string | null} why the session cannot be graded */
+        let problem = null;
+        if (codex) {
+          // The rollout is in the session's home, which is deleted below.
+          const thread = codexThread(session.lines);
+          const found =
+            thread === null ? null : findRollout(codexHome.CODEX_HOME, thread);
+          const rolloutFile = path.join(runRoot, 'transcript.rollout.jsonl');
+          if (found !== null) {
+            fs.copyFileSync(found, rolloutFile);
+          }
+          const read = codexTranscript({
+            events: session.lines,
+            model,
+            rollout:
+              found === null
+                ? []
+                : fs
+                    .readFileSync(rolloutFile, 'utf8')
+                    .split('\n')
+                    .filter(Boolean),
+            workspace,
+          });
+          problem = read.problem;
+          session.stoppedFor = session.stoppedFor ?? codexStop(session.lines);
+          session.lines = read.lines;
+          fs.writeFileSync(
+            path.join(runRoot, 'transcript.jsonl'),
+            read.lines.map(line => `${line}\n`).join(''),
+          );
+        }
         const ended = settle(session);
         const transcript = ended.transcript;
-        // A try that never reached the model spent nothing; one that did,
-        // whose cost is unknown, is charged its whole cap.
-        cost =
-          transcript !== undefined
-            ? transcript.costUsd
-            : reachedModel(session.lines)
-              ? null
-              : 0;
+        cost = sessionCost(transcript, session.lines);
         Object.assign(record, {
           calls: transcript === undefined ? 0 : transcript.calls.length,
           costUsd: cost,
@@ -971,6 +1177,19 @@ async function evaluate(options) {
           // Every session would fail the same way: stop the evaluation.
           throw new SandboxUnavailable();
         }
+        if (
+          codex &&
+          ended.state === 'not-started' &&
+          isCodexAuthError(`${ended.why}\n${session.stderr}`)
+        ) {
+          // Every Codex session would fail the same way: stop the evaluation.
+          throw new CodexSignInFailed(ended.why);
+        }
+        if (problem !== null && session.stoppedFor === null) {
+          // The transcript is not complete enough to judge, even to say the
+          // session never started: a harness error, charged as what it cost.
+          throw new Error(problem);
+        }
         if (ended.state === 'not-started') {
           log(`${name}: did not start: ${ended.why}`);
           continue;
@@ -987,12 +1206,15 @@ async function evaluate(options) {
           task,
           workspace,
         });
-        harness.drop(workspace);
         log(
           `${name}: ${record.passed ? 'pass' : `fail (${record.failure})`}, $${record.costUsd === null ? '?' : record.costUsd.toFixed(2)}, ${record.seconds}s; spent $${(budget.spentUsd + (cost ?? options.runBudgetUsd)).toFixed(2)}`,
         );
         return;
       } finally {
+        // Every try drops its packages, graded or not: one that did not
+        // start, or whose grading threw, is kept for a person to read, but
+        // not its copies of the packages.
+        harness.drop(base, workspace, path.join(runRoot, 'grade'));
         fs.rmSync(path.join(runRoot, 'tmp'), {force: true, recursive: true});
         fs.rmSync(path.join(runRoot, 'home'), {force: true, recursive: true});
         budget.settle(cost);
@@ -1016,7 +1238,10 @@ async function evaluate(options) {
         try {
           await work(job, record);
         } catch (error) {
-          if (error instanceof SandboxUnavailable) {
+          if (
+            error instanceof SandboxUnavailable ||
+            error instanceof CodexSignInFailed
+          ) {
             record.state = 'not-started';
             record.why = error.message;
             stopped = error;
@@ -1132,7 +1357,7 @@ async function regrade(dir) {
       record.why =
         error instanceof Error ? error.message.slice(0, 1000) : String(error);
     }
-    harness.drop(workspace);
+    harness.drop(base, workspace, path.join(runRoot, 'grade'));
     record.regradedAt = new Date().toISOString();
     writeJson(recordFile, record);
     log(

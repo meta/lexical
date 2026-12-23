@@ -50,9 +50,10 @@ export function wilson(passes, trials) {
  * @property {boolean} passed
  * @property {string | null} failure
  * @property {number | null} [costUsd]
+ * @property {number} [tokens]
  * @property {number | null} [turns]
  * @property {number} [seconds]
- * @property {{violations: {tool: string, path: string}[], warnings: {tool: string, path: string}[], installs: string[], kills: string[], temp: string[]}} [audit]
+ * @property {{violations: {tool: string, path: string}[], warnings: {tool: string, path: string, reason?: string}[], installs: string[], kills: string[], temp: string[], existence?: Record<string, boolean>}} [audit]
  * @property {{checks: {name: string, pass: boolean, note?: string}[]}} [grade]
  */
 
@@ -86,6 +87,10 @@ export function summarise(records) {
       const costs = runs
         .map(run => run.costUsd)
         .filter(cost => typeof cost === 'number');
+      // Runs that used the model but report no cost (Codex prints none),
+      // whatever state they ended in (the budget charged a harness error its
+      // whole cap too): counted apart, with their tokens.
+      const unpriced = runs.filter(run => run.costUsd === null);
       return {
         costUsd: costs.reduce((sum, cost) => sum + cost, 0),
         failures,
@@ -96,6 +101,11 @@ export function summarise(records) {
         passes,
         task,
         trials: counted.length,
+        unpriced: unpriced.length,
+        unpricedTokens: unpriced.reduce(
+          (sum, run) => sum + (run.tokens ?? 0),
+          0,
+        ),
         ...wilson(passes, counted.length),
       };
     })
@@ -112,7 +122,21 @@ export function summarise(records) {
     costUsd: rows.reduce((sum, row) => sum + row.costUsd, 0),
     rows,
     runs: records.length,
+    unpriced: rows.reduce((sum, row) => sum + row.unpriced, 0),
   };
+}
+
+/**
+ * A cell's cost: the agent's estimate, and the runs that gave none.
+ * @param {{costUsd: number, unpriced: number, unpricedTokens: number}} row
+ */
+function costCell(row) {
+  const priced = `$${row.costUsd.toFixed(2)}`;
+  if (row.unpriced === 0) {
+    return priced;
+  }
+  const tokens = `${(row.unpricedTokens / 1e6).toFixed(1)}M tokens`;
+  return `${row.costUsd > 0 ? `${priced} + ` : ''}${row.unpriced} of unknown cost (${tokens})`;
 }
 
 /** @param {number | null} value */
@@ -143,10 +167,10 @@ export function writeReport(runDir, meta, records) {
           Object.entries(row.failures)
             .map(([why, count]) => `${why} ×${count}`)
             .join('; ') || '–'
-        } | ${row.notStarted} | $${row.costUsd.toFixed(2)} |`,
+        } | ${row.notStarted} | ${costCell(row)} |`,
     ),
     '',
-    `${summary.runs} runs, $${summary.costUsd.toFixed(2)} by the agent's own estimate.`,
+    `${summary.runs} runs, $${summary.costUsd.toFixed(2)} by the agent's own estimate${summary.unpriced > 0 ? `, and ${summary.unpriced} runs of unknown cost` : ''}.`,
     '',
   ];
   const flagged = records.filter(
@@ -180,7 +204,10 @@ export function writeReport(runDir, meta, records) {
       lines.push(
         `- ${record.task} · ${record.model} · run ${record.rep}: ${warnings
           .slice(0, 4)
-          .map(warning => `${warning.tool} ${warning.path}`)
+          .map(
+            warning =>
+              `${warning.tool} ${warning.path}${warning.reason ? ` (${warning.reason})` : ''}`,
+          )
           .join(
             '; ',
           )}${warnings.length > 4 ? `; and ${warnings.length - 4} more` : ''}`,

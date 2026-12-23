@@ -24,6 +24,7 @@ import {$isBlockFullySelected} from '../caret/LexicalCaretUtils';
 import {ELEMENT_TYPE_TO_FORMAT} from '../LexicalConstants';
 import {GENERATED_PARAGRAPH} from '../LexicalGeneratedJSON';
 import {$isRangeSelection} from '../LexicalSelection';
+import {INTERNAL_$getHeadHolder} from '../LexicalStructure';
 import {
   $applyNodeReplacement,
   $getDocument,
@@ -145,7 +146,11 @@ export class ParagraphNode extends ElementNode {
     if (
       this.getFormatType() === '' &&
       this.getIndent() === 0 &&
-      this.getStyle() === ''
+      this.getStyle() === '' &&
+      // A lone head carries its holder's fields (such as a list item's
+      // check state). Keep it for a whole-line copy so the holder gets
+      // its extractWithChild call in both the HTML and JSON exporters.
+      (this.getNextSibling() !== null || INTERNAL_$getHeadHolder(this) === null)
     ) {
       return false;
     }

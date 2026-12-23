@@ -6,7 +6,7 @@
  *
  */
 
-import {ContentFormat, createID, type Doc, Item} from '@y/y';
+import {ContentAny, ContentFormat, createID, type Doc, Item} from '@y/y';
 
 import {INSTANCE_KEY, SEGMENT_KEY, WRAPPER_PREFIX} from './Schema';
 
@@ -58,6 +58,15 @@ export function relabelSeed(doc: Doc, from: number, to: number): boolean {
     }
     if (rightOrigin !== null && rightOrigin.client === from) {
       struct.rightOrigin = createID(to, rightOrigin.clock);
+    }
+    if (
+      content instanceof ContentAny &&
+      (struct.parentSub === 'headId' || struct.parentSub === 'owner')
+    ) {
+      const id = content.arr[0];
+      if (typeof id === 'string' && id.startsWith(`${from}:`)) {
+        content.arr[0] = `${to}:${id.slice(id.indexOf(':') + 1)}`;
+      }
     }
     if (content instanceof ContentFormat) {
       const {key, value} = content;

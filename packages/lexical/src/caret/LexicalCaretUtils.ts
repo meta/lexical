@@ -5,6 +5,7 @@
  * LICENSE file in the root directory of this source tree.
  *
  */
+import type {Klass} from '../LexicalEditor';
 import type {LexicalNode, NodeKey} from '../LexicalNode';
 
 import invariant from '@lexical/internal/invariant';
@@ -20,11 +21,22 @@ import {
   type RangeSelection,
 } from '../LexicalSelection';
 import {$getSlotFrame, $getSlotNames} from '../LexicalSlot';
-import {$isBlockContainer} from '../LexicalStructure';
 import {
+  $isBlockContainer,
+  getDeclaredNodeStructure,
+  INTERNAL_$getHeadHolder,
+  INTERNAL_$insertEmptyHead,
+  INTERNAL_isInlineContent,
+} from '../LexicalStructure';
+import {getActiveEditorState} from '../LexicalUpdates';
+import {HISTORY_MERGE_TAG, HISTORY_PUSH_TAG} from '../LexicalUpdateTags';
+import {
+  $addUpdateTag,
   $copyNode,
+  $getNodeByKey,
   $getNodeByKeyOrThrow,
   $getRoot,
+  $hasUpdateTag,
   $isRootOrShadowRoot,
   $isShadowRootNode,
   $removeFromParent,
@@ -295,7 +307,12 @@ export function $removeTextFromCaretRange<D extends CaretDirection>(
   // Selection is rebuilt from anchor/focus candidates below, so detach
   // without restoring it for every removed node.
   const removedParents = new Set<ElementNode>();
+  const headlessHolders = new Set<ElementNode>();
   for (const node of removedNodes) {
+    const holder = INTERNAL_$getHeadHolder(node);
+    if (holder !== null) {
+      headlessHolders.add(holder);
+    }
     const parent = node.getParent();
     // Track parents not in seenStart — those in seenStart are traversal
     // boundaries handled by block-merge logic below.
@@ -370,6 +387,14 @@ export function $removeTextFromCaretRange<D extends CaretDirection>(
 
   // Find the deepest anchor and focus candidates that are
   // still attached
+  // A holder whose head was removed with the range keeps its other blocks
+  // under a new empty head, rather than its first block becoming its head
+  // (and its line).
+  for (const holder of headlessHolders) {
+    if (holder.isAttached() && !holder.isEmpty()) {
+      INTERNAL_$insertEmptyHead(holder);
+    }
+  }
   const anchorCandidate = $getAttachedCaret(anchorCandidates);
   const focusCandidate = $getAttachedCaret(focusCandidates);
 
@@ -384,6 +409,11 @@ export function $removeTextFromCaretRange<D extends CaretDirection>(
     // always merge blocks later in the document with
     // blocks earlier in the document
     $getChildCaret(anchorBlock, 'previous').splice(0, focusBlock.getChildren());
+    const focusHolder = INTERNAL_$getHeadHolder(focusBlock);
+    if (focusHolder !== null && focusHolder.getChildrenSize() > 1) {
+      // The holder keeps its other blocks, under a new empty head.
+      INTERNAL_$insertEmptyHead(focusHolder);
+    }
     // remove empty parent node even if parent node is canBeEmpty
     let parent = focusBlock.getParent();
     focusBlock.remove(true);
@@ -491,6 +521,19 @@ function $getBlockFromCaret(
 }
 
 /**
+ * Whether `node` declares a head but holds none (a list item that only nests
+ * a list, see `NodeHeadConfig.unlessOnly`).
+ */
+function $isHeadlessHolder(node: ElementNode): boolean {
+  return (
+    getDeclaredNodeStructure(node.constructor as Klass<LexicalNode>).head !==
+      undefined &&
+    INTERNAL_$getHeadHolder(node.getFirstChild()) === null &&
+    !node.isEmpty()
+  );
+}
+
+/**
  * Determine if the two caret origins are in distinct blocks that
  * should be merged.
  *
@@ -527,6 +570,15 @@ function $getBlockMergeTargets(
       node = node.getParent()
     ) {
       if ($isRootOrShadowRoot(node)) {
+        if (
+          block !== undefined &&
+          (INTERNAL_$getHeadHolder(block) === node || $isHeadlessHolder(node))
+        ) {
+          // A head is its holder's line (a list item's text): it merges as
+          // a line does, past its holder, and past a holder that has no
+          // head of its own (an item that only nests a list).
+          continue;
+        }
         return;
       }
       if (
@@ -540,6 +592,15 @@ function $getBlockMergeTargets(
   };
   const anchorBlock = $getBlock(anchorParent, false);
   const focusBlock = anchorBlock && $getBlock(focusParent, true);
+  if (anchorBlock && focusBlock) {
+    const focusHolder = INTERNAL_$getHeadHolder(focusBlock);
+    if (focusHolder !== null && focusHolder.getChildrenSize() > 1) {
+      // The rest of the head of a holder that keeps blocks after it stays its
+      // line: joined into another block, it would leave the holder (a copy,
+      // for a collaborative binding).
+      return null;
+    }
+  }
   // Removing a host must not silently discard its slots during a block merge.
   return anchorBlock && focusBlock && $getSlotNames(focusBlock).length === 0
     ? [anchorBlock, focusBlock]
@@ -878,11 +939,150 @@ export function $splitAtPointCaretNext(
 }
 
 /**
+ * The last block given to each holder from its head in an update: blocks
+ * inserted from the same place one by one (a transform lifting the blocks of
+ * an inline element, a paste) keep their order.
+ */
+const lastBlockGivenAfterHead = new WeakMap<object, Map<NodeKey, NodeKey>>();
+
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * The head `caret` is in (through inline elements) and its holder, see
+ * `StaticNodeConfigValue.head`; null anywhere else.
+ */
+export function INTERNAL_$getHeadAtCaret(
+  caret: PointCaret<CaretDirection>,
+): null | {head: ElementNode; holder: ElementNode} {
+  let node: LexicalNode | null = $isChildCaret(caret)
+    ? caret.origin
+    : caret.origin.getParent();
+  while ($isElementNode(node) && node.isInline()) {
+    node = node.getParent();
+  }
+  if (!$isElementNode(node)) {
+    return null;
+  }
+  const holder = INTERNAL_$getHeadHolder(node);
+  return holder === null ? null : {head: node, holder};
+}
+
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * Whether anything comes before `caret` in `block`: text, or a node before
+ * it, at any depth of the inline elements between them.
+ */
+export function INTERNAL_$hasContentBefore(
+  caret: PointCaret<'next'>,
+  block: ElementNode,
+): boolean {
+  if ($isTextPointCaret(caret)) {
+    if (caret.offset > 0) {
+      return true;
+    }
+  } else if (!$isChildCaret(caret)) {
+    // A sibling caret: its origin is before it.
+    return true;
+  }
+  for (
+    let node: LexicalNode | null = caret.origin;
+    node !== null && !node.is(block);
+    node = node.getParent()
+  ) {
+    if (node.getPreviousSibling() !== null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * Whether {@link INTERNAL_$insertBlocksAfterHead} would insert `blocks` at
+ * `caret`. Reads only.
+ */
+export function INTERNAL_$canInsertBlocksAfterHead(
+  blocks: readonly LexicalNode[],
+  caret: PointCaret<'next'>,
+): boolean {
+  const at = INTERNAL_$getHeadAtCaret(caret);
+  return (
+    at !== null &&
+    blocks.length > 0 &&
+    !blocks.some(
+      block => INTERNAL_isInlineContent(block) || block.isParentRequired(),
+    ) &&
+    INTERNAL_$hasContentBefore(caret, at.head)
+  );
+}
+
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * Where `caret` is in a head (see `StaticNodeConfigValue.head`), after
+ * something in it, puts `blocks` right after the head, rather than splitting
+ * it, and returns the last of them; null (nothing changed) anywhere else, the
+ * start of the head included.
+ *
+ * The blocks go after blocks given to the holder from its head earlier in
+ * the same update, so that blocks inserted one by one keep their order. The
+ * head stays whole: moving its text after the caret into a block after it
+ * would be a move between containers in a collaborative document (a head is
+ * stored as its holder's line), which a collaborator's concurrent edit of
+ * that text does not follow. Where the holder held nothing after its head,
+ * an empty paragraph follows the blocks for the caret to go to, unless
+ * `landing` is false (a paste whose last block takes the caret).
+ */
+export function INTERNAL_$insertBlocksAfterHead(
+  blocks: readonly LexicalNode[],
+  caret: PointCaret<'next'>,
+  landing: boolean = true,
+): LexicalNode | null {
+  if (!INTERNAL_$canInsertBlocksAfterHead(blocks, caret)) {
+    return null;
+  }
+  const {head, holder} = INTERNAL_$getHeadAtCaret(caret)!;
+  // An entry of its own in history: adding a block after the head changes
+  // none of its text, and an update whose only dirty leaf is an unchanged
+  // text node would otherwise be merged into the typing before it. An update
+  // its caller asks to merge stays merged.
+  if (!$hasUpdateTag(HISTORY_MERGE_TAG)) {
+    $addUpdateTag(HISTORY_PUSH_TAG);
+  }
+  const last = blocks[blocks.length - 1];
+  const hadBlocks = head.getNextSibling() !== null;
+  const state = getActiveEditorState();
+  let given = lastBlockGivenAfterHead.get(state);
+  if (given === undefined) {
+    given = new Map();
+    lastBlockGivenAfterHead.set(state, given);
+  }
+  let index = 1;
+  const previous = given.get(holder.getKey());
+  const previousNode = previous === undefined ? null : $getNodeByKey(previous);
+  if (previousNode !== null && holder.is(previousNode.getParent())) {
+    index = previousNode.getIndexWithinParent() + 1;
+  }
+  holder.splice(
+    index,
+    0,
+    landing && !hadBlocks ? [...blocks, $createParagraphNode()] : [...blocks],
+  );
+  given.set(holder.getKey(), last.getKey());
+  return last.getLatest();
+}
+
+/**
  * If the insertion caret is in a block container (the root, a shadow root, or
  * a declared container, see {@link $isBlockContainer}), the node will be
  * inserted there, otherwise the parent nodes will be split according to the
  * given options, up to the nearest block container. With
  * `rootMode: 'root'`, shadow roots and declared containers are split too.
+ * A head (the first child a holder declares, such as a list item's head
+ * paragraph) is never split: from inside it the node goes right after it,
+ * and from its start before its holder.
  * @param node - The node to be inserted
  * @param caret - The location to insert or split from
  * @returns The node after its insertion
@@ -928,6 +1128,21 @@ export function $insertNodeToNearestRootAtCaret<
     options === undefined ||
     options.rootMode === undefined ||
     options.rootMode === 'shadowRoot';
+  // A head (see StaticNodeConfigValue.head) is not split: from inside it the
+  // node goes right after it, and from its start before its holder.
+  const atHead = stopsAtContainers
+    ? INTERNAL_$getHeadAtCaret(insertCaret)
+    : null;
+  if (atHead !== null && !node.isInline()) {
+    const inserted = INTERNAL_$insertBlocksAfterHead([node], insertCaret);
+    if (inserted !== null) {
+      return $getCaretInDirection(
+        $getSiblingCaret(inserted, 'next'),
+        caret.direction,
+      );
+    }
+    insertCaret = $rewindSiblingCaret($getSiblingCaret(atHead.holder, 'next'));
+  }
   for (
     let nextCaret: null | PointCaret<'next'> = insertCaret;
     nextCaret;

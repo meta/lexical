@@ -28,6 +28,8 @@ import {BlockIdIndex} from './BlockIds';
 import {type Formats} from './Cursor';
 import {
   $isGroup,
+  $isHeadLine,
+  $isHeadOf,
   $isInlineChild,
   $isLine,
   $isWrapper,
@@ -36,6 +38,7 @@ import {
   getGroupSpec,
   getLineSpec,
   type GroupSpec,
+  isGroupItemClass,
   klassOf,
   MARKER,
   RUN_END,
@@ -174,6 +177,13 @@ export class State {
   private segmentCounter = 0;
   /** Groups whose derived fields need a refresh. */
   readonly refresh = new Set<NodeKey>();
+  /**
+   * Blocks shown in an earlier item than the one stored before them: a
+   * collaborator added an item between (see Reader, Writer#$inStoredOrder).
+   */
+  readonly displaced = new Set<NodeKey>();
+  /** Blocks that name an item a reader did not find (see Reader). */
+  readonly dangling = new Set<NodeKey>();
   /**
    * Paragraphs a read made around a run of inline content in a shadow root
    * (see Reader's $inShadowRoot), where the editor has block ids: the run's
@@ -394,6 +404,8 @@ export class State {
     const segments = new Map(this.segments);
     const refresh = new Set(this.refresh);
     const inlineRunStart = new Map(this.inlineRunStart);
+    const displaced = new Set(this.displaced);
+    const dangling = new Set(this.dangling);
     const containers: [CS, NodeKey, Unit[]][] = [];
     const units: [Unit, Unit][] = [];
     for (const cs of csByKey.values()) {
@@ -423,6 +435,8 @@ export class State {
       refill(this.segments, segments);
       refillSet(this.refresh, refresh);
       refill(this.inlineRunStart, inlineRunStart);
+      refillSet(this.displaced, displaced);
+      refillSet(this.dangling, dangling);
       yByKey.forEach((y, key) => this.keyByY.set(y, key));
       for (const [cs, key, list] of containers) {
         cs.key = key;
@@ -493,11 +507,26 @@ export class State {
     this.segments.clear();
     this.refresh.clear();
     this.inlineRunStart.clear();
+    this.displaced.clear();
+    this.dangling.clear();
   }
 }
 
 // ---------------------------------------------------------------------------
 // Roles (what each Lexical node is to the binding, in its context)
+
+// A list item that holds blocks is several units of one sequence: its marker
+// ends its first paragraph, and each block after it is a unit whose marker
+// (or node) names the item it belongs to (D149).
+/** The name of an item, on its marker, once blocks name it. */
+export const HEAD_ID = 'headId';
+/** On a block's marker or node: the name of the item that holds it. */
+export const OWNER = 'owner';
+
+/** The name an item has before its marker stores one: its marker's id. */
+export function markerName(end: Item): string {
+  return `${end.id.client}:${end.id.clock}`;
+}
 
 export class Roles {
   private readonly memo = new Map<NodeKey, Role>();
@@ -532,6 +561,12 @@ export class Roles {
       return 'container';
     }
     const p = this.$role(parent);
+    if (p === 'line' && $isHeadLine(parent)) {
+      // The item's first paragraph is the line's own inline content, as a
+      // wrapper's content is; every block after it is a unit beside the
+      // item's (a line, or a node that keeps its content inside it).
+      return $isHeadOf(node) ? 'wrapper' : $isLine(node) ? 'line' : 'container';
+    }
     if (p === 'line' && !parent.isShadowRoot() && this.$isNestedLine(node)) {
       // A line written inside a line (an update without the normalization,
       // which then lifts it out) is stored as lines of the container, the
@@ -577,7 +612,7 @@ export class Roles {
     const klass = klassOf(node);
     for (const {klass: k} of this.state.editor._nodes.values()) {
       const spec = getGroupSpec(k);
-      if (spec !== null && spec.items.includes(klass)) {
+      if (spec !== null && isGroupItemClass(spec.items, klass)) {
         return false;
       }
     }

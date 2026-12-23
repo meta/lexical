@@ -33,7 +33,7 @@ import {
   type BlockIdHTMLConfig,
   BlockIdHTMLExtension,
 } from '@lexical/html/BlockIdHTMLExtension';
-import {ListExtension} from '@lexical/list';
+import {$isListItemHead, ListExtension} from '@lexical/list';
 import {RichTextExtension} from '@lexical/rich-text';
 import {
   $createParagraphNode,
@@ -174,11 +174,22 @@ function exportHTML(editor: LexicalEditor): string {
   return editor.read(() => $generateHtmlFromNodes(editor));
 }
 
+/**
+ * The editor's blocks, `type:id`, in document order. The head of a list item
+ * that holds blocks (`ListItemBlocksExtension`, every list item when the
+ * suite runs with LEXICAL_LIST_ITEM_BLOCKS=1) is left out: it is the item's
+ * line, and the item holds the id, as an item without blocks does (and the
+ * HTML is the same).
+ */
 function tree(editor: LexicalEditor): string[] {
   return editor.read(() => {
     const out: string[] = [];
     const walk = (node: LexicalNode) => {
       if ($isElementNode(node)) {
+        if ($isListItemHead(node)) {
+          node.getChildren().forEach(walk);
+          return;
+        }
         if (node.getType() !== 'root') {
           out.push(`${node.getType()}:${$getBlockId(node)}`);
         }

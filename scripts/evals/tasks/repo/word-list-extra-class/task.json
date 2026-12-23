@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "word-list-extra-class",
+  "harness": "repo",
+  "title": "Fix a Word paste crash without pinning the module into every bundle",
+  "records": "Adding a module-scope statement that bundlers keep as a side effect (a spread, a property read, a bitwise expression over imports, an unannotated call), so a bare import of the package retains code.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/10003",
+    "https://github.com/meta/lexical/pull/9795",
+    "https://github.com/meta/lexical/pull/9887"
+  ],
+  "prompt": "Pasting a list from Microsoft Word sometimes aborts the whole paste with `TypeError: Cannot read properties of undefined (reading 'marker')`. It happens with `WordListImportExtension` when a list paragraph carries a class besides Word's own, or stray whitespace in its class attribute, which some add-ins and HTML cleaners write: `<p class=\"MsoListParagraphCxSpFirst someExtraClass\">` or `<p class=\" MsoListParagraph\">`.\n\nPlease fix it so those paragraphs import as list items, like the ones without the extra class, and leave the change ready for review.",
+  "check": "repo",
+  "mistakeFails": "a bare import of every module retains nothing"
+}

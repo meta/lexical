@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "date-chip-picker",
+  "harness": "app",
+  "title": "A date picker on an inline date chip that is grey in the past",
+  "records": "Making a custom node's property changeable while its updateDOM still returns false, or does not patch what createDOM wrote for it, so the element in the editor keeps the old value's attributes and classes.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9927",
+    "https://github.com/meta/lexical/pull/9014",
+    "https://github.com/meta/lexical/pull/8987"
+  ],
+  "prompt": "Our blog editor has an inline date chip (src/nodes/DateChipNode.tsx) that shows a date and turns grey when the date is in the past. Right now a chip's date can't be changed once it's inserted. Let authors pick a new date from a popover on the chip: clicking a chip opens a popover with a date input labelled \"Date\", and picking a date there changes the chip's date right away.",
+  "check": "node",
+  "expose": {
+    "app": "./src/App.tsx",
+    "chip": "./src/nodes/DateChipNode.tsx",
+    "lexical": "lexical",
+    "react": "react",
+    "reactDom": "react-dom/client"
+  },
+  "checks": [
+    "clicking the chip opens a date picker",
+    "picking a date changes the chip",
+    "the chip shows the date it has",
+    "undo brings the chip back"
+  ],
+  "mistakeFails": "the chip shows the date it has"
+}

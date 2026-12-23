@@ -38,6 +38,13 @@ import {
 } from 'lexical';
 import {assert, describe, expect, test} from 'vitest';
 
+/**
+ * Run with LEXICAL_LIST_ITEM_BLOCKS=1, every list item holds blocks
+ * (`ListItemBlocksExtension`): an item keeps the blocks of its `<li>` rather
+ * than flattening them into its text, its text in a head paragraph.
+ */
+const BLOCK_MODE = process.env.LEXICAL_LIST_ITEM_BLOCKS === '1';
+
 class CustomListItemNode extends ListItemNode {
   $config() {
     return this.config('custom-listitem', {extends: ListItemNode});
@@ -402,12 +409,11 @@ describe('ListItemNode block flattening', () => {
     editor.read(() => {
       // `a ` and `b` are inline siblings and must stay on the same line; the
       // <div> (lowered to a ParagraphNode) is the sole boundary.
-      expect($liChildTypes()).toEqual([
-        'text:a ',
-        'text:b',
-        'linebreak:\n',
-        'text:c',
-      ]);
+      expect($liChildTypes()).toEqual(
+        BLOCK_MODE
+          ? ['paragraph:a b', 'paragraph:c']
+          : ['text:a ', 'text:b', 'linebreak:\n', 'text:c'],
+      );
     });
   });
 
@@ -422,13 +428,11 @@ describe('ListItemNode block flattening', () => {
     editor.read(() => {
       // A HorizontalRuleNode is block-level but not a ParagraphNode; it must
       // still split the run rather than be spliced inline between x and y.
-      expect($liChildTypes().map(s => s.split(':')[0])).toEqual([
-        'text',
-        'linebreak',
-        'horizontalrule',
-        'linebreak',
-        'text',
-      ]);
+      expect($liChildTypes().map(s => s.split(':')[0])).toEqual(
+        BLOCK_MODE
+          ? ['paragraph', 'horizontalrule', 'paragraph']
+          : ['text', 'linebreak', 'horizontalrule', 'linebreak', 'text'],
+      );
     });
   });
 
@@ -459,18 +463,45 @@ describe('ListItemNode block flattening', () => {
           ]
         : node.getType();
     importInto(editor, '<ol><li>x</li><li>a<hr />b</li><li>y</li></ol>');
-    expect(editor.read(() => $getRoot().getChildren().map(shapeOf))).toEqual([
-      [1, ['text'], ['text']],
-      'horizontalrule',
-      // The second list continues the numbering: "b" is 3, "y" is 4.
-      [3, ['text'], ['text']],
-    ]);
+    expect(editor.read(() => $getRoot().getChildren().map(shapeOf))).toEqual(
+      BLOCK_MODE
+        ? // An item that holds blocks keeps the rule: the list is not split.
+          [
+            [
+              1,
+              ['paragraph'],
+              ['paragraph', 'horizontalrule', 'paragraph'],
+              ['paragraph'],
+            ],
+          ]
+        : [
+            [1, ['text'], ['text']],
+            'horizontalrule',
+            // The second list continues the numbering: "b" is 3, "y" is 4.
+            [3, ['text'], ['text']],
+          ],
+    );
     importInto(editor, '<ul><li>a<p>b</p><hr /><p>c</p>d</li></ul>');
-    expect(editor.read(() => $getRoot().getChildren().map(shapeOf))).toEqual([
-      [1, ['text', 'linebreak', 'text']],
-      'horizontalrule',
-      [1, ['text', 'linebreak', 'text']],
-    ]);
+    expect(editor.read(() => $getRoot().getChildren().map(shapeOf))).toEqual(
+      BLOCK_MODE
+        ? [
+            [
+              1,
+              [
+                'paragraph',
+                'paragraph',
+                'horizontalrule',
+                'paragraph',
+                'paragraph',
+              ],
+            ],
+          ]
+        : [
+            [1, ['text', 'linebreak', 'text']],
+            'horizontalrule',
+            [1, ['text', 'linebreak', 'text']],
+          ],
+    );
   });
 
   test('with NodeStructureExtension, a pasted link around a list item stays on its text', () => {
@@ -513,7 +544,15 @@ describe('ListItemNode block flattening', () => {
     expect(run(true)).toEqual(run(false));
     expect(run(true)).toEqual([
       ['paragraph', 'AB', ['link:https://a', 'l']],
-      ['list', ['listitem', ['link:https://a', 'x']]],
+      [
+        'list',
+        [
+          'listitem',
+          BLOCK_MODE
+            ? ['paragraph', ['link:https://a', 'x']]
+            : ['link:https://a', 'x'],
+        ],
+      ],
     ]);
   });
 
