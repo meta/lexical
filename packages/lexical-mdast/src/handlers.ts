@@ -40,11 +40,17 @@ import {$createLinkNode, $isAutoLinkNode, $isLinkNode} from '@lexical/link';
 import {
   $createListItemNode,
   $createListNode,
+  $getListItemHead,
+  $getTaskListItemChecked,
+  $isBlockListItemNode,
+  $isListItemContinuation,
   $isListItemNode,
   $isListNode,
+  $setTaskListItemChecked,
 } from '@lexical/list';
 import {
   $createHeadingNode,
+  $createQuoteContainerNode,
   $createQuoteNode,
   $isHeadingNode,
   $isQuoteNode,
@@ -52,7 +58,7 @@ import {
 import {
   $createLineBreakNode,
   $createParagraphNode,
-  $createTextNode,
+  $generateNodesFromRawText,
   $getEditor,
   $getState,
   $isDecoratorNode,
@@ -131,7 +137,7 @@ function $createParagraphBreakNode(): LineBreakNode {
 }
 
 /** Reads the first source character of `node` (an inline delimiter, if any). */
-function inlineMarker(
+export function inlineMarker(
   ctx: MdastImportContext,
   node: {position?: {start: {offset?: number}}},
 ): string | undefined {
@@ -192,6 +198,10 @@ export const $importBlockquote: MdastImportHandler<Blockquote> = (
   ctx,
 ) => {
   const quote = $createQuoteNode();
+  if (quote.isShadowRoot()) {
+    // QuoteNode is replaced by QuoteContainerNode, which holds blocks.
+    return $append(quote, $importBlockChildren(node, ctx));
+  }
   const children: LexicalNode[] = [];
   for (const child of node.children) {
     if (child.type === 'paragraph') {
@@ -257,17 +267,33 @@ export const $importShadowRootBlockquote: MdastImportHandler<Blockquote> = (
     $importBlockChildren(node, ctx),
   );
 
-/** Maps an mdast `list` node to the Lexical {@link ListType} it represents. */
+/**
+ * Opt-in replacement for {@link $importBlockquote} that imports the quote as a
+ * `QuoteContainerNode`, a quote that holds blocks, so structured blockquotes
+ * (several paragraphs, nested lists, code, nested quotes) round-trip. See
+ * `MdastQuoteContainerExtension`.
+ *
+ * @experimental
+ */
+export const $importQuoteContainerBlockquote: MdastImportHandler<Blockquote> = (
+  node,
+  ctx,
+) => $append($createQuoteContainerNode(), $importBlockChildren(node, ctx));
+
+/**
+ * Maps an mdast `list` node to the Lexical {@link ListType} it represents.
+ * GFM decides per item whether it is a task, so only an unordered list whose
+ * items are all tasks is a check list. Any other list keeps its kind, and its
+ * task items become task list items (see `$setTaskListItemChecked`).
+ */
 export function $listTypeFromMdast(node: List): ListType {
   if (node.ordered) {
     return 'number';
   }
-  for (const child of node.children) {
-    if (child.type === 'listItem' && child.checked != null) {
-      return 'check';
-    }
-  }
-  return 'bullet';
+  return node.children.length > 0 &&
+    node.children.every(child => child.checked != null)
+    ? 'check'
+    : 'bullet';
 }
 
 export const $importList: MdastImportHandler<List> = (node, ctx) => {
@@ -298,16 +324,69 @@ export const $importList: MdastImportHandler<List> = (node, ctx) => {
       }
     }
   }
-  return $append(
-    list,
-    node.children.flatMap(child => ctx.importNode(child)),
-  );
+  const imported = node.children.map(child => ctx.importNode(child));
+  $append(list, imported.flat());
+  if (listType !== 'check') {
+    // Outside a check list a task item keeps its checkbox as a task list item
+    // marker (`checked` only means something in a check list).
+    node.children.forEach((child, index) => {
+      const item = imported[index][0];
+      if (child.checked != null && $isListItemNode(item)) {
+        $setTaskListItemChecked(item, child.checked);
+      }
+    });
+  }
+  return list;
 };
+
+/**
+ * A `listItem` read into a list item that holds blocks (`BlockListItemNode`,
+ * see `ListItemBlocksExtension`): its blocks in order, the first paragraph
+ * its head (an empty head is put before a first block of another kind). A
+ * nested list is all the item that holds it holds, so each goes in an item
+ * of its own, and the blocks after one in a new item after it, which keeps
+ * the item's checked state (see `$isListItemContinuation`; the export writes
+ * them back after the sublist).
+ */
+function $importBlockListItem(
+  item: ListItemNode,
+  node: ListItem,
+  ctx: Parameters<MdastImportHandler<ListItem>>[1],
+): ListItemNode[] {
+  const items: ListItemNode[] = [item];
+  let current: ListItemNode | null = item;
+  for (const child of node.children) {
+    if (child.type === 'list') {
+      items.push($append($createListItemNode(), ctx.importNode(child)));
+      current = null;
+      continue;
+    }
+    if (current === null) {
+      // An empty head: the blocks are the item's after its sublist, written
+      // back there (see `$isListItemContinuation`), not an item's text.
+      current = $append($createListItemNode(item.getChecked()), [
+        $createParagraphNode(),
+      ]);
+      items.push(current);
+    }
+    $append(current, ctx.importNode(child));
+  }
+  for (const each of items) {
+    const first = each.getFirstChild();
+    if (first === null || (!$isParagraphNode(first) && !$isListNode(first))) {
+      $prepend(each, [$createParagraphNode()]);
+    }
+  }
+  return items;
+}
 
 export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
   const item = $createListItemNode(
     typeof node.checked === 'boolean' ? node.checked : undefined,
   );
+  if ($isBlockListItemNode(item)) {
+    return $importBlockListItem(item, node, ctx);
+  }
   const extraItems: ListItemNode[] = [];
   for (const child of node.children) {
     if (child.type === 'list') {
@@ -346,7 +425,9 @@ export const $importCode: MdastImportHandler<Code> = (node, ctx) => {
     $setState(code, codeMetaState, node.meta);
   }
   if (node.value) {
-    $append(code, [$createTextNode(node.value)]);
+    // The shape the editor writes in a code block: a LineBreakNode per line
+    // feed and a TabNode per tab, between TextNodes.
+    $append(code, $generateNodesFromRawText(node.value));
   }
   return code;
 };
@@ -614,14 +695,46 @@ function $exportListNode(node: ListNode, ctx: MdastExportContext): List {
       }
       continue;
     }
+    if (
+      previousItem !== null &&
+      $isListItemContinuation(child) &&
+      previousItem.children.some(block => block.type === 'list')
+    ) {
+      // What the item before the sublist held after it: written back there.
+      // A block after a sublist needs the blank line of a loose item before
+      // it: in a tight one a table or a paragraph right after the sublist
+      // would be read as more of the sublist's last item.
+      previousItem.children.push(
+        ...ctx.exportBlocks(child.getChildren().slice(1)),
+      );
+      previousItem.spread = true;
+      continue;
+    }
+    const head = $getListItemHead(child);
     const item: ListItem = {
-      checked: listType === 'check' ? (child.getChecked() ?? false) : null,
-      children: ctx.exportBlocks(child),
-      spread: false,
+      // Defined for every item of a check list, and for a task item of a
+      // bullet or number list.
+      checked: $getTaskListItemChecked(child) ?? null,
+      // An empty head before blocks is left out: the item's first block is
+      // written on its line, and read back after an empty head.
+      children: ctx.exportBlocks(
+        head !== null && head.isEmpty() && head.getNextSibling() !== null
+          ? child.getChildren().slice(1)
+          : child,
+      ),
+      // Paragraphs of an item that holds blocks are separate paragraphs.
+      spread:
+        $isBlockListItemNode(child) &&
+        child.getChildren().filter($isParagraphNode).length > 1,
       type: 'listItem',
     };
     list.children.push(item);
     previousItem = item;
+  }
+  // The GFM task list writer only adds a box after a `.` delimiter, so an
+  // ordered list with task items is written with `.` to keep its boxes.
+  if (list.ordered && list.children.some(item => item.checked != null)) {
+    list.data = {mdastBulletOrdered: '.'};
   }
   return list;
 }
@@ -635,10 +748,13 @@ export const $exportList: MdastExportHandler = (node, ctx) => {
 
 /**
  * Wraps a plain string in the mdast phrasing nodes implied by a Lexical text
- * format bitmask (code span innermost, then emphasis, strong, strikethrough).
+ * format bitmask (code span innermost, then strong, emphasis, strikethrough:
+ * emphasis around strong is how CommonMark reads `***x***`, which
+ * mdast-util-to-markdown writes back as `***x***` when both markers are
+ * `*`).
  * The emphasis/strong *delimiter* (`*` vs `_`) is a document-level to-markdown
- * option (see the exporter) rather than per-node, because mixing delimiters in
- * one document desyncs to-markdown's character escaping.
+ * option (see the exporter) rather than per-node, as to-markdown takes one
+ * delimiter of each for the whole tree.
  */
 export function phrasingFromFormattedText(
   value: string,
@@ -646,11 +762,11 @@ export function phrasingFromFormattedText(
 ): PhrasingContent {
   let content: PhrasingContent =
     format & FORMAT_CODE ? {type: 'inlineCode', value} : {type: 'text', value};
-  if (format & FORMAT_ITALIC) {
-    content = {children: [content], type: 'emphasis'};
-  }
   if (format & FORMAT_BOLD) {
     content = {children: [content], type: 'strong'};
+  }
+  if (format & FORMAT_ITALIC) {
+    content = {children: [content], type: 'emphasis'};
   }
   if (format & FORMAT_STRIKETHROUGH) {
     content = {children: [content], type: 'delete'};
@@ -667,18 +783,18 @@ export interface TextRun {
 /**
  * Emphasis-family format bits eligible for cross-run grouping, in tie-break
  * order matching the single-run nesting of {@link phrasingFromFormattedText}
- * (strong outside emphasis).
+ * (emphasis outside strong).
  */
 const EMPHASIS_FORMATS: readonly [number, 'strong' | 'emphasis'][] = [
-  [FORMAT_BOLD, 'strong'],
   [FORMAT_ITALIC, 'emphasis'],
+  [FORMAT_BOLD, 'strong'],
 ];
 
 /**
  * Converts a segment of strikethrough-free (or strikethrough-stripped) runs
  * into nested emphasis/strong phrasing. At each position the wrapper is
  * chosen greedily: the format bit shared by the longest stretch of upcoming
- * runs becomes the outer container (ties fall back to strong-outside-emphasis,
+ * runs becomes the outer container (ties fall back to emphasis-outside-strong,
  * matching the single-run nesting), and the covered runs recurse with that
  * bit cleared. Overlap is not always fully expressible as nesting — the
  * format that extends furthest keeps a single pair of delimiters and the
@@ -686,7 +802,7 @@ const EMPHASIS_FORMATS: readonly [number, 'strong' | 'emphasis'][] = [
  */
 function phrasingFromEmphasisRuns(runs: readonly TextRun[]): PhrasingContent[] {
   const out: PhrasingContent[] = [];
-  for (let i = 0; i < runs.length; ) {
+  for (let i = 0; i < runs.length;) {
     const {format, value} = runs[i];
     let wrapper: 'strong' | 'emphasis' | null = null;
     let wrapperBit = 0;
@@ -730,10 +846,11 @@ function phrasingFromEmphasisRuns(runs: readonly TextRun[]): PhrasingContent[] {
 /**
  * Converts a sequence of text runs into properly *nested* mdast phrasing.
  * Runs whose formats overlap (e.g. `llo` bold, `wor` bold+italic, `ld`
- * italic) must share a container wherever they share a format bit — emitting
- * each run as its own fully-wrapped sibling produces adjacent delimiter runs
- * (`**llo*****wor****ld*`) that CommonMark resolves differently, so the
- * output would not re-parse to the same formatting (issue #4895).
+ * italic) share a container wherever they share a format bit. Emitting each
+ * run as its own fully-wrapped sibling made `mdast-util-to-markdown` 2.2.2
+ * and earlier write adjacent delimiter runs (`**llo*****wor****ld*`) that
+ * CommonMark resolves differently, so the output did not re-parse to the
+ * same formatting (issue #4895).
  *
  * Strikethrough segments the sequence first and always wraps outermost (the
  * single-run nesting order): a `~~` delimiter is only reliably flanking next
@@ -746,7 +863,7 @@ export function phrasingFromTextRuns(
   runs: readonly TextRun[],
 ): PhrasingContent[] {
   const out: PhrasingContent[] = [];
-  for (let i = 0; i < runs.length; ) {
+  for (let i = 0; i < runs.length;) {
     const strike = (runs[i].format & FORMAT_STRIKETHROUGH) !== 0;
     let end = i + 1;
     while (

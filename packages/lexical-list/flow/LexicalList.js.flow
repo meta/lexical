@@ -32,6 +32,13 @@ declare export function $createListNode(
   start?: number,
 ): ListNode;
 declare export function $getListDepth(listNode: ListNode): number;
+declare export function $getTaskListItemChecked(
+  listItem: ListItemNode,
+): boolean | void;
+declare export function $setTaskListItemChecked(
+  listItem: ListItemNode,
+  checked: boolean | void,
+): ListItemNode;
 declare export function $handleListInsertParagraph(): boolean;
 declare export function $isListItemNode(
   node: ?LexicalNode,
@@ -39,6 +46,7 @@ declare export function $isListItemNode(
 declare export function $isListNode(
   node: ?LexicalNode,
 ): node is ListNode;
+declare export function $isListItemContinuation(item: ListItemNode): boolean;
 declare export function indentList(): void;
 declare export function $insertList(
   listType: ListType,
@@ -61,7 +69,7 @@ declare export class ListItemNode extends ElementNode {
   getValue(): number;
   setValue(value: number): void;
   getChecked(): boolean | void;
-  setChecked(boolean): this;
+  setChecked(v: boolean): this;
   toggleChecked(): void;
   // Both forms, because a Flow object property is invariant: `SerializedPartial`
   // makes each property optional, and an optional property is not a supertype
@@ -75,6 +83,23 @@ declare export class ListItemNode extends ElementNode {
       | SerializedPartial<SerializedListItemNode>,
   ): ListItemNode;
 }
+/**
+ * A list item that holds blocks, its text in its head paragraph
+ * (`li > paragraph block*`); see ListItemBlocksExtension.
+ * @experimental
+ */
+declare export class BlockListItemNode extends ListItemNode {
+  isShadowRoot(): boolean;
+}
+declare export function $isBlockListItemNode(
+  node: ?LexicalNode,
+): node is BlockListItemNode;
+declare export function $getListItemHead(
+  listItem: ListItemNode,
+): ParagraphNode | null;
+declare export function $isListItemHead(
+  node: ?LexicalNode,
+): node is ParagraphNode;
 declare export class ListNode extends ElementNode {
   __tag: ListNodeTagType;
   __start: number;
@@ -82,7 +107,9 @@ declare export class ListNode extends ElementNode {
   append(...nodesToAppend: LexicalNode[]): this;
   getTag(): ListNodeTagType;
   getStart(): number;
+  setStart(start: number): this;
   getListType(): ListType;
+  exportJSON(compact?: false): SerializedListNode;
   // Both forms, because a Flow object property is invariant: `SerializedPartial`
   // makes each property optional, and an optional property is not a supertype
   // of a required one there, so naming only the relaxed form made the *full*
@@ -101,6 +128,8 @@ declare export function $removeList(): void;
 declare export var INSERT_UNORDERED_LIST_COMMAND: LexicalCommand<void>;
 declare export var INSERT_ORDERED_LIST_COMMAND: LexicalCommand<void>;
 declare export var INSERT_CHECK_LIST_COMMAND: LexicalCommand<void>;
+/** @experimental */
+declare export var INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND: LexicalCommand<void>;
 declare export var REMOVE_LIST_COMMAND: LexicalCommand<void>;
 
 export type SerializedListItemNode = SerializedElementNode & {
@@ -108,10 +137,12 @@ export type SerializedListItemNode = SerializedElementNode & {
   value: number,
 };
 
-export type SerializedListNode = SerializedElementNode & {
+export type SerializedListNode = {
+  ...SerializedElementNode,
   listType: ListType,
   start: number,
   tag: ListNodeTagType,
+  ...
 };
 
 declare export function registerListStrictIndentTransform(
@@ -130,3 +161,4 @@ export type ListConfig = {
 };
 declare export var ListExtension: LexicalExtension<ListConfig, "@lexical/list/List", NamedSignalsOutput<ListConfig>, void>;
 declare export var CheckListExtension: LexicalExtension<ExtensionConfigBase, "@lexical/list/CheckList", void, void>;
+declare export var ListItemBlocksExtension: LexicalExtension<ExtensionConfigBase, "@lexical/list/ListItemBlocks", void, void>;

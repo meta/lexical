@@ -41,17 +41,22 @@ import {
   $createCollabDecoratorNode,
   CollabDecoratorNode,
 } from './CollabDecoratorNode';
-import {$createCollabElementNode, CollabElementNode} from './CollabElementNode';
+import {
+  $createCollabElementNode,
+  $createFlatCollabElementNode,
+  CollabElementNode,
+} from './CollabElementNode';
 import {
   $createCollabLineBreakNode,
   type CollabLineBreakNode,
 } from './CollabLineBreakNode';
 import {$createCollabTextNode, CollabTextNode} from './CollabTextNode';
+import {LIST_ITEM_BLOCKS_ATTR, recordNodeTypeInfo} from './HeadHolder';
 
 // Mirrors the file-local alias used in CollabElementNode / CollabDecoratorNode.
 type IntentionallyMarkedAsDirtyElement = boolean;
 
-// @experimental named-slots. Slots are a structural channel separate from the
+// Slots are a structural channel separate from the
 // linked-list children (excluded from the auto property->attribute path via the
 // sets below) and live under this reserved attribute key. The key reuses the
 // host's `__slots` field name on purpose: '$' can't prefix it ('$' breaks
@@ -87,6 +92,9 @@ const baseExcludedProperties = new Set<string>([
   // so this one entry doubles as the channel reservation: the channel's Y.Map is
   // never restored as a node property in either sync version.
   '__slots',
+  // The root's mark of a document whose list items may hold blocks
+  // (allowListItemBlocks__EXPERIMENTAL): a document attribute, not a property.
+  LIST_ITEM_BLOCKS_ATTR,
 ]);
 const elementExcludedProperties = new Set<string>([
   '__first',
@@ -100,7 +108,7 @@ const rootExcludedProperties = new Set<string>([
 ]);
 const textExcludedProperties = new Set<string>(['__text']);
 
-// @experimental named-slots. Writes the slots Y.Map onto a host shared type.
+// Writes the slots Y.Map onto a host shared type.
 // yjs types an XmlElement attribute value as string (its default KV), so a
 // nested Y.Map value needs a cast; isolated here — the single, encapsulated
 // cast — instead of repeated at each host call. Generic over the Y.Map's value
@@ -114,7 +122,7 @@ export function setSlotsAttr<T>(
   sharedType.setAttribute(SLOTS_ATTR_KEY, slotsY as any);
 }
 
-// @experimental named-slots. Mirrors the reserved-name invariant in core's
+// Mirrors the reserved-name invariant in core's
 // $setSlot. Slot names arrive peer-controlled through the slots Y.Map, so a
 // reserved name must be skipped during reconcile rather than allowed to reach
 // $setSlot, whose invariant would throw inside the observer editor.update.
@@ -122,7 +130,7 @@ export function isReservedSlotName(name: string): boolean {
   return name === '__proto__' || name === 'constructor' || name === 'prototype';
 }
 
-// @experimental named-slots. Mirrors the value invariant in core's $setSlot (a
+// Mirrors the value invariant in core's $setSlot (a
 // slot value is any non-inline ElementNode or DecoratorNode — the slot link
 // itself is the shadow boundary), so a peer-controlled value can be validated
 // during reconcile rather than allowed to reach $setSlot, whose invariant
@@ -175,6 +183,7 @@ export function initializeNodeProperties(binding: BaseBinding): void {
         }
       }
       nodeProperties.set(node.__type, Object.freeze(defaultProperties));
+      recordNodeTypeInfo(binding, node);
     });
   });
 }
@@ -223,7 +232,7 @@ export function getIndexOfYjsNode(
   return i;
 }
 
-// @experimental named-slots. Syncs one slot value's content (lexical -> yjs),
+// Syncs one slot value's content (lexical -> yjs),
 // dispatching on the collab/lexical node pair. Shared by element and decorator
 // hosts; the CollabTextNode branch is inert for a decorator host, where a slot
 // value is always a shadow-root element or non-inline decorator, never text.
@@ -272,7 +281,7 @@ export function $syncSlotContentFromLexical(
   }
 }
 
-// @experimental named-slots. Seeds a freshly created host's slots Y.Map. Both
+// Seeds a freshly created host's slots Y.Map. Both
 // element (xmlText) and decorator (xmlElem) hosts reach this through the create
 // path, where no matched key exists for syncSlotsFromLexical to recurse through,
 // so each slot value's collab node is built and registered here.
@@ -319,6 +328,10 @@ export function $createCollabNodeFromLexicalNode(
   // A slot value (element or decorator) can be parented to a decorator host, so
   // the parent is not necessarily an element.
   parent: CollabElementNode | CollabDecoratorNode,
+  // Store an element as a flat line of `parent`, a head holder (see
+  // HeadHolder.ts): its content is written into the parent's shared type
+  // when the parent places it.
+  flat: boolean = false,
 ):
   | CollabElementNode
   | CollabTextNode
@@ -327,7 +340,15 @@ export function $createCollabNodeFromLexicalNode(
   const nodeType = lexicalNode.__type;
   let collabNode;
 
-  if ($isElementNode(lexicalNode)) {
+  if (flat && $isElementNode(lexicalNode)) {
+    invariant(
+      parent instanceof CollabElementNode,
+      'Expected the holder of a flat line to be a collab element node',
+    );
+    collabNode = $createFlatCollabElementNode(parent, nodeType);
+    collabNode._flatPending = true;
+    collabNode.syncChildrenFromLexical(binding, lexicalNode, null, null, null);
+  } else if ($isElementNode(lexicalNode)) {
     const xmlText = new XmlText();
     collabNode = $createCollabElementNode(xmlText, parent, nodeType);
     collabNode.syncPropertiesFromLexical(binding, lexicalNode, null);
@@ -476,14 +497,28 @@ export function createLexicalNodeFromCollabNode(
   const nodeInfo = registeredNodes.get(type);
   invariant(nodeInfo !== undefined, 'Node %s is not registered', type);
   const lexicalNode:
-    | DecoratorNode<unknown>
-    | TextNode
-    | ElementNode
-    | LexicalNode = new nodeInfo.klass();
+    DecoratorNode<unknown> | TextNode | ElementNode | LexicalNode =
+    new nodeInfo.klass();
   lexicalNode.__parent = parentKey;
   collabNode._key = lexicalNode.__key;
 
-  if (collabNode instanceof CollabElementNode) {
+  if (collabNode instanceof CollabElementNode && collabNode._flat) {
+    // A flat line's children were read with its holder's; the head takes
+    // the text format and style of its holder, which owns them.
+    const holder = collabNode._parent;
+    const holderNode =
+      holder instanceof CollabElementNode ? holder.getNode() : null;
+    if (
+      holder instanceof CollabElementNode &&
+      holder._children[0] === collabNode &&
+      holderNode !== null &&
+      $isElementNode(lexicalNode)
+    ) {
+      lexicalNode.__textFormat = holderNode.__textFormat;
+      lexicalNode.__textStyle = holderNode.__textStyle;
+    }
+    collabNode.syncChildrenFromYjs(binding);
+  } else if (collabNode instanceof CollabElementNode) {
     const xmlText = collabNode._xmlText;
     collabNode.syncPropertiesFromYjs(binding, null);
     collabNode.applyChildrenYjsDelta(binding, xmlText.toDelta());
@@ -920,13 +955,11 @@ export function $syncSlotsFromYjsShared(
     if (isReservedSlotName(name)) {
       continue;
     }
-    if (
-      !(
-        slotSharedType instanceof XmlText ||
-        slotSharedType instanceof XmlElement ||
-        slotSharedType instanceof YMap
-      )
-    ) {
+    if (!(
+      slotSharedType instanceof XmlText ||
+      slotSharedType instanceof XmlElement ||
+      slotSharedType instanceof YMap
+    )) {
       continue;
     }
     const existingSlot = $getSlot(lexicalNode, name);

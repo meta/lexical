@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "remove-list-caret",
+  "harness": "repo",
+  "title": "Keep the caret where it was when a list is removed",
+  "records": "A structural edit that moves the nodes a selection points into without moving the selection to the same place: after removing a list, a point on a list item lands at the start of the new paragraph, or the fix maps only the reported position.",
+  "evidence": [
+    "https://github.com/meta/lexical/issues/9292",
+    "https://github.com/meta/lexical/pull/9037",
+    "https://github.com/meta/lexical/pull/9899"
+  ],
+  "prompt": "Bug report: when a list item ends with an inline decorator (an emoji or a mention, say) and the caret is right after it, removing the list (`REMOVE_LIST_COMMAND`) puts the caret at the start of the new paragraph, so the next character I type lands at the start of the line instead of after the decorator. A selection that ends there moves the same way. Removing a list shouldn't move the caret or the selection.\n\nPlease fix it so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "every caret and selection on an item stays"
+}

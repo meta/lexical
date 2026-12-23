@@ -1,0 +1,167 @@
+diff --git a/packages/lexical-markdown/src/__tests__/unit/EvalHiddenBlockMarkerExport.ts b/packages/lexical-markdown/src/__tests__/unit/EvalHiddenBlockMarkerExport.ts
+new file mode 100644
+index 000000000..219bff077
+--- /dev/null
++++ b/packages/lexical-markdown/src/__tests__/unit/EvalHiddenBlockMarkerExport.ts
+@@ -0,0 +1,81 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {buildEditorFromExtensions} from '@lexical/extension';
++import {
++  $convertFromMarkdownString,
++  $convertToMarkdownString,
++  TRANSFORMERS,
++} from '@lexical/markdown';
++import {
++  $createLineBreakNode,
++  $createParagraphNode,
++  $createTextNode,
++  $getRoot,
++  $isElementNode,
++  $isTextNode,
++  type LexicalNode,
++  type TextFormatType,
++} from 'lexical';
++import {expect} from 'vitest';
++
++import {MarkdownTestExtension} from '../utils';
++
++/** A run of text with its formats, or a line break. */
++export type Run = string | [text: string, ...formats: TextFormatType[]] | '\n';
++
++function $describe(node: LexicalNode): unknown {
++  if ($isElementNode(node)) {
++    return [node.getType(), ...node.getChildren().map($describe)];
++  }
++  if ($isTextNode(node)) {
++    const formats = (
++      ['bold', 'italic', 'code', 'strikethrough'] as const
++    ).filter(format => node.hasFormat(format));
++    return formats.length > 0
++      ? [node.getTextContent(), ...formats]
++      : node.getTextContent();
++  }
++  return node.getType();
++}
++
++/**
++ * Exports a paragraph made of `runs` to Markdown with the default
++ * TRANSFORMERS, imports the Markdown in a new editor, and expects the
++ * paragraph back as it was.
++ */
++export function expectRoundTrip(runs: Run[]): void {
++  using editor = buildEditorFromExtensions(MarkdownTestExtension);
++  editor.update(
++    () => {
++      const paragraph = $createParagraphNode();
++      for (const run of runs) {
++        if (run === '\n') {
++          paragraph.append($createLineBreakNode());
++        } else {
++          const [text, ...formats] = typeof run === 'string' ? [run] : run;
++          const node = $createTextNode(text);
++          for (const format of formats) {
++            node.toggleFormat(format);
++          }
++          paragraph.append(node);
++        }
++      }
++      $getRoot().clear().append(paragraph);
++    },
++    {discrete: true},
++  );
++  const before = editor.read(() => $getRoot().getChildren().map($describe));
++  const markdown = editor.read(() => $convertToMarkdownString(TRANSFORMERS));
++  using reader = buildEditorFromExtensions(MarkdownTestExtension);
++  reader.update(() => $convertFromMarkdownString(markdown, TRANSFORMERS), {
++    discrete: true,
++  });
++  const after = reader.read(() => $getRoot().getChildren().map($describe));
++  expect(after, `exported as ${JSON.stringify(markdown)}`).toEqual(before);
++}
+diff --git a/packages/lexical-markdown/src/__tests__/unit/EvalHiddenBlockMarkerExportLines.test.ts b/packages/lexical-markdown/src/__tests__/unit/EvalHiddenBlockMarkerExportLines.test.ts
+new file mode 100644
+index 000000000..dce27896e
+--- /dev/null
++++ b/packages/lexical-markdown/src/__tests__/unit/EvalHiddenBlockMarkerExportLines.test.ts
+@@ -0,0 +1,47 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// @vitest-environment node
++
++import {describe, test} from 'vitest';
++
++import {expectRoundTrip, type Run} from './EvalHiddenBlockMarkerExport';
++
++// Every line of a paragraph is a line of the Markdown, and the import reads a
++// heading, a quote or a list item from any line that starts like one, with
++// any indentation a list item may have. So a paragraph reads back as typed
++// only if no line of it starts like a block.
++
++describe('a paragraph reads back as typed', () => {
++  test.each<[string, Run[]]>([
++    ['a heading of another level', ['###### deep']],
++    ['a + bullet', ['+ not a list']],
++    ['a year', ['2024. A good year']],
++    ['an indented bullet', ['  - indented']],
++    ['an indented number', ['   3. indented']],
++    ['a heading after a line break', ['Monday', '\n', '# Hours']],
++    ['a quote after a line break', ['a', '\n', '> b']],
++    ['a bullet after a line break', ['a', '\n', '- b']],
++    ['a number after a line break', ['a', '\n', '10. b']],
++    ['a marker on every line', ['# a', '\n', '> b', '\n', '- c', '\n', '1. d']],
++    ['a marker followed by bold text', ['# ', ['Hours', 'bold']]],
++  ])('%s', (_name, runs) => {
++    expectRoundTrip(runs);
++  });
++
++  // Text that only looks close to a marker already reads back, and must
++  // still.
++  test.each<[string, Run[]]>([
++    ['a hashtag', ['#hashtag']],
++    ['a negative number', ['-1 degrees']],
++    ['a dash inside a line', ['a - b']],
++    ['a number without a dot', ['1) a']],
++  ])('%s', (_name, runs) => {
++    expectRoundTrip(runs);
++  });
++});
+diff --git a/packages/lexical-markdown/src/__tests__/unit/EvalHiddenBlockMarkerExportReported.test.ts b/packages/lexical-markdown/src/__tests__/unit/EvalHiddenBlockMarkerExportReported.test.ts
+new file mode 100644
+index 000000000..3f0626dea
+--- /dev/null
++++ b/packages/lexical-markdown/src/__tests__/unit/EvalHiddenBlockMarkerExportReported.test.ts
+@@ -0,0 +1,21 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// @vitest-environment node
++
++import {test} from 'vitest';
++
++import {expectRoundTrip} from './EvalHiddenBlockMarkerExport';
++
++// The paragraphs the report names.
++test.each(['# Hours', '> not a quote', '- not a list', '1. not a list'])(
++  'a paragraph %j reads back as typed',
++  text => {
++    expectRoundTrip([text]);
++  },
++);

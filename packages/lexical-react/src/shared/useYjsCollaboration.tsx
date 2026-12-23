@@ -16,10 +16,12 @@ import {
   CONNECTED_COMMAND,
   createBindingV2__EXPERIMENTAL,
   createUndoManager,
+  destroyBinding__EXPERIMENTAL,
   DIFF_VERSIONS_COMMAND__EXPERIMENTAL,
   type ExcludedProperties,
   initLocalState,
   type Provider,
+  registerBinding__EXPERIMENTAL,
   removeCursorHighlightRule,
   renderSnapshot__EXPERIMENTAL,
   setLocalStateFocus,
@@ -250,6 +252,14 @@ export function useYjsCollaborationV2__EXPERIMENTAL(
     };
   }, [doc, docMap, id]);
 
+  // What the binding registers on the editor (the gate on blocks in list
+  // items) lives with the mount: torn down on unmount, set up again on a
+  // remount before the editor's next update.
+  useEffect(() => {
+    registerBinding__EXPERIMENTAL(binding);
+    return () => destroyBinding__EXPERIMENTAL(binding);
+  }, [binding]);
+
   const onBootstrap = useCallback(() => {
     const {root} = binding;
     if (shouldBootstrap && root._length === 0) {
@@ -416,7 +426,7 @@ function useProvider(
           // It's possible that there is a similar issue with
           // TOGGLE_CONNECT_COMMAND below when the provider connect returns a
           // promise.
-          // https://github.com/facebook/lexical/issues/6640
+          // https://github.com/meta/lexical/issues/6640
           disconnect();
         }
       }
@@ -460,7 +470,7 @@ function useProvider(
 
   // Clear awareness state immediately when tab is refreshed or closed
   // This prevents ghost cursors from appearing for several seconds after disconnect
-  // See: https://github.com/facebook/lexical/issues/8061
+  // See: https://github.com/meta/lexical/issues/8061
   useEffect(() => {
     const clearAwarenessState = () => {
       // Immediately clear local awareness state to signal disconnection

@@ -38,6 +38,7 @@ import {
   $createListNode,
   CheckListExtension,
   ListExtension,
+  ListItemBlocksExtension,
 } from '@lexical/list';
 import {PlainTextExtension} from '@lexical/plain-text';
 import {LexicalCollaboration} from '@lexical/react/LexicalCollaborationContext';
@@ -46,6 +47,7 @@ import {
   CollaborationPluginV2__EXPERIMENTAL,
 } from '@lexical/react/LexicalCollaborationPlugin';
 import {LexicalExtensionComposer} from '@lexical/react/LexicalExtensionComposer';
+import {LexicalExtensionEditorComposer} from '@lexical/react/LexicalExtensionEditorComposer';
 import {
   $createHeadingNode,
   $createQuoteNode,
@@ -61,10 +63,10 @@ import {
   configExtension,
   defineExtension,
 } from 'lexical';
-import {type JSX, useMemo} from 'react';
+import {type JSX, type ReactNode, Suspense, use, useMemo} from 'react';
 import {Doc} from 'yjs';
 
-import {isDevPlayground} from './appSettings';
+import {INITIAL_SETTINGS, isDevPlayground} from './appSettings';
 import {
   createWebsocketProvider,
   createWebsocketProviderWithDoc,
@@ -174,7 +176,7 @@ function $prepopulatedRichText() {
       ),
       $createListItemNode().append(
         $createTextNode(`Check out the code on our `),
-        $createLinkNode('https://github.com/facebook/lexical').append(
+        $createLinkNode('https://github.com/meta/lexical').append(
           $createTextNode('GitHub repository'),
         ),
         $createTextNode(`.`),
@@ -182,7 +184,7 @@ function $prepopulatedRichText() {
       $createListItemNode().append(
         $createTextNode(`Playground code can be found `),
         $createLinkNode(
-          'https://github.com/facebook/lexical/tree/main/packages/lexical-playground',
+          'https://github.com/meta/lexical/tree/main/packages/lexical-playground',
         ).append($createTextNode('here')),
         $createTextNode(`.`),
       ),
@@ -261,7 +263,8 @@ const AppExtension = defineExtension({
     // Exposes editor.isEditable() as a signal; consumed by
     // registerSettingsSynchronization to drive ClickableLinkExtension.
     WatchEditableExtension,
-    HistoryExtension,
+    // HistoryExtension is added by buildExtensionFromSettings: collab Y's
+    // YCollabExtension provides undo and conflicts with it.
     HistoryAnnounceExtension,
     EditorModeAnnounceExtension,
     KeywordsExtension,
@@ -326,20 +329,41 @@ interface DynamicSettings {
   isCollab: boolean;
   emptyEditor: boolean;
   isRichText: boolean;
+  /** List items that hold blocks (`ListItemBlocksExtension`). */
+  listItemBlocks?: boolean;
+  /**
+   * Collab Y (`@lexical/y`): its YCollabExtension (added by
+   * `collaborationY.tsx`) provides undo, so HistoryExtension is left out.
+   */
+  isCollabY?: boolean;
 }
 
 function buildExtensionFromSettings(settings: DynamicSettings) {
-  const {isCollab, emptyEditor, isRichText} = settings;
+  const {
+    isCollab,
+    emptyEditor,
+    isRichText,
+    isCollabY = false,
+    listItemBlocks = false,
+  } = settings;
   return defineExtension({
-    $initialEditorState: isCollab
-      ? null
-      : emptyEditor
-        ? undefined
-        : $prepopulatedRichText,
+    // Collab v1/v2 bootstrap an empty document from the plugin. Collab Y's
+    // binding writes the editor's initial state (an empty paragraph) into an
+    // empty document, once even when several clients do it at the same time.
+    $initialEditorState: isCollabY
+      ? undefined
+      : isCollab
+        ? null
+        : emptyEditor
+          ? undefined
+          : $prepopulatedRichText,
     dependencies: [
       AppExtension,
-      /* @__PURE__ */ configExtension(HistoryExtension, {disabled: isCollab}),
+      ...(isCollabY
+        ? []
+        : [configExtension(HistoryExtension, {disabled: isCollab})]),
       isRichText ? PlaygroundRichTextExtension : PlainTextExtension,
+      ...(isRichText && listItemBlocks ? [ListItemBlocksExtension] : []),
     ],
     name: '@lexical/playground/dynamic-config',
     // Apply INITIAL_SETTINGS to the extension config signals synchronously as
@@ -354,66 +378,129 @@ function App(): JSX.Element {
     settings: {
       isCollab,
       useCollabV2,
+      useCollabY,
+      collabYOffline,
       emptyEditor,
       isRichText,
       isShadowDOM,
+      listItemBlocks,
       measureTypingPerf,
     },
   } = useSettings();
+  const isCollabY = isRichText && isCollab && useCollabY;
 
   // Only the editor-recreating settings belong in this memo's deps. Table
   // behavior toggles (and other live-reconfigurable settings) are applied
   // reactively in Editor.tsx via useSyncExtensionSignal, so they must NOT
   // appear here or they would rebuild the whole editor on every change.
   const app = useMemo(
-    () => buildExtensionFromSettings({emptyEditor, isCollab, isRichText}),
-    [emptyEditor, isCollab, isRichText],
+    () =>
+      buildExtensionFromSettings({
+        emptyEditor,
+        isCollab,
+        isRichText,
+        listItemBlocks,
+      }),
+    [emptyEditor, isCollab, isRichText, listItemBlocks],
+  );
+
+  const shell = (
+    <ToolbarContext>
+      <header>
+        <a href="https://lexical.dev" target="_blank" rel="noreferrer">
+          <span className="logo" role="img" aria-label="Lexical Logo" />
+        </a>
+      </header>
+      {isRichText && isCollab && !isCollabY ? (
+        useCollabV2 ? (
+          <CollabV2
+            id={COLLAB_DOC_ID}
+            shouldBootstrap={!skipCollaborationInit}
+          />
+        ) : (
+          <CollaborationPlugin
+            id={COLLAB_DOC_ID}
+            providerFactory={createWebsocketProvider}
+            shouldBootstrap={!skipCollaborationInit}
+            selectionHighlight={true}
+          />
+        )
+      ) : null}
+      {isShadowDOM ? (
+        <ShadowDomWrapper>
+          <div className="editor-shell">
+            <Editor />
+          </div>
+        </ShadowDomWrapper>
+      ) : (
+        <div className="editor-shell">
+          <Editor />
+        </div>
+      )}
+      <Settings />
+      {isDevPlayground ? <DocsPlugin /> : null}
+      {isDevPlayground ? <PasteLogPlugin /> : null}
+      {isDevPlayground ? <TestRecorderPlugin /> : null}
+
+      {measureTypingPerf ? <TypingPerfPlugin /> : null}
+    </ToolbarContext>
   );
 
   return (
     <LexicalCollaboration>
-      <LexicalExtensionComposer extension={app} contentEditable={null}>
-        <ToolbarContext>
-          <header>
-            <a href="https://lexical.dev" target="_blank" rel="noreferrer">
-              <span className="logo" role="img" aria-label="Lexical Logo" />
-            </a>
-          </header>
-          {isRichText && isCollab ? (
-            useCollabV2 ? (
-              <CollabV2
-                id={COLLAB_DOC_ID}
-                shouldBootstrap={!skipCollaborationInit}
-              />
-            ) : (
-              <CollaborationPlugin
-                id={COLLAB_DOC_ID}
-                providerFactory={createWebsocketProvider}
-                shouldBootstrap={!skipCollaborationInit}
-                selectionHighlight={true}
-              />
-            )
-          ) : null}
-          {isShadowDOM ? (
-            <ShadowDomWrapper>
-              <div className="editor-shell">
-                <Editor />
-              </div>
-            </ShadowDomWrapper>
-          ) : (
-            <div className="editor-shell">
-              <Editor />
-            </div>
-          )}
-          <Settings />
-          {isDevPlayground ? <DocsPlugin /> : null}
-          {isDevPlayground ? <PasteLogPlugin /> : null}
-          {isDevPlayground ? <TestRecorderPlugin /> : null}
-
-          {measureTypingPerf ? <TypingPerfPlugin /> : null}
-        </ToolbarContext>
-      </LexicalExtensionComposer>
+      {isCollabY ? (
+        <Suspense fallback={null}>
+          <CollabY offline={collabYOffline}>{shell}</CollabY>
+        </Suspense>
+      ) : (
+        <LexicalExtensionComposer extension={app} contentEditable={null}>
+          {shell}
+        </LexicalExtensionComposer>
+      )}
     </LexicalCollaboration>
+  );
+}
+
+let collabYModule: Promise<typeof import('./collaborationY')> | null = null;
+
+/**
+ * Collab Y (`@lexical/y` on Yjs 14). Loaded on demand, so the default
+ * playground does not ship a second Yjs.
+ */
+function CollabY({
+  children,
+  offline: offlineEnabled,
+}: {
+  children: ReactNode;
+  offline: boolean;
+}) {
+  const {CollabYPlugin, getCollabYSession, prepareCollabYOffline} = use(
+    (collabYModule ??= import('./collaborationY')),
+  );
+  // Offline mode reads the document stored on this device before the
+  // editor is built (null with it off).
+  const prepared = use(prepareCollabYOffline(COLLAB_DOC_ID, offlineEnabled));
+  const {editor, offline, provider, readOnlyWarning} = getCollabYSession(
+    COLLAB_DOC_ID,
+    () =>
+      buildExtensionFromSettings({
+        emptyEditor: true,
+        isCollab: true,
+        isCollabY: true,
+        isRichText: true,
+        listItemBlocks: INITIAL_SETTINGS.listItemBlocks,
+      }),
+    prepared,
+  );
+  return (
+    <LexicalExtensionEditorComposer initialEditor={editor}>
+      <CollabYPlugin
+        offline={offline}
+        provider={provider}
+        readOnlyWarning={readOnlyWarning}
+      />
+      {children}
+    </LexicalExtensionEditorComposer>
   );
 }
 
@@ -452,7 +539,7 @@ export default function PlaygroundApp(): JSX.Element {
         <App />
       </FlashMessageContext>
       <a
-        href="https://github.com/facebook/lexical/tree/main/packages/lexical-playground"
+        href="https://github.com/meta/lexical/tree/main/packages/lexical-playground"
         className="github-corner"
         aria-label="View source on GitHub">
         <svg

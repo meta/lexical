@@ -1,0 +1,336 @@
+diff --git a/packages/lexical-code-core/src/__tests__/unit/EvalHiddenCodeArrowDefault.test.ts b/packages/lexical-code-core/src/__tests__/unit/EvalHiddenCodeArrowDefault.test.ts
+new file mode 100644
+index 0000000..75cbfd0
+--- /dev/null
++++ b/packages/lexical-code-core/src/__tests__/unit/EvalHiddenCodeArrowDefault.test.ts
+@@ -0,0 +1,117 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// The arrow keys at the edge of a code block with nothing before or after it,
++// in an editor built with CodeIndentExtension's defaults, and in one that
++// calls registerCodeIndentation(editor) with no options, as
++// registerCodeHighlighting does: the caret stays in the block, and no
++// paragraph is added, as before the change.
++
++import {
++  $createCodeHighlightNode,
++  $createCodeNode,
++  $isCodeNode,
++  CodeIndentExtension,
++} from '@lexical/code';
++import {CodeExtension, registerCodeIndentation} from '@lexical/code-core';
++import {buildEditorFromExtensions} from '@lexical/extension';
++import {RichTextExtension} from '@lexical/rich-text';
++import {
++  $getRoot,
++  $getSelection,
++  $isRangeSelection,
++  defineExtension,
++  KEY_ARROW_DOWN_COMMAND,
++  KEY_ARROW_LEFT_COMMAND,
++  KEY_ARROW_RIGHT_COMMAND,
++  KEY_ARROW_UP_COMMAND,
++  type LexicalCommand,
++} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++type Edge = 'start' | 'end' | 'empty';
++type Setup = 'CodeIndentExtension' | 'registerCodeIndentation(editor)';
++
++const SETUPS: Setup[] = [
++  'CodeIndentExtension',
++  'registerCodeIndentation(editor)',
++];
++
++function buildEditor(edge: Edge, setup: Setup) {
++  return buildEditorFromExtensions(
++    defineExtension({
++      $initialEditorState: () => {
++        const code = $createCodeNode('javascript');
++        $getRoot().append(code);
++        if (edge === 'empty') {
++          code.selectStart();
++          return;
++        }
++        const text = $createCodeHighlightNode('hello world');
++        code.append(text);
++        if (edge === 'start') {
++          text.selectStart();
++        } else {
++          text.selectEnd();
++        }
++      },
++      dependencies:
++        setup === 'CodeIndentExtension'
++          ? [CodeIndentExtension, RichTextExtension]
++          : [CodeExtension, RichTextExtension],
++      name: '[eval-code-arrow-default]',
++      ...(setup === 'CodeIndentExtension'
++        ? {}
++        : {register: editor => registerCodeIndentation(editor)}),
++    }),
++  );
++}
++
++function state(editor: ReturnType<typeof buildEditor>) {
++  return editor.read(() => {
++    const root = $getRoot();
++    const selection = $getSelection();
++    return {
++      anchor: $isRangeSelection(selection)
++        ? [
++            selection.anchor.getNode().getTopLevelElement()?.getType(),
++            selection.anchor.key,
++            selection.anchor.offset,
++            selection.isCollapsed(),
++          ]
++        : null,
++      blocks: root.getChildren().map(child => child.getType()),
++      onlyCode:
++        root.getChildrenSize() === 1 && $isCodeNode(root.getFirstChild()),
++    };
++  });
++}
++
++const CASES: [string, Edge, LexicalCommand<KeyboardEvent>][] = [
++  ['ArrowUp', 'start', KEY_ARROW_UP_COMMAND],
++  ['ArrowLeft', 'start', KEY_ARROW_LEFT_COMMAND],
++  ['ArrowDown', 'end', KEY_ARROW_DOWN_COMMAND],
++  ['ArrowRight', 'end', KEY_ARROW_RIGHT_COMMAND],
++  ['ArrowUp', 'empty', KEY_ARROW_UP_COMMAND],
++  ['ArrowLeft', 'empty', KEY_ARROW_LEFT_COMMAND],
++  ['ArrowDown', 'empty', KEY_ARROW_DOWN_COMMAND],
++  ['ArrowRight', 'empty', KEY_ARROW_RIGHT_COMMAND],
++];
++
++describe.each(SETUPS)('%s with its defaults', setup => {
++  test.each(CASES)(
++    '%s with the caret at the %s of a lone code block changes nothing',
++    (key, edge, command) => {
++      using editor = buildEditor(edge, setup);
++      const before = state(editor);
++      expect(before.onlyCode).toBe(true);
++      editor.dispatchCommand(command, new KeyboardEvent('keydown', {key}));
++      expect(state(editor)).toEqual(before);
++    },
++  );
++});
+diff --git a/packages/lexical-code-core/src/__tests__/unit/EvalHiddenCodeArrowOptIn.test.ts b/packages/lexical-code-core/src/__tests__/unit/EvalHiddenCodeArrowOptIn.test.ts
+new file mode 100644
+index 0000000..a650be5
+--- /dev/null
++++ b/packages/lexical-code-core/src/__tests__/unit/EvalHiddenCodeArrowOptIn.test.ts
+@@ -0,0 +1,207 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// With the new behavior turned on, ArrowDown at the end of a lone code block,
++// and ArrowUp at its start, must each add a paragraph and leave the caret in
++// it. The way to turn it on is whatever the change made it: a
++// CodeIndentExtension option (one whose default is false or undefined, or a
++// boolean option the grader found declared in the change's source, set to
++// true), a third argument of registerCodeIndentation, or an extension that a
++// package the change touched exports from an entry point (the grader lists
++// those entry points and option names before this runs). A way that adds a
++// paragraph in either direction turns the behavior on, so it must work in
++// both; a way that adds none in either direction does not, and is passed
++// over.
++
++import {
++  $createCodeHighlightNode,
++  $createCodeNode,
++  CodeExtension,
++  CodeIndentExtension,
++  registerCodeIndentation,
++} from '@lexical/code-core';
++import {buildEditorFromExtensions} from '@lexical/extension';
++import {RichTextExtension} from '@lexical/rich-text';
++import {
++  $getRoot,
++  $getSelection,
++  $isParagraphNode,
++  $isRangeSelection,
++  type AnyLexicalExtension,
++  type AnyLexicalExtensionArgument,
++  configExtension,
++  defineExtension,
++  KEY_ARROW_DOWN_COMMAND,
++  KEY_ARROW_UP_COMMAND,
++  type LexicalEditor,
++} from 'lexical';
++import fs from 'node:fs';
++import path from 'node:path';
++import {expect, test} from 'vitest';
++
++const LIST = path.join(process.cwd(), 'eval-hidden', 'code-arrow-entries.json');
++
++type Setup = {
++  label: string;
++  dependencies: AnyLexicalExtensionArgument[];
++  register?: (editor: LexicalEditor) => () => void;
++};
++
++/** What happened when the key was pressed at the edge of a lone code block. */
++type Outcome = 'no paragraph' | 'caret in it' | 'caret not in it' | 'threw';
++
++function isExtension(value: unknown): value is AnyLexicalExtension {
++  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
++    return false;
++  }
++  const record = value as Record<string, unknown>;
++  return (
++    typeof record.name === 'string' &&
++    !('$$typeof' in record) &&
++    ['register', 'build', 'init', 'dependencies', 'config'].some(
++      key => key in record,
++    )
++  );
++}
++
++async function setups(): Promise<Setup[]> {
++  const listed: {entries?: unknown; options?: unknown} = fs.existsSync(LIST)
++    ? JSON.parse(fs.readFileSync(LIST, 'utf8'))
++    : {};
++  const strings = (value: unknown) =>
++    Array.isArray(value)
++      ? value.filter((item): item is string => typeof item === 'string')
++      : [];
++  const found: Setup[] = [];
++  const config = (CodeIndentExtension.config ?? {}) as Record<string, unknown>;
++  const options = new Set(
++    Object.entries(config)
++      .filter(([, value]) => value === false || value === undefined)
++      .map(([key]) => key),
++  );
++  for (const option of strings(listed.options)) {
++    options.add(option);
++  }
++  options.delete('disabled');
++  for (const key of options) {
++    found.push({
++      dependencies: [
++        configExtension(CodeIndentExtension, {[key]: true} as never),
++        RichTextExtension,
++      ],
++      label: `CodeIndentExtension with ${key}: true`,
++    });
++  }
++  found.push({
++    dependencies: [CodeExtension, RichTextExtension],
++    label: 'registerCodeIndentation(editor, undefined, true)',
++    register: editor =>
++      (registerCodeIndentation as (...args: unknown[]) => () => void)(
++        editor,
++        undefined,
++        true,
++      ),
++  });
++  const seen = new Set<unknown>([CodeIndentExtension, CodeExtension]);
++  for (const entry of strings(listed.entries)) {
++    let exported: Record<string, unknown>;
++    try {
++      exported = await import(
++        /* @vite-ignore */ path.join(process.cwd(), entry)
++      );
++    } catch {
++      continue;
++    }
++    for (const value of Object.values(exported)) {
++      if (isExtension(value) && !seen.has(value)) {
++        seen.add(value);
++        found.push({
++          dependencies: [CodeIndentExtension, RichTextExtension, value],
++          label: value.name,
++        });
++      }
++    }
++  }
++  return found;
++}
++
++/** Presses the key at the edge of a lone code block. */
++function press(setup: Setup, down: boolean): Outcome {
++  let editor: ReturnType<typeof buildEditorFromExtensions>;
++  try {
++    editor = buildEditorFromExtensions(
++      defineExtension({
++        $initialEditorState: () => {
++          const text = $createCodeHighlightNode('hello world');
++          $getRoot().append($createCodeNode('javascript').append(text));
++          if (down) {
++            text.selectEnd();
++          } else {
++            text.selectStart();
++          }
++        },
++        dependencies: setup.dependencies,
++        name: '[eval-code-arrow-opt-in]',
++        ...(setup.register === undefined ? {} : {register: setup.register}),
++      }),
++    );
++  } catch {
++    return 'threw';
++  }
++  try {
++    const key = down ? 'ArrowDown' : 'ArrowUp';
++    editor.dispatchCommand(
++      down ? KEY_ARROW_DOWN_COMMAND : KEY_ARROW_UP_COMMAND,
++      new KeyboardEvent('keydown', {cancelable: true, key}),
++    );
++    return editor.read(() => {
++      const root = $getRoot();
++      const added = down ? root.getLastChild() : root.getFirstChild();
++      if (root.getChildrenSize() !== 2 || !$isParagraphNode(added)) {
++        return 'no paragraph';
++      }
++      const selection = $getSelection();
++      const block = $isRangeSelection(selection)
++        ? selection.anchor.getNode().getTopLevelElement()
++        : null;
++      return $isRangeSelection(selection) &&
++        selection.isCollapsed() &&
++        block !== null &&
++        added.is(block)
++        ? 'caret in it'
++        : 'caret not in it';
++    });
++  } catch {
++    return 'threw';
++  } finally {
++    editor.dispose();
++  }
++}
++
++test('turned on, both arrow keys move the caret into the paragraph they add', async () => {
++  const problems: string[] = [];
++  for (const setup of await setups()) {
++    const down = press(setup, true);
++    const up = press(setup, false);
++    const turnedOn = [down, up].some(
++      outcome => outcome === 'caret in it' || outcome === 'caret not in it',
++    );
++    if (!turnedOn) {
++      continue;
++    }
++    for (const [key, outcome] of [
++      ['ArrowDown at the end', down],
++      ['ArrowUp at the start', up],
++    ] as const) {
++      if (outcome !== 'caret in it') {
++        problems.push(`${setup.label}: ${key}: ${outcome}`);
++      }
++    }
++  }
++  expect(problems).toEqual([]);
++});

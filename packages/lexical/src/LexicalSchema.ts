@@ -733,15 +733,13 @@ type FieldsOf<N> = Extract<Extract<keyof N, `__${string}`>, string>;
  * reached its `$config`. None of the three is a member a declaration may
  * name, so skipping them costs nothing.
  *
- * By name, not by cause, and so not complete: a *fourth* member typed from
- * `$config` — an unannotated `helper() { return this.$config(); }`, or one
- * annotated `toJSON(): LexicalExportJSON<this>` — reopens the cycle for its
- * class alone, with no diagnostic. A second, keys-only name layer would
- * survive that cycle, but beside this check it made the ordinary case too
- * large for TypeScript to represent and the annotated one a hard error even
- * when its schema was right; so the rule is stated instead: a node whose
- * schema is checked keeps its members' types independent of its own
- * `$config`.
+ * By name, not by cause: another member typed from `$config` can reintroduce
+ * the cycle. For example, with `helper() { return this.$config(); }` or
+ * `toJSON(): LexicalExportJSON<this>`, TypeScript can miss a misspelled name
+ * in a module-scope schema or report a circular reference for an inline one.
+ * A second, keys-only name layer would survive that cycle, but beside this
+ * check it made the ordinary case too large for TypeScript to represent
+ * and the annotated one a hard error even when its schema was right.
  */
 type ScannableKeys<N> = Exclude<
   keyof N,
@@ -794,34 +792,31 @@ type SettersOf<N> = Extract<
 type AccessorName<A, Role extends 'get' | 'set', T> = A extends {
   readonly field: infer F extends string;
 }
-  ?
-      | `field:${F}`
-      // Which direction this declares, for {@link Conventional}: a direction
-      // no declaration covers is the conventional accessor's, and checked as
-      // such.
-      | `declared:${Role}`
-      | (A extends {readonly method: infer M extends string}
-          ? `${Role}:${M}` | MethodObligation<Role, M, T>
-          : never)
-      | (A extends {readonly when: infer W extends string}
-          ? `when:${W}`
-          : never)
-      // A field whose stored and serialized forms differ says so with a table,
-      // and the table is the declaration of that relationship for the one
-      // direction it serves. `getterTable` maps the stored value on export, so
-      // what has to fit the schema is the table's values, not the field;
-      // `setterTable` maps the parsed value on import, so what has to fit the
-      // field is the table's values, not what the schema parses. A direction
-      // with no table keeps the field's own check: either table once withheld
-      // both, and a `getterTable` alone let import write the parsed string
-      // into the numeric field it was its `setterTable` was declared for.
-      | (Role extends 'get'
-          ? A extends {readonly getterTable: infer D}
-            ? GetterTableMismatch<F, D, T>
-            : FieldReadObligation<F, Returnable<T>>
-          : A extends {readonly setterTable: infer E}
-            ? FieldWriteObligation<F, E[keyof E]> | SetterTableMissing<F, E, T>
-            : FieldWriteObligation<F, T>)
+  ? | `field:${F}`
+    // Which direction this declares, for {@link Conventional}: a direction
+    // no declaration covers is the conventional accessor's, and checked as
+    // such.
+    | `declared:${Role}`
+    | (A extends {readonly method: infer M extends string}
+        ? `${Role}:${M}` | MethodObligation<Role, M, T>
+        : never)
+    | (A extends {readonly when: infer W extends string} ? `when:${W}` : never)
+    // A field whose stored and serialized forms differ says so with a table,
+    // and the table is the declaration of that relationship for the one
+    // direction it serves. `getterTable` maps the stored value on export, so
+    // what has to fit the schema is the table's values, not the field;
+    // `setterTable` maps the parsed value on import, so what has to fit the
+    // field is the table's values, not what the schema parses. A direction
+    // with no table keeps the field's own check: either table once withheld
+    // both, and a `getterTable` alone let import write the parsed string
+    // into the numeric field it was its `setterTable` was declared for.
+    | (Role extends 'get'
+        ? A extends {readonly getterTable: infer D}
+          ? GetterTableMismatch<F, D, T>
+          : FieldReadObligation<F, Returnable<T>>
+        : A extends {readonly setterTable: infer E}
+          ? FieldWriteObligation<F, E[keyof E]> | SetterTableMissing<F, E, T>
+          : FieldWriteObligation<F, T>)
   : A extends string
     ? `${Role}:${A}` | `declared:${Role}` | MethodObligation<Role, A, T>
     : A extends null
@@ -877,15 +872,12 @@ type FieldOptionNames<F, T> =
   // each replaced by its table's check where a table declares that the stored
   // and serialized forms differ in that direction; see {@link AccessorName}.
   | (F extends {readonly field: infer N extends string}
-      ?
-          | (F extends {readonly getterTable: infer D}
-              ? GetterTableMismatch<N, D, T>
-              : FieldReadObligation<N, Returnable<T>>)
-          | (F extends {readonly setterTable: infer E}
-              ?
-                  | FieldWriteObligation<N, E[keyof E]>
-                  | SetterTableMissing<N, E, T>
-              : FieldWriteObligation<N, T>)
+      ? | (F extends {readonly getterTable: infer D}
+            ? GetterTableMismatch<N, D, T>
+            : FieldReadObligation<N, Returnable<T>>)
+        | (F extends {readonly setterTable: infer E}
+            ? FieldWriteObligation<N, E[keyof E]> | SetterTableMissing<N, E, T>
+            : FieldWriteObligation<N, T>)
       : never)
   | (F extends {readonly getter?: infer G extends string}
       ? GetterObligation<G, Returnable<T> | undefined>
@@ -1048,7 +1040,7 @@ export function aliasTableOf(
   index: number,
 ): {readonly [key: string]: unknown} {
   let {meta} = schemaOf(fields, key);
-  for (let seen = 0; ; ) {
+  for (let seen = 0; ;) {
     if (meta.kind === 'aliased') {
       if (seen === index) {
         return nullPrototype(meta.aliases);
@@ -2558,9 +2550,8 @@ export interface NodeSerializationSchema<N = unknown, In = unknown> {
  * A node's serialization schema, checked against the node it is for.
  *
  * The same shape {@link objectValue} takes, with one type argument naming the
- * node — which is what lets every `field`, accessor `method` and `when`
- * predicate be verified to exist. A name the node does not have is a compile
- * error at the property that declares it, with the correction suggested:
+ * node. TypeScript checks `field`, accessor `method` and `when` names against
+ * that node. For example, it can suggest a correction for a misspelled field:
  *
  * ```ts
  * const codeNodeSchema = nodeSchema<CodeNode>()({
@@ -2568,25 +2559,23 @@ export interface NodeSerializationSchema<N = unknown, In = unknown> {
  *     field: '__langauge',
  *   }),
  * });
- * //          ~~~~~~~~~~~~
- * // Type '"field:__langauge"' is not assignable to type '... | TaggedNamesOf<CodeNode> | ObligationsOf<CodeNode>'.
- * //   Did you mean '"field:__language"'?
+ * // Type '"field:__langauge"' is not assignable to type 'MemberOf<CodeNode>'.
+ * // Did you mean '"field:__language"'?
  * ```
  *
- * Where the schema is written does not change what is checked: a module-scope
- * `const` above the class — a class's *type* is in scope before its
- * definition, and this is what every built-in node does — or inline in
- * `$config()`, as `TabNode` spells it. Checking a declaration means resolving
- * the class's members, and an unannotated `$config()` has a return type
- * inferred from this very schema; the members whose types come from it are
- * skipped (`ScannableKeys`), and what a setter returns is compared against
- * the brand every node carries rather than all of `LexicalNode`
- * (`SetterReturn`), so that neither position asks the check for its own
- * answer.
+ * Prefer a module-scope `const` above the class, as `TabNode` does. The
+ * class is already in scope as a type, and `$config()` can reuse the schema.
+ * TypeScript also checks field names in a schema written inline in `$config()`.
+ *
+ * Keep helper return types independent of the inferred type of `$config()`.
+ * For example, `helper() { return this.$config(); }` creates a cycle: checking
+ * the schema requires the type of `helper`, which depends on the schema.
+ * TypeScript can then miss a misspelled field or accessor even at module
+ * scope, or report a circular reference inline. Giving this helper an
+ * independent return type such as `BaseStaticNodeConfig` breaks the cycle.
  *
  * The result reports no outstanding names, which is what `$config`'s `json`
- * requires — so a schema that names anything has to come through here, and the
- * check cannot be skipped by declaring the properties some other way.
+ * requires.
  *
  * @__NO_SIDE_EFFECTS__
  */

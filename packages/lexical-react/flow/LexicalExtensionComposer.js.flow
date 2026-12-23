@@ -7,14 +7,17 @@
  * @flow strict
  */
 
-/**
- * LexicalExtensionComposer
- */
 import type {AnyLexicalExtensionArgument} from 'lexical';
 import type {ReactConfig} from '@lexical/react/ReactExtension';
-export type LexicalExtensionComposerProps = {
+
+import * as React from 'react';
+
+export interface LexicalExtensionComposerProps {
   extension: AnyLexicalExtensionArgument;
-  children: React.Node;
+  children?: React.Node;
   contentEditable?: ReactConfig['contentEditable'];
 }
-declare export function LexicalExtensionComposer(props: LexicalExtensionComposerProps): React.Node;
+
+declare export function LexicalExtensionComposer(
+  props: LexicalExtensionComposerProps,
+): React.JSX.Element;

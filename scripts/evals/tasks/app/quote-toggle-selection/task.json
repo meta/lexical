@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "quote-toggle-selection",
+  "harness": "app",
+  "title": "A Quote button that turns a quote on or off for the selected blocks",
+  "records": "Reading a range selection through its anchor alone (or taking the anchor for its start), so what a command does depends on which way the selection was made.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9752",
+    "https://github.com/meta/lexical/pull/8883"
+  ],
+  "prompt": "Add a Quote button to our blog editor's toolbar (src/Toolbar.tsx). It turns the selected blocks into a quote, and when the selection is already in a quote, it turns the quote back into normal paragraphs.",
+  "check": "node",
+  "expose": {
+    "app": "./src/App.tsx",
+    "lexical": "lexical",
+    "react": "react",
+    "reactDom": "react-dom/client",
+    "richText": "@lexical/rich-text"
+  },
+  "checks": [
+    "a caret in a paragraph makes it a quote",
+    "a caret in a quote turns it off",
+    "a selection over quotes turns them off either way round",
+    "a selection over paragraphs makes them all quotes either way round",
+    "a selection over a quote and a paragraph does the same either way round"
+  ],
+  "mistakeFails": "a selection over a quote and a paragraph does the same either way round"
+}

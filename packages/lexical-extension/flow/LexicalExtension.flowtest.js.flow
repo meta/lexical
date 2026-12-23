@@ -22,16 +22,45 @@
  * See that file's header for why the `.js.flow` extension is load-bearing.
  */
 
-import type {LexicalEditor, LexicalEditorWithDispose} from 'lexical';
+import type {
+  EditorThemeClasses,
+  Klass,
+  KlassConstructor,
+  LexicalEditor,
+  LexicalEditorWithDispose,
+  RangeSelection,
+} from 'lexical';
+import type {Signal} from '@lexical/extension';
+import type {LexicalComposerContextType} from '@lexical/react/LexicalComposerContext';
+import type {Provider} from '@lexical/yjs';
 
+import {ElementNode, ParagraphNode, TextNode} from 'lexical';
 import {
   buildEditorFromExtensions,
   configExtension,
   defineExtension,
+  effect,
   NestedEditorExtension,
+  signal,
 } from '@lexical/extension';
+import {getKnownTypesAndNodes} from '@lexical/extension/config';
+import {EditorStateExtension} from '@lexical/extension/EditorStateExtension';
+import {builderSymbol, LexicalBuilder} from '@lexical/extension/LexicalBuilder';
+import {AutoEmbedOption} from '@lexical/react/LexicalAutoEmbedPlugin';
+import {CollaborationPlugin} from '@lexical/react/LexicalCollaborationPlugin';
+import {createLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
+import {ContentEditable} from '@lexical/react/LexicalContentEditable';
+import {EditorRefPlugin} from '@lexical/react/LexicalEditorRefPlugin';
 import {ReactExtension} from '@lexical/react/ReactExtension';
+import {
+  mountReactExtensionComponent,
+  mountReactPluginComponent,
+} from '@lexical/react/ReactPluginHostExtension';
 import {ReactProviderExtension} from '@lexical/react/ReactProviderExtension';
+import {$patchStyleText, getCSSFromStyleObject} from '@lexical/selection';
+import {$getNearestNodeOfType, objectKlassEquals} from '@lexical/utils';
+import {initLocalState} from '@lexical/yjs';
+import * as React from 'react';
 
 // A dependency list holding a bare extension. `LexicalExtension` was invariant
 // in `Name`, so no concrete extension was a subtype of the
@@ -42,10 +71,7 @@ const dependsOnAnExtension = defineExtension({
   name: '@lexical/flow-smoke-test/DependsOnAnExtension',
 });
 
-// A dependency carrying a config override. `configExtension` returns the
-// `[extension, ...Partial<Config>[]]` tuple type, whose trailing array spread
-// Flow rejects outright ("Cannot spread non-tuple into tuple type"), so the
-// call could not be written at all.
+// A dependency carrying a config override.
 const configuresItsDependency = defineExtension({
   dependencies: [configExtension(ReactExtension, {contentEditable: null})],
   name: '@lexical/flow-smoke-test/ConfiguresItsDependency',
@@ -88,10 +114,130 @@ export function flowBuildsFromArguments(): LexicalEditorWithDispose {
   );
 }
 
+// `Signal` is imported as a type, and `signal` and `effect` as values.
+export function flowWatchesASignal(): Signal<number> {
+  const count = signal(0);
+  const dispose = effect(() => {
+    count.peek();
+  });
+  dispose();
+  return count;
+}
+
 export function flowExtensionNames(): string {
   return [
     dependsOnAnExtension.name,
     configuresItsDependency.name,
     configuresInline.name,
   ].join(',');
+}
+
+// `Klass`, `KlassConstructor`, `LexicalBuilder` (`builderSymbol`), and
+// `getKnownTypesAndNodes` from the Flow/TS alignment.
+export function flowAlignedKlassAndBuilder(
+  node: TextNode,
+  maybeEl: unknown,
+): unknown {
+  const klass: Klass<TextNode> = TextNode;
+  const ctor: KlassConstructor<typeof ParagraphNode> = ParagraphNode;
+  const nearest: ParagraphNode | null = $getNearestNodeOfType(
+    node,
+    ParagraphNode,
+  );
+  // $FlowExpectedError[incompatible-type] TextNode is not an ElementNode
+  $getNearestNodeOfType(node, TextNode);
+  const isEl = objectKlassEquals(maybeEl, ElementNode);
+  const builder = LexicalBuilder.fromExtensions([EditorStateExtension]);
+  const builtEditor = builder.constructEditor();
+  const maybeBuilder: ?LexicalBuilder = builtEditor[builderSymbol];
+  const known = getKnownTypesAndNodes({nodes: [ParagraphNode, TextNode]});
+  return [klass, ctor, nearest, isEl, maybeBuilder, known];
+}
+
+// Nullable returns (`| undefined` -> `?T`), `EditorRefPlugin` refs,
+// `$patchStyleText` covariance, `ContentEditable`, `AutoEmbedOption`, and
+// `awarenessData` compatibility between `CollaborationPlugin` and `@lexical/yjs`.
+export function flowAlignedReactSelectionAndYjs(
+  ctx: LexicalComposerContextType,
+  refNull: React.RefObject<LexicalEditor | null>,
+  refMaybe: React.RefObject<?LexicalEditor>,
+  divRef: React.RefObject<HTMLDivElement | null>,
+  sel: RangeSelection,
+  nullableStyles: {[key: string]: string | null},
+  plainStyles: Record<string, string>,
+  provider: Provider,
+  awareness: interface {},
+): unknown {
+  const theme: ?EditorThemeClasses = ctx.getTheme();
+  createLexicalComposerContext(null, theme);
+  $patchStyleText(sel, nullableStyles);
+  $patchStyleText(sel, plainStyles);
+  const css = getCSSFromStyleObject(plainStyles);
+  initLocalState(provider, 'user', '#000', true, awareness);
+  const opt = new AutoEmbedOption('embed', {onSelect: () => {}});
+  const title: string = opt.title;
+  return [
+    css,
+    title,
+    <EditorRefPlugin editorRef={refNull} key="r1" />,
+    <EditorRefPlugin editorRef={refMaybe} key="r2" />,
+    <ContentEditable key="c1" ref={divRef} />,
+    <ContentEditable
+      aria-placeholder="Type"
+      key="c2"
+      placeholder={<div>Type</div>}
+    />,
+    <CollaborationPlugin
+      awarenessData={awareness}
+      id="doc"
+      key="y1"
+      providerFactory={() => provider}
+      shouldBootstrap={false}
+    />,
+  ];
+}
+
+function SmokePluginComponent(_props: {label: string}): React.Node {
+  return null;
+}
+
+const extensionWithComponent = defineExtension({
+  build: () => ({Component: SmokePluginComponent}),
+  name: '@lexical/flow-smoke-test/WithComponent',
+});
+
+export function flowMountsReactPluginHost(editor: LexicalEditor): void {
+  mountReactExtensionComponent(editor, {
+    extension: extensionWithComponent,
+    key: 'ext',
+    props: {label: 'hi'},
+  });
+  mountReactExtensionComponent(editor, {
+    extension: extensionWithComponent,
+    key: 'ext',
+    props: null,
+  });
+  mountReactPluginComponent(editor, {
+    Component: SmokePluginComponent,
+    key: 'plug',
+    props: {label: 'hi'},
+  });
+  mountReactPluginComponent(editor, {
+    Component: SmokePluginComponent,
+    key: 'plug',
+    // $FlowExpectedError[incompatible-type] label must be a string
+    props: {label: 42},
+  });
+}
+
+// `ref` has to be one of `ContentEditable`'s own props. Rendering
+// `<ContentEditable ref={divRef} />` above does not prove it: the declaration
+// is read through `React.RefAttributes`, so the JSX passes either way, and a
+// `ref` missing from the props type is only visible by reading it off them.
+// Without this, a declaration that drops `ref` again type-checks, and only the
+// downstream www copies fail.
+export function flowContentEditableRefProp(
+  props: React.ComponentProps<typeof ContentEditable>,
+): React.Ref<HTMLDivElement> | void {
+  return props.ref;
 }

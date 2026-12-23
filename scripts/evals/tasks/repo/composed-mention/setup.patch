@@ -1,0 +1,305 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bb3a1ae55..26e0fd4b4 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1632,8 +1632,6 @@ This file also ships in the `lexical` package as
+ 
+   Collaboration (Yjs) and history no longer receive commits out of order, which could drop content from the shared document.
+ 
+-- **lexical**: Composing text (IME, dead keys) into a `TextNode` subclass keeps its type, key and node state ([#9291](https://github.com/meta/lexical/pull/9291))
+-
+ - **lexical**: `$getRoot().getTextContent()` and text content listeners honor element `getTextContent()` overrides after reconciliation ([#9260](https://github.com/meta/lexical/pull/9260))
+ 
+ - **@lexical/plain-text, @lexical/rich-text**: Leave a copy, cut or paste inside a decorator's own input to that input ([#9288](https://github.com/meta/lexical/pull/9288))
+@@ -1797,7 +1795,6 @@ This file also ships in the `lexical` package as
+ - build(deps): bump the docusaurus-and-typedoc group with 2 updates ([#9307](https://github.com/meta/lexical/pull/9307)) dependabot[bot]
+ - [lexical-link] Bug Fix: open new-tab links without window.opener ([#9303](https://github.com/meta/lexical/pull/9303)) Maxime
+ - [lexical-rich-text] Bug Fix: Split a heading on Enter after a line break or an inline decorator ([#9295](https://github.com/meta/lexical/pull/9295)) Rin Arakaki
+-- [lexical] Bug Fix: Keep a TextNode subclass's type, key and node state when composing into it ([#9291](https://github.com/meta/lexical/pull/9291)) Rin Arakaki
+ - [lexical] Chore: reduce unit test environment overhead ([#9304](https://github.com/meta/lexical/pull/9304)) Bob Ippolito
+ - [lexical] Bug Fix: preserve custom element text in root cache ([#9260](https://github.com/meta/lexical/pull/9260)) Maxim Gagiev
+ - [lexical-list] Bug Fix: Keep a caret after an inline decorator when removing a list ([#9300](https://github.com/meta/lexical/pull/9300)) Rin Arakaki
+diff --git a/packages/lexical/src/LexicalEditor.ts b/packages/lexical/src/LexicalEditor.ts
+index 0e091506d..a4df890a3 100644
+--- a/packages/lexical/src/LexicalEditor.ts
++++ b/packages/lexical/src/LexicalEditor.ts
+@@ -289,12 +289,6 @@ export interface CollapsedSelectionFormat {
+ /** @internal */
+ export interface InputState {
+   compositionPhase: 'idle' | 'composing' | 'ending-firefox';
+-  /**
+-   * The segmented node that insertText switched to normal mode to compose
+-   * into, which becomes a plain TextNode when the composition ends. No other
+-   * TextNode subclass composed into is replaced.
+-   */
+-  composedSegmentedKey: NodeKey | null;
+   hadOrphanedCompositionEvents: boolean;
+ 
+   lastKeyDownTimeStamp: number;
+@@ -360,7 +354,6 @@ export function createInputState(): InputState {
+       style: '',
+       timeStamp: 0,
+     },
+-    composedSegmentedKey: null,
+     compositionPhase: 'idle',
+     hadOrphanedCompositionEvents: false,
+     handledSelectionCommandTimeoutId: null,
+diff --git a/packages/lexical/src/LexicalEvents.ts b/packages/lexical/src/LexicalEvents.ts
+index 0494fccd8..15769bd84 100644
+--- a/packages/lexical/src/LexicalEvents.ts
++++ b/packages/lexical/src/LexicalEvents.ts
+@@ -22,7 +22,6 @@ import warnOnlyOnce from '@lexical/internal/warnOnlyOnce';
+ 
+ import {
+   $createRangeSelection,
+-  $createTextNode,
+   $getChildCaret,
+   $getPreviousSelection,
+   $getRoot,
+@@ -1537,12 +1536,10 @@ function $handleBeforeInput(event: InputEvent): boolean {
+       $applyPendingCompositionFormatAfterUpdate(editor);
+       const skipRedundantInsert = inputState.hadOrphanedCompositionEvents;
+       inputState.hadOrphanedCompositionEvents = false;
+-      const prevCompositionKey = editor._compositionKey;
+       $setCompositionKey(null);
+       if (!skipRedundantInsert) {
+         dispatchCommand(editor, CONTROLLED_TEXT_INSERTION_COMMAND, event);
+       }
+-      $cleanupComposedSubclass(prevCompositionKey);
+       break;
+     }
+ 
+@@ -1956,39 +1953,6 @@ function $applyPendingCompositionFormatAfterUpdate(
+   });
+ }
+ 
+-function $cleanupComposedSubclass(compositionKey: NodeKey | null): void {
+-  const inputState = getActiveEditor()._inputState;
+-  const composedSegmentedKey = inputState.composedSegmentedKey;
+-  inputState.composedSegmentedKey = null;
+-  if (compositionKey === null || compositionKey !== composedSegmentedKey) {
+-    return;
+-  }
+-  const composedNode = $getNodeByKey(compositionKey);
+-  if (
+-    !$isTextNode(composedNode) ||
+-    // Exactly TextNode, which needs no replacing
+-    // eslint-disable-next-line @lexical/internal/no-constant-node-type-comparison
+-    composedNode.getType() === 'text' ||
+-    $isTokenOrSegmented(composedNode) ||
+-    !composedNode.isAttached()
+-  ) {
+-    return;
+-  }
+-  const sel = $getSelection();
+-  const offset =
+-    $isRangeSelection(sel) && sel.anchor.key === compositionKey
+-      ? sel.anchor.offset
+-      : null;
+-  const replacement = $createTextNode(composedNode.getTextContent());
+-  replacement.setFormat(composedNode.getFormat());
+-  replacement.setStyle(composedNode.getStyle());
+-  composedNode.replace(replacement);
+-  if (offset !== null) {
+-    const safeOffset = Math.min(offset, replacement.getTextContentSize());
+-    replacement.select(safeOffset, safeOffset);
+-  }
+-}
+-
+ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+   const compositionKey = editor._compositionKey;
+   $setCompositionKey(null);
+@@ -2033,7 +1997,6 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+           true,
+         );
+       }
+-      $cleanupComposedSubclass(compositionKey);
+       return false;
+     } else if (data[data.length - 1] === '\n') {
+       const selection = $getSelection();
+@@ -2046,7 +2009,6 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+           selection.anchor.set(focus.key, focus.offset, focus.type);
+         }
+         dispatchCommand(editor, KEY_ENTER_COMMAND, null);
+-        $cleanupComposedSubclass(compositionKey);
+         return false;
+       }
+     }
+@@ -2069,7 +2031,6 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+   }
+ 
+   $updateSelectedTextFromDOM(true, editor, data);
+-  $cleanupComposedSubclass(compositionKey);
+   return false;
+ }
+ 
+diff --git a/packages/lexical/src/LexicalSelection.ts b/packages/lexical/src/LexicalSelection.ts
+index 72e749d00..7727d923c 100644
+--- a/packages/lexical/src/LexicalSelection.ts
++++ b/packages/lexical/src/LexicalSelection.ts
+@@ -453,8 +453,6 @@ function $insertText(
+     if (anchorNode.isSegmented() && offset !== 0 && offset !== anchorSize) {
+       if ($getCompositionKey() !== null) {
+         anchorNode.setMode('normal').setFormat(format).setStyle(style);
+-        getActiveEditor()._inputState.composedSegmentedKey =
+-          anchorNode.getKey();
+       } else {
+         const replacement = $createTextNode(anchorNode.getTextContent());
+         replacement.setFormat(format);
+diff --git a/packages/lexical/src/__tests__/browser/LexicalComposition.test.ts b/packages/lexical/src/__tests__/browser/LexicalComposition.test.ts
+index 3c3c0cc4a..e327d780c 100644
+--- a/packages/lexical/src/__tests__/browser/LexicalComposition.test.ts
++++ b/packages/lexical/src/__tests__/browser/LexicalComposition.test.ts
+@@ -10,27 +10,19 @@ import {buildEditorFromExtensions} from '@lexical/extension';
+ import {HistoryExtension} from '@lexical/history';
+ import {RichTextExtension} from '@lexical/rich-text';
+ import {
+-  $create,
+   $createParagraphNode,
+   $createTextNode,
+   $getRoot,
+   $getSelection,
+-  $getState,
+-  $isParagraphNode,
+   $isRangeSelection,
+-  $setState,
+   COMPOSITION_END_COMMAND,
+   COMPOSITION_END_TAG,
+   COMPOSITION_START_TAG,
+-  createState,
+   type LexicalEditor,
+-  type LexicalNodeConfig,
+-  TextNode,
+   UNDO_COMMAND,
+ } from 'lexical';
+ import {assert, describe, expect, onTestFinished, test} from 'vitest';
+ 
+-import {$assertNodeType} from '../utils/assertNodeType';
+ import {compose, korean} from './utils/compose';
+ 
+ const IS_FIREFOX =
+@@ -38,10 +30,9 @@ const IS_FIREFOX =
+ 
+ function createEditor(opts?: {
+   initialState?: () => void;
+-  nodes?: LexicalNodeConfig[];
+   withHistory?: boolean;
+ }): LexicalEditor {
+-  const {initialState, nodes, withHistory} = opts ?? {};
++  const {initialState, withHistory} = opts ?? {};
+   const dependencies = withHistory
+     ? [RichTextExtension, HistoryExtension]
+     : [RichTextExtension];
+@@ -53,7 +44,6 @@ function createEditor(opts?: {
+       }),
+     dependencies,
+     name: 'test',
+-    nodes,
+   });
+   const root = document.createElement('div');
+   root.contentEditable = 'true';
+@@ -613,104 +603,3 @@ describe('Firefox deferred compositionend', () => {
+     },
+   );
+ });
+-
+-const idState = createState('id', {
+-  parse: value => (typeof value === 'string' ? value : ''),
+-});
+-
+-class HighlightNode extends TextNode {
+-  $config() {
+-    return this.config('highlight', {extends: TextNode});
+-  }
+-}
+-
+-function $createHighlightNode(text: string): HighlightNode {
+-  return $create(HighlightNode).setTextContent(text);
+-}
+-
+-describe('Composition into a TextNode subclass (#9289)', () => {
+-  test.each([
+-    ['in the middle', 3, 'wor仮名ld'],
+-    ['at the end', 5, 'world仮名'],
+-  ])(
+-    'composing %s keeps its type, key and node state',
+-    async (_where, offset, expected) => {
+-      let key = '';
+-      const editor = createEditor({
+-        initialState: () => {
+-          const highlight = $createHighlightNode('world');
+-          $setState(highlight, idState, 'h1');
+-          key = highlight.getKey();
+-          $getRoot().append(
+-            $createParagraphNode().append($createTextNode('hello '), highlight),
+-          );
+-        },
+-        nodes: [HighlightNode],
+-      });
+-      const rootElement = editor.getRootElement()!;
+-      await waitForRender();
+-      const highlightText = editor.getElementByKey(key)!.firstChild;
+-      assert(highlightText instanceof Text);
+-      rootElement.focus();
+-      document.getSelection()!.collapse(highlightText, offset);
+-
+-      await compose(
+-        {editor, rootElement},
+-        {
+-          commitText: '仮名',
+-          steps: [{text: 'か'}, {text: 'かな'}, {text: '仮名'}],
+-        },
+-      );
+-
+-      editor.read(() => {
+-        const children = $assertNodeType(
+-          $getRoot().getFirstChildOrThrow(),
+-          $isParagraphNode,
+-        ).getChildren();
+-        expect(children.map(node => node.getType())).toEqual([
+-          'text',
+-          'highlight',
+-        ]);
+-        const composed = children[1];
+-        expect(composed.getKey()).toBe(key);
+-        expect(composed.getTextContent()).toBe(expected);
+-        expect($getState(composed, idState)).toBe('h1');
+-      });
+-    },
+-  );
+-
+-  test('composing in the middle of a segmented subclass still ends as plain text', async () => {
+-    let key = '';
+-    const editor = createEditor({
+-      initialState: () => {
+-        const mention = $createHighlightNode('JohnSmith').setMode('segmented');
+-        key = mention.getKey();
+-        $getRoot().append($createParagraphNode().append(mention));
+-      },
+-      nodes: [HighlightNode],
+-    });
+-    const rootElement = editor.getRootElement()!;
+-    await waitForRender();
+-    const mentionText = editor.getElementByKey(key)!.firstChild;
+-    assert(mentionText instanceof Text);
+-    rootElement.focus();
+-    document.getSelection()!.collapse(mentionText, 4);
+-
+-    await compose(
+-      {editor, rootElement},
+-      {
+-        commitText: '仮名',
+-        steps: [{text: 'か'}, {text: 'かな'}, {text: '仮名'}],
+-      },
+-    );
+-
+-    editor.read(() => {
+-      const children = $assertNodeType(
+-        $getRoot().getFirstChildOrThrow(),
+-        $isParagraphNode,
+-      ).getChildren();
+-      expect(children.map(node => node.getType())).toEqual(['text']);
+-      expect(children[0].getTextContent()).toBe('John仮名Smith');
+-    });
+-  });
+-});

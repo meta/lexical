@@ -191,6 +191,7 @@ export type {
   CompactSerializedEditorState,
   EditorState,
   EditorStateReadOptions,
+  EditorStateToJSONOptions,
   ParsableSerializedEditorState,
   SerializedEditorState,
 } from './LexicalEditorState';
@@ -225,6 +226,7 @@ export type {
   LexicalUpdateJSON,
   MergeAdjacentConfig,
   NodeChildrenConfig,
+  NodeHeadConfig,
   NodeKey,
   NodeMap,
   ParsableSerializedNode,
@@ -248,6 +250,7 @@ export {
   type AnyStateConfig,
   createSharedNodeState,
   createState,
+  INTERNAL_$moveNodeState,
   type LexicalSchemaInput,
   NODE_STATE_DIRECT,
   NODE_STATE_LATEST,
@@ -329,6 +332,7 @@ export {
   $formatText,
   $generateNodesFromRawText,
   $getCharacterOffsets,
+  $getEffectiveTextFormat,
   $getElementAndOffsetForPoint,
   $getPreviousSelection,
   $getSelection,
@@ -340,6 +344,7 @@ export {
   $setTextFormat,
   $updateDOMSelection,
   INTERNAL_$expandSelectionToWholeDocument,
+  INTERNAL_$removeTextAndSplitBlock,
   type RawTextVisitor,
   tokenizeRawText,
 } from './LexicalSelection';
@@ -364,8 +369,12 @@ export {
 } from './LexicalSlot';
 export type {DeclaredNodeStructure} from './LexicalStructure';
 export {
+  $isBlockContainer,
   getDeclaredNodeStructure,
+  INTERNAL_$ensureHead,
+  INTERNAL_$getHeadHolder,
   INTERNAL_$normalizeNodeStructure,
+  INTERNAL_isInlineContent,
   INTERNAL_isNodeStructureEnforced,
   INTERNAL_registerNodeStructure,
 } from './LexicalStructure';
@@ -374,16 +383,20 @@ export {
   $flushSyncAfterUpdate,
   $fullReconcile,
   $parseSerializedNode,
+  INTERNAL_getActiveEditorState,
   isCurrentlyReadOnlyMode,
+  isDispatchingCommitListeners,
 } from './LexicalUpdates';
 export {
   $addUpdateTag,
+  $appendAll,
   $applyNodeReplacement,
   $cloneWithProperties,
   $cloneWithPropertiesEphemeral,
   $copyNode,
   $create,
   $createChildrenArray,
+  $deepCopy,
   $findMatchingParent,
   $getAdjacentNode,
   $getDocument,
@@ -400,6 +413,7 @@ export {
   $hasAncestor,
   $hasUpdateTag,
   $isElementDOMSlot,
+  $isEventFromEmbeddedInput,
   $isInlineElementOrDecoratorNode,
   $isLeafNode,
   $isRootOrShadowRoot,
@@ -445,6 +459,7 @@ export {
   getStaticNodeConfig,
   getTextDirection,
   INTERNAL_$isBlock,
+  INTERNAL_$withExportMemo,
   isBlockDomNode,
   isDocumentFragment,
   isDOMCapturingSelection,
@@ -479,6 +494,7 @@ export {
   toggleTextFormatType,
   unmountSlotContainer,
 } from './LexicalUtils';
+export {LexicalWarning} from './LexicalWarning';
 export {ArtificialNode__DO_NOT_USE} from './nodes/ArtificialNode';
 export {$isDecoratorNode, DecoratorNode} from './nodes/LexicalDecoratorNode';
 export type {
@@ -514,6 +530,8 @@ export {
   $createTextNode,
   $isInlineFormattable,
   $isTextNode,
+  INTERNAL_$recordTextMove,
+  INTERNAL_$recordTextRetype,
   TextNode,
 } from './nodes/LexicalTextNode';
 
@@ -523,6 +541,7 @@ export {
   COMPOSITION_END_TAG,
   COMPOSITION_START_TAG,
   CUT_TAG,
+  DEFER_COMPOSITION_MERGE_TAG,
   HISTORIC_TAG,
   HISTORY_MERGE_TAG,
   HISTORY_PUSH_TAG,

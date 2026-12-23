@@ -6,9 +6,12 @@
  *
  */
 
-import type {LexicalEditor} from './LexicalEditor';
+import type {Klass, LexicalEditor} from './LexicalEditor';
 import type {EditorState} from './LexicalEditorState';
-import type {ElementNode} from './nodes/LexicalElementNode';
+import type {
+  ElementNode,
+  SerializedElementNode,
+} from './nodes/LexicalElementNode';
 
 import invariant from '@lexical/internal/invariant';
 
@@ -47,6 +50,7 @@ import {
   $setSelectionFromCaretRange,
   $splitTextPointCaretSlice,
   $updateRangeSelectionFromCaretRange,
+  type CaretDirection,
   type CaretRange,
   type ChildCaret,
   COLLABORATION_TAG,
@@ -57,6 +61,11 @@ import {
   type TextNode,
 } from '.';
 import {$comparePointCaretNextAcrossSlots} from './caret/LexicalCaret';
+import {
+  INTERNAL_$canInsertBlocksAfterHead,
+  INTERNAL_$hasContentBefore,
+  INTERNAL_$insertBlocksAfterHead,
+} from './caret/LexicalCaretUtils';
 import {IS_FIREFOX} from './environment';
 import {
   COMPOSITION_SUFFIX,
@@ -69,6 +78,7 @@ import {
 } from './LexicalEvents';
 import {getIsProcessingMutations} from './LexicalMutations';
 import {insertRangeAfter, type LexicalNode, type NodeKey} from './LexicalNode';
+import {$carryNodeState} from './LexicalNodeState';
 import {$normalizeSelection} from './LexicalNormalization';
 import {
   $getSelectionSlotFrame,
@@ -79,12 +89,23 @@ import {
   $getSlotNames,
 } from './LexicalSlot';
 import {
+  $canMergeAdjacent,
+  $isBlockContainer,
+  getDeclaredNodeStructure,
+  INTERNAL_$ensureHead,
+  INTERNAL_$getHeadHolder,
+  INTERNAL_isInlineContent,
+} from './LexicalStructure';
+import {
   getActiveEditor,
   getActiveEditorState,
+  internalGetActiveEditor,
   isCurrentlyReadOnlyMode,
 } from './LexicalUpdates';
 import {SKIP_SELECTION_FOCUS_TAG} from './LexicalUpdateTags';
 import {
+  $appendAll,
+  $copyNode,
   $findMatchingParent,
   $getCompositionKey,
   $getDOMSlot,
@@ -122,6 +143,7 @@ import {
   isDOMNode,
   isDOMShadowRoot,
   isDOMTextNode,
+  isEditorFocusHost,
   isHTMLElement,
   isSelectionWithinEditor,
   removeDOMBlockCursorElement,
@@ -131,6 +153,8 @@ import {
 import {$createTabNode} from './nodes/LexicalTabNode';
 import {
   $isInlineFormattable,
+  $recordDeleted,
+  $recordTextInserted,
   type TextFormatType,
 } from './nodes/LexicalTextNode';
 
@@ -451,6 +475,9 @@ function $insertText(
         const replacement = $createTextNode(anchorNode.getTextContent());
         replacement.setFormat(format);
         replacement.setStyle(style);
+        replacement.setDetail(anchorNode.getDetail());
+        // The characters keep their NodeState (comment ids, for example)
+        $carryNodeState(anchorNode, replacement);
         const isCurrentSelection = $getSelection() === selection;
         anchorNode.replace(replacement);
         // replace() installs a clone of the active selection, so this
@@ -502,6 +529,8 @@ function $insertText(
     const newNode = $createTextNode(text);
     newNode.setFormat(format);
     newNode.setStyle(style);
+    $recordDeleted(anchorNode);
+    $recordTextInserted(newNode);
     anchorNode.replace(newNode);
     newNode.select();
     return;
@@ -511,19 +540,11 @@ function $insertText(
     return;
   }
 
-  const atStartOfInline =
-    anchorParent.isInline() && offset === 0 && !anchorNode.__prev;
-  const atEndOfInline =
-    anchorParent.isInline() && offset === anchorSize && !anchorNode.__next;
-  const formatDiffers =
-    anchorNode.getFormat() !== format || anchorNode.getStyle() !== style;
-
-  if (atStartOfInline || atEndOfInline || formatDiffers) {
-    if (
-      anchorNode.getTextContent() === '' &&
-      !atStartOfInline &&
-      !atEndOfInline
-    ) {
+  // A boundary of an inline parent that refuses text was already handled by
+  // needsRedirect above, so the parent accepts text at this point and it is
+  // inserted in place.
+  if (anchorNode.getFormat() !== format || anchorNode.getStyle() !== style) {
+    if (anchorNode.getTextContent() === '') {
       anchorNode.setFormat(format);
       anchorNode.setStyle(style);
     } else {
@@ -552,13 +573,15 @@ function $insertTextAtPoint(
   invariant($isTextNode(anchorNode), 'insertText: anchor is not a text node');
   const offset = selection.anchor.offset;
   const textNode = $createTextNode(text).setFormat(format).setStyle(style);
+  $recordTextInserted(textNode);
   const parent = anchorNode.getParentOrThrow();
   const before = offset === 0;
   const atBoundary = before || offset === anchorNode.getTextContentSize();
   if (
     atBoundary &&
     parent.isInline() &&
-    !(before ? anchorNode.__prev : anchorNode.__next)
+    !(before ? anchorNode.__prev : anchorNode.__next) &&
+    !(before ? parent.canInsertTextBefore() : parent.canInsertTextAfter())
   ) {
     $getSiblingCaret(parent, before ? 'previous' : 'next').insert(textNode);
   } else {
@@ -1131,7 +1154,8 @@ export class RangeSelection implements BaseSelection {
 
   /**
    * Applies the provided format to the TextNodes in the Selection, splitting or
-   * merging nodes as necessary.
+   * merging nodes as necessary. See {@link $formatText} for a selection in
+   * text the browser is composing.
    *
    * @param formatType the format type to apply to the nodes in the Selection.
    * @param alignWithFormat a 32-bit integer representing formatting flags to align with.
@@ -1202,8 +1226,9 @@ export class RangeSelection implements BaseSelection {
       }
     }
 
-    // The anchor is an element point directly on a root or shadow root that is
-    // not a named-slot host (handled above). This includes the document root
+    // The anchor is an element point directly on a block container (a root, a
+    // shadow root that is not a named-slot host, handled above, or a declared
+    // container, see $isBlockContainer). This includes the document root
     // (e.g. an empty editor) and shadow roots that hold block-level children
     // directly — for instance the block cursor between or after the children of
     // a decorator-only container or the playground CollapsibleContentNode.
@@ -1211,7 +1236,7 @@ export class RangeSelection implements BaseSelection {
     // the nodes in at the anchor offset: a block node (such as a pasted
     // DecoratorNode) goes in as-is, while inline runs are wrapped in a block
     // first since a root/shadow root cannot contain inline children.
-    if (this.anchor.type === 'element' && $isRootOrShadowRoot(anchorNode)) {
+    if (this.anchor.type === 'element' && $isBlockContainer(anchorNode)) {
       const blocksParent = $wrapInlineNodes(nodes);
       const nodeToSelect = blocksParent.getLastDescendant();
       anchorNode.splice(this.anchor.offset, 0, blocksParent.getChildren());
@@ -1293,14 +1318,15 @@ export class RangeSelection implements BaseSelection {
     // CASE 3b: the block cannot receive block siblings. A slot value's
     // virtual root holds exactly one block; a block inside an inline-only
     // element cannot introduce nested blocks either (#8724). Flatten the
-    // incoming content in both cases, like pasting into an <input>.
+    // incoming content in both cases, like pasting into an <input>. A block
+    // in a block container (see $isBlockContainer) can.
     // Parent-required nodes such as ListItemNode can relocate inserted
     // siblings to a valid parent, so keep their normal paste behavior.
     if (
       $isElementNode(firstBlock) &&
       ($getSlotHostKey(firstBlock) !== null ||
         (!firstBlock.isParentRequired() &&
-          !$isRootOrShadowRoot(firstBlock.getParentOrThrow())))
+          !$isBlockContainer(firstBlock.getParentOrThrow())))
     ) {
       const [, index] = $removeTextAndSplitBlock(this);
       const inlineNodes = $extractInlineFromBlocks(nodes);
@@ -1311,6 +1337,21 @@ export class RangeSelection implements BaseSelection {
       } else {
         firstBlock.select(index, index);
       }
+      return;
+    }
+
+    // CASE 3c: a head (the first child a holder declares, such as a list
+    // item's head paragraph, see StaticNodeConfigValue.head). The head is
+    // stored as its holder's own line by a collaborative binding, so nothing
+    // in it is split or moved, and a collaborator's concurrent typing in it
+    // stays where it was typed. Here `$insertHeadBlocks` handles it, or
+    // returns false (the start of the head) for the paste below, which the
+    // holder then splits around.
+    if (
+      $isElementNode(firstBlock) &&
+      INTERNAL_$getHeadHolder(firstBlock) !== null &&
+      $insertHeadBlocks(this, firstBlock, nodes)
+    ) {
       return;
     }
 
@@ -1348,7 +1389,7 @@ export class RangeSelection implements BaseSelection {
         firstNode.constructor.name,
         firstNode.getType(),
       );
-      firstBlock.append(...firstToInsert.getChildren());
+      $appendAll(firstBlock, firstToInsert.getChildren());
       firstToInsert = blocks[1];
     }
     if (firstToInsert) {
@@ -1381,7 +1422,7 @@ export class RangeSelection implements BaseSelection {
         (insertedParagraph.canMergeWhenEmpty() ||
           INTERNAL_$isBlock(lastToInsert))
       ) {
-        lastInsertedBlock.append(...insertedParagraph.getChildren());
+        $appendAll(lastInsertedBlock, insertedParagraph.getChildren());
         insertedParagraph.remove();
       } else if (insertedParagraph.isEmpty()) {
         // The split-off paragraph could not be merged into the last inserted
@@ -1434,11 +1475,20 @@ export class RangeSelection implements BaseSelection {
       this.removeText();
     }
     const anchorNode = this.anchor.getNode();
-    if (this.anchor.type === 'element' && $isRootOrShadowRoot(anchorNode)) {
+    if (this.anchor.type === 'element' && $isBlockContainer(anchorNode)) {
       const paragraph = $createParagraphNode();
       anchorNode.splice(this.anchor.offset, 0, [paragraph]);
       paragraph.select();
       return paragraph;
+    }
+    // A head is its holder's line: the holder splits (a list item that holds
+    // blocks gives a new item), with the selection in its head.
+    const headHolder = INTERNAL_$getHeadHolder(
+      $findMatchingParent(anchorNode, INTERNAL_$isBlock),
+    );
+    if (headHolder !== null) {
+      const newHolder = headHolder.insertNewAfter(this, true);
+      return $isElementNode(newHolder) ? newHolder : null;
     }
     const [, index] = $removeTextAndSplitBlock(this);
     const block = $findMatchingParent(this.anchor.getNode(), INTERNAL_$isBlock);
@@ -1459,7 +1509,7 @@ export class RangeSelection implements BaseSelection {
       : [];
     const newBlock = block.insertNewAfter(this, false) as ElementNode | null;
     if (newBlock) {
-      newBlock.append(...nodesToInsert);
+      $appendAll(newBlock, nodesToInsert);
       newBlock.selectStart();
       return newBlock;
     }
@@ -1742,6 +1792,14 @@ export class RangeSelection implements BaseSelection {
    */
   deleteCharacter(isBackward: boolean): void {
     const wasCollapsed = this.isCollapsed();
+    if (
+      wasCollapsed &&
+      ($deleteAtHeadSeam(this, isBackward) ||
+        (!isBackward && $deleteForwardIntoNextHolder(this)) ||
+        $deleteAcrossHolderEdge(this, isBackward))
+    ) {
+      return;
+    }
     if (this.isCollapsed()) {
       const anchor = this.anchor;
       let anchorNode: TextNode | ElementNode | null = anchor.getNode();
@@ -1758,14 +1816,12 @@ export class RangeSelection implements BaseSelection {
         const nextSibling = $isElementNode(anchorNode)
           ? anchorNode.getNextSibling()
           : null;
-        if (
-          !(
-            $isElementNode(anchorNode) &&
-            anchorNode.isEmpty() &&
-            $isElementNode(nextSibling) &&
-            nextSibling.isShadowRoot()
-          )
-        ) {
+        if (!(
+          $isElementNode(anchorNode) &&
+          anchorNode.isEmpty() &&
+          $isElementNode(nextSibling) &&
+          nextSibling.isShadowRoot()
+        )) {
           return;
         }
       }
@@ -1926,16 +1982,30 @@ export class RangeSelection implements BaseSelection {
             caret.origin.remove(true);
             return;
           }
+          const removesEmptyBlock = !caret.origin.isEmpty() && block.isEmpty();
+          const previousAnchorKey = this.anchor.key;
           $updateRangeSelectionFromCaretRange(
             this,
             $getCaretRange(
-              !caret.origin.isEmpty() && block.isEmpty()
+              removesEmptyBlock
                 ? $rewindSiblingCaret($getSiblingCaret(block, caret.direction))
                 : initialRange.anchor,
               caret,
             ),
           );
-          return this.removeText();
+          this.removeText();
+          // Removing the empty block from just outside it collapses the
+          // range onto the parent, between two blocks. Typing there creates
+          // a new paragraph, so land on the near edge of the adjacent block.
+          if (removesEmptyBlock && caret.origin.isAttached()) {
+            const edge = $getBlockEdgeCaret(caret);
+            $updateRangeSelectionFromCaretRange(
+              this,
+              $getCaretRange(edge, edge),
+            );
+            $internalRefreshSelectionFormatAndStyle(this, previousAnchorKey);
+          }
+          return;
         }
         // No text lies in the deletion direction and nothing in scope was
         // found to delete, so the caret sits at a slot edge. A slot value is
@@ -1945,7 +2015,7 @@ export class RangeSelection implements BaseSelection {
         // slot link is a virtual shadow root, so this applies whether or not
         // the value is itself a shadow root; an ordinary (non-slotted)
         // shadow root keeps the native behavior.
-        for (let node: LexicalNode | null = anchor.getNode(); node !== null; ) {
+        for (let node: LexicalNode | null = anchor.getNode(); node !== null;) {
           if ($getSlotHostKey(node) !== null) {
             return;
           }
@@ -1960,7 +2030,7 @@ export class RangeSelection implements BaseSelection {
       const focus = this.focus;
       // Extend the selection in the model rather than with the native
       // modify('extend'), which would clobber the X11 PRIMARY selection.
-      // See https://github.com/facebook/lexical/issues/8766
+      // See https://github.com/meta/lexical/issues/8766
       $extendSelectionForDeletion(this, isBackward, 'character');
 
       if (!this.isCollapsed()) {
@@ -2133,13 +2203,134 @@ function $stopLineDeletionAtLineBreak(selection: RangeSelection): void {
 }
 
 /**
+ * The format bits that setting `formatType` on or off decides: its own bit,
+ * and when it is turned on, the bits of the formats that
+ * {@link toggleTextFormatType} clears with it.
+ */
+function getTextFormatTypeMask(
+  formatType: TextFormatType,
+  on: boolean,
+): number {
+  return on
+    ? ~toggleTextFormatType(~0, formatType, null)
+    : TEXT_TYPE_TO_FORMAT[formatType];
+}
+
+/** @internal */
+export function mergePendingCompositionFormat(
+  format: number,
+  pending: {mask: number; value: number},
+): number {
+  return (format & ~pending.mask) | (pending.value & pending.mask);
+}
+
+/**
+ * True when a text format command on this selection changes the pending
+ * composition format instead of the document: a selection inside the node
+ * the browser is composing in, or, once a change is pending, a caret.
+ */
+function $isPendingCompositionFormatTarget(selection: RangeSelection): boolean {
+  const editor = getActiveEditor();
+  const inputState = editor._inputState;
+  const compositionKey = editor._compositionKey;
+  return (
+    (inputState.compositionPhase === 'composing' &&
+      compositionKey !== null &&
+      selection.anchor.key === compositionKey &&
+      selection.focus.key === compositionKey) ||
+    (inputState.pendingCompositionFormat !== null && selection.isCollapsed())
+  );
+}
+
+/**
+ * The format a text format command starts from when it is recorded as a
+ * pending composition format, or null when it runs as usual.
+ *
+ * Formatting the node the browser is composing in would change the DOM under
+ * the composition and end the editor's composition tracking, so a change made
+ * while the browser composes is kept in the input state and applied to the
+ * caret when the composition ends. When the composition is already over but
+ * that apply has not run yet, the pending change becomes the caret's format
+ * here and the command runs as usual on top of it.
+ */
+function $preparePendingCompositionFormat(
+  selection: RangeSelection | NodeSelection,
+): number | null {
+  if (!$isRangeSelection(selection)) {
+    return null;
+  }
+  const inputState = getActiveEditor()._inputState;
+  const pending = inputState.pendingCompositionFormat;
+  if (pending === null) {
+    return $isPendingCompositionFormatTarget(selection)
+      ? selection.format
+      : null;
+  }
+  if (inputState.compositionPhase === 'idle' && selection.isCollapsed()) {
+    selection.setFormat(
+      mergePendingCompositionFormat(selection.format, pending),
+    );
+    inputState.pendingCompositionFormat = null;
+    return null;
+  }
+  return $isPendingCompositionFormatTarget(selection)
+    ? mergePendingCompositionFormat(selection.format, pending)
+    : null;
+}
+
+/**
+ * Returns `selection.format`, including a text format change requested while
+ * the browser was composing. Such a change does not touch the composed text:
+ * it is applied to the caret when the composition ends, so the text typed
+ * after the composition gets it. A toolbar can read this instead of
+ * `selection.hasFormat` so that its buttons show the requested format at
+ * once. For a caret, or a range inside the node being composed, the pending
+ * change is included; any other range returns its own `selection.format`.
+ *
+ * The result reflects the active editor's pending change at the time of the
+ * call; it is not stored in the selection. Without an active editor (e.g.
+ * `editorState.read()` with no `editor` option) it is `selection.format`.
+ *
+ * @param selection - the selection to read the format of.
+ * @returns the format bitmask (see TEXT_TYPE_TO_FORMAT).
+ */
+export function $getEffectiveTextFormat(selection: RangeSelection): number {
+  const editor = internalGetActiveEditor();
+  const pending =
+    editor !== null ? editor._inputState.pendingCompositionFormat : null;
+  return pending !== null && $isPendingCompositionFormatTarget(selection)
+    ? mergePendingCompositionFormat(selection.format, pending)
+    : selection.format;
+}
+
+/**
  * Apply a pure bitmask transform to every formattable node, using caret
  * slices to isolate partially selected text. ElementNodes use textFormat.
+ * `formatMask` names the bits the command sets, which a pending composition
+ * format records even when they keep their value.
  */
 function $updateTextFormat(
   selection: RangeSelection | NodeSelection,
   applyFormat: (format: number) => number,
+  formatMask: number,
 ): void {
+  const pendingBase = $preparePendingCompositionFormat(selection);
+  if (pendingBase !== null) {
+    const inputState = getActiveEditor()._inputState;
+    const pending = inputState.pendingCompositionFormat;
+    const nextFormat = applyFormat(pendingBase);
+    inputState.pendingCompositionFormat = {
+      mask:
+        (pending !== null ? pending.mask : 0) |
+        (pendingBase ^ nextFormat) |
+        formatMask,
+      value: nextFormat,
+    };
+    // Write the DOM selection again, as any other format change does: iOS
+    // commits the composition when a toolbar tap leaves it alone.
+    selection.dirty = true;
+    return;
+  }
   if ($isNodeSelection(selection)) {
     for (const node of selection.getNodes()) {
       if ($isInlineFormattable(node)) {
@@ -2224,6 +2415,11 @@ function $updateTextFormat(
  * reconciled by {@link toggleTextFormatType}, with later entries winning when
  * the requested formats conflict.
  *
+ * While the browser composes text with an input method, a caret or a range
+ * inside the node being composed is not formatted: the change is applied to
+ * the caret when the composition ends, and
+ * {@link $getEffectiveTextFormat} includes it until then.
+ *
  * @param selection - the selection whose nodes should be formatted.
  * @param formats - a partial record mapping TextFormatType to boolean.
  */
@@ -2243,16 +2439,24 @@ export function $setTextFormat(
   if (entries.length === 0) {
     return;
   }
-  $updateTextFormat(selection, format => {
-    for (const [type, value] of entries) {
-      format = toggleTextFormatType(
-        format,
-        type,
-        value ? TEXT_TYPE_TO_FORMAT[type] : 0,
-      );
-    }
-    return format;
-  });
+  let formatMask = 0;
+  for (const [type, value] of entries) {
+    formatMask |= getTextFormatTypeMask(type, value);
+  }
+  $updateTextFormat(
+    selection,
+    format => {
+      for (const [type, value] of entries) {
+        format = toggleTextFormatType(
+          format,
+          type,
+          value ? TEXT_TYPE_TO_FORMAT[type] : 0,
+        );
+      }
+      return format;
+    },
+    formatMask,
+  );
 }
 
 /**
@@ -2266,6 +2470,11 @@ export function $setTextFormat(
  * explicit alignment is given, since there is no TextNode to use as an
  * alignment reference.
  *
+ * While the browser composes text with an input method, a caret or a range
+ * inside the node being composed is not formatted: the change is applied to
+ * the caret when the composition ends, and
+ * {@link $getEffectiveTextFormat} includes it until then.
+ *
  * @param selection - the selection whose nodes should be formatted.
  * @param formatType - the format type to apply.
  * @param alignWithFormat - optional 32-bit bitmask to align with.
@@ -2275,12 +2484,23 @@ export function $formatText(
   formatType: TextFormatType,
   alignWithFormat: number | null = null,
 ): void {
+  const pendingBase = $preparePendingCompositionFormat(selection);
   const effectiveAlign =
     alignWithFormat === null && $isRangeSelection(selection)
-      ? toggleTextFormatType(selection.format, formatType, null)
+      ? toggleTextFormatType(
+          pendingBase !== null ? pendingBase : selection.format,
+          formatType,
+          null,
+        )
       : alignWithFormat;
-  $updateTextFormat(selection, format =>
-    toggleTextFormatType(format, formatType, effectiveAlign),
+  $updateTextFormat(
+    selection,
+    format => toggleTextFormatType(format, formatType, effectiveAlign),
+    getTextFormatTypeMask(
+      formatType,
+      effectiveAlign === null ||
+        (effectiveAlign & TEXT_TYPE_TO_FORMAT[formatType]) !== 0,
+    ),
   );
 }
 
@@ -2489,7 +2709,7 @@ function $shrinkSelectionToRoot(
  * during a user gesture to the PRIMARY selection (the middle-click paste
  * buffer), so a deletion must never pass through a transient non-collapsed
  * DOM selection or every Backspace/Delete overwrites the user's paste
- * buffer (https://github.com/facebook/lexical/issues/8766). A collapsed
+ * buffer (https://github.com/meta/lexical/issues/8766). A collapsed
  * caret never takes PRIMARY ownership, so the DOM caret is moved with the
  * native `modify('move')` to measure where the engine places the unit
  * boundary, and the `[original .. landed]` range is constructed in the
@@ -3348,7 +3568,7 @@ function $getSlotHostInFrame(
   frame: LexicalNode,
   target: LexicalNode | null,
 ): LexicalNode | null {
-  for (let host = $getSlotHost(frame); host !== null; ) {
+  for (let host = $getSlotHost(frame); host !== null;) {
     const hostFrame = $getSlotFrame(host);
     if ($isSameFrame(hostFrame, target)) {
       // A host outside every slot is in the main tree only when attached.
@@ -3372,7 +3592,6 @@ function $getSlotHostInFrame(
  * (both frames null), evaluated before any direction work, so non-slot and
  * headless callers are unaffected.
  *
- * @experimental named-slots
  * @internal
  */
 export function $clampRangeSelectionToSlotFrame(
@@ -3641,7 +3860,7 @@ export function $internalCreateRangeSelection(
     isDOMNode(target) &&
     getNearestEditorFromDOMNode(target) === editor;
   const useDOMSelection =
-    !getIsProcessingMutations() &&
+    !getIsProcessingMutations(editor) &&
     (isSelectionChange ||
       isSelectionKeyDown ||
       eventType === 'beforeinput' ||
@@ -3979,6 +4198,26 @@ export function $getElementAndOffsetForPoint(
 }
 
 /**
+ * The caret at the near edge of the block that `caret` points into. It
+ * descends into a block-level child at that edge, such as a shadow root that
+ * opens the block, but never into an inline element such as a link, so the
+ * caret stays beside it.
+ */
+function $getBlockEdgeCaret<D extends CaretDirection>(
+  caret: ChildCaret<ElementNode, D>,
+): PointCaret<D> {
+  let edge: ChildCaret<ElementNode, D> = caret;
+  for (
+    let node = edge.getNodeAtCaret();
+    $isElementNode(node) && !node.isInline();
+    node = edge.getNodeAtCaret()
+  ) {
+    edge = $getChildCaret(node, edge.direction);
+  }
+  return $isTextNode(edge.getNodeAtCaret()) ? $normalizeCaret(edge) : edge;
+}
+
+/**
  * The DOM node that a caret at an element point is measured on to scroll it
  * into view: the child at `offset` in the element's slot, which the caret is
  * just before. When that child is the keyed DOM of a leaf node whose DOM slot
@@ -4021,7 +4260,8 @@ export function $updateDOMSelection(
   // TODO: make this not hard-coded, and add another config option
   // that makes this configurable.
   if (
-    (tags.has(COLLABORATION_TAG) && activeElement !== rootElement) ||
+    (tags.has(COLLABORATION_TAG) &&
+      !isEditorFocusHost(editor, rootElement, activeElement)) ||
     (activeElement !== null &&
       $isSelectionCapturedInDecoratorInput(activeElement, activeElement))
   ) {
@@ -4249,15 +4489,26 @@ export function $updateDOMSelection(
     // restore / selection mutation above, which can become stale (e.g. when
     // setting the DOM selection focuses the contentEditable as a side effect).
     // Shallow is sufficient here for the same reason as the Firefox branch
-    // above: the equality check doesn't cross the shadow boundary.
-    rootElement === getActiveElement(rootElement)
+    // above: the containment check doesn't cross the shadow boundary. A caret
+    // in a named slot or another editable island focuses that island, not the
+    // root.
+    isEditorFocusHost(editor, rootElement, getActiveElement(rootElement))
   ) {
     const selectionTarget: null | Range | HTMLElement | Text =
       $isRangeSelection(nextSelection) &&
       nextSelection.anchor.type === 'element'
         ? $getElementPointScrollTarget(editor, nextAnchorNode, nextAnchorOffset)
         : getCurrentRange();
-    if (selectionTarget !== null) {
+    if (
+      selectionTarget !== null &&
+      // An element that renders no box (e.g. `display: none` from a
+      // stylesheet) measures as an empty rect at the viewport's origin,
+      // which says nothing about where the caret is.
+      !(
+        isHTMLElement(selectionTarget) &&
+        selectionTarget.getClientRects().length === 0
+      )
+    ) {
       let selectionRect: DOMRect;
       if (isDOMTextNode(selectionTarget)) {
         const range = selectionTarget.ownerDocument.createRange();
@@ -4374,13 +4625,619 @@ function $extractInlineFromBlocks(nodes: LexicalNode[]): LexicalNode[] {
     }
     if (($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline()) {
       if ($isElementNode(node)) {
-        inlineNodes.push(...$extractInlineFromBlocks(node.getChildren()));
+        for (const inline of $extractInlineFromBlocks(node.getChildren())) {
+          inlineNodes.push(inline);
+        }
       }
       continue;
     }
     inlineNodes.push(node);
   }
   return inlineNodes;
+}
+
+/**
+ * Whether `point` is at the start (or end) of `block`: no content between
+ * them, at any depth of the inline elements in between.
+ */
+function $isPointAtBlockEdge(
+  point: PointType,
+  block: ElementNode,
+  edge: 'start' | 'end',
+): boolean {
+  let node: LexicalNode | null = point.getNode();
+  if (point.type === 'text') {
+    if (
+      edge === 'start'
+        ? point.offset !== 0
+        : point.offset !== node.getTextContentSize()
+    ) {
+      return false;
+    }
+  } else if (
+    edge === 'start'
+      ? point.offset !== 0
+      : point.offset !== (node as ElementNode).getChildrenSize()
+  ) {
+    return false;
+  }
+  while (node !== null && !node.is(block)) {
+    if (
+      (edge === 'start' ? node.getPreviousSibling() : node.getNextSibling()) !==
+      null
+    ) {
+      return false;
+    }
+    node = node.getParent();
+  }
+  return node !== null;
+}
+
+/** Joins `next` to `head` where it is a plain paragraph; returns whether it did. */
+function $joinHeadParagraph(head: ElementNode, next: LexicalNode): boolean {
+  if (!$isParagraphNode(next) || next.isShadowRoot()) {
+    return false;
+  }
+  const caret = head.selectEnd().anchor;
+  const {key, offset, type} = caret;
+  $appendAll(head, next.getChildren());
+  next.remove();
+  const selection = $getSelection();
+  if ($isRangeSelection(selection)) {
+    selection.anchor.set(key, offset, type);
+    selection.focus.set(key, offset, type);
+  }
+  return true;
+}
+
+/**
+ * The boundary between a head and the block after it (see
+ * `StaticNodeConfigValue.head`): Backspace at the start of a paragraph there,
+ * and Delete at the end of the head, join the two paragraphs. Before any other
+ * block the caret moves and no text does. Returns whether it handled the
+ * deletion.
+ */
+function $deleteAtHeadSeam(
+  selection: RangeSelection,
+  isBackward: boolean,
+): boolean {
+  const anchor = selection.anchor;
+  const block = $findMatchingParent(anchor.getNode(), INTERNAL_$isBlock);
+  if (!$isElementNode(block)) {
+    return false;
+  }
+  if (isBackward) {
+    const head = block.getPreviousSibling();
+    if (
+      !$isElementNode(head) ||
+      INTERNAL_$getHeadHolder(head) === null ||
+      !$isPointAtBlockEdge(anchor, block, 'start')
+    ) {
+      return false;
+    }
+    if (!$joinHeadParagraph(head, block)) {
+      head.selectEnd();
+    }
+    return true;
+  }
+  const next = block.getNextSibling();
+  if (
+    next === null ||
+    INTERNAL_$getHeadHolder(block) === null ||
+    !$isPointAtBlockEdge(anchor, block, 'end')
+  ) {
+    return false;
+  }
+  if ($joinHeadParagraph(block, next)) {
+    return true;
+  }
+  if ($isElementNode(next)) {
+    next.selectStart();
+  } else {
+    const parent = next.getParentOrThrow();
+    const index = next.getIndexWithinParent();
+    parent.select(index, index);
+  }
+  return true;
+}
+
+/** Delete an empty line without moving the next line out of its holder. */
+function $removeEmptyLineBeforeHead(
+  selection: RangeSelection,
+  line: ElementNode,
+  head: ElementNode,
+): void {
+  const previousAnchorKey = selection.anchor.key;
+  const edge = $getBlockEdgeCaret($getChildCaret(head, 'next'));
+  $updateRangeSelectionFromCaretRange(selection, $getCaretRange(edge, edge));
+  line.remove();
+  $internalRefreshSelectionFormatAndStyle(selection, previousAnchorKey);
+}
+
+/**
+ * Delete at the end of the last block of a holder with a head (a list item
+ * that holds blocks, see `StaticNodeConfigValue.head`) whose next sibling is
+ * a holder of the same class with a head: the two join, as two lines do. The
+ * next holder's head content goes after the caret (into the last block, when
+ * that holds text; as a paragraph after it otherwise), and its other blocks
+ * follow. Returns whether it handled the deletion.
+ */
+function $deleteForwardIntoNextHolder(selection: RangeSelection): boolean {
+  const anchor = selection.anchor;
+  const block = $findMatchingParent(anchor.getNode(), INTERNAL_$isBlock);
+  if (!$isElementNode(block) || block.getNextSibling() !== null) {
+    return false;
+  }
+  const holder = block.getParent();
+  if (
+    holder === null ||
+    INTERNAL_$getHeadHolder(holder.getFirstChild()) !== holder ||
+    !$isPointAtBlockEdge(anchor, block, 'end')
+  ) {
+    return false;
+  }
+  const next = holder.getNextSibling();
+  if (
+    !$isElementNode(next) ||
+    next.constructor !== holder.constructor ||
+    INTERNAL_$getHeadHolder(next.getFirstChild()) !== next
+  ) {
+    return false;
+  }
+  const [nextHead, ...rest] = next.getChildren();
+  if (
+    block.is(holder.getFirstChild()) &&
+    block.isEmpty() &&
+    $isElementNode(nextHead) &&
+    (!nextHead.isEmpty() || rest.length > 0)
+  ) {
+    // As for an empty line before a non-empty one, remove the empty
+    // holder, not its neighbor: the next line keeps its key and fields.
+    $removeEmptyLineBeforeHead(selection, holder, nextHead);
+    return true;
+  }
+  if (
+    $isElementNode(nextHead) &&
+    // Into the head only: text joined to a block after a head would move
+    // between the stored containers of a collaborative binding (a copy, which
+    // loses a collaborator's concurrent typing there). After a block, the next
+    // holder's head and blocks join as blocks.
+    block.is(holder.getFirstChild()) &&
+    !block.isShadowRoot() &&
+    block.getChildren().every(INTERNAL_isInlineContent)
+  ) {
+    const offset = anchor.offset;
+    const type = anchor.type;
+    const key = anchor.key;
+    $appendAll(block, nextHead.getChildren());
+    nextHead.remove();
+    // The caret stays where it was, before the joined content.
+    selection.anchor.set(key, offset, type);
+    selection.focus.set(key, offset, type);
+  } else {
+    rest.unshift(nextHead);
+  }
+  if (rest.length > 0) {
+    holder.splice(holder.getChildrenSize(), 0, rest);
+  }
+  next.remove();
+  return true;
+}
+
+/** Whether `node` holds blocks after a head it declares. */
+function $isHeadHolder(node: LexicalNode | null): boolean {
+  return (
+    $isElementNode(node) &&
+    (INTERNAL_$getHeadHolder(node.getFirstChild()) === node ||
+      // A holder made in this update, before its transform gave it its head.
+      (node.isEmpty() &&
+        getDeclaredNodeStructure(node.constructor as Klass<LexicalNode>)
+          .head !== undefined))
+  );
+}
+
+/**
+ * The holder with a head (a list item that holds blocks) at the end (or the
+ * start) of `node`, which may be one itself, through the last (or first)
+ * children of anything else (a list, an item that nests a list); or null.
+ */
+function $holderAtEdge(
+  node: LexicalNode | null,
+  edge: 'start' | 'end',
+): ElementNode | null {
+  for (
+    let n: LexicalNode | null = node;
+    $isElementNode(n);
+    n = edge === 'end' ? n.getLastChild() : n.getFirstChild()
+  ) {
+    if ($isHeadHolder(n)) {
+      return n as ElementNode;
+    }
+    if (n.isInline() || INTERNAL_$isBlock(n)) {
+      return null;
+    }
+  }
+  return null;
+}
+
+/** Whether `node` is a block that holds inline content only. */
+function $isTextBlock(node: LexicalNode | null): node is ElementNode {
+  return (
+    $isElementNode(node) &&
+    INTERNAL_$isBlock(node) &&
+    !node.isShadowRoot() &&
+    node.getChildren().every(INTERNAL_isInlineContent)
+  );
+}
+
+/**
+ * Backspace at the start of a block right after a holder with a head (a list
+ * that ends in a list item that holds blocks), or Delete at the end of a
+ * block right before one: the two join as a line and a list item that holds
+ * its text directly do. Backspace moves the block's content to the end of
+ * the holder's last block; Delete moves the content of the holder's head to
+ * the end of the block, and the holder goes if that was all it held. A block
+ * that is not text (a table) only takes the caret. Returns whether it handled
+ * the deletion.
+ */
+function $deleteAcrossHolderEdge(
+  selection: RangeSelection,
+  isBackward: boolean,
+): boolean {
+  const anchor = selection.anchor;
+  const block = $findMatchingParent(anchor.getNode(), INTERNAL_$isBlock);
+  if (!$isElementNode(block)) {
+    return false;
+  }
+  if (isBackward) {
+    const holder = $holderAtEdge(block.getPreviousSibling(), 'end');
+    if (
+      holder === null ||
+      !$isTextBlock(block) ||
+      !$isPointAtBlockEdge(anchor, block, 'start')
+    ) {
+      return false;
+    }
+    // A holder made in this update has its head only once its transform ran.
+    INTERNAL_$ensureHead(holder);
+    const last = holder.getLastChild();
+    if (!$isTextBlock(last) || !last.is(holder.getFirstChild())) {
+      // After a holder that holds blocks after its head, no text moves into
+      // them (a collaborative binding would copy it between its stored
+      // containers): the caret moves to the end of the holder, and an empty
+      // block goes.
+      if (block.isEmpty()) {
+        block.remove();
+      }
+      if ($isElementNode(last)) {
+        last.selectEnd();
+      }
+      return true;
+    }
+    const children = block.getChildren();
+    const size = last.getChildrenSize();
+    $appendAll(last, children);
+    block.remove();
+    if (children.length > 0 && size > 0) {
+      const first = children[0];
+      if ($isTextNode(first)) {
+        first.select(0, 0);
+      } else {
+        last.select(size, size);
+      }
+    } else {
+      last.select(size, size);
+    }
+    return true;
+  }
+  const holder = $holderAtEdge(block.getNextSibling(), 'start');
+  if (
+    holder === null ||
+    !$isTextBlock(block) ||
+    !$isPointAtBlockEdge(anchor, block, 'end')
+  ) {
+    return false;
+  }
+  // A holder made in this update has its head only once its transform ran.
+  INTERNAL_$ensureHead(holder);
+  const head = holder.getFirstChildOrThrow() as ElementNode;
+  if (
+    $isParagraphNode(block) &&
+    block.isEmpty() &&
+    $isRootNode(block.getParent()) &&
+    !head.isEmpty()
+  ) {
+    // Enter on an empty item can leave a paragraph between two lists.
+    $removeEmptyLineBeforeHead(selection, block, head);
+    return true;
+  }
+  if (holder.getChildrenSize() > 1) {
+    // The holder keeps its blocks: the caret goes to its head.
+    head.selectStart();
+    return true;
+  }
+  const key = anchor.key;
+  const offset = anchor.offset;
+  const type = anchor.type;
+  $appendAll(block, head.getChildren());
+  holder.remove();
+  selection.anchor.set(key, offset, type);
+  selection.focus.set(key, offset, type);
+  return true;
+}
+
+/**
+ * Pastes `nodes` (holding at least one block) into `head`, a head of its
+ * holder (CASE 3c of insertNodes), keeping the head whole:
+ * - into a holder that holds blocks after its head, the first pasted block's
+ *   inline content joins the head at the caret (alone, that is all the paste
+ *   does), and the other blocks go right after the head;
+ * - into a holder with nothing after its head, a paste that holds a block
+ *   other than paragraphs puts all its blocks after the head and leaves the
+ *   head as it is (joining text to the head in the same update as the holder
+ *   gains its first block would make a collaborative binding rewrite the
+ *   text after the caret);
+ * - paragraphs alone are pasted as new holders (new list items): the first
+ *   one's content joins the head at the caret, each other one is the head of
+ *   a copy of the holder after it, and the last one takes the head's text
+ *   after the caret.
+ * - blocks of the holder's parent's type (a list pasted into a list item):
+ *   their children are pasted as siblings of the holder, the last one taking
+ *   the head's text after the caret and the holder's other blocks;
+ * - otherwise, at the start of a head that holds content, the blocks go
+ *   before the holder, as a block inserted there does.
+ * Returns false, changing nothing, when the blocks cannot go after the head.
+ */
+function $insertHeadBlocks(
+  selection: RangeSelection,
+  head: ElementNode,
+  nodes: LexicalNode[],
+): boolean {
+  const holder = INTERNAL_$getHeadHolder(head)!;
+  const caret = $caretFromPoint(selection.anchor, 'next');
+  const atStart = !INTERNAL_$hasContentBefore(caret, head);
+  const blocksParent = $wrapInlineNodes(nodes);
+  const nodeToSelect = blocksParent.getLastDescendant();
+  const blocks = blocksParent.getChildren();
+  const hasBlocks = head.getNextSibling() !== null;
+  const isText = (block: LexicalNode): block is ElementNode =>
+    $isElementNode(block) &&
+    INTERNAL_$isBlock(block) &&
+    !block.isShadowRoot() &&
+    block.getChildren().every(INTERNAL_isInlineContent);
+  const first = blocks[0];
+  const parent = holder.getParent();
+  if (
+    parent !== null &&
+    blocks.every(
+      block =>
+        $isElementNode(block) &&
+        block.getType() === parent.getType() &&
+        !block.isEmpty(),
+    )
+  ) {
+    // At document level, a different list kind must stay in its own
+    // container. Peeling its items out would discard their check state.
+    const keepLists =
+      !hasBlocks &&
+      $isRootNode(parent.getParent()) &&
+      blocks.some(block => !$canMergeAdjacent(parent, block));
+    // Blocks of the holder's parent's type (a list pasted into a list item):
+    // their children are pasted as siblings of the holder, as items of a
+    // list are pasted into an item. The holder keeps the head's text after
+    // the caret and its other blocks, which the last pasted holder's line
+    // joins at the start: a new holder before it takes the text before the
+    // caret (as Enter in the middle of the head does), so no content of the
+    // holder moves to another holder (which a collaborative binding would
+    // store as a copy).
+    const [split, index] = $removeTextAndSplitBlock(selection);
+    const before = head.is(split) ? head.getChildren().slice(0, index) : [];
+    const pasted = blocks.flatMap(block =>
+      (block as ElementNode).getChildren(),
+    );
+    if (
+      head.is(split) &&
+      index >= head.getChildrenSize() &&
+      head.getNextSibling() === null
+    ) {
+      // Insert an empty line's replacement or a different list kind intact.
+      // Otherwise add the pasted items directly, keeping the holder's list.
+      if (keepLists || head.isEmpty()) {
+        insertRangeAfter(holder, first);
+        // An empty line is replaced, not a prefix to keep.
+        if (head.isEmpty()) {
+          holder.remove();
+        }
+        if (nodeToSelect !== null) {
+          nodeToSelect.selectEnd();
+        }
+        return true;
+      }
+      let at: LexicalNode = holder;
+      for (const node of pasted) {
+        at.insertAfter(node);
+        at = node;
+      }
+      if ($isElementNode(at)) {
+        at.selectEnd();
+      }
+      return true;
+    }
+    const last = pasted[pasted.length - 1];
+    const lastHead = $isElementNode(last) ? last.getFirstChild() : null;
+    const joins =
+      $isElementNode(last) &&
+      last.getChildrenSize() === 1 &&
+      INTERNAL_$getHeadHolder(lastHead) === last;
+    const inserted = joins ? pasted.slice(0, -1) : pasted;
+    // What `source` shows of its own (a list item's check state, its
+    // alignment), without its content or NodeState, for `target`, which
+    // keeps its indent (a list item's depth, which its place decides).
+    const $fieldsFor = (source: ElementNode, target: ElementNode) => {
+      const {
+        children: _children,
+        $: _state,
+        ...fields
+      } = source.exportJSON() as SerializedElementNode & {$?: unknown};
+      return {...fields, indent: target.getIndent()};
+    };
+    if (before.length > 0) {
+      // The holder before shows what the holder showed.
+      const prefix = $copyNode(holder);
+      prefix.updateFromJSON($fieldsFor(holder, prefix));
+      const prefixHead = $copyNode(head);
+      prefixHead.append(...before);
+      prefix.append(prefixHead);
+      holder.insertBefore(prefix);
+    }
+    if (joins) {
+      // The holder now shows the last pasted line, and what it showed.
+      holder.updateFromJSON($fieldsFor(last as ElementNode, holder));
+    }
+    if (keepLists && joins) {
+      // Split the surrounding list, keeping the suffix on its original
+      // holder in place of the last pasted item.
+      insertRangeAfter(holder, first);
+      // Keep the selection object the clipboard handler updates after
+      // insertion (replace would install a clone).
+      last.insertAfter(holder);
+      last.remove();
+      if (parent.isEmpty()) {
+        parent.remove();
+      }
+    } else {
+      for (const node of inserted) {
+        holder.insertBefore(node);
+      }
+      if (joins && inserted.length === 0 && before.length === 0) {
+        // No sibling changed to trigger renumbering after updateFromJSON
+        // copied the source item's value.
+        parent.markDirty();
+      }
+    }
+    if (joins && $isElementNode(lastHead)) {
+      const content = lastHead.getChildren();
+      const end = lastHead.getLastDescendant();
+      if (content.length > 0) {
+        const headStart = head.getFirstChild();
+        if (headStart === null) {
+          head.append(...content);
+        } else {
+          for (const node of content) {
+            headStart.insertBefore(node);
+          }
+        }
+      }
+      if (end !== null && end.isAttached() && !end.is(lastHead)) {
+        end.selectEnd();
+      } else {
+        head.selectStart();
+      }
+    } else {
+      head.selectStart();
+    }
+    if (head.isEmpty() && holder.getChildrenSize() === 1 && !joins) {
+      // A paste at the end of an item without blocks: nothing is left in it.
+      holder.remove();
+      if ($isElementNode(last)) {
+        last.selectEnd();
+      }
+    }
+    return true;
+  }
+  if (!hasBlocks && blocks.every($isParagraphNode)) {
+    // Paragraphs alone: new holders, as items of a list are pasted.
+    selection.insertNodes((first as ElementNode).getChildren());
+    const [split, index] = $removeTextAndSplitBlock(selection);
+    const tail = head.is(split) ? head.getChildren().slice(index) : [];
+    let at: ElementNode = holder;
+    let lastHead: ElementNode = head;
+    for (const block of blocks.slice(1)) {
+      const copy = $copyNode(holder);
+      at.insertAfter(copy);
+      copy.append(block);
+      at = copy;
+      lastHead = block as ElementNode;
+    }
+    const lastPasted = lastHead.getLastDescendant();
+    $appendAll(lastHead, tail);
+    if (lastPasted !== null && lastPasted.isAttached() && !lastHead.is(head)) {
+      lastPasted.selectEnd();
+    } else if (lastHead.is(head)) {
+      // Only the first paragraph: the caret stays after its content.
+    } else {
+      lastHead.selectStart();
+    }
+    return true;
+  }
+  if (atStart && !head.isEmpty()) {
+    // At the start of a head that holds content the blocks go before the
+    // holder, as a block inserted there does (the holder's parent splits
+    // around them), and the caret stays at the start of the head. Into an
+    // empty head they go after it, below.
+    let previous: LexicalNode | null = null;
+    for (const block of blocks) {
+      if (previous === null) {
+        $insertNodeToNearestRootAtCaret(block, caret);
+      } else {
+        previous.insertAfter(block);
+      }
+      previous = block;
+    }
+    head.selectStart();
+    return true;
+  }
+  const joinsText = hasBlocks && isText(first) && !first.isEmpty();
+  const rest = joinsText ? blocks.slice(1) : blocks;
+  if (joinsText && rest.length === 0) {
+    selection.insertNodes(first.getChildren());
+    return true;
+  }
+  if (!INTERNAL_$canInsertBlocksAfterHead(rest, caret)) {
+    return false;
+  }
+  let insertCaret: PointCaret<'next'> = caret;
+  if (joinsText) {
+    const text = first.getChildren();
+    selection.insertNodes(text);
+    insertCaret = $getSiblingCaret(text[text.length - 1], 'next');
+  }
+  const lastBlock = rest[rest.length - 1];
+  const inserted = INTERNAL_$insertBlocksAfterHead(
+    rest,
+    insertCaret,
+    // A last block of text takes the caret; after a table or a rule an
+    // empty paragraph does.
+    !isText(lastBlock),
+  );
+  if (inserted === null) {
+    return false;
+  }
+  if (nodeToSelect !== null && nodeToSelect.isAttached()) {
+    nodeToSelect.selectEnd();
+  } else {
+    const landing = inserted.getNextSibling();
+    if ($isElementNode(landing) && landing.isEmpty()) {
+      landing.selectStart();
+    } else if ($isElementNode(inserted)) {
+      inserted.selectEnd();
+    }
+  }
+  return true;
+}
+
+/**
+ * @internal
+ *
+ * Removes the selected text, then splits the inline nodes at the anchor up
+ * to the nearest block, returning that block and the index of the split in
+ * it (what `insertParagraph` does before it splits the block).
+ */
+export function INTERNAL_$removeTextAndSplitBlock(
+  selection: RangeSelection,
+  stopAtUnsplittableNode = false,
+): [container: LexicalNode, offset: number] {
+  return $removeTextAndSplitBlock(selection, stopAtUnsplittableNode);
 }
 
 /**
@@ -4487,7 +5344,10 @@ function $splitNodeAtPoint(
     );
     const newElement = node.insertNewAfter(insertPoint) as ElementNode | null;
     if (newElement) {
-      newElement.append(firstToAppend, ...firstToAppend.getNextSiblings());
+      $appendAll(newElement, [
+        firstToAppend,
+        ...firstToAppend.getNextSiblings(),
+      ]);
     } else if (stopAtUnsplittableNode) {
       return [node, offset];
     }

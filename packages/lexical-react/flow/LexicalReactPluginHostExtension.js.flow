@@ -23,7 +23,6 @@ import type {DecoratorComponentProps} from '@lexical/react/ReactExtension';
 export type {DecoratorComponentProps};
 
 type Container = DocumentFragment | Element;
-// TODO: Not sure how to import RootType from react-dom/client
 type Root = unknown;
 
 export interface HostMountCommandArg {
@@ -41,16 +40,17 @@ declare export function mountReactExtensionComponent<
 >(
   editor: LexicalEditor,
   opts: {
-    extension: Extension;
+    ...Omit<MountPluginCommandArg, 'element'>,
+    extension: Extension,
     props: [LexicalExtensionOutput<Extension>] extends [
       {
         // $FlowFixMe[unclear-type]: defined by user
-        Component: infer OutputComponentType extends React.ComponentType<any>;
+        Component: infer OutputComponentType extends React.ComponentType<any>,
       },
     ]
-      ? React.PropsOf<OutputComponentType> | null
-      : empty;
-  } & Omit<MountPluginCommandArg, 'element'>,
+      ? React.ComponentProps<OutputComponentType> | null
+      : empty,
+  },
 ): void;
 
 declare export function mountReactPluginComponent<
@@ -58,9 +58,10 @@ declare export function mountReactPluginComponent<
 >(
   editor: LexicalEditor,
   opts: {
-    Component: React.ComponentType<P>;
-    props: (P & {key?: null | void | React.Key}) | null;
-  } & Omit<MountPluginCommandArg, 'element'>,
+    ...Omit<MountPluginCommandArg, 'element'>,
+    Component: React.ComponentType<P>,
+    props: {...P, key?: null | undefined | React.Key} | null,
+  },
 ): void;
 
 declare export function mountReactPluginElement(

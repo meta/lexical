@@ -12,6 +12,7 @@ import type {
   LexicalNode,
   MergeAdjacentConfig,
   NodeChildrenConfig,
+  NodeHeadConfig,
   NodeKey,
 } from './LexicalNode';
 import type {PointType} from './LexicalSelection';
@@ -40,8 +41,10 @@ import {
   iterStaticNodeConfigChain,
 } from '.';
 import {$insertSibling} from './caret/LexicalCaretTree';
+import {FULL_RECONCILE} from './LexicalConstants';
 import {$removeNode} from './LexicalNode';
 import {StateConfig} from './LexicalNodeState';
+import {internalGetActiveEditor} from './LexicalUpdates';
 import {
   $copyNode,
   isSynthesizedIsInline,
@@ -60,6 +63,7 @@ import {
 export interface DeclaredNodeStructure {
   readonly inline?: boolean;
   readonly children?: NodeChildrenConfig;
+  readonly head?: NodeHeadConfig;
   readonly mergeAdjacent?: MergeAdjacentConfig;
   /**
    * The schema fields and NodeState keys of the class declared `derived`:
@@ -71,6 +75,7 @@ export interface DeclaredNodeStructure {
   readonly declaredBy: {
     readonly inline?: Klass<LexicalNode>;
     readonly children?: Klass<LexicalNode>;
+    readonly head?: Klass<LexicalNode>;
     readonly mergeAdjacent?: Klass<LexicalNode>;
   };
 }
@@ -217,11 +222,13 @@ function cachedNodeStructure(klass: Klass<LexicalNode>): CachedNodeStructure {
     const out: {
       inline?: boolean;
       children?: NodeChildrenConfig;
+      head?: NodeHeadConfig;
       mergeAdjacent?: MergeAdjacentConfig;
     } = {};
     const by: {
       inline?: Klass<LexicalNode>;
       children?: Klass<LexicalNode>;
+      head?: Klass<LexicalNode>;
       mergeAdjacent?: Klass<LexicalNode>;
     } = {};
     let mergeSeen = false;
@@ -236,6 +243,10 @@ function cachedNodeStructure(klass: Klass<LexicalNode>): CachedNodeStructure {
       if (by.children === undefined && ownNodeConfig.children !== undefined) {
         out.children = ownNodeConfig.children;
         by.children = k;
+      }
+      if (by.head === undefined && ownNodeConfig.head !== undefined) {
+        out.head = ownNodeConfig.head;
+        by.head = k;
       }
       if (!mergeSeen && ownNodeConfig.mergeAdjacent !== undefined) {
         mergeSeen = true;
@@ -259,6 +270,15 @@ function cachedNodeStructure(klass: Klass<LexicalNode>): CachedNodeStructure {
     ) {
       delete out.inline;
       delete by.inline;
+    }
+    if (
+      by.head !== undefined &&
+      by.head !== klass &&
+      out.children !== 'block'
+    ) {
+      // A head is the first of the blocks a node holds.
+      delete out.head;
+      delete by.head;
     }
     if (
       by.mergeAdjacent !== undefined &&
@@ -346,6 +366,18 @@ function isInlineChild(node: LexicalNode): boolean {
     // A class outside the Text/Element/Decorator contract: left alone.
     return true;
   }
+}
+
+/**
+ * @internal For Lexical's own code; not public API.
+ *
+ * Whether the node structure normalization treats `node` as inline content
+ * (what a holder of `'inline'` keeps in its line): text, line breaks, inline
+ * elements and decorators, and the character limit's `OverflowNode`, which
+ * is inline content although its `isInline()` is false.
+ */
+export function INTERNAL_isInlineContent(node: LexicalNode): boolean {
+  return isInlineChild(node);
 }
 
 /** A leaf the normalization never removes and that sits in a line. */
@@ -519,9 +551,17 @@ class Normalization {
   /** Whether every descendant is visited, not only those in `path`. */
   full = false;
   /**
-   * The roots and shadow roots whose inline children are all wrapped, as
-   * core's own shadow root transform wraps them every time it runs (on the
-   * root in every update, on a shadow root when it is written).
+   * Whether this is `INTERNAL_$normalizeNodeStructure`'s normalization of
+   * what code changed without transforms, rather than the transform's of an
+   * update (see liftsFromStructure).
+   */
+  explicit = false;
+  /**
+   * The roots and shadow roots whose inline children are all checked and
+   * wrapped, as core's own shadow root transform wraps them every time it
+   * runs: the root in a full pass or when the committed state is not known
+   * to be normalized (otherwise only its written children are checked, the
+   * others being allowed already), a shadow root when it is written.
    */
   readonly wrapsAll = new Set<NodeKey>();
   /** Add `node`, under its current parent, to the nodes visited. */
@@ -716,7 +756,7 @@ function $detach(node: LexicalNode): void {
  * every named value equal (strict or JSON equality for schema fields, the
  * state's `isEqual` for NodeState).
  */
-function $canMergeAdjacent(a: LexicalNode, b: LexicalNode): boolean {
+export function $canMergeAdjacent(a: LexicalNode, b: LexicalNode): boolean {
   if (
     a.constructor !== b.constructor ||
     !$isElementNode(a) ||
@@ -831,7 +871,7 @@ function $mergeChildren(
   all = false,
 ): void {
   if (all || ctx.full) {
-    for (let c = parent.getFirstChild(); c !== null; ) {
+    for (let c = parent.getFirstChild(); c !== null;) {
       c = $mergeRun(c, ctx).getNextSibling();
     }
     return;
@@ -905,7 +945,9 @@ function $rebuild(
     }
     $append(target, piece.content);
     piece.holder = target;
-    preceding.push(...piece.content);
+    for (const node of piece.content) {
+      preceding.push(node);
+    }
     placed.push(target);
     holders.push(target);
   }
@@ -941,20 +983,47 @@ function $rebuild(
 }
 
 /**
+ * The holder's hook for a child its declared `children` allow that must
+ * still be lifted out, given what else the holder holds: a list item lifts a
+ * nested list that is not all it holds (see `ListItemNode`). Since the answer
+ * depends on the siblings and not on the child alone, a holder that has the
+ * hook checks all its children whenever it is visited.
+ */
+function liftsFromStructure(
+  holder: ElementNode,
+):
+  | null
+  | ((this: ElementNode, child: LexicalNode, explicit: boolean) => boolean) {
+  const hook = (
+    holder as unknown as {
+      INTERNAL_$liftsFromStructure?: (
+        child: LexicalNode,
+        explicit: boolean,
+      ) => boolean;
+    }
+  ).INTERNAL_$liftsFromStructure;
+  return typeof hook === 'function' ? hook : null;
+}
+
+/**
  * What a holder of inline content does with each child: keeps it, joins it
  * (a plain paragraph, not in an inline element), or lifts it out (any other
- * block). Disallowed inline content with nowhere to go (a misdeclared class)
- * is kept, never dropped.
+ * block, or an allowed child the holder's hook lifts). Disallowed inline
+ * content with nowhere to go (a misdeclared class) is kept, never dropped.
  */
 function inlineRuleKinds(
   holder: ElementNode,
   rule: NodeChildrenConfig,
   children: readonly LexicalNode[],
+  explicit: boolean,
 ): ('keep' | 'join' | 'lift')[] {
   const inlineHolder = holder.isInline();
+  const lifts = liftsFromStructure(holder);
   return children.map(c =>
     allows(rule, c)
-      ? 'keep'
+      ? lifts !== null && lifts.call(holder, c, explicit)
+        ? 'lift'
+        : 'keep'
       : !inlineHolder && isJoinableParagraph(rule, c)
         ? 'join'
         : isInlineChild(c)
@@ -1054,7 +1123,7 @@ function $applyInlineRule(
 ): ElementNode[] {
   const inlineHolder = holder.isInline();
   const children = holder.getChildren();
-  const kinds = inlineRuleKinds(holder, rule, children);
+  const kinds = inlineRuleKinds(holder, rule, children, ctx.explicit);
   if (kinds.every(k => k === 'keep')) {
     return [holder];
   }
@@ -1091,7 +1160,9 @@ function $applyInlineRule(
           segment,
         });
       }
-      segment.content.push(...content);
+      for (const node of content) {
+        segment.content.push(node);
+      }
       last = 'line';
       continue;
     }
@@ -1176,6 +1247,120 @@ function $applyClassRule(
 }
 
 /**
+ * Whether `node` lacks the head its class declares (see
+ * `StaticNodeConfigValue.head`): its first child is not a node of the head
+ * class, and it is not a node whose only child stands in for the head.
+ */
+function $lacksHead(node: ElementNode, head: NodeHeadConfig): boolean {
+  const first = node.getFirstChild();
+  if (first instanceof head.klass) {
+    return false;
+  }
+  const {unlessOnly} = head;
+  return !(
+    first !== null &&
+    unlessOnly !== undefined &&
+    first.getNextSibling() === null &&
+    unlessOnly.some(k => first instanceof k)
+  );
+}
+
+/**
+ * @internal
+ *
+ * The holder `node` is the head of (see `StaticNodeConfigValue.head`): its
+ * parent, when the parent's class declares a head and `node` is its first
+ * child and of the head class. Null for anything else.
+ */
+export function INTERNAL_$getHeadHolder(
+  node: LexicalNode | null,
+): ElementNode | null {
+  if (node === null || !$isElementNode(node)) {
+    return null;
+  }
+  const parent = node.getParent();
+  if (parent === null) {
+    return null;
+  }
+  const head = cachedNodeStructure(
+    parent.constructor as Klass<LexicalNode>,
+  ).head;
+  return head !== undefined &&
+    node instanceof head.klass &&
+    node.is(parent.getFirstChild())
+    ? parent
+    : null;
+}
+
+/**
+ * @internal
+ *
+ * Give `node` the head its class declares, if it lacks one (see
+ * `StaticNodeConfigValue.head`): an empty node of the head class, inserted
+ * as its first child. An element point at the start of `node` goes to the
+ * start of the head; any other element point on `node` keeps the child it
+ * was before. Returns the head inserted, or null.
+ */
+export function INTERNAL_$ensureHead(node: ElementNode): ElementNode | null {
+  const head = cachedNodeStructure(node.constructor as Klass<LexicalNode>).head;
+  if (head === undefined || !$lacksHead(node, head)) {
+    return null;
+  }
+  const created = $create(head.klass);
+  const selection = $getSelection();
+  const points = $isRangeSelection(selection)
+    ? [selection.anchor, selection.focus].filter(
+        p => p.type === 'element' && p.key === node.getKey(),
+      )
+    : [];
+  const offsets = points.map(p => p.offset);
+  node.splice(0, 0, [created]);
+  points.forEach((p, i) => {
+    if (offsets[i] === 0) {
+      // The start of the node is the start of its head.
+      p.set(created.getKey(), 0, 'element');
+    } else {
+      p.set(node.getKey(), offsets[i] + 1, 'element');
+    }
+  });
+  return created;
+}
+
+/**
+ * @internal
+ *
+ * Give `node` a new empty head of the class it declares, before its children
+ * (whatever they are). For a head that is about to go while the holder keeps
+ * its other blocks: the block that would be first stays a block rather than
+ * become the head (which a collaborative binding would store as a copy of its
+ * content in the holder's line). Returns the head, or null where `node`
+ * declares none.
+ */
+export function INTERNAL_$insertEmptyHead(
+  node: ElementNode,
+): ElementNode | null {
+  const head = cachedNodeStructure(node.constructor as Klass<LexicalNode>).head;
+  if (head === undefined) {
+    return null;
+  }
+  const created = $create(head.klass);
+  node.splice(0, 0, [created]);
+  return created;
+}
+
+/** {@link INTERNAL_$ensureHead} in a normalization. */
+function $ensureHeadIn(node: ElementNode, ctx: Normalization): boolean {
+  const head = INTERNAL_$ensureHead(node);
+  if (head === null) {
+    return false;
+  }
+  ctx.changed = true;
+  ctx.written.add(head.getKey());
+  ctx.written.add(node.getKey());
+  return true;
+}
+
+/**
  * A holder of blocks: each run of inline children is wrapped in the element
  * its first node creates as a parent (a paragraph), as core's shadow root
  * transform does.
@@ -1242,12 +1427,17 @@ const instanceRuleInputsCache = /* @__PURE__ */ new WeakMap<
  * Whether the children of `holder` must all be checked against its rule:
  * the normalization is `full`, or the holder was never visited in its current
  * or committed version, or what its rule depends on (whether it is a root or
- * shadow root, whether it is inline) changed since. Otherwise only the
- * children to visit can break the rule: every other child was allowed by the
- * same rule after the previous pass, and whether a child is allowed depends
- * on the child alone, which writes it when it changes.
+ * shadow root, whether it is inline) changed since, or the holder has a hook
+ * that lifts allowed children (see {@link liftsFromStructure}). Otherwise only
+ * the children to visit can break the rule: every other child was allowed by
+ * the same rule after the previous pass, and whether a child is allowed
+ * depends on the child alone, which writes it when it changes.
  */
 function $checksAllChildren(holder: ElementNode, ctx: Normalization): boolean {
+  if (liftsFromStructure(holder) !== null) {
+    // Whether a child is allowed depends on its siblings too.
+    return true;
+  }
   if (
     $isRootNode(holder) ||
     !hasInstanceRuleInputs(holder.constructor as Klass<LexicalNode>)
@@ -1280,7 +1470,8 @@ function $applyRules(
   ctx: Normalization,
 ): ElementNode[] | null {
   if (rule === 'block' && checksAll && !$holdsInline(holder)) {
-    // The common case (the root in every update): one walk, no array.
+    // The common case (the root in a full pass or after a state not known to
+    // be normalized, a written shadow root): one walk, no array.
     return null;
   }
   const holderKey = holder.getKey();
@@ -1296,7 +1487,9 @@ function $applyRules(
     return null;
   }
   if (rule === 'inline' || rule.includes('inline')) {
-    return inlineRuleKinds(holder, rule, children).every(k => k === 'keep')
+    return inlineRuleKinds(holder, rule, children, ctx.explicit).every(
+      k => k === 'keep',
+    )
       ? null
       : $applyInlineRule(holder, rule, ctx);
   }
@@ -1333,6 +1526,9 @@ function $normalizeElement(node: ElementNode, ctx: Normalization): boolean {
       $removeEmpty(node, ctx);
       return true;
     }
+    if (rule === 'block' && !$isRootNode(node) && $ensureHeadIn(node, ctx)) {
+      return false;
+    }
     if (!checksAll) {
       return false;
     }
@@ -1358,6 +1554,9 @@ function $normalizeElement(node: ElementNode, ctx: Normalization): boolean {
   }
   const holders =
     rule === undefined ? null : $applyRules(node, rule, checksAll, ctx);
+  if (rule === 'block' && !$isRootNode(node)) {
+    $ensureHeadIn(node, ctx);
+  }
   if (holders === null) {
     $mergeChildren(node, ctx);
   } else {
@@ -1473,17 +1672,25 @@ function $normalizeDirty(
   committedNormalized: boolean,
 ): void {
   const root = $getRoot();
-  if (dirty.length === 0 && !full && !$holdsInline(root)) {
+  // Core's shadow root transform, which the extension turns off, wraps the
+  // inline children of the root in every update (Lexical runs the root's
+  // transforms whenever anything changed) and those of a shadow root that
+  // was written: so does this. When the committed state was normalized, its
+  // root holds no inline child to wrap (the pass that made it checked them
+  // all, and whether a child is allowed depends on the child alone), so only
+  // the root's children written since, which are in the path, are checked:
+  // a walk of every top-level block in every update made the cost of a
+  // typed character grow with the document.
+  const wrapsRoot = full || !committedNormalized;
+  if (dirty.length === 0 && !full && !(wrapsRoot && $holdsInline(root))) {
     return;
   }
   const ctx = new Normalization();
   ctx.full = full;
   const rootKey = root.getKey();
-  // Core's shadow root transform, which the extension turns off, wraps the
-  // inline children of the root in every update (Lexical runs the root's
-  // transforms whenever anything changed) and those of a shadow root that
-  // was written: so does this, whether or not they were written.
-  ctx.wrapsAll.add(rootKey);
+  if (wrapsRoot) {
+    ctx.wrapsAll.add(rootKey);
+  }
   ctx.path.add(rootKey);
   const committed = committedNormalized
     ? $getEditor().getEditorState()._nodeMap
@@ -1520,7 +1727,7 @@ function $normalizeDirty(
     }
   }
   dirty.length = 0;
-  if (ctx.path.size > 1 || full || $holdsInline(root)) {
+  if (ctx.path.size > 1 || full || (wrapsRoot && $holdsInline(root))) {
     $normalize(ctx, () => {
       $normalizeElement(root, ctx);
     });
@@ -1607,6 +1814,7 @@ export function INTERNAL_$normalizeNodeStructure(node: LexicalNode): void {
   }
   const ctx = new Normalization();
   ctx.full = true;
+  ctx.explicit = true;
   const parent = node.getParent();
   $normalize(ctx, () => {
     if (parent === null || $isRootOrShadowRoot(node)) {
@@ -1632,8 +1840,7 @@ interface StructureRegistration {
 }
 
 let structureRegistrations:
-  | WeakMap<LexicalEditor, StructureRegistration>
-  | undefined;
+  WeakMap<LexicalEditor, StructureRegistration> | undefined;
 
 /**
  * @internal For `@lexical/extension`'s `NodeStructureExtension` and
@@ -1653,8 +1860,10 @@ let structureRegistrations:
  *
  * An update applied with `skipTransforms` runs no transform, so it is not
  * normalized, and a later update repairs only what it changes itself, apart
- * from the root's inline children, which every update wraps, as core's own
- * shadow root transform does. Code that applies updates that way calls
+ * from the root's inline children, which the next update checks whole and
+ * wraps, as core's own shadow root transform does (an update on a state
+ * known to be normalized checks only the root's written children). Code
+ * that applies updates that way calls
  * {@link INTERNAL_$normalizeNodeStructure} on what it changed.
  *
  * @returns A function that disposes this registration
@@ -1674,44 +1883,95 @@ export function INTERNAL_registerNodeStructure(
       dirty.push(key);
       collected.add(key);
     };
-    // Committed states that may not be normalized: the one before this
-    // registration, and any that an update applied without transforms
-    // (`skipTransforms`) changed.
-    const unnormalized = new WeakSet<EditorState>([editor.getEditorState()]);
+    // Committed states known to be normalized: those this registration's
+    // update listener saw made by an update that ran the pass, collected
+    // every node it wrote and left no written root child to wrap, and those
+    // that only moved the selection from one of them. Any other state is not
+    // known to be: the one before this registration, one an update applied
+    // without transforms (`skipTransforms`) changed, one committed through a
+    // reset (`setRootElement`) or whose node map an update replaced without
+    // marking it (`$restoreEditorState`), and one an update was made from
+    // before this listener saw it (a discrete update in a mutation
+    // listener, which runs before the update listeners).
+    const normalized = new WeakSet<EditorState>();
+    // The pending state the last pass ran on: a state that reaches the
+    // listener without one ran no transforms, however few nodes it reports
+    // dirty (a reset clears what was marked).
+    let passedOn: EditorState | null = null;
     // The first pass after registering normalizes the whole document.
     let full = true;
     const $normalizeTransform: Transform<LexicalNode> = () => {
       const all = full;
       full = false;
+      const active = $getEditor();
+      passedOn = active._pendingEditorState;
       $normalizeDirty(
         dirty,
         all,
-        !unnormalized.has($getEditor().getEditorState()),
+        // The update's state was made from the committed one by writing
+        // nodes, which are collected, unless it was set whole
+        // (`setEditorState`, an undo or redo) or every node was marked
+        // dirty: a full reconcile. A state set whole marks only the root and
+        // writes no node, so nothing is collected, and the committed state
+        // says nothing of it.
+        active._dirtyType !== FULL_RECONCILE &&
+          normalized.has(active.getEditorState()),
       );
     };
     const disposeListener = editor.registerUpdateListener(
-      ({editorState, dirtyElements, dirtyLeaves}) => {
+      ({editorState, prevEditorState, dirtyElements, dirtyLeaves}) => {
+        if (dirtyElements.size === 0 && dirtyLeaves.size === 0) {
+          // No node was marked dirty. The nodes are then the previous
+          // state's, and so is its mark, unless the update replaced the node
+          // map itself, as `$restoreEditorState` does: it swaps in a map of
+          // clones and marks nothing, so no transform ran on them. A map of
+          // other nodes holds another root (every node is cloned with it,
+          // the root included), and is not known to be normalized.
+          const nodeMap = editorState._nodeMap;
+          const prevMap = prevEditorState._nodeMap;
+          if (
+            normalized.has(prevEditorState) &&
+            (nodeMap === prevMap || nodeMap.get('root') === prevMap.get('root'))
+          ) {
+            normalized.add(editorState);
+          }
+          collected.clear();
+          passedOn = null;
+          return;
+        }
         const nodeMap = editorState._nodeMap;
-        const skipped = (key: NodeKey) =>
-          !collected.has(key) && nodeMap.has(key);
-        let complete = true;
-        for (const [key, intentional] of dirtyElements) {
-          if (intentional && key !== 'root' && skipped(key)) {
-            complete = false;
-            break;
+        // A written node the transforms did not see, or a written root child
+        // to wrap: one an update queued from a transform moved there, which
+        // runs after the last pass.
+        const unsettled = (key: NodeKey) => {
+          const node = nodeMap.get(key);
+          return (
+            node !== undefined &&
+            (!collected.has(key) ||
+              (node.__parent === 'root' && !allows('block', node)))
+          );
+        };
+        let complete = passedOn === editorState;
+        if (complete) {
+          for (const [key, intentional] of dirtyElements) {
+            if (intentional && key !== 'root' && unsettled(key)) {
+              complete = false;
+              break;
+            }
           }
         }
         if (complete) {
           for (const key of dirtyLeaves) {
-            if (skipped(key)) {
+            if (unsettled(key)) {
               complete = false;
               break;
             }
           }
         }
         collected.clear();
-        if (!complete) {
-          unnormalized.add(editorState);
+        passedOn = null;
+        if (complete) {
+          normalized.add(editorState);
         }
       },
     );
@@ -1774,6 +2034,54 @@ export function INTERNAL_isNodeStructureEnforced(
   );
 }
 
+/** Whether there is an active editor and it enforces declared structure. */
+function $isStructureEnforcedOnActiveEditor(): boolean {
+  const editor = internalGetActiveEditor();
+  return editor !== null && INTERNAL_isNodeStructureEnforced(editor);
+}
+
+/**
+ * Lets `$isBlockContainer` narrow without excluding: an element that is not a
+ * block container is still an element.
+ */
+declare const BlockContainerBrand: unique symbol;
+
+/**
+ * @experimental node-structure
+ *
+ * Whether structural commands treat `node` as a container of blocks: the
+ * root, a shadow root, or, in an editor that enforces declared node
+ * structure (`NodeStructureExtension` enabled, `registerNodeStructure`, or a
+ * `@lexical/y` binding, which always enforces it), a block element whose
+ * class declares `children: 'block'` (a callout, a box).
+ *
+ * The commands that convert, wrap, split or insert blocks (`$insertList`,
+ * Enter in an empty list item, `$wrapNodes`, `insertNodes`,
+ * `$insertNodeToNearestRoot`, `$insertNodeToNearestRootAtCaret` unless
+ * given `rootMode: 'root'`, the markdown shortcuts) stop at a container:
+ * they act on the blocks inside it and do not replace or split the container
+ * itself; in an empty declared container, `$setBlocksType` puts the new
+ * block in it. Unlike
+ * a shadow root, a declared container is not a selection boundary:
+ * select-all, the arrow keys, and Backspace or Delete at its edges treat it
+ * like any other element. With no active editor (a bare
+ * `editorState.read()`), only the root and shadow roots are containers.
+ */
+export function $isBlockContainer(
+  node: LexicalNode | null | undefined,
+): node is ElementNode & {readonly [BlockContainerBrand]: never} {
+  if (!$isElementNode(node)) {
+    return false;
+  }
+  return (
+    $isRootOrShadowRoot(node) ||
+    (cachedNodeStructure(node.constructor as Klass<LexicalNode>).children ===
+      'block' &&
+      !node.isInline() &&
+      $isStructureEnforcedOnActiveEditor())
+  );
+}
+
 /**
  * @internal
  *
@@ -1825,6 +2133,13 @@ export function validateNodeStructure(klass: Klass<LexicalNode>): void {
       '%s: a merging class that lists child classes must list classes that hold inline content (%s does not)',
       name,
       item === null ? '' : item.name,
+    );
+  }
+  if (declared.head !== undefined && declared.declaredBy.head === klass) {
+    invariant(
+      declared.children === 'block',
+      "%s: $config head is declared by a class that does not hold blocks (children: 'block')",
+      name,
     );
   }
   if (declared.inline !== undefined && declared.declaredBy.inline === klass) {

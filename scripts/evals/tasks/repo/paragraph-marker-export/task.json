@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "paragraph-marker-export",
+  "harness": "repo",
+  "title": "Export paragraphs that start like a Markdown block so they read back",
+  "records": "Markdown export that writes text the importer reads back as something else: a paragraph line that starts like a heading, a quote or a list item is escaped only where the report showed it (the paragraph's first line, no indentation).",
+  "evidence": [
+    "https://github.com/meta/lexical/issues/9401",
+    "https://github.com/meta/lexical/issues/9443",
+    "https://github.com/meta/lexical/pull/9965"
+  ],
+  "prompt": "Text that happens to look like Markdown block syntax doesn't survive a save and load. We save documents with `$convertToMarkdownString(TRANSFORMERS)` and load them with `$convertFromMarkdownString(markdown, TRANSFORMERS)`: a paragraph that reads `# Hours` comes back as a heading, `> not a quote` as a quote, and `- not a list` or `1. not a list` as a list. Whatever a user types in a paragraph should come back as they typed it.\n\nPlease fix the Markdown export so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "every line of a paragraph reads back as typed"
+}

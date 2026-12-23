@@ -1,0 +1,296 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bb3a1ae55..d79bfb1c8 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1674,8 +1674,6 @@ This file also ships in the `lexical` package as
+ 
+ - **lexical**: Moving a child into an earlier sibling and inserting into its old parent in one update no longer misorders or rebuilds the DOM ([#9302](https://github.com/meta/lexical/pull/9302))
+ 
+-- **@lexical/list**: Removing a list keeps a caret that was after an inline decorator in place ([#9300](https://github.com/meta/lexical/pull/9300))
+-
+ - **lexical**: A `SELECTION_CHANGE_COMMAND` listener that restates the selection no longer suppresses the next notification ([#9328](https://github.com/meta/lexical/pull/9328))
+ 
+ - **lexical**: Fix a crash when inserting a paragraph over a range that ends in styled text followed by a link ([#9263](https://github.com/meta/lexical/pull/9263))
+@@ -1800,7 +1798,6 @@ This file also ships in the `lexical` package as
+ - [lexical] Bug Fix: Keep a TextNode subclass's type, key and node state when composing into it ([#9291](https://github.com/meta/lexical/pull/9291)) Rin Arakaki
+ - [lexical] Chore: reduce unit test environment overhead ([#9304](https://github.com/meta/lexical/pull/9304)) Bob Ippolito
+ - [lexical] Bug Fix: preserve custom element text in root cache ([#9260](https://github.com/meta/lexical/pull/9260)) Maxim Gagiev
+-- [lexical-list] Bug Fix: Keep a caret after an inline decorator when removing a list ([#9300](https://github.com/meta/lexical/pull/9300)) Rin Arakaki
+ - [lexical] Bug Fix: Keep the line break when deleting a line that starts with an inline decorator ([#9301](https://github.com/meta/lexical/pull/9301)) Rin Arakaki
+ - [lexical-code-core] Bug Fix: normalize imported code content ([#9272](https://github.com/meta/lexical/pull/9272)) Maxim Gagiev
+ - [lexical-table] Bug Fix: keep iOS empty-cell double taps inside the cell ([#9267](https://github.com/meta/lexical/pull/9267)) Bob Ippolito
+diff --git a/packages/lexical-list/src/__tests__/unit/RemoveListKeepsSelection.test.ts b/packages/lexical-list/src/__tests__/unit/RemoveListKeepsSelection.test.ts
+deleted file mode 100644
+index d029a31db..000000000
+--- a/packages/lexical-list/src/__tests__/unit/RemoveListKeepsSelection.test.ts
++++ /dev/null
+@@ -1,223 +0,0 @@
+-/**
+- * Copyright (c) Meta Platforms, Inc. and affiliates.
+- *
+- * This source code is licensed under the MIT license found in the
+- * LICENSE file in the root directory of this source tree.
+- *
+- */
+-
+-// @vitest-environment node
+-
+-import {buildEditorFromExtensions} from '@lexical/extension';
+-import {
+-  $createListItemNode,
+-  $createListNode,
+-  $removeList,
+-  ListExtension,
+-  type ListItemNode,
+-} from '@lexical/list';
+-import {
+-  $createRangeSelection,
+-  $createTextNode,
+-  $getRoot,
+-  $getSelection,
+-  $isParagraphNode,
+-  $isRangeSelection,
+-  $isTextNode,
+-  $setSelection,
+-  defineExtension,
+-  type LexicalEditor,
+-  type LexicalNode,
+-  type ParagraphNode,
+-  type PointType,
+-} from 'lexical';
+-import {
+-  $createTestDecoratorNode,
+-  TestDecoratorNode,
+-} from 'lexical/src/__tests__/utils';
+-import {assert, describe, expect, test} from 'vitest';
+-
+-function buildEditor() {
+-  return buildEditorFromExtensions(
+-    defineExtension({
+-      dependencies: [ListExtension],
+-      name: 'remove-list-selection-host',
+-      nodes: [TestDecoratorNode],
+-    }),
+-  );
+-}
+-
+-type NodeOffset = [node: LexicalNode, offset: number];
+-
+-function $pointType(node: LexicalNode): PointType['type'] {
+-  return $isTextNode(node) ? 'text' : 'element';
+-}
+-
+-function $setPoint(point: PointType, [node, offset]: NodeOffset): void {
+-  point.set(node.getKey(), offset, $pointType(node));
+-}
+-
+-function $select(anchor: NodeOffset, focus: NodeOffset = anchor): void {
+-  const selection = $createRangeSelection();
+-  $setPoint(selection.anchor, anchor);
+-  $setPoint(selection.focus, focus);
+-  $setSelection(selection);
+-}
+-
+-// `node` names the node by its text or its type, so that a failure shows
+-// where a point went without looking up keys.
+-function $describePoint(
+-  [node, offset]: NodeOffset,
+-  type: PointType['type'] = $pointType(node),
+-) {
+-  return {
+-    key: node.getKey(),
+-    node: $isTextNode(node) ? node.getTextContent() : node.getType(),
+-    offset,
+-    type,
+-  };
+-}
+-
+-function $expectSelection(
+-  anchor: NodeOffset,
+-  focus: NodeOffset = anchor,
+-): void {
+-  const selection = $getSelection();
+-  assert($isRangeSelection(selection), 'Expected a RangeSelection');
+-  const points = [selection.anchor, selection.focus].map(point =>
+-    $describePoint([point.getNode(), point.offset], point.type),
+-  );
+-  expect(points).toEqual([$describePoint(anchor), $describePoint(focus)]);
+-}
+-
+-function $paragraphs(): ParagraphNode[] {
+-  return $getRoot().getChildren().filter($isParagraphNode);
+-}
+-
+-/** A list item holding `text` and then an inline decorator. */
+-function $createItemEndingInDecorator(text: string): ListItemNode {
+-  return $createListItemNode().append(
+-    $createTextNode(text),
+-    $createTestDecoratorNode(),
+-  );
+-}
+-
+-function removeListAfter(editor: LexicalEditor, $setUp: () => void): void {
+-  editor.update(
+-    () => {
+-      $getRoot().clear();
+-      $setUp();
+-    },
+-    {discrete: true},
+-  );
+-  editor.update(() => $removeList(), {discrete: true});
+-}
+-
+-describe('$removeList keeps the selection', () => {
+-  test('a caret after an inline decorator at the end of the item', () => {
+-    using editor = buildEditor();
+-    removeListAfter(editor, () => {
+-      const item = $createItemEndingInDecorator('ab ');
+-      $getRoot().append($createListNode('bullet').append(item));
+-      $select([item, 2]);
+-    });
+-
+-    editor.read(() => {
+-      const [paragraph] = $paragraphs();
+-      $expectSelection([paragraph, 2]);
+-    });
+-  });
+-
+-  test('a caret between the text and an inline decorator', () => {
+-    using editor = buildEditor();
+-    removeListAfter(editor, () => {
+-      const item = $createItemEndingInDecorator('ab ');
+-      $getRoot().append($createListNode('bullet').append(item));
+-      $select([item, 1]);
+-    });
+-
+-    editor.read(() => {
+-      const [paragraph] = $paragraphs();
+-      $expectSelection([paragraph.getFirstChildOrThrow(), 3]);
+-    });
+-  });
+-
+-  test('a forward selection with its focus after an inline decorator', () => {
+-    using editor = buildEditor();
+-    removeListAfter(editor, () => {
+-      const item = $createItemEndingInDecorator('ab ');
+-      $getRoot().append($createListNode('bullet').append(item));
+-      $select([item.getFirstChildOrThrow(), 1], [item, 2]);
+-    });
+-
+-    editor.read(() => {
+-      const [paragraph] = $paragraphs();
+-      $expectSelection([paragraph.getFirstChildOrThrow(), 1], [paragraph, 2]);
+-    });
+-  });
+-
+-  test('a backward selection with its anchor after an inline decorator', () => {
+-    using editor = buildEditor();
+-    removeListAfter(editor, () => {
+-      const item = $createItemEndingInDecorator('ab ');
+-      $getRoot().append($createListNode('bullet').append(item));
+-      $select([item, 2], [item.getFirstChildOrThrow(), 1]);
+-    });
+-
+-    editor.read(() => {
+-      const [paragraph] = $paragraphs();
+-      $expectSelection([paragraph, 2], [paragraph.getFirstChildOrThrow(), 1]);
+-    });
+-  });
+-
+-  test('a selection from one item to the next', () => {
+-    using editor = buildEditor();
+-    removeListAfter(editor, () => {
+-      const first = $createItemEndingInDecorator('ab ');
+-      const second = $createItemEndingInDecorator('xy ');
+-      $getRoot().append($createListNode('bullet').append(first, second));
+-      $select([first, 2], [second, 2]);
+-    });
+-
+-    editor.read(() => {
+-      const [first, second] = $paragraphs();
+-      $expectSelection([first, 2], [second, 2]);
+-    });
+-  });
+-
+-  test('a caret in the text', () => {
+-    using editor = buildEditor();
+-    removeListAfter(editor, () => {
+-      const item = $createItemEndingInDecorator('ab ');
+-      $getRoot().append($createListNode('bullet').append(item));
+-      $select([item.getFirstChildOrThrow(), 2]);
+-    });
+-
+-    editor.read(() => {
+-      const [paragraph] = $paragraphs();
+-      $expectSelection([paragraph.getFirstChildOrThrow(), 2]);
+-    });
+-  });
+-
+-  test('a caret in an empty nested item', () => {
+-    using editor = buildEditor();
+-    removeListAfter(editor, () => {
+-      const nested = $createListItemNode();
+-      $getRoot().append(
+-        $createListNode('bullet').append(
+-          $createListItemNode().append($createTextNode('ab ')),
+-          $createListItemNode().append(
+-            $createListNode('bullet').append(nested),
+-          ),
+-        ),
+-      );
+-      $select([nested, 0]);
+-    });
+-
+-    editor.read(() => {
+-      const [, paragraph] = $paragraphs();
+-      expect(paragraph.getChildrenSize()).toBe(0);
+-      $expectSelection([paragraph, 0]);
+-    });
+-  });
+-});
+diff --git a/packages/lexical-list/src/formatList.ts b/packages/lexical-list/src/formatList.ts
+index a828b9d77..5bbd72c91 100644
+--- a/packages/lexical-list/src/formatList.ts
++++ b/packages/lexical-list/src/formatList.ts
+@@ -14,7 +14,7 @@ import {
+   $copyNode,
+   $createParagraphNode,
+   $findMatchingParent,
+-  $getChildCaretAtIndex,
++  $getChildCaret,
+   $getEditor,
+   $getSelection,
+   $getSlotHost,
+@@ -500,24 +500,22 @@ export function $removeList(): void {
+         insertionPoint.insertAfter(paragraph);
+         insertionPoint = paragraph;
+ 
+-        // Points in the item's children move with them. A point on the item
+-        // itself (an empty item, or a caret beside an inline decorator) moves
+-        // to the same offset in the paragraph, which holds the same children
+-        // in the same order.
++        // When the anchor and focus fall on the textNode
++        // we don't have to change the selection because the textNode will be appended to
++        // the newly generated paragraph.
++        // When selection is in empty nested list item, selection is actually on the listItemNode.
++        // When the corresponding listItemNode is deleted and replaced by the newly generated paragraph
++        // we should manually set the selection's focus and anchor to the newly generated paragraph.
+         if (listItemNode.__key === selection.anchor.key) {
+           $setPointFromCaret(
+             selection.anchor,
+-            $normalizeCaret(
+-              $getChildCaretAtIndex(paragraph, selection.anchor.offset, 'next'),
+-            ),
++            $normalizeCaret($getChildCaret(paragraph, 'next')),
+           );
+         }
+         if (listItemNode.__key === selection.focus.key) {
+           $setPointFromCaret(
+             selection.focus,
+-            $normalizeCaret(
+-              $getChildCaretAtIndex(paragraph, selection.focus.offset, 'next'),
+-            ),
++            $normalizeCaret($getChildCaret(paragraph, 'next')),
+           );
+         }
+ 

@@ -7,12 +7,17 @@
  * @flow strict
  */
 
+import type {AnyLexicalExtension, LexicalExtensionOutput} from 'lexical';
 import type {ReadonlySignal} from '@lexical/extension';
-import type {AnyLexicalExtension} from 'lexical';
 
 declare export function useSignalValue<V>(s: ReadonlySignal<V>): V;
 
-declare export hook useExtensionSignalValue<V>(
-  extension: AnyLexicalExtension,
-  prop: string,
-): V;
+export type SignalValue<S> = S extends ReadonlySignal<infer V> ? V : empty;
+
+declare export hook useExtensionSignalValue<
+  Extension extends AnyLexicalExtension,
+  K extends keyof LexicalExtensionOutput<Extension>,
+>(
+  extension: Extension,
+  prop: K,
+): SignalValue<LexicalExtensionOutput<Extension>[K]>;

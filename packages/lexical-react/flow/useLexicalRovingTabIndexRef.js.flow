@@ -7,13 +7,12 @@
  * @flow strict
  */
 
-export type RovingOrientation = 'horizontal' | 'vertical' | 'both';
+import type {RovingTabIndexOptions} from '@lexical/a11y';
 
-export type RovingTabIndexOptions = {
-  orientation?: RovingOrientation,
-  itemSelector?: string,
-};
+import * as React from 'react';
+
+export type {RovingOrientation, RovingTabIndexOptions} from '@lexical/a11y';
 
 declare export hook useLexicalRovingTabIndexRef(
   options?: RovingTabIndexOptions,
-): (node: HTMLElement | null) => void;
+): React.RefCallback<HTMLElement>;

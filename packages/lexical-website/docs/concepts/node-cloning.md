@@ -8,7 +8,8 @@ Lexical provides several ways to clone nodes, each serving a different purpose:
 
 1. `static clone()` - Internal API for state management
 2. `$copyNode()` - Public API for creating new nodes
-3. `getWritable()` - Public API for node modifications
+3. `$deepCopy()` - Public API for copying a node together with its subtree
+4. `getWritable()` - Public API for node modifications
 
 ## The `clone` Method
 
@@ -64,8 +65,40 @@ and copies over whatever the constructor did not. The base implementation
 carries the node's links to its parent and siblings and its
 [NodeState](./node-state.md), and `ElementNode` and `TextNode` carry their own
 built-in properties such as format, style, and indent. A property that is
-copied neither by the constructor nor by some `afterCloneFrom` silently
-reverts to its default on the node's next write.
+copied neither by the constructor nor by some `afterCloneFrom` reverts to its
+default on the node's next write.
+
+In development, Lexical logs a warning the first time this happens to a class
+that uses `$config()`. To keep the value, declare it in the node's schema or use
+NodeState. Both carry it across edits and save it to JSON, as
+[shown below](#when-you-dont-need-it).
+
+The warning only covers fields whose names start with `__`. It skips a class that
+writes its own `clone`, and one that writes or inherits an `afterCloneFrom` from a
+custom node or `CodeNode`, since that code may reset a field on purpose.
+
+For a cache that should reset when the node changes, use a `WeakMap` keyed by the
+node instead of a field. An edit makes a new version of the node, which has no
+entry yet:
+
+```ts
+const wordCounts = new WeakMap<TextNode, number>();
+
+function $getWordCount(node: TextNode): number {
+  const latest = node.getLatest();
+  let count = wordCounts.get(latest);
+  if (count === undefined) {
+    count = latest.getTextContent().split(/\s+/).filter(Boolean).length;
+    wordCounts.set(latest, count);
+  }
+  return count;
+}
+```
+
+Call it in `editor.read(fn)`, not in an update or `editor.read('pending', fn)`.
+Until an update is committed, more writes reuse the same version. A change inside
+a child doesn't always make a new version of its parent, so only cache what comes
+from the node itself.
 
 ### When you don't need it
 
@@ -105,7 +138,8 @@ methods (see
 [Carrying properties across a clone](../serialization/serialization.md#carrying-properties-across-a-clone)),
 or any property of a node written without a schema. Always call
 `super.afterCloneFrom(prevNode)` first so the inherited properties and
-NodeState are still carried:
+NodeState are still carried. Your method replaces the copying that the schema
+does, so copy every property of the class, including the ones in its schema:
 
 ```ts
 class MyCustomNode extends ElementNode {
@@ -143,6 +177,49 @@ const copy = $copyNode(existingNode);
    const duplicate = $copyNode(originalNode);
    someParent.append(duplicate);
    ```
+
+`$copyNode` is shallow: the copy has no children. To copy a node together
+with everything inside it, use [`$deepCopy`](#using-deepcopy).
+
+## Using `$deepCopy`
+
+### What is `$deepCopy`?
+
+`$deepCopy` returns a copy of a node, its children and its named slots,
+recursively, all with new keys. It works by serializing the subtree to
+Lexical JSON and parsing it back, so the copy keeps everything a Lexical JSON
+paste keeps, including [NodeState](./node-state.md). Like `$copyNode`, the
+copy is detached and you insert it yourself.
+
+Because the copy is made from JSON, only what the node's `exportJSON` writes
+is copied; anything it keeps only in memory is not.
+
+Unlike `$copyNode`, the copy is not reset: `resetOnCopyNodeFrom` is not
+called, and NodeState declared with `resetOnCopyNode` keeps its value. A copied
+list item stays checked and a copied block keeps its block id, just as it would
+when pasted; an extension that needs unique values (such as `BlockIdExtension`)
+fixes them when the copy is inserted.
+
+A descendant element whose `excludeFromCopy('clone')` returns `true` is left
+out of the copy and its children take its place, the same as when copying to
+the clipboard; that element's own NodeState and slots are not copied. The node
+you pass in, and the value of each slot, are always copied.
+
+The `RootNode` cannot be copied; to copy a whole document, copy each of the
+root's children.
+
+```typescript
+// ✅ Correct: Duplicating a block with its content
+const duplicate = $deepCopy(paragraph);
+paragraph.insertAfter(duplicate);
+```
+
+### `$copyNode` or `$deepCopy`?
+
+- Use `$copyNode` when you want the node alone, for example to wrap or
+  replace a node and then move its existing children into the new one.
+- Use `$deepCopy` when you want an independent duplicate of the whole
+  subtree, for example for a "Duplicate block" command.
 
 ## Using `getWritable`
 
@@ -189,6 +266,11 @@ function $updateNodeDataWrong(node: MyCustomNode, newData: string): MyCustomNode
 // ✅ Correct: Copying a node
 function $duplicateNode(node: MyCustomNode): MyCustomNode {
   return $copyNode(node);
+}
+
+// ✅ Correct: Copying a node and its children
+function $duplicateBlock(node: ElementNode): ElementNode {
+  return $deepCopy(node);
 }
 
 // ❌ Incorrect: Don't use clone

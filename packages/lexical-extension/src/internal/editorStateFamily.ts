@@ -200,35 +200,36 @@ function $serializeNodeVersion(node: LexicalNode): SerializedNodeVersion {
 
 /**
  * Serializes `states` into a single payload of plain data, sharing one node
- * table across all of them.
+ * table across all of them. `editor`, the editor the states belong to, is
+ * active while their nodes are exported.
  *
  * @internal
  */
 export function serializeEditorStateFamily(
   states: readonly EditorState[],
+  editor: LexicalEditor,
 ): SerializedEditorStateFamily {
   const ids = new Map<LexicalNode, number>();
   const nodes: SerializedNodeVersion[] = [];
-  const serializedStates = states.map(
-    (state): SerializedFamilyState =>
-      // exportJSON reads through getLatest(), so each state's nodes are
-      // serialized with that state active.
-      state.read(() => {
-        const stateNodes: number[] = [];
-        for (const node of state._nodeMap.values()) {
-          let id = ids.get(node);
-          if (id === undefined) {
-            id = nodes.length;
-            ids.set(node, id);
-            nodes.push($serializeNodeVersion(node));
-          }
-          stateNodes.push(id);
+  const serializedStates = states.map((state): SerializedFamilyState =>
+    // exportJSON reads through getLatest(), so each state's nodes are
+    // serialized with that state active.
+    editor.read(state, () => {
+      const stateNodes: number[] = [];
+      for (const node of state._nodeMap.values()) {
+        let id = ids.get(node);
+        if (id === undefined) {
+          id = nodes.length;
+          ids.set(node, id);
+          nodes.push($serializeNodeVersion(node));
         }
-        return {
-          nodes: stateNodes,
-          selection: serializeSelection(state._selection),
-        };
-      }),
+        stateNodes.push(id);
+      }
+      return {
+        nodes: stateNodes,
+        selection: serializeSelection(state._selection),
+      };
+    }),
   );
   return {nodes, states: serializedStates};
 }

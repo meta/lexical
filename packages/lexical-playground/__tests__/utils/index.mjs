@@ -14,6 +14,9 @@ import * as lockfile from 'proper-lockfile';
 import {URLSearchParams} from 'url';
 
 import {selectAll} from '../keyboardShortcuts/index.mjs';
+import {getLocalDateValue} from './dateTime.mjs';
+
+export {getLocalDateValue};
 
 function findAsset(pattern) {
   const prefix = 'packages/lexical-playground/build';
@@ -33,7 +36,11 @@ export const IS_COLLAB_V1 =
   process.env.E2E_EDITOR_MODE === 'rich-text-with-collab';
 export const IS_COLLAB_V2 =
   process.env.E2E_EDITOR_MODE === 'rich-text-with-collab-v2';
-export const IS_COLLAB = IS_COLLAB_V1 || IS_COLLAB_V2;
+// Collab Y: `@lexical/y` (Yjs 14). Runs the specs listed in
+// playwright.config.mjs, against `pnpm run collab:y`.
+export const IS_COLLAB_Y =
+  process.env.E2E_EDITOR_MODE === 'rich-text-with-collab-y';
+export const IS_COLLAB = IS_COLLAB_V1 || IS_COLLAB_V2 || IS_COLLAB_Y;
 const IS_RICH_TEXT = process.env.E2E_EDITOR_MODE !== 'plain-text';
 const IS_PLAIN_TEXT = process.env.E2E_EDITOR_MODE === 'plain-text';
 export const IS_TABLE_HORIZONTAL_SCROLL =
@@ -106,6 +113,7 @@ async function initializePlayground({
   shouldAllowHighlightingWithBrackets,
   selectionAlwaysOnDisplay,
   isShadowDOM,
+  listItemBlocks,
 }) {
   const appSettings = {};
   appSettings.isRichText = IS_RICH_TEXT;
@@ -115,6 +123,7 @@ async function initializePlayground({
   if (isCollab) {
     appSettings.isCollab = !!isCollab;
     appSettings.useCollabV2 = isCollab === 2;
+    appSettings.useCollabY = isCollab === 'y';
     appSettings.collabId = randomUUID();
   }
   if (showNestedEditorTreeView === undefined) {
@@ -141,6 +150,9 @@ async function initializePlayground({
     !!shouldAllowHighlightingWithBrackets;
 
   appSettings.selectionAlwaysOnDisplay = !!selectionAlwaysOnDisplay;
+  if (listItemBlocks) {
+    appSettings.listItemBlocks = true;
+  }
   // The playground app defaults `selectBlock` to true (see appSettings.ts),
   // but the e2e harness pins it to false unless a spec opts in (e.g.
   // SelectBlock.spec.mjs), so the rest of the suite keeps the legacy
@@ -322,7 +334,7 @@ async function exposeLexicalEditor(page, pageError = null) {
       Boolean,
     ),
   );
-  await leftFrame.evaluate(() => {
+  const version = await leftFrame.evaluate(() => {
     // querySelector does not pierce shadow roots, so descend into any open
     // shadow trees to support the "Render in Shadow DOM" playground setting.
     const findEditorElement = root => {
@@ -341,7 +353,11 @@ async function exposeLexicalEditor(page, pageError = null) {
       return null;
     };
     window.lexicalEditor = findEditorElement(document).__lexicalEditor;
+    return window.lexicalEditor.constructor.version;
   });
+  if (process.env.E2E_EXPECT_PRODUCTION === 'true') {
+    expect(version, 'served Lexical editor build').toMatch(/\+prod\.esm$/);
+  }
 }
 
 export const test = base.extend({
@@ -351,7 +367,10 @@ export const test = base.extend({
   // Editor mode is fixed by the worker's environment. Worker-scoped fixtures
   // let skip callbacks run before any parent beforeEach hook creates a page
   // or initializes the playground, including skips in nested describe blocks.
-  isCollab: [IS_COLLAB_V1 ? 1 : IS_COLLAB_V2 ? 2 : false, {scope: 'worker'}],
+  isCollab: [
+    IS_COLLAB_V1 ? 1 : IS_COLLAB_V2 ? 2 : IS_COLLAB_Y ? 'y' : false,
+    {scope: 'worker'},
+  ],
   isMaxLength: false,
   isPlainText: [IS_PLAIN_TEXT, {scope: 'worker'}],
   isRichText: [IS_RICH_TEXT, {scope: 'worker'}],
@@ -1007,14 +1026,18 @@ export async function advanceHistoryClock(page, overheadMs = 50) {
       const editor = document.querySelector(
         '[data-lexical-editor="true"]',
       ).__lexicalEditor;
-      // Collab: reset the Yjs UndoManager's capture window.
-      const undoManager = editor[Symbol.for('@lexical/yjs/UndoManager')];
+      const builder = editor[Symbol.for('@lexical/extension/LexicalBuilder')];
+      // Collab: reset the Yjs UndoManager's capture window (collab v1/v2
+      // publish it on the editor; collab Y keeps it on its binding).
+      const undoManager =
+        editor[Symbol.for('@lexical/yjs/UndoManager')] ||
+        builder?.extensionNameMap.get('@lexical/y/Collab')?.state?.output
+          ?.binding.undoManager;
       if (undoManager) {
         undoManager.stopCapturing();
         return;
       }
       // Local history: freeze `now` past the merge delay.
-      const builder = editor[Symbol.for('@lexical/extension/LexicalBuilder')];
       const output = builder?.extensionNameMap.get('@lexical/history/History')
         ?.state?.output;
       if (output && !output.disabled.value) {
@@ -1072,7 +1095,12 @@ export async function freezeCollabUndoGrouping(page) {
     const editor = document.querySelector(
       '[data-lexical-editor="true"]',
     )?.__lexicalEditor;
-    const undoManager = editor?.[Symbol.for('@lexical/yjs/UndoManager')];
+    const undoManager =
+      editor?.[Symbol.for('@lexical/yjs/UndoManager')] ||
+      editor?.[
+        Symbol.for('@lexical/extension/LexicalBuilder')
+      ]?.extensionNameMap.get('@lexical/y/Collab')?.state?.output?.binding
+        .undoManager;
     if (!undoManager) {
       return false;
     }
@@ -1081,9 +1109,8 @@ export async function freezeCollabUndoGrouping(page) {
   });
 }
 
-// Fair time for the browser to process a newly inserted image
-export async function sleepInsertImage(count = 1) {
-  return await sleep(1000 * count);
+export async function waitForInsertedImages(page, count = 1) {
+  await expect(locate(page, '.editor-image img')).toHaveCount(count);
 }
 
 /**
@@ -1266,7 +1293,7 @@ export function getExpectedDateTimeHtml({selected = false, formats = []} = {}) {
     <span
       contenteditable="false"
       style="display: inline-block;"
-      data-lexical-datetime="${date.toString()}"
+      data-lexical-datetime="${getLocalDateValue(date)}"
       data-lexical-decorator="true">
       <div
         class="dateTimePill ${selected ? 'selected' : ''} ${formats
