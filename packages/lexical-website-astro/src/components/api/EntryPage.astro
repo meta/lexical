@@ -1,0 +1,84 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import type {ApiEntry} from '../../lib/api-types';
+
+import Doc from '../../layouts/Doc.astro';
+import {apiNav, moduleByName} from '../../lib/api';
+import {codeBlock} from '../../lib/highlight.mjs';
+import Params from './Params.astro';
+import Returns from './Returns.astro';
+import Tags from './Tags.astro';
+
+const {entry} = Astro.props as {entry: ApiEntry};
+const module = moduleByName.get(entry.module)!;
+const {signatures = [], members = []} = entry;
+
+const sections = (
+  [
+    ['Constructors', 'constructor'],
+    ['Properties', 'property'],
+    ['Accessors', 'accessor'],
+    ['Methods', 'method'],
+  ] as const
+)
+  .map(([title, kind]) => ({
+    id: `${title.toLowerCase()}-list`,
+    title,
+    members: members.filter(member => member.kind === kind),
+  }))
+  .filter(section => section.members.length > 0);
+
+/** `packages/lexical/src/LexicalEditor.ts:1030` */
+const fileOf = (url: string) => url.replace(/^.*?\/tree\/main\//, '').replace('#L', ':');
+const text = entry.summary.replace(/<[^>]+>/g, '').trim();
+const description = text.length > 160 ? `${text.slice(0, 157)}...` : text;
+---
+
+<Doc
+  title={entry.name}
+  description={description || `The ${entry.name} ${entry.kind} of ${entry.module}.`}
+  nav={apiNav(module, entry.group)}
+  url={entry.url}
+  markdown={`/llms${entry.url}.md`}
+  section={entry.module}
+>
+  <p data-pagefind-ignore data-pagefind-filter={`export:${entry.name}`}>
+    {entry.kind[0].toUpperCase() + entry.kind.slice(1)} of <a href={module.url}>{entry.module}</a>, defined in <a href={entry.source}>{fileOf(entry.source)}</a>
+  </p>
+
+  {entry.code && <Fragment set:html={codeBlock(entry.code, 'ts')} />}
+  <Fragment set:html={entry.doc} />
+  <Params params={entry.fields} module={entry.module} label="Name" />
+  <Returns returns={entry.returns} module={entry.module} />
+  {signatures.map(signature => (<>
+    <Fragment set:html={codeBlock(signature.code, 'ts')} />
+    <Fragment set:html={signature.doc} />
+    <Params params={signature.params} module={entry.module} />
+    <Returns returns={signature.returns} module={entry.module} />
+    <Tags tags={signature.tags} />
+  </>))}
+  <Tags tags={entry.tags} />
+
+  {sections.map(({id, title, members}) => (<>
+    <h2 id={id}>{title}</h2>
+    {members.map(member => (<>
+      <h3 id={member.id}>{member.name}</h3>
+      <p data-pagefind-ignore>Defined in: <a href={member.source}>{fileOf(member.source)}</a></p>
+      <Fragment set:html={member.doc} />
+      {member.signatures.map(signature => (<>
+        <Fragment set:html={codeBlock(`${member.static ? 'static ' : ''}${signature.code}`, 'ts')} />
+        <Fragment set:html={signature.doc} />
+        <Params params={signature.params} module={entry.module} label={member.kind === 'property' ? 'Name' : 'Parameter'} />
+        <Returns returns={signature.returns} module={entry.module} />
+        <Tags tags={signature.tags} />
+      </>))}
+    </>))}
+  </>))}
+</Doc>

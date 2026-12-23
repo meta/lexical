@@ -1,0 +1,22 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import {inline} from '../../lib/api';
+import type {Returns} from '../../lib/api-types';
+import Type from './Type.astro';
+
+const {returns, module} = Astro.props as {returns?: Returns; module: string};
+---
+
+{(returns?.type || returns?.doc) && (
+  <p>
+    <strong>Returns</strong>{returns.type && <Fragment>{' '}<Type code={returns.type} module={module} /></Fragment>}
+    {returns.doc && <Fragment>{' '}<Fragment set:html={inline(returns.doc)} /></Fragment>}
+  </p>
+)}

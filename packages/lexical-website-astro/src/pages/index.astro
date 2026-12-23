@@ -1,0 +1,84 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import HomepageConclusion from '@site/src/components/HomepageConclusion';
+import HomepageFeatures from '@site/src/components/HomepageFeatures';
+
+import ExampleEditor from '../components/ExampleEditor.astro';
+import Site from '../layouts/Site.astro';
+
+// Each title is what comes before, in and after its gradient.
+const examples = [
+  {
+    description:
+      'A block-first writing flow inspired by Notion, with slash commands and drag handles for reorganizing content.',
+    name: 'website-notion',
+    space: 'h-[402px] max-[996px]:h-[262px]',
+    title: ['Notion-like ', 'block editor', ''],
+  },
+  {
+    description:
+      'A lightweight chat composer for conversational products like support tools, AI assistants, and chat apps.',
+    name: 'website-chat',
+    space: 'h-[402px] max-[996px]:h-[342px]',
+    title: ['Compact ', 'chat input', ''],
+  },
+  {
+    description:
+      'A stripped-down, single-field editor that behaves like a text input but still supports rich features like bold, italic, underline and hashtags.',
+    name: 'website-rich-input',
+    space: 'h-[115px]',
+    title: ['Rich ', 'input field', ''],
+  },
+  {
+    description:
+      'A rich text editor with AI-powered paragraph generation and named entity extraction using SmolLM2 and BERT-NER running in the browser via WebAssembly.',
+    name: 'agent-example',
+    space: 'h-[264px]',
+    title: ['AI ', 'agent', ' editor'],
+  },
+];
+---
+
+<Site description="A text editor framework that does things differently">
+  <main id="content" class="space-y-16 sm:space-y-28">
+    <div class="flex w-full flex-col items-center justify-start gap-10 p-10 lg:h-[75vh] lg:flex-row lg:justify-around">
+      <div class="w-full space-y-6 lg:max-w-[40rem] lg:min-w-[20rem]">
+        <h1 class="mb-5 text-4xl font-extrabold lg:text-6xl">
+          A text editor framework that does things <span class="text-gradient">differently</span>.
+        </h1>
+        <p class="font-light opacity-70">
+          Lexical is a lean text editor framework. It is very lightweight, and exposes a set of modular packages that can be
+          used to add common features like lists, links and tables.
+        </p>
+        <div class="flex gap-4"><a class="styled-button px-6 py-2" href="/docs/intro">Get Started</a></div>
+      </div>
+      <div class="flex w-full flex-col gap-3 md:w-[530px] lg:min-w-[460px]" data-example="website-toolbar">
+        <ExampleEditor name="website-toolbar" space="h-[266px]" row="flex lg:justify-end" />
+      </div>
+    </div>
+    <HomepageFeatures />
+    <div class="space-y-16 sm:space-y-36">
+      {examples.map(({description, name, space, title: [before, gradient, after]}) => (
+        <section class="flex flex-col gap-6 p-8">
+          <div class="space-y-4 text-center">
+            <h2 class="mx-auto text-3xl font-bold lg:max-w-xl lg:text-4xl">{before}<span class="text-gradient">{gradient}</span>{after}</h2>
+            <p class="mx-auto max-w-2xl text-sm font-light opacity-70">{description}</p>
+          </div>
+          <div class="flex w-full flex-col gap-6 md:flex-row md:items-start md:justify-center">
+            <div class="flex w-full flex-col gap-3 md:max-w-xl lg:max-w-2xl" data-example={name}>
+              <ExampleEditor {name} {space} />
+            </div>
+          </div>
+        </section>
+      ))}
+    </div>
+    <HomepageConclusion />
+  </main>
+</Site>

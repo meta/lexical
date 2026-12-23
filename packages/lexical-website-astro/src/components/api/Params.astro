@@ -1,0 +1,35 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import {inline} from '../../lib/api';
+import type {Param} from '../../lib/api-types';
+import Type from './Type.astro';
+
+interface Props {
+  params?: Param[];
+  module: string;
+  label?: string;
+}
+const {params = [], module, label = 'Parameter'} = Astro.props;
+---
+
+{params.length > 0 && (
+  <table>
+    <thead><tr><th>{label}</th><th>Type</th><th>Description</th></tr></thead>
+    <tbody>
+      {params.map(param => (
+        <tr>
+          <td><code>{param.name}{param.optional && '?'}</code></td>
+          <td><Type code={param.type} module={module} />{param.default && <Fragment> = <code>{param.default}</code></Fragment>}</td>
+          <td set:html={inline(param.doc)} />
+        </tr>
+      ))}
+    </tbody>
+  </table>
+)}

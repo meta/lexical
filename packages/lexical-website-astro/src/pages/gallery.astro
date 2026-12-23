@@ -1,0 +1,26 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import GalleryCards from '@site/src/components/Gallery/GalleryCards';
+
+import Site from '../layouts/Site.astro';
+---
+
+<Site title="Gallery" description="Example editors built with Lexical, each open to try and edit in StackBlitz.">
+  <main id="content" class="container container--fluid margin-vert--lg">
+    <div class="row justify-center">
+      <div class="col col--8">
+        <article>
+          <header><h1>Gallery</h1></header>
+          <div class="margin-vert--lg"><GalleryCards client:load /></div>
+        </article>
+      </div>
+    </div>
+  </main>
+</Site>

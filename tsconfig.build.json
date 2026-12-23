@@ -17,7 +17,8 @@
     "./packages/*/*.js",
     "./packages/lexical-devtools/**",
     "./packages/lexical-playground/**",
-    "./packages/lexical-website/**"
+    "./packages/lexical-website/**",
+    "./packages/lexical-website-astro/**"
   ],
   "extends": "./tsconfig.json"
 }

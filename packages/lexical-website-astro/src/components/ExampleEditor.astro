@@ -1,0 +1,25 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import StackBlitzButton from '@site/src/components/StackBlitzButton';
+
+import Example from './Example';
+
+interface Props {
+  name: string;
+  /** Classes that give the space the editor will take. */
+  space: string;
+  /** Classes of the row with the button. */
+  row?: string;
+}
+const {name, row = 'flex justify-end', space} = Astro.props;
+---
+
+<Example client:visible={{rootMargin: '400px'}} {name} {space} />
+<div class={row}><StackBlitzButton examplePath={name} /></div>

@@ -6,7 +6,7 @@
  *
  */
 
-@import url('navbar.css');
+@import './navbar.css';
 
 @keyframes blink {
   0%,

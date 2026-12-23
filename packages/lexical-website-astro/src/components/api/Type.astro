@@ -1,0 +1,17 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import {findExport} from '../../lib/api';
+
+const {code, module} = Astro.props as {code: string; module: string};
+// Link the names in a type that have a page of their own.
+const parts = code.split(/([$A-Za-z_][\w$]*)/).map(text => ({text, href: findExport(text, module)}));
+---
+
+<code>{parts.map(({text, href}) => (href ? <a href={href}>{text}</a> : text))}</code>

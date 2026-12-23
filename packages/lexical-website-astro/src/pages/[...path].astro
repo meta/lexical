@@ -1,0 +1,39 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import {getCollection, render} from 'astro:content';
+
+import Doc from '../layouts/Doc.astro';
+import {guideNav} from '../lib/nav';
+import {REPO_URL} from '../lib/site.mjs';
+
+export const getStaticPaths = async () =>
+  (await getCollection('docs')).map(guide => ({
+    params: {path: guide.id},
+    props: {guide},
+  }));
+
+const {guide} = Astro.props;
+const {description, heading, source, title} = guide.data;
+const {Content} = await render(guide);
+const url = `/${guide.id}`;
+---
+
+<Doc
+  {title}
+  {heading}
+  {description}
+  nav={guideNav}
+  {url}
+  editUrl={`${REPO_URL}/tree/main/${source}`}
+  markdown={`/llms${url}.md`}
+  pager
+>
+  <Content />
+</Doc>

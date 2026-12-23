@@ -1,0 +1,33 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import type {GetStaticPaths} from 'astro';
+import EntryPage from '../../../../components/api/EntryPage.astro';
+import ModulePage from '../../../../components/api/ModulePage.astro';
+import {entries, modules} from '../../../../lib/api';
+import type {ApiEntry, ApiModule} from '../../../../lib/api-types';
+
+interface Props {
+  module?: ApiModule;
+  entry?: ApiEntry;
+}
+
+export const getStaticPaths = (() => {
+  const params = (url: string) => ({slug: url.slice('/docs/api/modules/'.length)});
+  return [
+    ...modules.map(module => ({params: params(module.url), props: {module}})),
+    ...entries.map(entry => ({params: params(entry.url), props: {entry}})),
+  ];
+}) satisfies GetStaticPaths;
+
+const {module, entry} = Astro.props;
+---
+
+{module && <ModulePage module={module} />}
+{entry && <EntryPage entry={entry} />}

@@ -1,0 +1,126 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import type {NavItem} from '../lib/nav';
+
+import CopyPage from '../components/CopyPage.astro';
+import SidebarItems from '../components/SidebarItems.astro';
+import Toc from '../components/Toc.astro';
+import {finish, tocOf} from '../lib/html';
+import {ICONS} from '../lib/icons';
+import {pagesOf, pathTo} from '../lib/nav';
+import {SITE_URL} from '../lib/site.mjs';
+import Site from './Site.astro';
+
+interface Props {
+  title: string;
+  /** The title in Markdown, when it has code in it. */
+  heading?: string;
+  description?: string;
+  nav: NavItem[];
+  /** The page's address in the sidebar. */
+  url: string;
+  editUrl?: string;
+  /** Previous and next in the sidebar. */
+  pager?: boolean;
+  /** Where its Markdown is, if it has any. */
+  markdown?: string;
+  /** Said about the page in the search results. */
+  section?: string;
+}
+const {description, editUrl, heading, markdown, nav, pager = false, section, title, url} = Astro.props;
+const html = finish(await Astro.slots.render('default'));
+const toc = tocOf(html);
+const active = pathTo(nav, url);
+const path = active ?? [];
+const pages = pagesOf(nav);
+const index = pager && active ? pages.findIndex(page => page.url === url) : -1;
+const previous = index > 0 ? pages[index - 1] : undefined;
+const next = index >= 0 ? pages[index + 1] : undefined;
+const crumbs = path
+  .filter(item => item.url)
+  .map((item, n) => ({'@type': 'ListItem', item: SITE_URL + item.url, name: item.label, position: n + 1}));
+---
+
+<Site {title} {description} docs sidebar={active && (url.startsWith('/docs/api') ? 'api' : 'docs')}>
+  <div class="docs-page">
+    <button aria-label="Scroll back to top" class="clean-btn back-to-top" type="button"></button>
+    <div class="doc-root">
+      {active && (
+        <aside class="doc-sidebar">
+          <div>
+            <div>
+              <nav aria-label="Docs sidebar" class="menu thin-scrollbar">
+                <ul class="menu__list"><SidebarItems items={nav} {active} /></ul>
+              </nav>
+              <button type="button" title="Collapse sidebar" aria-label="Collapse sidebar" class="button button--secondary button--outline collapse-sidebar" set:html={ICONS.arrow} />
+            </div>
+            <div class="expand-sidebar" title="Expand sidebar" role="button" tabindex="0" aria-label="Expand sidebar" set:html={ICONS.arrow} />
+          </div>
+          <script is:inline>
+            // Where the reader left it, before it is painted.
+            (function (menu) {
+              try {
+                menu.scrollTop = sessionStorage.getItem('sidebar-scroll') || 0;
+              } catch {}
+              var link = menu.querySelector('[aria-current]');
+              if (link) {
+                var top = link.offsetTop - menu.offsetTop;
+                if (top < menu.scrollTop || top > menu.scrollTop + menu.clientHeight - 40) {
+                  menu.scrollTop = top - menu.clientHeight / 3;
+                }
+              }
+            })(document.currentScript.parentElement.querySelector('.menu'));
+          </script>
+        </aside>
+      )}
+      <main id="content" class:list={['doc-main', {'no-sidebar': !active}]}>
+        <div class="container padding-top--md padding-bottom--lg">
+          <div class="row">
+            <div class="col doc-col">
+              <div class="doc-item">
+                <article data-pagefind-body>
+                    <meta data-pagefind-meta="section[content]" content={section ?? ['Docs', ...path.slice(0, -1).map(({label}) => label)].join(' › ')} />
+                  {active && (
+                    <nav class="doc-breadcrumbs" aria-label="Breadcrumbs" data-pagefind-ignore>
+                      {/* On one line: space between the items would show. */}
+                      <ul class="breadcrumbs"><li class="breadcrumbs__item"><a aria-label="Home page" class="breadcrumbs__link" href="/" set:html={ICONS.home} /></li>{path.map((item, n) => <li class:list={['breadcrumbs__item', {'breadcrumbs__item--active': n === path.length - 1}]}>{item.url && n < path.length - 1 ? <a class="breadcrumbs__link" href={item.url}>{item.label}</a> : <span class="breadcrumbs__link">{item.label}</span>}</li>)}</ul>
+                    </nav>
+                  )}
+                  {crumbs.length > 0 && <script type="application/ld+json" is:inline set:html={JSON.stringify({'@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: crumbs})} />}
+                  {markdown && <CopyPage {markdown} />}
+                  {toc.length > 0 && <details class="toc-mobile" data-pagefind-ignore><summary>On this page</summary><Toc items={toc} /></details>}
+                  <div class="markdown">
+                    <header><h1 data-pagefind-meta={`title:${title}`}>{heading ? heading.split('`').map((text, n) => (n % 2 ? <code>{text}</code> : text)) : title}</h1></header>
+                    <Fragment set:html={html} />
+                  </div>
+                  {editUrl && (
+                    <footer class="margin-top--xl" data-pagefind-ignore>
+                      <div class="row margin-top--sm"><div class="col">
+                        <a href={editUrl} target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><Fragment set:html={ICONS.edit} />Edit this page</a>
+                      </div></div>
+                    </footer>
+                  )}
+                </article>
+                <nav class="margin-top--xl pagination-nav" aria-label="Docs pages">
+                  {previous && <a class="pagination-nav__link pagination-nav__link--prev" href={previous.url}><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">{previous.label}</div></a>}
+                  {next && <a class="pagination-nav__link pagination-nav__link--next" href={next.url}><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">{next.label}</div></a>}
+                </nav>
+              </div>
+            </div>
+            <div class="col col--3 toc-col">
+              {markdown && <CopyPage {markdown} />}
+              {toc.length > 0 && <div class="toc-desktop thin-scrollbar"><Toc items={toc} /></div>}
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+</Site>
