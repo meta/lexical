@@ -2767,27 +2767,9 @@ export class Writer {
     used: Set<Unit>,
   ): Unit[] {
     const {anchors, desired, from, to} = range;
-    // The items' names, before the diff gives a marker to another line (a
-    // join of an item's first paragraph and its first block).
-    const names = new Map<NodeKey, string>();
-    for (const d of desired) {
-      if (!$isHeadLine(d.node)) {
-        continue;
-      }
-      const holds = $holdsBlocks(d.node);
-      if (holds) {
-        this.requireOwnedLines(d.node.getType());
-      }
-      const unit = this.state.unitByKey.get(d.node.getKey());
-      if (unit !== undefined && unit.end !== null) {
-        const id = attrOfIn(this.view, typeOf(unit.end), HEAD_ID);
-        if (typeof id === 'string') {
-          names.set(d.node.getKey(), id);
-        } else if (holds) {
-          names.set(d.node.getKey(), markerName(unit.end));
-        }
-      }
-    }
+    // Before the diff gives a marker to another line (a join of an item's
+    // first paragraph and its first block).
+    const names = this.$itemNames(desired);
     const n = anchors.length;
     // Changed line anchors join a neighbouring gap (the following one first)
     // so that a split or join diffs their characters with it.
@@ -2892,8 +2874,44 @@ export class Writer {
         lastEnd = u.end;
       }
     }
-    // The names on the new units: an item's once blocks name it, so that
-    // another marker can take its place, and on each block its item's.
+    this.$writeItemNames(newUnits, names);
+    return newUnits;
+  }
+
+  /**
+   * The names of the items in `desired`, as stored, and of those that come
+   * to hold blocks. This and $writeItemNames are apart from
+   * $writeStructureRange, which runs again for each container inside a
+   * container: what it keeps on the stack is there once per level.
+   */
+  private $itemNames(desired: Desired[]): Map<NodeKey, string> {
+    const names = new Map<NodeKey, string>();
+    for (const d of desired) {
+      if (!$isHeadLine(d.node)) {
+        continue;
+      }
+      const holds = $holdsBlocks(d.node);
+      if (holds) {
+        this.requireOwnedLines(d.node.getType());
+      }
+      const unit = this.state.unitByKey.get(d.node.getKey());
+      if (unit !== undefined && unit.end !== null) {
+        const id = attrOfIn(this.view, typeOf(unit.end), HEAD_ID);
+        if (typeof id === 'string') {
+          names.set(d.node.getKey(), id);
+        } else if (holds) {
+          names.set(d.node.getKey(), markerName(unit.end));
+        }
+      }
+    }
+    return names;
+  }
+
+  /**
+   * The names on the new units: an item's once blocks name it, so that
+   * another marker can take its place, and on each block its item's.
+   */
+  private $writeItemNames(newUnits: Unit[], names: Map<NodeKey, string>): void {
     for (const u of newUnits) {
       const node =
         u.end === null || u.key === null || isPartKey(u.key)
@@ -2934,7 +2952,6 @@ export class Writer {
         put(OWNER, owner);
       }
     }
-    return newUnits;
   }
 
   /**
