@@ -168,7 +168,7 @@ import {
   canStoreAs,
   deriveStorageKind,
   getGroupSpec,
-  GROUP_KEY,
+  headOf,
   identityOf,
   isGroupItemClass,
   isHeadLineClass,
@@ -184,6 +184,7 @@ import {
   STATE_PREFIX,
   type StorageKind,
   storageKindOf,
+  TYPE_KEY,
   withPins,
   wrapperFieldsOf,
   wrappersFromAttrs,
@@ -343,7 +344,7 @@ class BindingUndoManager extends UndoManager {
     admits: () => boolean,
     options: ConstructorParameters<typeof UndoManager>[1],
     captures: () => boolean = () => true,
-    namesItems: () => boolean = () => false,
+    itemTypes: () => readonly string[] = () => [],
   ) {
     super(scope, {
       ...options,
@@ -352,7 +353,7 @@ class BindingUndoManager extends UndoManager {
       captureTransaction: tr => !refusedHistory.has(tr) && captures(),
     });
     undoAdmits.set(this, admits);
-    undoNamesItems.set(this, namesItems);
+    undoItemTypes.set(this, itemTypes);
     undoSteps.set(this, {redo: () => super.redo(), undo: () => super.undo()});
   }
   undo(): ReturnType<UndoManager['undo']> {
@@ -411,8 +412,9 @@ function gatedStep(
       let threw = true;
       try {
         result = undo ? steps.undo() : steps.redo();
-        if (result !== null && undoNamesItems.get(um)!()) {
-          keepRestoredNames(um, tr, result);
+        const itemTypes = result === null ? [] : undoItemTypes.get(um)!();
+        if (result !== null && itemTypes.length > 0) {
+          keepRestoredNames(um, tr, result, itemTypes);
         }
         threw = false;
       } finally {
@@ -470,12 +472,13 @@ function gatedStep(
  * An item Yjs restores has a new marker, with a new id. A block a
  * collaborator added to it names the old id (see markerName), and may arrive
  * only later. So the restored marker keeps the old id as its name, in the
- * same step. Only in an editor whose items can hold blocks.
+ * same step. Only for the items that can hold blocks (`itemTypes`).
  */
 function keepRestoredNames(
   um: BindingUndoManager,
   tr: Transaction,
   step: UndoManager['undoStack'][number],
+  itemTypes: readonly string[],
 ): void {
   iterateStructsByIdSet(tr, step.deletes, old => {
     if (
@@ -491,7 +494,7 @@ function keepRestoredNames(
       restored.deleted ||
       nameOf(restored) !== MARKER ||
       !tr.insertSet.hasId(restored.id) ||
-      typeOf(restored).getAttr(GROUP_KEY) === undefined ||
+      !itemTypes.includes(String(typeOf(restored).getAttr(TYPE_KEY))) ||
       typeOf(restored).getAttr(HEAD_ID) !== undefined
     ) {
       return;
@@ -591,7 +594,10 @@ function sameSchemaRecords(a: SchemaRecords, b: SchemaRecords): boolean {
  * against the records as they are (see Binding.admitsIn).
  */
 const undoAdmits = new WeakMap<BindingUndoManager, () => boolean>();
-const undoNamesItems = new WeakMap<BindingUndoManager, () => boolean>();
+const undoItemTypes = new WeakMap<
+  BindingUndoManager,
+  () => readonly string[]
+>();
 
 /** Codes of the warnings that can say why the binding is read only. */
 const READ_ONLY_CAUSE_CODES: ReadonlySet<string> = new Set([
@@ -700,7 +706,7 @@ type UndoOwner = {
   readonly origin: object;
   readonly admits: () => boolean;
   readonly keptByUndo: (item: Item) => boolean;
-  readonly namesItems: () => boolean;
+  readonly itemTypes: () => readonly string[];
   readonly cursor: (fromStep: boolean) => YCursor | null;
 };
 
@@ -744,7 +750,7 @@ class UndoHistory {
       // with an origin or in a scope the app added to the UndoManager: that
       // would clear the redo stack the next owner goes on with.
       () => this.owner !== null,
-      () => this.owner !== null && this.owner.namesItems(),
+      () => (this.owner === null ? [] : this.owner.itemTypes()),
     );
     this.um = um;
     undoHistories.set(um, this);
@@ -3047,8 +3053,8 @@ export class YBinding {
       history.attach({
         admits: () => this.writesEdits() && this.admitsIn(null),
         cursor: fromStep => (fromStep ? this.undoneCursor : this.writeCursor),
+        itemTypes: () => this.blockItemTypes(),
         keptByUndo: item => this.isKeptByUndo(item),
-        namesItems: () => this.blockItemTypes().length > 0,
         origin: this,
       });
       this.undoHistory = history;
@@ -4352,18 +4358,25 @@ export class YBinding {
         pin.by === undefined ? pin.kind : pin.kind + '|' + pin.by.join(','),
       );
     };
-    const visit = (node: LexicalNode | undefined) => {
+    const standIns: LexicalNode[] = [];
+    const visit = (node: LexicalNode | undefined, last = false) => {
       if (node === undefined || !$isElementNode(node) || $isRootNode(node)) {
         return;
       }
       const holder =
         node.__parent === null ? undefined : nodeMap.get(node.__parent);
-      if (
-        holder !== undefined &&
-        isHeadLineClass(holder.constructor as Klass<LexicalNode>) &&
-        (holder as ElementNode).__first === node.__key
-      ) {
-        // A head line's head: stored as the line's own content (D149).
+      const head =
+        last || holder === undefined
+          ? null
+          : headOf(holder.constructor as Klass<LexicalNode>);
+      if (head !== null && (holder as ElementNode).__first === node.__key) {
+        // A head line's head: stored as the line's own content (D149). What
+        // stands in for one (a nested list) is recorded after every other
+        // node: a type recorded in another order makes another seed, and two
+        // seeds of one content show it twice.
+        if (!(node instanceof head.klass)) {
+          standIns.push(node);
+        }
         return;
       }
       const klass = node.constructor as Klass<LexicalNode>;
@@ -4384,6 +4397,9 @@ export class YBinding {
         for (const key of keys) {
           visit(nodeMap.get(key));
         }
+      }
+      for (const node of standIns) {
+        visit(node, true);
       }
     });
   }
