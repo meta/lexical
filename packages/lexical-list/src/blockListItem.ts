@@ -27,7 +27,11 @@ import {
 } from 'lexical';
 
 import {$handleOutdent} from './formatList';
-import {$isListItemNode} from './LexicalListItemNode';
+import {
+  $getTaskListItemChecked,
+  $isListItemNode,
+  $setTaskListItemChecked,
+} from './LexicalListItemNode';
 import {$isListNode, type ListNode} from './LexicalListNode';
 import {$isNestedListNode} from './utils';
 
@@ -180,6 +184,9 @@ function $liftNestedLists(node: ListItemNode): void {
   }
   let at: ListItemNode = node;
   let tail: ListItemNode | null = null;
+  // Content moved to a new item starts unchecked, but without content before
+  // the first list, `node` goes away, and its check goes with its content.
+  let keepsCheck = $isListNode(children[0]);
   for (const child of children) {
     if (child.is(children[0]) && !$isListNode(child)) {
       continue;
@@ -195,6 +202,10 @@ function $liftNestedLists(node: ListItemNode): void {
       if (tail === null) {
         tail = $copyNode(node);
         at.insertAfter(tail);
+        if (keepsCheck) {
+          $setTaskListItemChecked(tail, $getTaskListItemChecked(node));
+          keepsCheck = false;
+        }
         at = tail;
       }
       tail.append(child);
