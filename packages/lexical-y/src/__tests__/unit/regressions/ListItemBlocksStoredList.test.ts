@@ -1138,7 +1138,7 @@ describe('random sessions', () => {
     runSession(seed, false),
   );
 
-  describe('known failure (#10196): a self-check warning on a block id, after two people moved one block at once', () => {
+  describe('known failure (found in #10196, no fix yet): a self-check warning on a block id, after two people moved one block at once', () => {
     test.fails.each(TWO_COPIES)('seed %i', seed => runSession(seed, true));
     test.fails(
       'control: a table, one of its two copies is removed',
@@ -1167,7 +1167,7 @@ describe('random sessions', () => {
     );
   });
 
-  describe('known failure (#10196): a self-check warning on text typed at the start of the line after a new shadow-root quote', () => {
+  describe('known failure (found in #10196, no fix yet): a self-check warning on text typed at the start of the line after a new shadow-root quote', () => {
     test.fails.each(LOOSE_TEXT)('seed %i', seed => runSession(seed, true));
     test.fails(
       'control: two paragraphs, and a block added after the quote',

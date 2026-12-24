@@ -392,7 +392,9 @@ function $structureMerges(link: LinkNode, next: LinkNode): boolean {
  * stays as it is: links do not nest.
  *
  * A decorator that is not inline is linked (an image in a paragraph), unless
- * it is in a list item or a table cell (a horizontal rule there).
+ * it is, at any depth, in a block that requires a parent (`isParentRequired`,
+ * a list item) or can't be empty (`canBeEmpty`, a table cell): a horizontal
+ * rule there is not.
  */
 function $wrapBlockContentInLink(
   link: LinkNode,

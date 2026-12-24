@@ -983,6 +983,26 @@ function $exportListItemBlocks(
     : '\n' + indent(text.split('\n'));
 }
 
+/**
+ * Whether a list item that holds blocks is stored with a nested list first,
+ * and then only lists, with at most one paragraph, not empty, after each: a
+ * shape an edit of the item takes apart.
+ */
+function $holdsListsAndText(listItemNode: ListItemNode): boolean {
+  return (
+    $isBlockListItemNode(listItemNode) &&
+    listItemNode
+      .getChildren()
+      .every(
+        child =>
+          $isListNode(child) ||
+          ($isParagraphNode(child) &&
+            !child.isEmpty() &&
+            $isListNode(child.getPreviousSibling())),
+      )
+  );
+}
+
 const $listExport = (
   listNode: ListNode,
   exportChildren: (node: ElementNode) => string,
@@ -997,23 +1017,56 @@ const $listExport = (
   // after its sublist that holds what that item held after the sublist (see
   // `$isListItemContinuation`) is written there.
   let lastColumn = 0;
+  const indent = ' '.repeat(depth * LIST_INDENT_SIZE);
   for (const listItemNode of children) {
     if ($isListItemNode(listItemNode)) {
-      if (listItemNode.getChildrenSize() === 1) {
-        const firstChild = listItemNode.getFirstChild();
-        if ($isListNode(firstChild)) {
-          const nestedResult = $listExport(
-            firstChild,
-            exportChildren,
-            depth + 1,
-            selection,
-            exportBlocks,
-          );
-          if (nestedResult) {
-            output.push(nestedResult);
+      const $getPrefix = () => {
+        const listType = listNode.getListType();
+        const listMarker = $getState(listNode, listMarkerState);
+        const prefix =
+          listType === 'number'
+            ? `${listNode.getStart() + index}. `
+            : listType === 'check'
+              ? `${listMarker} [${listItemNode.getChecked() ? 'x' : ' '}] `
+              : listMarker + ' ';
+        lastColumn = indent.length + contentPrefixLength(prefix, listType);
+        return indent + prefix;
+      };
+      const $exportText = (node: ElementNode) => {
+        const text = exportChildren(node);
+        return listNode.getListType() === 'number'
+          ? text
+          : text.replace(/^(\s{0,3}\d+)(\.\s)/, '$1\\$2');
+      };
+      if (
+        $isListNode(listItemNode.getFirstChild()) &&
+        (listItemNode.getChildrenSize() === 1 ||
+          (index > 0 && $holdsListsAndText(listItemNode)))
+      ) {
+        // As an edit of the item leaves it: the lists nested in the item
+        // before, and each paragraph an item. All in one item, they would come
+        // after an empty line, which ends it.
+        for (const child of listItemNode.getChildren()) {
+          if (selection && !$holdsSelection(child, selection)) {
+            continue;
           }
-          continue;
+          if ($isListNode(child)) {
+            const nestedResult = $listExport(
+              child,
+              exportChildren,
+              depth + 1,
+              selection,
+              exportBlocks,
+            );
+            if (nestedResult) {
+              output.push(nestedResult);
+            }
+          } else if ($isElementNode(child)) {
+            output.push($getPrefix() + $exportText(child));
+            index++;
+          }
         }
+        continue;
       }
       // Skip unselected list items when selection is provided
       if (
@@ -1038,33 +1091,21 @@ const $listExport = (
           continue;
         }
       }
-      const indent = ' '.repeat(depth * LIST_INDENT_SIZE);
-      const listType = listNode.getListType();
-      const listMarker = $getState(listNode, listMarkerState);
-      const prefix =
-        listType === 'number'
-          ? `${listNode.getStart() + index}. `
-          : listType === 'check'
-            ? `${listMarker} [${listItemNode.getChecked() ? 'x' : ' '}] `
-            : listMarker + ' ';
+      const prefix = $getPrefix();
       const head = $getListItemHead(listItemNode);
-      lastColumn = indent.length + contentPrefixLength(prefix, listType);
       const blocks = $exportListItemBlocks(
         listItemNode,
         lastColumn,
         exportBlocks,
         selection,
       );
-      // Without a head (an item that holds a nested list first, in a document
-      // not edited since it was stored so) all the item holds is in `blocks`.
-      let childrenText =
-        head === null && blocks !== null
-          ? ''
-          : exportChildren(head || listItemNode);
-      if (listType !== 'number') {
-        childrenText = childrenText.replace(/^(\s{0,3}\d+)(\.\s)/, '$1\\$2');
-      }
-      output.push(indent + prefix + childrenText);
+      // Without a head (an item stored with a nested list first) all the item holds is in `blocks`.
+      output.push(
+        prefix +
+          (head === null && blocks !== null
+            ? ''
+            : $exportText(head || listItemNode)),
+      );
       if (blocks !== null) {
         output.push(blocks);
       }

@@ -412,38 +412,104 @@ describe('list items that hold blocks in @lexical/markdown', () => {
     ]);
   });
 
-  it('an item stored with a nested list first and more after it is written once', () => {
-    using editor = createEditor();
-    // Held as it is by an update without transforms, as a document read from
-    // storage holds it: an edit would put each part in an item of its own.
+  const $paragraph = (text: string) =>
+    $createParagraphNode().append($createTextNode(text));
+  const $li = (text: string) => $createListItemNode().append($paragraph(text));
+  /**
+   * A list with an item that holds `$content` between two others. Held as it is
+   * by an update without transforms, as a document read from storage holds it:
+   * an edit would put each part in an item of its own.
+   */
+  const storeItem = (
+    editor: LexicalEditor,
+    type: 'bullet' | 'check' | 'number',
+    $content: () => LexicalNode[],
+  ) =>
     editor.update(
       () => {
-        const $li = (text: string) =>
-          $createListItemNode().append(
-            $createParagraphNode().append($createTextNode(text)),
-          );
         $getRoot()
           .clear()
           .append(
-            $createListNode('bullet').append(
+            $createListNode(type).append(
               $li('one'),
-              $createListItemNode().splice(0, 0, [
-                $createListNode('bullet').append($li('two')),
-                $createListNode('number').append($li('three')),
-                $createParagraphNode().append($createTextNode('four')),
-              ]),
+              $createListItemNode().splice(0, 0, $content()),
               $li('five'),
             ),
           );
       },
       {discrete: true, skipTransforms: true},
     );
-    expect(exportMarkdown(editor).match(/\w{3,}/g)).toEqual([
-      'one',
-      'two',
-      'three',
-      'four',
-      'five',
+
+  it.each([
+    [
+      'two lists and a paragraph',
+      'bullet',
+      () => [
+        $createListNode('bullet').append($li('two')),
+        $createListNode('number').append($li('three')),
+        $paragraph('four'),
+      ],
+      '- one\n    - two\n    1. three\n- four\n- five',
+    ],
+    [
+      'two lists',
+      'bullet',
+      () => [
+        $createListNode('bullet').append($li('two')),
+        $createListNode('number').append($li('three')),
+      ],
+      '- one\n    - two\n    1. three\n- five',
+    ],
+    [
+      'a list and a paragraph',
+      'number',
+      () => [$createListNode('bullet').append($li('two')), $paragraph('three')],
+      '1. one\n    - two\n2. three\n3. five',
+    ],
+    [
+      'a paragraph between two lists',
+      'check',
+      () => [
+        $createListNode('bullet').append($li('two')),
+        $paragraph('three'),
+        $createListNode('number').append($li('four')),
+      ],
+      '- [ ] one\n    - two\n- [ ] three\n    1. four\n- [ ] five',
+    ],
+  ] as const)(
+    'an item stored with a nested list first is written as after an edit: %s',
+    (_name, type, $content, markdown) => {
+      using editor = createEditor();
+      storeItem(editor, type, $content);
+      expect(exportMarkdown(editor)).toBe(markdown);
+      const $markDirty = (node: LexicalNode) => {
+        node.markDirty();
+        if ($isElementNode(node)) {
+          node.getChildren().forEach($markDirty);
+        }
+      };
+      editor.update(() => $markDirty($getRoot()), {discrete: true});
+      expect(exportMarkdown(editor)).toBe(markdown);
+    },
+  );
+
+  it('an item stored with a nested list first and more after it reads back', () => {
+    using editor = createEditor();
+    storeItem(editor, 'bullet', () => [
+      $createListNode('bullet').append($li('two')),
+      $createListNode('number').append($li('three')),
+      $paragraph('four'),
+    ]);
+    expectRoundTrip(exportMarkdown(editor), [
+      {
+        bullet: [
+          ['one'],
+          [{bullet: [['two']]}],
+          [{number: [['three']]}],
+          ['four'],
+          ['five'],
+        ],
+      },
     ]);
     // What a selection leaves out of the blocks is not left out of the text.
     const selected = editor.read(() => {
