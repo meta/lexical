@@ -7,11 +7,14 @@
  */
 
 import {
+  $createLineBreakNode,
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
   $getState,
   $isParagraphNode,
+  $isRangeSelection,
   $isTextNode,
   $setState,
   createState,
@@ -65,6 +68,127 @@ describe('Collaboration', () => {
   describe.each([[false], [true]])(
     'useCollabV2: %s',
     (useCollabV2: boolean) => {
+      it('keeps an element caret in its paragraph after a remote clear without awareness (#10207)', async () => {
+        const connector = createTestConnection(useCollabV2);
+        const client1 = connector.createClient('1');
+        const client2 = connector.createClient('2');
+        client1.start(container!);
+        client2.start(container!);
+
+        try {
+          await expectCorrectInitialContent(client1, client2);
+          await waitForReact(() => {
+            client1.update(() => {
+              const paragraph = $createParagraphNode();
+              paragraph.append($createLineBreakNode(), $createLineBreakNode());
+              $getRoot().append(paragraph);
+              paragraph.select(2, 2);
+            });
+          });
+
+          const originalKey = client1.getEditor().read(() => {
+            const paragraph = $assertNodeType(
+              $getRoot().getLastChild(),
+              $isParagraphNode,
+            );
+            const selection = $getSelection();
+            assert($isRangeSelection(selection));
+            expect(selection.anchor).toMatchObject({
+              key: paragraph.getKey(),
+              offset: 2,
+              type: 'element',
+            });
+            expect(paragraph.getChildrenSize()).toBe(2);
+            return paragraph.getKey();
+          });
+
+          client1.awareness.setLocalState(null);
+          await waitForReact(() => {
+            client2.update(() => {
+              $assertNodeType(
+                $getRoot().getLastChild(),
+                $isParagraphNode,
+              ).clear();
+            });
+          });
+
+          expect(client1.awareness.getLocalState()).toBeNull();
+          expect(client1.getDocJSON()).toEqual(client2.getDocJSON());
+          client1.getEditor().read(() => {
+            const paragraph = $assertNodeType(
+              $getRoot().getLastChild(),
+              $isParagraphNode,
+            );
+            const selection = $getSelection();
+            assert($isRangeSelection(selection));
+            expect(paragraph.getKey()).toBe(originalKey);
+            expect(paragraph.getChildrenSize()).toBe(0);
+            expect(selection.anchor).toMatchObject({
+              key: originalKey,
+              offset: 0,
+              type: 'element',
+            });
+            expect(selection.isCollapsed()).toBe(true);
+          });
+        } finally {
+          client1.stop();
+          client2.stop();
+        }
+      });
+
+      it('moves the caret to the previous paragraph when its paragraph is deleted', async () => {
+        const connector = createTestConnection(useCollabV2);
+        const client1 = connector.createClient('1');
+        const client2 = connector.createClient('2');
+        client1.start(container!);
+        client2.start(container!);
+
+        try {
+          await expectCorrectInitialContent(client1, client2);
+          await waitForReact(() => {
+            client1.update(() => {
+              const paragraph = $createParagraphNode();
+              paragraph.append($createLineBreakNode());
+              $getRoot().append(paragraph);
+              paragraph.select(1, 1);
+            });
+          });
+
+          const previousKey = client1
+            .getEditor()
+            .read(() =>
+              $assertNodeType(
+                $getRoot().getFirstChild(),
+                $isParagraphNode,
+              ).getKey(),
+            );
+          client1.awareness.setLocalState(null);
+          await waitForReact(() => {
+            client2.update(() => {
+              $assertNodeType(
+                $getRoot().getLastChild(),
+                $isParagraphNode,
+              ).remove();
+            });
+          });
+
+          client1.getEditor().read(() => {
+            const selection = $getSelection();
+            assert($isRangeSelection(selection));
+            expect($getRoot().getChildrenSize()).toBe(1);
+            expect(selection.anchor).toMatchObject({
+              key: previousKey,
+              offset: 0,
+              type: 'element',
+            });
+            expect(selection.isCollapsed()).toBe(true);
+          });
+        } finally {
+          client1.stop();
+          client2.stop();
+        }
+      });
+
       it('Should collaborate basic text insertion between two clients', async () => {
         const connector = createTestConnection(useCollabV2);
 
