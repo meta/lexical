@@ -6,7 +6,7 @@
  *
  */
 
-import {parse} from 'hermes-parser';
+import {parse} from 'flow-parser';
 import * as fs from 'node:fs';
 import {Project} from 'ts-morph';
 import {describe, expect, it} from 'vitest';
@@ -27,6 +27,8 @@ function flowExports(filename: string) {
     ) {
       const decl = node.declaration;
       if (decl && 'id' in decl && decl.id) names.add(decl.id.name);
+      for (const declarator of decl?.declarations || [])
+        names.add(declarator.id.name);
       for (const spec of node.specifiers || []) names.add(spec.exported.name);
     }
   }

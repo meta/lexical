@@ -17,6 +17,7 @@ import {
 } from '@lexical/extension';
 import {AutoLinkNode, LinkNode} from '@lexical/link';
 import {
+  $isBlockListItemNode,
   $isListItemNode,
   $isListNode,
   ListItemNode,
@@ -34,6 +35,7 @@ import {
   $getRoot,
   $isElementNode,
   $isLineBreakNode,
+  $isParagraphNode,
   $isTextNode,
   $setSelection,
   createEditor,
@@ -42,6 +44,7 @@ import {
   type Klass,
   type LexicalEditor,
   type LexicalNode,
+  type LexicalNodeReplacement,
   nodeSchema,
   type SerializedEditorState,
   stringValue,
@@ -176,6 +179,9 @@ export const $createEquation = (equation: string) => {
   return n;
 };
 
+/** What an editor registers: a class, or a node replacement. */
+export type NodeEntry = Klass<LexicalNode> | LexicalNodeReplacement;
+
 export const NODES: Klass<LexicalNode>[] = [
   HeadingNode,
   QuoteNode,
@@ -235,7 +241,7 @@ export class Peer {
   constructor(
     clientID: number,
     readonly net: Network,
-    readonly nodes: Klass<LexicalNode>[] = NODES,
+    readonly nodes: readonly NodeEntry[] = NODES,
     /** Runs on the editor before the binding starts. */
     readonly prepare?: (editor: LexicalEditor) => void,
     readonly withBlockIds: boolean = WITH_BLOCK_IDS,
@@ -299,7 +305,7 @@ export class Peer {
 
   describe(): string {
     return this.read(() =>
-      $getRoot().getChildren().map(describeNode).join(' / '),
+      $getRoot().getChildren().map($describeNode).join(' / '),
     );
   }
 
@@ -313,7 +319,7 @@ export class Peer {
   }
 }
 
-export function describeNode(node: LexicalNode): string {
+export function $describeNode(node: LexicalNode): string {
   if ($isTextNode(node)) {
     const format = node.getFormat();
     return (
@@ -344,7 +350,44 @@ export function describeNode(node: LexicalNode): string {
   if ($isListItemNode(node) && node.getChecked() !== undefined) {
     label += node.getChecked() ? '[x]' : '[ ]';
   }
-  return `${label}(${node.getChildren().map(describeNode).join(' ')})`;
+  return `${label}(${$describedChildren(node).map($describeNode).join(' ')})`;
+}
+/** @deprecated renamed to {@link $describeNode} by @lexical/eslint-plugin rules-of-lexical */
+export const describeNode = $describeNode;
+
+/**
+ * Whether the suites run with every list item a BlockListItemNode (see
+ * vitest.setup.list-item-blocks.mts). Read when a test runs, not at module
+ * scope: browser tests import this module's dependents.
+ */
+const listItemBlocksMode = () =>
+  typeof process !== 'undefined' &&
+  process.env.LEXICAL_LIST_ITEM_BLOCKS === '1' &&
+  // Tests written for list items that hold blocks choose their own items,
+  // and the mode leaves them alone (see isOwnModeTest there).
+  !/(BlockListItem|ListItemBlocks)[^/]*$/.test(
+    expect.getState().testPath || '',
+  );
+
+/**
+ * The children `describeNode` shows for `node`. In the test mode of list
+ * items that hold blocks, an item whose only child is its head paragraph
+ * shows as an inline item does (its head's children), as the mode's setup
+ * shows such an item's HTML, so that tests written for inline items check
+ * behavior. An item with blocks shows as it is.
+ */
+function $describedChildren(node: ElementNode): LexicalNode[] {
+  const children = node.getChildren();
+  if (
+    $isListItemNode(node) &&
+    children.length === 1 &&
+    $isBlockListItemNode(node) &&
+    $isParagraphNode(children[0]) &&
+    listItemBlocksMode()
+  ) {
+    return children[0].getChildren();
+  }
+  return children;
 }
 
 export async function flush() {
@@ -365,10 +408,17 @@ export async function setup(
   options: {
     ids?: number[];
     delivery?: Delivery;
-    nodes?: Klass<LexicalNode>[];
+    nodes?: readonly NodeEntry[];
+    /** Each peer's own nodes (in `ids` order), where they differ. */
+    peerNodes?: readonly (readonly NodeEntry[])[];
     prepare?: (editor: LexicalEditor) => void;
     withBlockIds?: boolean;
     gc?: boolean;
+    /**
+     * A stored document every peer opens, instead of `init` seeding one (as
+     * clients of a room that exists).
+     */
+    state?: Uint8Array;
   } = {},
 ): Promise<Setup> {
   const net: Network = {
@@ -379,22 +429,29 @@ export async function setup(
   };
   const ids = options.ids ?? [1, 2];
   const peers = ids.map(
-    id =>
+    (id, i) =>
       new Peer(
         id,
         net,
-        options.nodes,
+        options.peerNodes !== undefined ? options.peerNodes[i] : options.nodes,
         options.prepare,
         options.withBlockIds,
         options.gc,
       ),
   );
   const [a] = peers;
-  a.update(() => {
-    $getRoot().clear();
-    init();
-  });
-  a.binding.initialize();
+  if (options.state !== undefined) {
+    for (const peer of peers) {
+      Y.applyUpdate(peer.doc, options.state, 'load');
+      peer.binding.initialize();
+    }
+  } else {
+    a.update(() => {
+      $getRoot().clear();
+      init();
+    });
+    a.binding.initialize();
+  }
   await flush();
   for (const peer of peers) {
     expect(peer.binding.status).toBe('active');
@@ -436,6 +493,12 @@ export async function setup(
     }
     await flush();
     for (let round = 0; round < 3; round++) {
+      // flush has drained the binding's queued microtasks. Only sender-order
+      // delivery can still have follow-up updates waiting for the network;
+      // an idle round would just wait for another timer without doing work.
+      if (peers.every(peer => peer.pending.size === 0)) {
+        break;
+      }
       deliverMerged();
       await flush();
     }
@@ -456,7 +519,7 @@ export async function setup(
 
 export async function freshReader(
   from: Peer,
-  nodes?: Klass<LexicalNode>[],
+  nodes?: readonly NodeEntry[],
 ): Promise<Peer> {
   const net: Network = {
     delivery: 'causal',
@@ -485,6 +548,8 @@ export function shape(peer: Peer): unknown {
 
 export async function expectConverged(peers: Peer[], expected?: string) {
   const first = peers[0];
+  const description = first.describe();
+  const firstShape = shape(first);
   for (const peer of peers) {
     expect(peer.errors).toEqual([]);
     expect(peer.warnings.filter(w => w.includes('self-check'))).toEqual([]);
@@ -495,15 +560,18 @@ export async function expectConverged(peers: Peer[], expected?: string) {
       peer.warnings.filter(w => w.includes('could not be written')),
     ).toEqual([]);
     expect(misLinkedItems(peer.doc)).toEqual([]);
-    expect(peer.describe()).toBe(first.describe());
-    expect(shape(peer)).toEqual(shape(first));
+    if (peer !== first) {
+      expect(peer.describe()).toBe(description);
+      expect(shape(peer)).toEqual(firstShape);
+    }
   }
   const fresh = await freshReader(first);
-  expect(fresh.describe()).toBe(first.describe());
-  expect(shape(fresh)).toEqual(shape(first));
+  expect(fresh.describe()).toBe(description);
+  expect(shape(fresh)).toEqual(firstShape);
   if (expected !== undefined) {
-    expect(first.describe()).toBe(expected);
+    expect(description).toBe(expected);
   }
+  return fresh;
 }
 
 export function $block(path: number[]): ElementNode {
@@ -557,7 +625,18 @@ export function mainNormalizes(peer: Peer): string | null {
   const json = peer.json();
   const editor = createEditor({
     namespace: 'oracle',
-    nodes: [...peer.editor._nodes.values()].map(({klass}) => klass),
+    nodes: [...peer.editor._nodes.values()].map(
+      ({klass, replace, replaceWithKlass}): NodeEntry =>
+        replace !== null &&
+        replaceWithKlass !== null &&
+        klass === replaceWithKlass
+          ? {
+              replace: Object.getPrototypeOf(klass) as Klass<LexicalNode>,
+              with: replace,
+              withKlass: replaceWithKlass,
+            }
+          : klass,
+    ),
     onError: e => {
       throw e;
     },
@@ -593,7 +672,7 @@ export function createBoundEditor(
   doc: YDoc,
   config: {
     namespace: string;
-    nodes: readonly Klass<LexicalNode>[];
+    nodes: readonly NodeEntry[];
     onError: (e: Error) => void;
     onWarn: (e: Error) => void;
     selfCheck: boolean;
@@ -610,6 +689,7 @@ export function createBoundEditor(
       onWarn: config.onWarn,
     });
     const binding = new YBinding(editor, doc, {
+      onStatus: null,
       schemaVersion: config.schemaVersion ?? 1,
       selfCheck: config.selfCheck,
     });
@@ -620,6 +700,7 @@ export function createBoundEditor(
       dependencies: [
         configExtension(YCollabExtension, {
           doc,
+          onYStatus: null,
           schemaVersion: config.schemaVersion ?? 1,
           selfCheck: config.selfCheck,
         }),

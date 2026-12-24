@@ -202,7 +202,7 @@ function inventory(): Map<string, Set<string>> {
     fs.realpathSync(decl.getSourceFile().fileName).startsWith(yDir);
   const nameOf = (decl: ts.Node): string => {
     const parts: string[] = [];
-    for (let p: ts.Node | undefined = decl; p && !ts.isSourceFile(p); ) {
+    for (let p: ts.Node | undefined = decl; p && !ts.isSourceFile(p);) {
       const name = (p as {name?: ts.Node}).name;
       if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name))) {
         parts.unshift(name.text);
@@ -480,9 +480,11 @@ describe('the contract', () => {
         : key.startsWith('new ')
           ? `export ${exportName(key.slice(4))}`
           : key;
-    // The runner, the server entry and the steps check their own part of
-    // the contract (YjsMigrationContract); the core checks the rest.
+    // The runner, the server entry (its compaction included) and the steps
+    // check their own part of the contract (YjsMigrationContract); the core
+    // checks the rest.
     const isMigration = (file: string) =>
+      file === 'internal/EmptyRuns.ts' ||
       file === 'internal/Runner.ts' ||
       file === 'internal/Server.ts' ||
       file.startsWith('migrate/') ||
@@ -862,7 +864,7 @@ afterEach(() => {
   vi.resetModules();
 });
 
-const config = {schemaVersion: 1};
+const config = {onStatus: null, onWarn: null, schemaVersion: 1};
 
 function seeded(): Uint8Array {
   // A stored state, made with the installed @y/y before any change.
@@ -1013,6 +1015,7 @@ describe.each(CHANGES)('with %s', (_, change, found) => {
           dependencies: [
             extension.configExtension(lexicalY.YCollabExtension, {
               doc: ydoc,
+              onYStatus: null,
               schemaVersion: 1,
             }),
           ],
@@ -1049,6 +1052,7 @@ describe.each(CHANGES)('with %s', (_, change, found) => {
           },
         }),
       ],
+      onWarn: null,
       schemaVersion: 1,
     };
     expect(headless.YUnsupportedYjsError).toBe(lexicalY.YUnsupportedYjsError);
@@ -1128,6 +1132,7 @@ describe('with the supported @y/y', () => {
         dependencies: [
           extension.configExtension(lexicalY.YCollabExtension, {
             doc,
+            onYStatus: null,
             schemaVersion: 1,
           }),
         ],
@@ -1196,6 +1201,7 @@ describe('with the supported @y/y', () => {
     expect(
       () =>
         new lexicalY.YBinding(editor, doc, {
+          onStatus: null,
           root: {} as unknown as Y.Node,
           schemaVersion: 1,
         }),

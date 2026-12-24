@@ -6,8 +6,13 @@
  *
  */
 
-import {$isListItemNode, $isListNode, type ListItemNode} from '@lexical/list';
-import {$isQuoteNode} from '@lexical/rich-text';
+import {
+  $isBlockListItemNode,
+  $isListItemNode,
+  $isListNode,
+  type ListItemNode,
+} from '@lexical/list';
+import {$isQuoteContainerNode, $isQuoteNode} from '@lexical/rich-text';
 import {
   $createParagraphNode,
   $createTabNode,
@@ -24,8 +29,10 @@ import {
 import {$importTextTransformers} from './importTextTransformers';
 import {
   $createMarkdownLineBreakNode,
+  $listItemForIndentedLine,
   type ElementTransformer,
   type MultilineElementTransformer,
+  stripColumns,
   type TextFormatTransformer,
   type TextMatchTransformer,
   type Transformer,
@@ -61,8 +68,66 @@ export function $importMarkdownNodes(
   // between list lines make the list loose rather than ending it — except
   // when they are being preserved, where they are content like any block.
   withListIndentColumns(!shouldPreserveNewLines, () => {
+    // The lines of the blocks of a list item, without the item's indent
+    // (see $importListItemBlock).
+    let run: ListItemRun | null = null;
+    // The list item the line before was read into as a block: a paragraph
+    // line after it, at the margin, is a lazy continuation of its paragraph.
+    let lazyItem: ElementNode | null = null;
     for (let i = 0; i < linesLength; i++) {
       const lineText = lines[i];
+
+      const under = $listItemForIndentedLine(container, lineText);
+      if (under !== null) {
+        const {item, column} = under;
+        if (
+          run === null ||
+          run.column !== column ||
+          i >= run.start + run.lines.length
+        ) {
+          run = {column, lines: itemRunLines(lines, i, column), start: i};
+        }
+        const [importedInItem, shiftedInItem] = $importMultiline(
+          run.lines,
+          i - run.start,
+          byType.multilineElement,
+          item,
+        );
+        if (importedInItem) {
+          i = run.start + shiftedInItem;
+          lazyItem = null;
+          continue;
+        }
+        $importBlocks(
+          run.lines[i - run.start],
+          item,
+          byType.element,
+          textFormatTransformersIndex,
+          byType.textMatch,
+          shouldPreserveNewLines,
+          // After a blank line, a paragraph is one of its own.
+          i === 0 || lines[i - 1].trim() !== '',
+        );
+        lazyItem = item;
+        continue;
+      }
+
+      if (
+        lazyItem !== null &&
+        !shouldPreserveNewLines &&
+        isLazyContinuationLine(lazyItem, lineText, byType)
+      ) {
+        $importBlocks(
+          lineText,
+          lazyItem,
+          byType.element,
+          textFormatTransformersIndex,
+          byType.textMatch,
+          shouldPreserveNewLines,
+        );
+        continue;
+      }
+      lazyItem = null;
 
       const [imported, shiftedIndex] = $importMultiline(
         lines,
@@ -221,6 +286,68 @@ function $importMultiline(
   return [false, startLineIndex];
 }
 
+/**
+ * Whether `lineText`, at the margin right after a line read into `item` as a
+ * block, continues the item's last paragraph (a lazy continuation line, as
+ * CommonMark reads it): it is not blank, the item ends with a paragraph that
+ * holds text, and the line starts no block of its own.
+ */
+function isLazyContinuationLine(
+  item: ElementNode,
+  lineText: string,
+  byType: ReturnType<typeof transformersByType>,
+): boolean {
+  if (lineText.trim() === '') {
+    return false;
+  }
+  const last = item.getLastChild();
+  if (!$isParagraphNode(last) || last.getTextContentSize() === 0) {
+    return false;
+  }
+  return (
+    !byType.element.some(({regExp}) => regExp.test(lineText)) &&
+    !byType.multilineElement.some(({regExpStart}) => regExpStart.test(lineText))
+  );
+}
+
+interface ListItemRun {
+  column: number;
+  lines: string[];
+  start: number;
+}
+
+/**
+ * The lines from `start` that are indented at least to `column`, or blank,
+ * without that indent: the lines of a list item's blocks, as its multiline
+ * blocks (a fenced code block) are read from them.
+ */
+function itemRunLines(lines: string[], start: number, column: number) {
+  const run: string[] = [];
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() !== '' && getIndentWidth(line) < column) {
+      break;
+    }
+    run.push(stripColumns(line, column));
+  }
+  return run;
+}
+
+/** The columns of `line`'s indent, a tab counted as CommonMark counts it. */
+function getIndentWidth(line: string): number {
+  let column = 0;
+  for (const char of line) {
+    if (char === ' ') {
+      column++;
+    } else if (char === '\t') {
+      column += 4 - (column % 4);
+    } else {
+      break;
+    }
+  }
+  return column;
+}
+
 function $importBlocks(
   lineText: string,
   rootNode: ElementNode,
@@ -228,6 +355,8 @@ function $importBlocks(
   textFormatTransformersIndex: TextFormatTransformersIndex,
   textMatchTransformers: TextMatchTransformer[],
   shouldPreserveNewLines: boolean,
+  // Whether the line may continue the paragraph before it.
+  canContinue = true,
 ) {
   const textNode = $createTextNode(lineText);
   const elementNode = $createParagraphNode();
@@ -258,6 +387,7 @@ function $importBlocks(
     const previousNode = elementNode.getPreviousSibling();
     if (
       !shouldPreserveNewLines && // Only append if we're not preserving newlines
+      canContinue &&
       ($isParagraphNode(previousNode) ||
         $isQuoteNode(previousNode) ||
         $isListNode(previousNode))
@@ -270,7 +400,21 @@ function $importBlocks(
           targetNode = null;
         } else {
           targetNode = $findMatchingParent(lastDescendant, $isListItemNode);
+          if ($isBlockListItemNode(targetNode)) {
+            // A list item that holds blocks: a line that continues the item
+            // continues its last paragraph (its head, or a paragraph after
+            // it), and not a block of another kind.
+            const lastBlock = targetNode.getLastChild();
+            targetNode = $isParagraphNode(lastBlock) ? lastBlock : null;
+          }
         }
+      }
+
+      if ($isQuoteContainerNode(previousNode)) {
+        // A quote container holds blocks: a line that continues the quote
+        // continues its last paragraph.
+        const lastChild = previousNode.getLastChild();
+        targetNode = $isParagraphNode(lastChild) ? lastChild : null;
       }
 
       if (targetNode != null && targetNode.getTextContentSize() > 0) {

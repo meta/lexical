@@ -15,12 +15,12 @@ import type {
 } from 'lexical';
 import type {Signal} from '@lexical/extension/signals';
 
-declare export var IMEExtension: LexicalExtension<
+declare export const IMEExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/extension/IME',
   {
     compositionKey: Signal<null | NodeKey>,
     composingTextNode: Signal<null | TextNode>,
   },
-  void,
+  unknown,
 >;

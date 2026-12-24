@@ -1,0 +1,256 @@
+diff --git a/packages/lexical-react/src/__tests__/unit/EvalHiddenTypeaheadOutsideClick.test.tsx b/packages/lexical-react/src/__tests__/unit/EvalHiddenTypeaheadOutsideClick.test.tsx
+new file mode 100644
+index 000000000..ef5a5eab7
+--- /dev/null
++++ b/packages/lexical-react/src/__tests__/unit/EvalHiddenTypeaheadOutsideClick.test.tsx
+@@ -0,0 +1,250 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {LexicalComposer} from '@lexical/react/LexicalComposer';
++import {ContentEditable} from '@lexical/react/LexicalContentEditable';
++import {EditorRefPlugin} from '@lexical/react/LexicalEditorRefPlugin';
++import {LexicalErrorBoundary} from '@lexical/react/LexicalErrorBoundary';
++import {RichTextPlugin} from '@lexical/react/LexicalRichTextPlugin';
++import {
++  LexicalTypeaheadMenuPlugin,
++  MenuOption,
++  useBasicTypeaheadTriggerMatch,
++} from '@lexical/react/LexicalTypeaheadMenuPlugin';
++import {
++  $createParagraphNode,
++  $getRoot,
++  $getSelection,
++  $isRangeSelection,
++  type LexicalEditor,
++} from 'lexical';
++import * as React from 'react';
++import {act} from 'react';
++import {createRoot, type Root} from 'react-dom/client';
++import {afterEach, describe, expect, test, vi} from 'vitest';
++
++// jsdom has no ResizeObserver, which the open menu uses to follow its anchor.
++if (typeof globalThis.ResizeObserver === 'undefined') {
++  globalThis.ResizeObserver = class {
++    observe() {}
++    unobserve() {}
++    disconnect() {}
++  };
++}
++
++function Mentions({
++  onSelect,
++  parent,
++}: {
++  onSelect: (option: MenuOption) => void;
++  parent?: HTMLElement;
++}) {
++  const triggerFn = useBasicTypeaheadTriggerMatch('@', {minLength: 0});
++  return (
++    <LexicalTypeaheadMenuPlugin<MenuOption>
++      onQueryChange={vi.fn()}
++      parent={parent}
++      onSelectOption={(option, _node, closeMenu) => {
++        onSelect(option);
++        closeMenu();
++      }}
++      options={[new MenuOption('ada'), new MenuOption('grace')]}
++      triggerFn={triggerFn}
++    />
++  );
++}
++
++let cleanup: (() => Promise<void>) | null = null;
++
++afterEach(async () => {
++  if (cleanup !== null) {
++    await cleanup();
++    cleanup = null;
++  }
++});
++
++/**
++ * Renders an editor with a mention menu, and a button beside it. With
++ * `inShadowRoot`, the menu is portaled into an open shadow root, as an app
++ * that renders its UI in a web component does: the page then sees a press
++ * on the menu as a press on the shadow root's host.
++ */
++async function renderWithOpenMenu({
++  inShadowRoot = false,
++}: {inShadowRoot?: boolean} = {}): Promise<{
++  button: HTMLButtonElement;
++  contentEditable: HTMLElement;
++  onSelect: ReturnType<typeof vi.fn>;
++}> {
++  const onSelect = vi.fn();
++  const container = document.createElement('div');
++  const button = document.createElement('button');
++  button.textContent = 'Elsewhere';
++  const host = document.createElement('div');
++  const menuParent = document.createElement('div');
++  host.attachShadow({mode: 'open'}).append(menuParent);
++  document.body.append(container, button, host);
++  shadowRoot = inShadowRoot ? host.shadowRoot : null;
++  const root: Root = createRoot(container);
++  const editorRef = React.createRef<LexicalEditor>();
++  await act(async () => {
++    root.render(
++      <LexicalComposer
++        initialConfig={{
++          namespace: 'eval-hidden-typeahead-outside-click',
++          onError: error => {
++            throw error;
++          },
++        }}>
++        <RichTextPlugin
++          contentEditable={<ContentEditable />}
++          placeholder={null}
++          ErrorBoundary={LexicalErrorBoundary}
++        />
++        <EditorRefPlugin editorRef={editorRef} />
++        <Mentions
++          onSelect={onSelect}
++          parent={inShadowRoot ? menuParent : undefined}
++        />
++      </LexicalComposer>,
++    );
++  });
++  cleanup = async () => {
++    await act(async () => {
++      root.unmount();
++    });
++    container.remove();
++    button.remove();
++    host.remove();
++    shadowRoot = null;
++  };
++  const editor = editorRef.current!;
++  const contentEditable = editor.getRootElement()!;
++  contentEditable.focus();
++  await act(async () => {
++    editor.update(
++      () => {
++        $getRoot().clear().append($createParagraphNode()).select();
++      },
++      {discrete: true},
++    );
++  });
++  await act(async () => {
++    editor.update(
++      () => {
++        const selection = $getSelection();
++        if ($isRangeSelection(selection)) {
++          selection.insertText('@a');
++        }
++      },
++      {discrete: true},
++    );
++  });
++  expect(menuIsOpen()).toBe(true);
++  return {button, contentEditable, onSelect};
++}
++
++/** The shadow root the menu is portaled into, or null for the page. */
++let shadowRoot: ShadowRoot | null = null;
++
++/** The first element of the menu that matches, wherever it is portaled. */
++function inMenu<T extends HTMLElement>(selector: string): T | null {
++  return (shadowRoot ?? document).querySelector<T>(selector);
++}
++
++function menuIsOpen(): boolean {
++  return inMenu('[role="option"]') !== null;
++}
++
++/**
++ * What a browser dispatches for a click with the primary button, each event
++ * in a task of its own, so that what one event's handlers render is on the
++ * page before the next.
++ */
++async function click(target: HTMLElement) {
++  const PointerEventClass: typeof MouseEvent =
++    typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
++  const init = {bubbles: true, button: 0, cancelable: true, composed: true};
++  const steps: (() => void)[] = [
++    () => target.dispatchEvent(new PointerEventClass('pointerdown', init)),
++    () => target.dispatchEvent(new MouseEvent('mousedown', init)),
++    () => {
++      if (target.tabIndex >= 0 || target.isContentEditable) {
++        target.focus();
++      }
++    },
++    () => target.dispatchEvent(new PointerEventClass('pointerup', init)),
++    () => target.dispatchEvent(new MouseEvent('mouseup', init)),
++    () => target.dispatchEvent(new MouseEvent('click', init)),
++  ];
++  for (const step of steps) {
++    await act(async () => {
++      step();
++    });
++  }
++}
++
++describe('the typeahead menu and clicks outside it', () => {
++  test('a click elsewhere on the page closes the menu', async () => {
++    const {button} = await renderWithOpenMenu();
++    await click(button);
++    expect(menuIsOpen()).toBe(false);
++  });
++
++  test('a click on the menu, beside its options, leaves it open', async () => {
++    await renderWithOpenMenu();
++    const menu = inMenu('[role="listbox"]');
++    expect(menu).not.toBeNull();
++    await click(menu!);
++    expect(menuIsOpen()).toBe(true);
++  });
++
++  test('a click on an option selects it', async () => {
++    const {onSelect} = await renderWithOpenMenu();
++    const options = (shadowRoot ?? document).querySelectorAll<HTMLElement>(
++      '[role="option"]',
++    );
++    expect(options.length).toBe(2);
++    await click(options[1]);
++    expect(onSelect).toHaveBeenCalledTimes(1);
++    expect(onSelect.mock.calls[0][0].key).toBe('grace');
++  });
++
++  test('a click in the editor leaves the menu open', async () => {
++    const {contentEditable} = await renderWithOpenMenu();
++    await click(contentEditable.querySelector('p') ?? contentEditable);
++    expect(menuIsOpen()).toBe(true);
++  });
++
++  // In a menu portaled into a shadow root, a press on the menu reaches the
++  // page's listeners with the host as its target: only the press's composed
++  // target says it was on the menu.
++  test('in a shadow root, a click on the menu, beside its options, leaves it open', async () => {
++    await renderWithOpenMenu({inShadowRoot: true});
++    const menu = inMenu('[role="listbox"]');
++    expect(menu).not.toBeNull();
++    await click(menu!);
++    expect(menuIsOpen()).toBe(true);
++  });
++
++  test('in a shadow root, a click on an option selects it', async () => {
++    const {onSelect} = await renderWithOpenMenu({inShadowRoot: true});
++    const options =
++      shadowRoot!.querySelectorAll<HTMLElement>('[role="option"]');
++    expect(options.length).toBe(2);
++    await click(options[1]);
++    expect(onSelect).toHaveBeenCalledTimes(1);
++    expect(onSelect.mock.calls[0][0].key).toBe('grace');
++  });
++
++  test('in a shadow root, a click elsewhere on the page closes the menu', async () => {
++    const {button} = await renderWithOpenMenu({inShadowRoot: true});
++    await click(button);
++    expect(menuIsOpen()).toBe(false);
++  });
++});

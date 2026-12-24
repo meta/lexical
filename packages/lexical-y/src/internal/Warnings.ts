@@ -9,7 +9,12 @@
 // The warnings the binding passes to the editor's `onWarn`, as
 // `LexicalWarning`s typed by their code (see YWarning).
 
-import {LexicalWarning} from 'lexical';
+import {
+  $getEditor,
+  INTERNAL_getActiveEditorState,
+  type LexicalEditor,
+  LexicalWarning,
+} from 'lexical';
 
 /**
  * @experimental The document's layout is one this version cannot read or
@@ -44,13 +49,16 @@ export const RECOVERED_READ_WARNING = '@lexical/y/recovered-read';
 export const RECOVERED_WRITE_WARNING = '@lexical/y/recovered-write';
 /**
  * @experimental A class whose declarations make it a line, a format or a
- * group is stored as a nested node. Once per class and reason. `data`:
+ * group is stored as a nested node. Reported by every binding whose editor
+ * has the class, once per binding, class and reason. `data`:
  * YNestedFallbackData.
  */
 export const NESTED_FALLBACK_WARNING = '@lexical/y/nested-fallback';
 /**
  * @experimental A node property or NodeState value is not plain JSON, so it
- * is not synchronized. Once per property. `data`: YUnsyncedValueData.
+ * is not synchronized. Reported only by the binding (or headless call) whose
+ * own read or write met the value, once per binding and property. `data`:
+ * YUnsyncedValueData.
  */
 export const UNSYNCED_VALUE_WARNING = '@lexical/y/unsynced-value';
 /**
@@ -88,8 +96,12 @@ export const UNSUPPORTED_CONFIG_WARNING = '@lexical/y/unsupported-config';
  *   hold shows that line as a block its shared counterpart no longer is (a
  *   collaborator changed its type, or joined it into the line before it).
  *   The re-typing is not written, the rest of the update is, and the line
- *   is read again as stored; its transforms then run again, and only
- *   changes that agree with what that update would have written are saved.
+ *   is read again as stored; its transforms then run again on it as the
+ *   composer's own edit, and what they change in that line, in place, is
+ *   saved (nothing where they would restructure the document, change or
+ *   move the line's text, change another block, remove a decorator or an
+ *   inline element, or leave a text format no reader shows; see
+ *   DECISIONS.md D115).
  *   Reported once per composition.
  */
 export const UNSUPPORTED_EDIT_WARNING = '@lexical/y/unsupported-edit';
@@ -265,12 +277,18 @@ export type YStorageMismatchData =
       readonly key: string;
       readonly found: unknown;
     }
-  /** The class of `type` cannot be stored as the document stores it. */
+  /**
+   * The class of `type` cannot be stored as the document stores it. With
+   * `replacement`: this editor built a stored node of `type` as that type
+   * (a node replacement), whose class cannot be stored as `stored` (it is
+   * stored as `declared`), so edits to it could not be written.
+   */
   | {
       readonly reason: 'declaration-changed';
       readonly type: string;
       readonly stored: YStoredAs;
       readonly declared: YStoredAs;
+      readonly replacement?: string;
     };
 
 /**
@@ -590,9 +608,12 @@ const noted = new Set<string>();
 const notes: WarningNote[] = [];
 
 /**
- * Note a warning about a class or a value, once per message in the process
- * (what is found about a class is cached with it, so it is found once): every
- * binding reports it once (see `notesSince`).
+ * Note a warning about a class, once per message in the process: what is
+ * found about a class is cached with it, so it is found once, by whichever
+ * binding derives the class first, and it is true of every editor that
+ * registers the class. Every binding reports it once, where its editor has
+ * the class (see `notesSince`). A warning about a value goes through
+ * `$noteValue` instead.
  */
 export function noteOnce<C extends YKnownWarningCode>(
   code: C,
@@ -608,10 +629,102 @@ export function noteOnce<C extends YKnownWarningCode>(
 /**
  * The notes made since a binding last took them (`seen` of them, oldest
  * first), and the new count. The list only grows by distinct messages, so it
- * stays as small as the set of classes and properties warned about.
+ * stays as small as the set of classes warned about.
  */
 export function notesSince(
   seen: number,
 ): [notes: readonly WarningNote[], seen: number] {
   return [notes.slice(seen), notes.length];
+}
+
+/**
+ * Who reports a warning about a value: the binding (a headless call's
+ * included) whose own read, write or seed is running (see `withValueNotes`).
+ */
+export interface ValueNoteCollector {
+  noteValue<C extends YKnownWarningCode>(
+    code: C,
+    message: string,
+    data: YEmittedWarningData<C>,
+  ): void;
+}
+
+let valueCollector: ValueNoteCollector | null = null;
+/** The collector of each started binding, by its editor. */
+const editorCollectors = new WeakMap<LexicalEditor, ValueNoteCollector>();
+
+/**
+ * Run `fn` with `collector` taking the warnings about values found in it,
+ * then put back the collector that was active before (another binding's,
+ * when one binding's work runs inside another's: a transaction on a shared
+ * document, an update of another editor; or the same one, re-entered).
+ */
+export function withValueNotes<T>(
+  collector: ValueNoteCollector,
+  fn: () => T,
+): T {
+  const prev = valueCollector;
+  valueCollector = collector;
+  try {
+    return fn();
+  } finally {
+    valueCollector = prev;
+  }
+}
+
+/**
+ * Make `collector` take the warnings about values found in an update or a
+ * read of `editor` (its binding's transforms, an update its binding queued,
+ * which Lexical runs once the binding's own work has returned, even inside
+ * another binding's work), until the returned function is called.
+ */
+export function registerEditorValueNotes(
+  editor: LexicalEditor,
+  collector: ValueNoteCollector,
+): () => void {
+  editorCollectors.set(editor, collector);
+  return () => {
+    if (editorCollectors.get(editor) === collector) {
+      editorCollectors.delete(editor);
+    }
+  };
+}
+
+/** The editor of the running Lexical update or read, if there is one. */
+function $activeEditor(): LexicalEditor | null {
+  if (INTERNAL_getActiveEditorState() === null) {
+    return null;
+  }
+  try {
+    return $getEditor();
+  } catch (_e) {
+    // A state read without its editor (`editorState.read(fn)`).
+    return null;
+  }
+}
+
+/**
+ * Note a warning about a value (a NodeState value or a property that is not
+ * plain JSON): true of one document only, so it goes to the binding whose
+ * own work met the value, which reports each message once. That is the
+ * binding of the editor whose update or read is running (the value is read
+ * from that editor's state, so it is that binding's document, whichever
+ * binding's work the update runs inside), else the active collector's (a
+ * binding's Yjs work, which runs without an active editor; see
+ * withValueNotes). Found outside any binding's work, it is noted for the
+ * process as a class note is (`noteOnce`), so that it is not lost.
+ */
+export function $noteValue<C extends YKnownWarningCode>(
+  code: C,
+  message: string,
+  data: YEmittedWarningData<C>,
+): void {
+  const editor = $activeEditor();
+  const collector =
+    (editor && editorCollectors.get(editor)) ?? valueCollector ?? null;
+  if (collector !== null) {
+    collector.noteValue(code, message, data);
+  } else {
+    noteOnce(code, message, data);
+  }
 }

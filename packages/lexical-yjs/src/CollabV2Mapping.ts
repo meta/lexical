@@ -23,6 +23,24 @@ export class CollabV2Mapping {
 
   private _sharedTypeToNodeKeys: Map<SharedType, NodeKey[]> = new Map();
   private _nodeKeyToSharedType: Map<NodeKey, SharedType> = new Map();
+  // Paragraphs of a head holder stored as flat lines (see HeadHolder.ts):
+  // their content is in the holder's shared type, so no shared type maps
+  // to them.
+  private _flatKeys: Set<NodeKey> = new Set();
+
+  /** Record whether the paragraph `key` is stored as a flat line. */
+  setFlat(key: NodeKey, flat: boolean): void {
+    if (flat) {
+      this._flatKeys.add(key);
+    } else {
+      this._flatKeys.delete(key);
+    }
+  }
+
+  /** Whether the paragraph `key` was last stored or read as a flat line. */
+  isFlat(key: NodeKey): boolean {
+    return this._flatKeys.has(key);
+  }
 
   set(sharedType: SharedType, node: LexicalNode | TextNode[]): void {
     const isArray = node instanceof Array;
@@ -115,6 +133,7 @@ export class CollabV2Mapping {
   }
 
   clear(): void {
+    this._flatKeys.clear();
     this._nodeMap.clear();
     this._sharedTypeToNodeKeys.clear();
     this._nodeKeyToSharedType.clear();

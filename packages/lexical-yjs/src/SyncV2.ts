@@ -61,6 +61,16 @@ import {
   XmlText,
 } from 'yjs';
 
+import {
+  $isHeadTypeNode,
+  $isPlainLine,
+  $mirrorHolderTextFormat,
+  getHeadRule,
+  type HeadRule,
+  isInlineType,
+  isUnlessOnlyType,
+  LIST_ITEM_BLOCKS_ATTR,
+} from './HeadHolder';
 import simpleDiffWithCursor from './simpleDiffWithCursor';
 import {
   $isSlotValueNode,
@@ -117,8 +127,10 @@ export const $createOrUpdateNodeFromYElement = (
     childListChanged = true;
   }
 
+  let createdHead: ElementNode | null = null;
   if (childListChanged && node instanceof ElementNode) {
-    const children: LexicalNode[] = [];
+    // Each shared child's nodes, and whether they are inline content.
+    const pieces: {inline: boolean; nodes: LexicalNode[]; type: string}[] = [];
     const $createChildren = (childType: XmlElement | XmlText | XmlHook) => {
       if (childType instanceof XmlElement) {
         const n = $createOrUpdateNodeFromYElement(
@@ -131,7 +143,11 @@ export const $createOrUpdateNodeFromYElement = (
           computeYChange,
         );
         if (n !== null) {
-          children.push(n);
+          pieces.push({
+            inline: isInlineType(binding, childType.nodeName),
+            nodes: [n],
+            type: childType.nodeName,
+          });
         }
       } else if (childType instanceof XmlText) {
         const ns = $createOrUpdateTextNodesFromYText(
@@ -142,10 +158,10 @@ export const $createOrUpdateNodeFromYElement = (
           computeYChange,
         );
         if (ns !== null) {
-          ns.forEach(textchild => {
-            if (textchild !== null) {
-              children.push(textchild);
-            }
+          pieces.push({
+            inline: true,
+            nodes: ns.filter(textchild => textchild !== null),
+            type: TextNode.getType(),
           });
         }
       } else {
@@ -166,6 +182,15 @@ export const $createOrUpdateNodeFromYElement = (
         .forEach($createChildren);
     }
 
+    const rule = getHeadRule(binding, type);
+    let children: LexicalNode[];
+    if (rule === null) {
+      children = pieces.flatMap(piece => piece.nodes);
+    } else {
+      const flat = $readFlatLines(node, pieces, rule, binding);
+      children = flat.children;
+      createdHead = flat.createdHead;
+    }
     $spliceChildren(node, children);
   }
 
@@ -204,6 +229,23 @@ export const $createOrUpdateNodeFromYElement = (
   }
 
   $syncPropertiesFromYjs(binding, properties, node, keysChanged);
+  if (node instanceof ElementNode) {
+    // A flat head (one the read built, or kept) takes the text format and
+    // style of its holder, which owns them: they are stored on the holder
+    // only, and a remote change of them runs no transform here.
+    const rule = getHeadRule(binding, type);
+    const first = rule === null ? null : node.getFirstChild();
+    const head =
+      createdHead !== null
+        ? createdHead
+        : rule !== null &&
+            $isHeadTypeNode(first, rule) &&
+            binding.mapping.getSharedType(first) === undefined &&
+            binding.mapping.isFlat(first.getKey())
+          ? first
+          : null;
+    $mirrorHolderTextFormat(node, head);
+  }
   if (!keysChanged) {
     $getWritableNodeState(node).updateFromJSON(state);
   } else if (keysChanged.size > 0) {
@@ -302,6 +344,76 @@ export const $createOrUpdateNodeFromYElement = (
   return latestNode;
 };
 
+/**
+ * The children of a head holder read from its shared children (see
+ * HeadHolder.ts): its blocks, and a paragraph for its head and for each run
+ * of inline content after a block, each a flat line. The holder's current
+ * flat lines are kept, in order.
+ */
+const $readFlatLines = (
+  holder: ElementNode,
+  pieces: {inline: boolean; nodes: LexicalNode[]; type: string}[],
+  rule: HeadRule,
+  binding: BindingV2,
+): {children: LexicalNode[]; createdHead: ElementNode | null} => {
+  const {mapping} = binding;
+  const prevFlats = holder
+    .getChildren()
+    .filter(
+      (child): child is ElementNode =>
+        $isHeadTypeNode(child, rule) &&
+        mapping.getSharedType(child) === undefined &&
+        mapping.isFlat(child.getKey()),
+    );
+  let usedFlats = 0;
+  let createdHead: ElementNode | null = null;
+  const children: LexicalNode[] = [];
+  let i = 0;
+  const takeRun = () => {
+    let line: ElementNode;
+    if (usedFlats < prevFlats.length) {
+      line = prevFlats[usedFlats];
+    } else {
+      const nodeInfo = binding.editor._nodes.get(rule.headType);
+      invariant(
+        nodeInfo !== undefined,
+        '$readFlatLines: Node %s is not registered',
+        rule.headType,
+      );
+      line = new nodeInfo.klass() as ElementNode;
+      if (children.length === 0) {
+        createdHead = line;
+      }
+    }
+    usedFlats++;
+    mapping.setFlat(line.getKey(), true);
+    const run: LexicalNode[] = [];
+    while (i < pieces.length && pieces[i].inline) {
+      run.push(...pieces[i++].nodes);
+    }
+    $spliceChildren(line, run);
+    children.push(line.getLatest());
+  };
+  const first = pieces[0];
+  const hasHead =
+    first !== undefined &&
+    !first.inline &&
+    (first.type === rule.headType ||
+      (pieces.length === 1 && isUnlessOnlyType(binding, rule, first.type)));
+  if (!hasHead) {
+    // The inline content before the first block (possibly none) is the head.
+    takeRun();
+  }
+  while (i < pieces.length) {
+    if (pieces[i].inline) {
+      takeRun();
+    } else {
+      children.push(...pieces[i++].nodes);
+    }
+  }
+  return {children, createdHead};
+};
+
 const $spliceChildren = (node: ElementNode, nextChildren: LexicalNode[]) => {
   const prevChildren = node.getChildren();
   const prevChildrenKeySet = new Set(prevChildren.map(child => child.getKey()));
@@ -354,7 +466,9 @@ const $spliceChildren = (node: ElementNode, nextChildren: LexicalNode[]) => {
   const removeOldChildren = nextIndex > nextEndIndex;
 
   if (appendNewChildren && !removeOldChildren) {
-    node.append(...nextChildren.slice(nextIndex));
+    // Not append: a class can take a child in another form there (a list item
+    // unwraps a paragraph), so this editor would not show what is stored.
+    node.splice(nextIndex, 0, nextChildren.slice(nextIndex));
   } else if (removeOldChildren && !appendNewChildren) {
     node.splice(
       nextChildren.length,
@@ -612,7 +726,7 @@ const $createTypeFromElementNode = (
   }
   type.insert(
     0,
-    normalizeNodeContent(node).map(n =>
+    normalizeNodeContent(node, binding).map(n =>
       $createTypeFromTextOrElementNode(n, binding),
     ),
   );
@@ -677,11 +791,81 @@ const equalAttrs = (
 
 type NormalizedPNodeContent = (TextNode[] | LexicalNode)[];
 
-const normalizeNodeContent = (node: LexicalNode): NormalizedPNodeContent => {
+/**
+ * Whether the child at `index` of a head holder is stored as a flat line
+ * (see HeadHolder.ts): the head unless it is stored as a paragraph of the
+ * holder, and a flat line read from the document that a stored block still
+ * precedes.
+ */
+const $isFlatLine = (
+  binding: BindingV2,
+  rule: HeadRule,
+  holderType: XmlElement | XmlText | undefined,
+  child: LexicalNode,
+  index: number,
+  prevFlat: boolean,
+): boolean => {
+  if (!$isHeadTypeNode(child, rule)) {
+    return false;
+  }
+  const sharedType = binding.mapping.getSharedType(child);
+  const storedHere =
+    sharedType instanceof XmlElement &&
+    holderType !== undefined &&
+    sharedType.parent === holderType;
+  if (index === 0) {
+    // An empty flat head adds nothing to the shared children: before a
+    // paragraph of the head's type, that paragraph would read back as the
+    // head. Such a head is stored as a paragraph of its own.
+    return (
+      !storedHere &&
+      !(
+        (child as ElementNode).getChildrenSize() === 0 &&
+        $isHeadTypeNode(child.getNextSibling(), rule)
+      )
+    );
+  }
+  return (
+    !prevFlat &&
+    !storedHere &&
+    binding.mapping.isFlat(child.getKey()) &&
+    $isPlainLine(child)
+  );
+};
+
+const normalizeNodeContent = (
+  node: LexicalNode,
+  binding: BindingV2,
+): NormalizedPNodeContent => {
   if (!(node instanceof ElementNode)) {
     return [];
   }
-  const c = node.getChildren();
+  let c = node.getChildren();
+  const rule = getHeadRule(binding, node.getType());
+  if (rule !== null) {
+    // A flat line's content takes its place among the holder's children.
+    const holderType = binding.mapping.getSharedType(node);
+    const expanded: LexicalNode[] = [];
+    let prevFlat = false;
+    c.forEach((child, index) => {
+      const flat = $isFlatLine(
+        binding,
+        rule,
+        holderType,
+        child,
+        index,
+        prevFlat,
+      );
+      binding.mapping.setFlat(child.getKey(), flat);
+      if (flat) {
+        expanded.push(...(child as ElementNode).getChildren());
+      } else {
+        expanded.push(child);
+      }
+      prevFlat = flat;
+    });
+    c = expanded;
+  }
   const res: NormalizedPNodeContent = [];
   for (let i = 0; i < c.length; i++) {
     const n = c[i];
@@ -775,7 +959,7 @@ const $equalYTypePNode = (
     !(lnode instanceof Array) &&
     matchNodeName(ytype, lnode)
   ) {
-    const normalizedContent = normalizeNodeContent(lnode);
+    const normalizedContent = normalizeNodeContent(lnode, binding);
     // SLOTS_ATTR_KEY is a dedicated channel compared by $equalSlots, never a node
     // property; leaving it in would make every slotted host compare unequal.
     const yattrs = ytype.getAttributes() as Record<string, unknown>;
@@ -815,7 +999,7 @@ const $mapEqualSubtree = (
 ): void => {
   binding.mapping.set(ytype, lcontent);
   if (ytype instanceof XmlElement && !(lcontent instanceof Array)) {
-    const lChildren = normalizeNodeContent(lcontent);
+    const lChildren = normalizeNodeContent(lcontent, binding);
     ytype.toArray().forEach((ychild, i) => {
       if (ychild instanceof XmlElement || ychild instanceof XmlText) {
         $mapEqualSubtree(ychild, lChildren[i], binding);
@@ -845,7 +1029,7 @@ const $computeChildEqualityFactor = (
   binding: BindingV2,
 ): EqualityFactor => {
   const yChildren = ytype.toArray();
-  const pChildren = normalizeNodeContent(lnode);
+  const pChildren = normalizeNodeContent(lnode, binding);
   const pChildCnt = pChildren.length;
   const yChildCnt = yChildren.length;
   const minCnt = Math.min(yChildCnt, pChildCnt);
@@ -1054,11 +1238,17 @@ export const $updateYFragment = (
     // manually below (not in `lexicalAttrs`), so exclude it here or every
     // update would strip it.
     for (const key in yDomAttrs) {
-      if (key !== SLOTS_ATTR_KEY && lexicalAttrs[key] === undefined) {
+      if (
+        key !== SLOTS_ATTR_KEY &&
+        // The root's mark of a document whose list items may hold blocks
+        // is a document attribute, not a property.
+        !(isRootElement(yDomFragment) && key === LIST_ITEM_BLOCKS_ATTR) &&
+        lexicalAttrs[key] === undefined
+      ) {
         yDomFragment.removeAttribute(key);
       }
     }
-    // @experimental named-slots. Diff the slots channel in place (preserving
+    // Diff the slots channel in place (preserving
     // the yjs IDs of unchanged slots) rather than rebuilding it wholesale. A
     // non-inline DecoratorNode hosts slots too (it has no children channel).
     if (node instanceof ElementNode || $isDecoratorNode(node)) {
@@ -1066,7 +1256,7 @@ export const $updateYFragment = (
     }
   }
   // update children
-  const lChildren = normalizeNodeContent(node);
+  const lChildren = normalizeNodeContent(node, binding);
   const lChildCnt = lChildren.length;
   const yChildren = yDomFragment.toArray();
   const yChildCnt = yChildren.length;

@@ -10,7 +10,7 @@ When registering a `command` you supply a `priority` and can return `true` to ma
 
 ## `createCommand(...)`
 
-You can view the core commands in the [`lexical` API reference](/docs/api/modules/lexical#commands). Other packages define their own, listed under Commands in each package's API reference, such as [`TOGGLE_LINK_COMMAND`](/docs/api/modules/lexical_link#toggle_link_command) in `@lexical/link`. If you need a custom command for your own use case, check out the typed `createCommand(...)` function.
+You can view the core commands in the [`lexical` API reference](/docs/api/modules/lexical#commands-and-keyboard). Other packages define their own, listed under Commands in each package's API reference, such as [`TOGGLE_LINK_COMMAND`](/docs/api/modules/lexical_link#toggle_link_command) in `@lexical/link`. If you need a custom command for your own use case, check out the typed `createCommand(...)` function.
 
 ```js
 const HELLO_WORLD_COMMAND: LexicalCommand<string> = createCommand('HELLO_WORLD');
@@ -80,7 +80,7 @@ You can register a command from anywhere you have access to the `editor` object,
 
 The command listener will always be called from an `editor.update`, so you may use dollar functions. You should not use
 `editor.update` (and *never* call `editor.read(...)` or `editor.read('force-commit', ...)`) synchronously from within a command listener. It is safe to call
-`editor.read('latest', ...)` or `editor.getEditorState().read` if you need to read the previous state after updates have already been made.
+`editor.read('latest', ...)` or `editor.getEditorState().read(fn, {editor})` if you need to read the previous state after updates have already been made.
 
 ```js
 const removeListener = editor.registerCommand(

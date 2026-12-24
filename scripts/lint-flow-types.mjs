@@ -7,18 +7,19 @@
  */
 // @ts-check
 
+import * as flowParser from 'flow-parser';
 import fs from 'fs-extra';
-import * as hermesParser from 'hermes-parser';
 import * as tsMorph from 'ts-morph';
 import ts from 'typescript';
 
+import {isMain} from './changesets/repo.mjs';
 import {packagesManager} from './shared/packagesManager.mjs';
 
 /** @typedef {import('./shared/PackageMetadata.mjs').PackageMetadata} PackageMetadata */
 
 /**
- * The subset of a hermes-estree `Identifier` node that this script reads. The
- * full node is an untyped AST value (hermes-estree ships no types), so only the
+ * The subset of a flow-estree `Identifier` node that this script reads. The
+ * full node is an untyped AST value (flow-estree ships no types), so only the
  * fields consumed when reporting missing TypeScript declarations are described.
  *
  * @typedef {Object} FlowIdentifier
@@ -65,16 +66,23 @@ function lintFlowTypes() {
  * specifiers are skipped rather than failing, since a barrel may also
  * re-export a package this one does not own.
  *
- * @param {any} flowAst the untyped hermes-parser AST of a .flow file
- * @param {(specifier: string) => string | null} resolve the .js.flow path a
- *   specifier names, or null where there is none to read
+ * @param {any} flowAst the untyped flow-parser AST of a .flow file
+ * @param {(specifier: string, from: string) => string | null} resolve the
+ *   .js.flow path a specifier in file `from` names, or null where there is none
+ *   to read
  * @param {Set<string>} [seen] the files already walked, for the cycle guard
+ * @param {(file: string) => string} [read] reads a resolved .js.flow file
  * @returns {Map<string, FlowIdentifier>}
  */
-function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
+export function collectFlowExports(
+  flowAst,
+  resolve = () => null,
+  seen = new Set(),
+  read = file => fs.readFileSync(file, 'utf-8'),
+) {
   /** @type {Map<string, FlowIdentifier>} */
   const exportNames = new Map();
-  /** @param {any} node an untyped hermes-estree AST node */
+  /** @param {any} node an untyped flow-estree AST node */
   const exportId = node => {
     const identifier =
       node.type === 'Identifier'
@@ -88,27 +96,52 @@ function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
     }
     return false;
   };
-  hermesParser.SimpleTraverser.traverse(flowAst, {
+  flowParser.SimpleTraverser.traverse(flowAst, {
     /**
-     * @param {any} node an untyped hermes-estree AST node
+     * @param {any} node an untyped flow-estree AST node
      * @param {any} parent the untyped parent AST node, if any
      */
     enter: (node, parent) => {
-      if (node.type === 'ExportAllDeclaration' && node.source) {
-        const from = resolve(node.source.value);
+      if (
+        (node.type === 'ExportAllDeclaration' ||
+          node.type === 'DeclareExportAllDeclaration') &&
+        node.source
+      ) {
+        if (node.exported) {
+          // `export * as name`
+          exportId(node.exported);
+          return;
+        }
+        const from = resolve(node.source.value, node.loc.source);
         if (from !== null && !seen.has(from)) {
           seen.add(from);
-          const ast = hermesParser.parse(fs.readFileSync(from, 'utf-8'), {
+          const ast = flowParser.parse(read(from), {
             enableExperimentalComponentSyntax: true,
             flow: 'all',
             sourceFilename: from,
             sourceType: 'module',
           });
-          for (const [name, id] of collectFlowExports(ast, resolve, seen)) {
-            exportNames.set(name, id);
+          for (const [name, id] of collectFlowExports(
+            ast,
+            resolve,
+            seen,
+            read,
+          )) {
+            // Only an explicit re-export can forward a default.
+            if (name !== 'default') {
+              exportNames.set(name, id);
+            }
           }
         }
         return;
+      }
+      if (
+        node.type === 'ExportDefaultDeclaration' ||
+        (node.type === 'DeclareExportDeclaration' && node.default)
+      ) {
+        exportNames.set('default', {loc: node.loc, name: 'default'});
+        // The local name or type annotation is not a named export.
+        throw flowParser.SimpleTraverser.Skip;
       }
       if (
         parent &&
@@ -117,13 +150,19 @@ function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
       ) {
         if (exportId(node)) {
           // ok
-        } else if (node.type === 'VariableDeclaration') {
+        } else if (
+          node.type === 'VariableDeclaration' ||
+          node.type === 'DeclareVariable'
+        ) {
           for (const declaration of node.declarations) {
             if (!exportId(declaration)) {
               // debugger;
             }
           }
-        } else if (node.type === 'ExportSpecifier') {
+        } else if (
+          node.type === 'ExportSpecifier' ||
+          node.type === 'ExportNamespaceSpecifier'
+        ) {
           if (!exportId(node.exported)) {
             // debugger;
           }
@@ -145,7 +184,7 @@ function compareFlowDts(
   /** @type {FlowIdentifier[]} */ flowDiagnostics,
   /** @type {(specifier: string) => string | null} */ resolveFlow = () => null,
 ) {
-  const flowAst = hermesParser.parse(fs.readFileSync(flowFilePath, 'utf-8'), {
+  const flowAst = flowParser.parse(fs.readFileSync(flowFilePath, 'utf-8'), {
     enableExperimentalComponentSyntax: true,
     flow: 'all',
     sourceFilename: flowFilePath,
@@ -257,4 +296,6 @@ function lintFlowTypesForPackage(
   return false;
 }
 
-lintFlowTypes();
+if (isMain(import.meta.url)) {
+  lintFlowTypes();
+}

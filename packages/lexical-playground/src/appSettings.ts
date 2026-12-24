@@ -12,6 +12,7 @@ export const isDevPlayground: boolean =
   hostName !== 'lexical-playground.vercel.app';
 
 export const DEFAULT_SETTINGS = {
+  collabYOffline: false,
   emptyEditor: isDevPlayground,
   hasFitNestedTables: false,
   hasLinkAttributes: false,
@@ -26,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   isRichText: true,
   isShadowDOM: false,
   isVisibleNonPrinting: false,
+  listItemBlocks: false,
   listStrictIndent: false,
   measureTypingPerf: false,
   selectBlock: true,

@@ -24,8 +24,7 @@ export type AnyLexicalExtension = LexicalExtension<any, string, any, any>;
  * Any {@link LexicalExtension} or {@link NormalizedLexicalExtensionArgument}
  */
 export type AnyLexicalExtensionArgument =
-  | AnyLexicalExtension
-  | AnyNormalizedLexicalExtensionArgument;
+  AnyLexicalExtension | AnyNormalizedLexicalExtensionArgument;
 /**
  * The default extension configuration of an empty object
  */
@@ -78,8 +77,7 @@ export interface ExtensionInitState {
   getPeer: <Dependency extends AnyLexicalExtension = never>(
     name: Dependency['name'],
   ) =>
-    | undefined
-    | Omit<LexicalExtensionDependency<Dependency>, 'output' | 'init'>;
+    undefined | Omit<LexicalExtensionDependency<Dependency>, 'output' | 'init'>;
   /**
    * Get the configuration of a dependency by extension
    * (must be a direct dependency of this extension)
@@ -356,10 +354,7 @@ export interface LexicalEditorWithDispose extends LexicalEditor, Disposable {
  * - `((editor: LexicalEditor) => void)` A function that is called with the editor for you to mutate it
  */
 export type InitialEditorStateType =
-  | null
-  | string
-  | EditorState
-  | ((editor: LexicalEditor) => void);
+  null | string | EditorState | ((editor: LexicalEditor) => void);
 
 export interface InitialEditorConfig {
   /**
@@ -367,7 +362,7 @@ export interface InitialEditorConfig {
    */
   disableEvents?: CreateEditorArgs['disableEvents'];
   /**
-   * @internal @experimental
+   * @internal
    */
   dom?: CreateEditorArgs['dom'];
   /**

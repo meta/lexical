@@ -52,6 +52,7 @@ import {
   $addUpdateTag,
   $copyNode,
   $createLineBreakNode,
+  $createNodeSelection,
   $createParagraphNode,
   $createTextNode,
   $getCaretRange,
@@ -66,6 +67,7 @@ import {
   $isRangeSelection,
   $isTextNode,
   $setCompositionKey,
+  $setSelection,
   $setSelectionFromCaretRange,
   $setState,
   COMPOSITION_END_TAG,
@@ -703,10 +705,7 @@ describe('Markdown', () => {
       skipExport: true,
     },
     {
-      html:
-        '<pre spellcheck="false" data-language="javascript"><span style="white-space: pre-wrap;">Incomplete multiline\n' +
-        '\n' +
-        'Tag</span></pre>',
+      html: '<pre spellcheck="false" data-language="javascript"><span style="white-space: pre-wrap;">Incomplete multiline</span><br><br><span style="white-space: pre-wrap;">Tag</span></pre>',
       md: '```javascript Incomplete multiline\n\nTag',
       skipExport: true,
     },
@@ -784,7 +783,7 @@ describe('Markdown', () => {
     {
       customTransformers: [CODE_TAG_COUNTER_EXAMPLE],
       // Ensure special ``` code block supports nested code blocks
-      html: '<pre spellcheck="false" data-language="ts"><span style="white-space: pre-wrap;">Code\n```ts\nSub Code\n```</span></pre>',
+      html: '<pre spellcheck="false" data-language="ts"><span style="white-space: pre-wrap;">Code</span><br><span style="white-space: pre-wrap;">```ts</span><br><span style="white-space: pre-wrap;">Sub Code</span><br><span style="white-space: pre-wrap;">```</span></pre>',
       md: '```ts\nCode\n```ts\nSub Code\n```\n```',
       skipExport: true,
     },
@@ -3356,6 +3355,76 @@ describe('$convertSelectionToMarkdownString', () => {
     expect(result).toBe('- Item 2\n- It');
   });
 
+  it('code block partial selection only includes selected text', () => {
+    const editor = createTestEditor();
+    editor.update(
+      () => {
+        const first = $createTextNode('before const value = "*";');
+        const last = $createTextNode('\treturn value; after');
+        $getRoot().append(
+          $createCodeNode('js').append(
+            $createTextNode('unselected line'),
+            $createLineBreakNode(),
+            first,
+            $createLineBreakNode(),
+            last,
+            $createLineBreakNode(),
+            $createTextNode('another unselected line'),
+          ),
+        );
+        $setSelectionFromCaretRange(
+          $getCaretRange(
+            $getTextPointCaret(first, 'next', 7),
+            $getTextPointCaret(last, 'next', 14),
+          ),
+        );
+      },
+      {discrete: true},
+    );
+    const before = editor.getEditorState().toJSON();
+    const result = editor.read('latest', () =>
+      $convertSelectionToMarkdownString(TRANSFORMERS, $getSelection()),
+    );
+    expect(result).toBe('```js\nconst value = "*";\n\treturn value;\n```');
+    expect(editor.getEditorState().toJSON()).toEqual(before);
+
+    editor.update(() => $convertFromMarkdownString(result, TRANSFORMERS), {
+      discrete: true,
+    });
+    expect(editor.read('latest', () => $getRoot().getTextContent())).toBe(
+      'const value = "*";\n\treturn value;',
+    );
+    expect(
+      editor.read('latest', () => $convertToMarkdownString(TRANSFORMERS)),
+    ).toBe(result);
+  });
+
+  it('code block node selection includes the whole block', () => {
+    const editor = createTestEditor();
+    editor.update(
+      () => {
+        const code = $createCodeNode('js').append(
+          $createTextNode('const value = "*";'),
+          $createLineBreakNode(),
+          $createTextNode('\treturn value;'),
+        );
+        $getRoot().append(
+          $createParagraphNode().append($createTextNode('before')),
+          code,
+          $createParagraphNode().append($createTextNode('after')),
+        );
+        const selection = $createNodeSelection();
+        selection.add(code.getKey());
+        $setSelection(selection);
+      },
+      {discrete: true},
+    );
+    const result = editor.read('latest', () =>
+      $convertSelectionToMarkdownString(TRANSFORMERS, $getSelection()),
+    );
+    expect(result).toBe('```js\nconst value = "*";\n\treturn value;\n```');
+  });
+
   it('quote partial selection only includes selected text', () => {
     const editor = createTestEditor();
     editor.update(
@@ -4784,6 +4853,32 @@ describe('emphasis next to Unicode punctuation and symbols', () => {
       ],
     ],
     ['snake_case_word', [['snake_case_word', 'plain']]],
+    // The backslash is ASCII punctuation too (#9407).
+    [
+      '_a_\\\nb',
+      [
+        ['a', 'italic'],
+        ['b', 'plain'],
+      ],
+    ],
+    [
+      '**a.**\\x',
+      [
+        ['a.', 'bold'],
+        ['\\x', 'plain'],
+      ],
+    ],
+    [
+      '\\\\_a_',
+      [
+        ['\\', 'plain'],
+        ['a', 'italic'],
+      ],
+    ],
+    ['snake_case\\_x', [['snake_case_x', 'plain']]],
+    ['a_b_\\c', [['a_b_\\c', 'plain']]],
+    ['\\_a_', [['_a_', 'plain']]],
+    ['_a\\_', [['_a_', 'plain']]],
     // Unchanged: a letter is not punctuation, whatever the script.
     [
       `${LATIN_E_ACUTE}**${HERE_LINK}**`,
@@ -4812,6 +4907,9 @@ describe('emphasis next to Unicode punctuation and symbols', () => {
   // Importing the bold link as text used to leave the asterisks in the text,
   // so the export escaped them. The exporter writes the bold inside the link.
   const EXPORT_CASES: [md: string, exported: string][] = [
+    // The backslash is ASCII punctuation too (#9407).
+    ['_a_\\\nb', '*a*\\\nb'],
+    ['**a.**\\x', '**a.**\\\\x'],
     [
       `See ${EN_DASH}**${HERE_LINK}** now.`,
       `See ${EN_DASH}[**here**](https://example.com) now.`,
@@ -4862,6 +4960,36 @@ describe('emphasis next to Unicode punctuation and symbols', () => {
   // the word character goes out as a numeric reference, whose `&` or `;` is
   // punctuation.
   it.each([
+    // Escaping the first formatted character puts a backslash next to the
+    // opening marker, so the preceding letter needs a character reference.
+    [
+      [
+        ['a', []],
+        ['_x', ['bold']],
+      ],
+      '&#97;**\\_x**',
+    ],
+    [
+      [
+        ['a', []],
+        ['*x', ['italic']],
+      ],
+      '&#97;*\\*x*',
+    ],
+    [
+      [
+        ['a', []],
+        ['~x', ['strikethrough']],
+      ],
+      '&#97;~~\\~x~~',
+    ],
+    [
+      [
+        ['a', []],
+        ['\\x', ['bold']],
+      ],
+      '&#97;**\\\\x**',
+    ],
     [
       [
         ['foo', []],

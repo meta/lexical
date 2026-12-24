@@ -42,6 +42,7 @@ import {
   getContainerGroupSpec,
   getGroupSpec,
   getWrapperSpec,
+  isHeadLineClass,
   isSetStateConfig,
   MARKER,
   ownsFormat,
@@ -54,7 +55,8 @@ import {
   TYPE_KEY,
   WRAPPER_PREFIX,
 } from './Schema';
-import {Folder, frontierOf, prevLiveEnd} from './Seen';
+import {Folder, frontierOf} from './Seen';
+import {prevShownEnd} from './Shown';
 import {type CS, EMPTY_FORMATS, State} from './State';
 
 // The opt-in self-check (YBindingOptions.selfCheck): the lines a local
@@ -109,14 +111,16 @@ export function $checkWrite(writer: Writer): string[] {
     const nodes =
       d.part !== undefined
         ? d.part
-        : d.kind === 'line'
-          ? (() => {
-              const line = $getNodeByKey(d.key!);
-              return $isElementNode(line)
-                ? (line as ElementNode).getChildren()
-                : null;
-            })()
-          : d.nodes;
+        : d.content !== undefined
+          ? d.content()
+          : d.kind === 'line'
+            ? (() => {
+                const line = $getNodeByKey(d.key!);
+                return $isElementNode(line)
+                  ? (line as ElementNode).getChildren()
+                  : null;
+              })()
+            : d.nodes;
     if (nodes === null) {
       continue;
     }
@@ -130,7 +134,7 @@ export function $checkWrite(writer: Writer): string[] {
       get: key => writer.state.segments.get(key),
     };
     $pushInline(want, nodes, ctx);
-    const left = prevLiveEnd(writer.view, end, writer.state.hidden);
+    const left = prevShownEnd(writer.view, end, writer.state.hidden);
     const have = new Atoms();
     readAtoms(
       writer.view,
@@ -379,30 +383,51 @@ function $runNodes(state: State): Set<NodeKey> {
 function stripGroupText(
   json: unknown,
   groupTypes: ReadonlySet<string>,
+  headTypes: ReadonlySet<string> = new Set(),
+  isHead = false,
 ): unknown {
   if (Array.isArray(json)) {
-    return json.map(j => stripGroupText(j, groupTypes));
+    return json.map(j => stripGroupText(j, groupTypes, headTypes));
   }
   if (json !== null && typeof json === 'object') {
     const node = json as Attrs;
     const children = Array.isArray(node.children)
       ? (node.children as Attrs[])
       : null;
+    // A head line's head (D149, D151): the reconciler derives its
+    // textFormat/textStyle as for a line, and a reader gives it its line's.
     const strip =
+      isHead ||
       groupTypes.has(node.type as string) ||
       (children !== null &&
         children.length > 0 &&
         groupTypes.has(children[0].type as string));
+    const holdsHead = headTypes.has(node.type as string);
     const out: Attrs = {};
     for (const k in node) {
       if (!strip || (k !== 'textFormat' && k !== 'textStyle')) {
         out[k] =
-          k === 'children' ? stripGroupText(node[k], groupTypes) : node[k];
+          k === 'children' && Array.isArray(node[k])
+            ? (node[k] as unknown[]).map((c, i) =>
+                stripGroupText(c, groupTypes, headTypes, holdsHead && i === 0),
+              )
+            : node[k];
       }
     }
     return out;
   }
   return json;
+}
+
+/** The types of the editor's head line classes (see headOf). */
+function headTypesOf(state: State): Set<string> {
+  const out = new Set<string>();
+  for (const [type, {klass}] of state.editor._nodes) {
+    if (isHeadLineClass(klass)) {
+      out.add(type);
+    }
+  }
+  return out;
 }
 
 /** A wrapper's format value without its textFormat/textStyle (`strip`). */
@@ -514,7 +539,7 @@ export function checkContainer(
   if (state.differsOnPurpose()) {
     return [];
   }
-  const live = editorState.read(() => {
+  const live = state.editor.read(editorState, () => {
     const node = $getNodeByKey(cs.key);
     return $isElementNode(node) && node.isAttached()
       ? $deepJSON(node, $runNodes(state))
@@ -569,9 +594,18 @@ export function checkContainer(
   if (state.ids.repeatedIds.size > 0) {
     forgiveRepeatedIds(live as Attrs, read as Attrs, state.ids.repeatedIds);
   }
+  const headTypes = headTypesOf(state);
   const d = firstDifference(
-    stripGroupText(stripDerived((live as Attrs).children, derived), groupTypes),
-    stripGroupText(stripDerived((read as Attrs).children, derived), groupTypes),
+    stripGroupText(
+      stripDerived((live as Attrs).children, derived),
+      groupTypes,
+      headTypes,
+    ),
+    stripGroupText(
+      stripDerived((read as Attrs).children, derived),
+      groupTypes,
+      headTypes,
+    ),
     `container ${String(cs.key)}`,
   );
   return d === null ? [] : [d];

@@ -11,6 +11,7 @@ import type {
   Construct,
   Event,
   Extension,
+  ParseContext,
   Point,
   State,
   TokenizeContext,
@@ -93,18 +94,21 @@ let probedLayout = false;
 
 /**
  * The events micromark reads `markdown` as with `extensions`, without
- * building a tree.
+ * building a tree; `prepare` may record what the parser does as it reads.
  *
  * @internal
  */
 export function parseEvents(
   markdown: string,
   extensions: Extension[],
+  prepare?: (parser: ParseContext) => void,
 ): Event[] {
+  const parser = parse({extensions});
+  if (prepare) {
+    prepare(parser);
+  }
   return postprocess(
-    parse({extensions})
-      .document()
-      .write(preprocess()(markdown, undefined, true)),
+    parser.document().write(preprocess()(markdown, undefined, true)),
   );
 }
 
@@ -348,7 +352,8 @@ export function cjkFriendlyEmphasis(): Extension {
           return inside;
         }
         const token = effects.exit('attentionSequence');
-        // Another marker beside the run, such as `~`, flanks as space.
+        // Another marker beside the run, such as `~`, is punctuation, but a
+        // `*` run also closes right after it and opens right before it.
         [token._open, token._close] = getRunFlanking(
           marker,
           before,

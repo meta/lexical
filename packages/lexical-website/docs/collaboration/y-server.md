@@ -29,6 +29,7 @@ import {
   $createTextNode,
   $getEditor,
   $getRoot,
+  type LexicalWarning,
 } from 'lexical';
 
 // The clients' extensions: the server must register every node type the
@@ -36,7 +37,13 @@ import {
 // change what is written, such as `BlockIdExtension`, so that it writes
 // what a client would. `schemaVersion` is the version of the app's
 // schema this server's code has, as on the clients (required).
-const config = {extensions: [AppNodesExtension], schemaVersion: 3};
+// `onWarn` is required too: seedYState and readYState return warnings
+// nowhere else (null logs them outside production only).
+const config = {
+  extensions: [AppNodesExtension],
+  onWarn: (warning: LexicalWarning) => log.warn(warning),
+  schemaVersion: 3,
+};
 
 // Who the server's edits are by: one writer per agent or integration,
 // created once per process (see Writers below).
@@ -69,9 +76,11 @@ const json = readYState(next, config, () =>
 
 Each function takes a config with the editor's `extensions` (or `nodes`),
 a required `schemaVersion` (the version of the app's schema this code has,
-see [Versioning your schema](./y.md#versioning-your-schema)), and
-optionally `root` (default `'lexical-y'`), `clientIDRange` (see
-[Servers](./y.md#servers)), `onWarn` and `selfCheck`. `editYState` also
+see [Versioning your schema](./y.md#versioning-your-schema)), a required
+`onWarn` (a handler, or `null` to log warnings outside production only:
+`seedYState` and `readYState` return them nowhere else, and some say content
+was not stored as the editor had it), and optionally `root` (default
+`'lexical-y'`) and `selfCheck`. `editYState` also
 takes options with a required `writer` (see [Writers](#writers)).
 
 A seed records its config's `schemaVersion`, and so does an edit that
@@ -176,7 +185,7 @@ type) throws a `TypeError` that says what to pass.
 
 Warnings never refuse an edit, and the functions never throw for one. Each
 warning is a `LexicalWarning` (see [Warnings](./y.md#warnings)), returned in
-`editYState`'s `warnings` and passed to `config.onWarn` (default:
+`editYState`'s `warnings` and passed to `config.onWarn` (`null`:
 `console.warn` outside production; a handler that throws does not refuse
 the edit). Their codes are the binding's, plus three exported from
 `@lexical/y/headless` (the `YHeadlessWarningCode` type lists them all):
@@ -246,7 +255,6 @@ warning's `data.reason` says why:
 | --- | --- | --- |
 | `'stale-state'` | The state was read before the writer's last update to the document, or that update was never stored. | Run the writer's edits one after another, each on a state that holds its last update, and store every update it returns. |
 | `'busy'` | `editYState` was called with the writer from inside another call with it (its `$edit`, `transact` or `onWarn`). | Run a writer's edits one after another. |
-| `'range'` | The writer's client id does not fit `clientIDRange: 'uint32'`. | Use the same `clientIDRange` in every config the writer edits a document with. |
 | `'foreign-writes'` | Something else wrote under the writer's client id: an app assigned `result.clientID` to a `Y.Doc`. The writer stops using that id. | Never assign a writer's client id to a document. |
 
 A state that holds none of the writer's client ids (another document, or
@@ -773,6 +781,174 @@ exception: its check held on the older state only, so on a lost race it runs
 the check and `$edit` again on the newer state instead of merging (see
 [Edits by agents and tools](#edits-by-agents-and-tools)).
 
+### Compacting empty format runs
+
+A delete keeps the format items around the text it removes (see
+[Limits](./y.md#limits)): a comment, a suggestion, a NodeState value or a
+text format whose text is all deleted leaves its opener and its end in the
+document. Their cost is the run's name, stored twice: in a test of 100
+decided replacement suggestions, stored as members of
+`suggestedInsertionIds` and `suggestedDeletionIds`, it averaged 78 bytes per
+decision, and it grows with longer names and ids. Accepting or rejecting a
+suggestion stored as NodeState leaves one such run per decision.
+
+Clients never remove these items, because they are what gives its value to
+text another writer puts between them. An insert writes no format item
+where the document already gives the text its values, so three kinds of
+text rely on an emptied run:
+
+- text typed into the run by a client that had not received the delete;
+- text typed with the run's value at the emptied place by a client that
+  had (it reuses the run that is there);
+- the deleted text itself, when its delete is undone.
+
+With the two items gone, that text has no value: a pending suggestion reads
+as accepted text, a comment loses its anchor. A Yjs document cannot tell
+whether such a writer exists, so the removal is the server's, and the
+server says which guarantee it gives:
+
+```ts
+import {compactYEmptyRuns} from '@lexical/y/server';
+
+const {state, update, runs, refused, skipped} = compactYEmptyRuns(
+  await load(documentId),
+  {settled: 'incarnation-rotated'},
+);
+```
+
+`settled` is required, and names one of the two supported regimes. Without
+one of them there is no safe moment for a document any client may still
+have open.
+
+**`'incarnation-rotated'`: close the room and reopen it as a new one.**
+
+1. Stop admitting writes, apply the ones already accepted, and close every
+   connection.
+2. Compact the stored state.
+3. Store, in one write, the compacted state, a new incarnation, the
+   state before the compaction as the old incarnation's recovery base, and
+   `inherited: false` for the room (see
+   [Generations and the handshake](#generations-and-the-handshake)).
+
+All four go together. A new incarnation alone does not fence a client from
+before the fence: `checkYSession` admits a client with no handshake while
+the room's `inherited` is true, and such a client would merge into the
+compacted document. With `inherited: false` its verdict is `legacy`.
+
+Check the generation on every session and every write, as the fence
+already requires. A client that comes back holds the old generation, so
+its verdict is `stale` when it brings material, `bootstrap` when it brings
+none, or `legacy` without a handshake: it loads the new document, which
+leaves it no undo history from before, and the edits it made meanwhile are
+handed off (see
+[Quarantine, capture and the handoff](#quarantine-capture-and-the-handoff)
+and, on the client,
+[offline](./y.md#offline-local-persistence-and-edits-that-did-not-sync));
+they are never merged into the document. `update` is null in this regime: no client continues from the
+old state. Compaction itself writes no epoch and no layout record, so
+`getYGeneration` gives the same generation before and after for the same
+incarnation: the fence is the incarnation you rotate, not the compaction.
+
+**`'edits-quiesced'`: stop every write across the compaction.**
+
+Nothing may write to the document from the moment the server takes the
+state until every client has applied `update`. The barrier is your
+protocol's, and it must hold for every write path; a sync alone is not
+one, and neither is a read-only editor: `editor.setEditable(false)` stops
+the user, but a programmatic `editor.update()` (a plugin, a command, an
+app's own code) still writes, and its text arrives without the run's
+value. Use this regime only when every condition below holds; when you
+cannot show one of them, rotate the incarnation instead.
+
+1. Stop every write on every client: the user's, and every
+   `editor.update()` and raw Yjs write the app or its extensions make.
+   Each client sends what it has not sent and acknowledges. A client that
+   does not acknowledge (a tab that dropped off the network) is not
+   quiesced: do not compact.
+2. Make sure every copy of the document is one of the acknowledged
+   clients. Any other copy at this incarnation can still edit or replay
+   from the state before the compaction: a closed tab whose offline store
+   (see
+   [offline](./y.md#offline-local-persistence-and-edits-that-did-not-sync))
+   holds unsent edits, or a disconnected tab that was clean when the state
+   was taken and types afterwards. It reconnects with the same generation,
+   is admitted, and its text typed into a compacted run arrives without the
+   run's value. That rules this regime out unless the server knows every
+   replica of the document and none can edit while disconnected (for
+   example, the app keeps no offline store and refuses edits without a
+   connection). Otherwise rotate.
+3. Receive and integrate every update sent before the barrier, then take
+   the state, compact it and store the result.
+4. Send `update` to every client. Each applies it and then clears every
+   undo and redo stack (`binding.undoManager?.clear()` and the app's own
+   `UndoManager`s); only then is the barrier lifted. Applying `update` under
+   an origin no `UndoManager` tracks is not a substitute: it keeps the
+   compaction itself out of the history, but an earlier step that emptied a
+   run still restores its text without the run's value. (A client that
+   clears before applying must apply under an untracked origin, so the
+   compaction is not captured.)
+
+A relay that holds a live `Y.Doc` takes `state` from it, compacts, and
+applies `update` to it in one synchronous step with incoming updates held:
+`update` is only valid for a document that equals `state`.
+
+An edit that slips through the barrier is the failure the barrier is for.
+Two synced clients with empty histories: one types bold text at the place
+where a bold run was emptied, before `update` reaches it. Its update holds
+the characters and no format item, and with the run removed the text is
+plain on every client.
+
+**What the call checks itself.** These hold in both regimes, whatever the
+caller asserts:
+
+- A state with material that is not integrated (a struct waiting for one it
+  depends on, a pending delete, a range skipped in a client's clocks) is
+  refused: `refused` is `'incomplete'` and nothing changes. What that material will put inside a run is not known
+  yet; apply or quarantine it first.
+- A root named in `roots` (default `['lexical-y']`) is compacted only when
+  it records exactly the layout this release writes, its epoch is not
+  malformed and it requires no feature this release does not know.
+  Otherwise it is listed in `skipped` with the reason (`'missing'`,
+  `'layout'`, `'epoch'`, `'requires'`); no run in it is deleted.
+- A nested root (a binding bound to a type inside the document, with its
+  own records) is never entered.
+- Only eligible runs go: no live character, line or node between the opener
+  and its end, and no other live item of the run's name there except
+  eligible runs nested in it. An empty run that crosses another run of its
+  name, or holds a value without an end, stays. A run that still holds text
+  is never touched, so text that reached `state` keeps its values.
+- When nothing is removed, `state` is the array you passed, `update` is
+  null and `runs` is 0.
+
+**What it preserves.** What Lexical reads from the document: the editor
+state is the same before and after, and every content id is kept. It is not
+a promise about raw Yjs reads: a delta of the stored sequence no longer
+lists the removed items, and a historical snapshot that showed the run's
+text shows it without the run's value once the items are collected.
+
+**Garbage collection.** By default only the items the call deletes are
+collected; everything else the state kept (the deleted content of a room
+stored with gc off, another root's history) stays as it was. `gc: true`
+collects everything deleted, as a client with gc on stores the document.
+`gc: false` collects nothing: the removed items stop reading as live format
+items, which is what slows edits at a place with many of them, but keep
+their bytes, and historical snapshots keep reading.
+
+The policy applies to the returned `state` only. `update` carries
+deletions, not a policy: a document that applies it collects the removed
+items by its own setting. A relay with gc off that applies `update` to its
+live `Y.Doc` and later stores that document keeps the removed items' names
+and values, and so the bytes the compaction saved, unless it reloads its
+document from `state` or collects them itself.
+
+`skipped` means no run was deleted in that root, not that the root is left
+byte for byte: when the call removes runs elsewhere, `gc: true` collects
+the deleted content of a skipped root too.
+
+When neither regime can be met, do not compact: the cost of skipping is
+bytes, the cost of compacting too early is a value silently lost on text
+someone wrote.
+
 ### Converting a `@lexical/yjs` document
 
 Load the old document into an editor with `@lexical/yjs`, seed its content,
@@ -784,7 +960,8 @@ import {createYDoc, seedYState} from '@lexical/y/headless';
 import {applyUpdate, encodeStateAsUpdate} from '@y/y';
 import {$getRoot, $parseSerializedNode} from 'lexical';
 
-// `old`: the old editor's `getEditorState().toJSON()`.
+// `old`: the old editor's
+// `editor.read('latest', () => editor.getEditorState().toJSON())`.
 const seed = seedYState(config, () => {
   for (const child of old.root.children) {
     $getRoot().append($parseSerializedNode(child));
@@ -841,8 +1018,10 @@ client's document with `createYDoc` from `@lexical/y`.
 3. **Migrate a copy:** `prepareYRoom(state, {incarnation, roots})` (it runs
    every published step, imported statically with `@lexical/y/server`; pass
    `steps` to run your own list).
-   When no served root is below `MIN_LAYOUT` (the default target) it
-   returns `changed: false` and the stored bytes: store nothing. A root at
+   The result is a union on `changed`. When no served root is below
+   `MIN_LAYOUT` (the default target) it is `changed: false` with the stored
+   bytes (`state`): store nothing. Otherwise everything to store is in
+   `write`, reached after narrowing on `changed`. A root at
    or above the target needs no step, even one above this release's
    `LAYOUT_VERSION` (a rollback from a newer release, or a server upgraded
    after its clients): it stays as it is. A root below the target is
@@ -853,11 +1032,12 @@ client's document with `createYDoc` from `@lexical/y`.
    or a feature requirement is malformed (`'malformed'`); every root is
    checked before any root runs. On a `YMigrationError` (the class
    `@lexical/y/migrate` exports, which `@lexical/y/server` uses), store
-   nothing, keep the room stuck (it applies nothing), and alert.
-4. **Commit atomically**, compare-and-set on the version read:
-   `{state, generation}` of the result, the immutable base of the old
+   nothing, keep the room stuck (it applies nothing), and alert (with the
+   error's `cause` when it has one: the error a step threw, with its stack).
+4. **Commit atomically**, compare-and-set on the version read, all of
+   `write`: `{state, generation}`, the immutable base of the old
    generation (`base.state` under `base.generation`, never overwritten), and,
-   when the result has pending material, its quarantine record:
+   when `write.pending` is not null, its quarantine record:
    `createYQuarantineRecord({kind: 'pending', stored: state, pending, source,
    receivedAt})` (`stored` and `pending` are reserved for this form: it is
    taken only for kind `'pending'` with both present as bytes, and a record
@@ -949,6 +1129,12 @@ the served roots require in `requires` (sorted by code units, each once). A
 key under that prefix with another value or an empty feature is malformed,
 and makes its root unreadable: no client is admitted to it. Other
 `lexical-y-*` keys are not requirements and are kept as they are.
+
+An empty room records no feature yet. When clients seed it and you know its
+content needs one (list items that hold blocks need `owned-lines-v1`), pass it
+as `describeYRoom`'s `requires`: a client without the feature is then refused
+before it seeds the content another way, which would show it twice. Seeding on
+the server with `seedYState` avoids this.
 
 A room's **seed contract** is the `SEED_LAYOUT` its incarnation was issued
 under; store it with the incarnation. A server whose `SEED_LAYOUT` differs

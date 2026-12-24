@@ -32,6 +32,7 @@ import {
   $createTextNode,
   $getRoot,
   $getSelection,
+  $getState,
   $isElementNode,
   $isNodeSelection,
   $isRangeSelection,
@@ -41,6 +42,7 @@ import {
   COMMAND_PRIORITY_CRITICAL,
   configExtension,
   createEditor,
+  createState,
   defineExtension,
   type ElementNode,
   type LexicalNode,
@@ -80,6 +82,7 @@ function client(doc: YDoc, text: string | null, root?: Y.Node) {
     editor.update(() => $getRoot().clear().append($p(text)), {discrete: true});
   }
   const binding = new YBinding(editor, doc, {
+    onStatus: null,
     root,
     schemaVersion: 1,
     selfCheck: true,
@@ -89,12 +92,20 @@ function client(doc: YDoc, text: string | null, root?: Y.Node) {
 }
 
 /**
- * The id a layout 3 client derives for a pristine root seeded with 'Same
- * seed' (the release before layout 3 derived 4267184775731454; its seed
- * recorded layout 1 only, and an older client opens a layout 3 document read
- * only anyway).
+ * The id a layout 4 client derives for a pristine root seeded with 'Same
+ * seed' (layout 3's release derived 144324623100807: its seed recorded
+ * `lexical-y:1` and `lexical-y:3` where layout 4's records `lexical-y:4`
+ * alone, and an older client opens a layout 4 document read only anyway).
  */
-const PRISTINE_SEED_ID = 144324623100807;
+const PRISTINE_SEED_ID = 1240003256392311;
+
+/**
+ * The id a layout 4 client derives for 'Same seed' written into a root that
+ * held text, deleted since, by client 5 (see the test that uses it): the
+ * hash covers the document's state vector and the seed's bytes, so a change
+ * to either part of the hash would make two versions write such a root twice.
+ */
+const REUSED_ROOT_SEED_ID = 4230486353891027;
 
 const text = (editor: ReturnType<typeof createEditor>) =>
   editor.getEditorState().read(() => $getRoot().getTextContent());
@@ -105,13 +116,13 @@ describe('@lexical/y initialization', () => {
     expect(t.a.binding.undoManager!.canUndo()).toBe(false);
     t.a.binding.undo();
     expect(t.a.describe()).toBe('paragraph("initial content")');
-    expect(t.a.binding.root.getAttr('lexical-y:1')).toBe(true);
+    expect(t.a.binding.root.getAttr('lexical-y:4')).toBe(true);
     t.a.update(() => $selectIn([0], 7).insertText('!'));
     t.a.undo();
     t.a.undo();
     await t.sync();
     expect(t.b.describe()).toBe('paragraph("initial content")');
-    expect(t.b.binding.root.getAttr('lexical-y:1')).toBe(true);
+    expect(t.b.binding.root.getAttr('lexical-y:4')).toBe(true);
   });
 
   test('two clients initializing with the same content write one copy', () => {
@@ -241,6 +252,99 @@ describe('@lexical/y initialization', () => {
     });
   }
 
+  // Root NodeState in the initial content (D142) is written right after the
+  // seed in its transaction, as items of its own under an id hashed from
+  // them: on every root, equal root NodeState is the same items,
+  // different values of a key resolve per key, and the content stays one
+  // copy whatever the root NodeState.
+  const rootTitle = createState('init_root_title', {
+    parse: v => (typeof v === 'string' ? v : ''),
+  });
+  const rootLang = createState('init_root_lang', {
+    parse: v => (typeof v === 'string' ? v : ''),
+  });
+  type RootValues = {title?: string; lang?: string};
+  const ROOT_VALUES: [string, RootValues, RootValues][] = [
+    ['equal', {lang: 'en', title: 'T'}, {lang: 'en', title: 'T'}],
+    ['different', {lang: 'en', title: 'T'}, {title: 'U'}],
+    ['one-sided', {title: 'T'}, {}],
+  ];
+  for (const where of ['a pristine top-level root', ...ROOMS] as const) {
+    for (const [name, first, second] of ROOT_VALUES) {
+      test(`two clients initializing ${where} with ${name} root NodeState: the content once, one value per key`, () => {
+        const {base, rootOf} =
+          where === 'a pristine top-level root'
+            ? {
+                base: createYDoc(null, {gc: false}),
+                rootOf: (_d: Y.Doc): Y.Node | undefined => undefined,
+              }
+            : room(where);
+        const docs = [
+          createYDoc(null, {gc: false}),
+          createYDoc(null, {gc: false}),
+        ];
+        for (const d of docs) {
+          Y.applyUpdate(d, Y.encodeStateAsUpdate(base));
+        }
+        const clients = docs.map((d, i) => {
+          const c = client(d, 'Untitled', rootOf(d));
+          const values = i === 0 ? first : second;
+          c.editor.update(
+            () => {
+              if (values.title !== undefined) {
+                $setState($getRoot(), rootTitle, values.title);
+              }
+              if (values.lang !== undefined) {
+                $setState($getRoot(), rootLang, values.lang);
+              }
+            },
+            {discrete: true},
+          );
+          return c;
+        });
+        for (const c of clients) {
+          c.binding.initialize();
+        }
+        const written = docs.map(d => Y.encodeStateAsUpdate(d));
+        Y.applyUpdate(docs[0], written[1]);
+        Y.applyUpdate(docs[1], written[0]);
+        const shown = (editor: ReturnType<typeof createEditor>) =>
+          editor
+            .getEditorState()
+            .read(() => [
+              $getRoot().getTextContent(),
+              $getState($getRoot(), rootTitle),
+              $getState($getRoot(), rootLang),
+            ]);
+        const [a, b] = clients;
+        expect(shown(a.editor)).toEqual(shown(b.editor));
+        expect(shown(a.editor)[0]).toBe('Untitled');
+        expect(Y.encodeStateAsUpdate(docs[0])).toEqual(
+          Y.encodeStateAsUpdate(docs[1]),
+        );
+        if (name === 'equal') {
+          // Nothing written twice: the same bytes from both clients.
+          expect(written[0]).toEqual(written[1]);
+          expect(shown(a.editor)).toEqual(['Untitled', 'T', 'en']);
+        } else if (name === 'different') {
+          expect(['T', 'U']).toContain(shown(a.editor)[1]);
+          expect(shown(a.editor)[2]).toBe('en');
+        } else {
+          expect(shown(a.editor)).toEqual(['Untitled', 'T', '']);
+        }
+        expect(a.warnings).toEqual([]);
+        expect(b.warnings).toEqual([]);
+        // A fresh reader shows the same.
+        const d = createYDoc();
+        Y.applyUpdate(d, written[0]);
+        Y.applyUpdate(d, written[1]);
+        const reader = client(d, null, rootOf(d));
+        reader.binding.initialize();
+        expect(shown(reader.editor)).toEqual(shown(a.editor));
+      });
+    }
+  }
+
   for (const gc of [false, true]) {
     test(`initializing a nested root whose entry was deleted does not throw (gc ${gc})`, () => {
       const doc = createYDoc(null, {gc});
@@ -253,7 +357,25 @@ describe('@lexical/y initialization', () => {
     });
   }
 
-  test('a pristine root is still written under the same id (every layout 3 client shares it)', () => {
+  test('a root that held text, deleted since, is still written under the same id', () => {
+    // The room's own writes under a fixed client id, so that its state
+    // vector, which the id is derived from with the seed's bytes, is fixed.
+    const base = createYDoc(null, {gc: false});
+    base.clientID = 5;
+    const root = base.get('lexical-y');
+    root.insert(0, 'gone');
+    root.delete(0, 4);
+    const doc = createYDoc(null, {gc: false});
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(base));
+    const c = client(doc, 'Same seed');
+    c.binding.initialize();
+    const ids = [...doc.store.clients.keys()].filter(
+      id => id !== doc.clientID && id !== base.clientID,
+    );
+    expect(ids).toEqual([REUSED_ROOT_SEED_ID]);
+  });
+
+  test('a pristine root is still written under the same id (every layout 4 client shares it)', () => {
     const doc = createYDoc();
     const c = client(doc, 'Same seed');
     c.binding.initialize();
@@ -311,6 +433,7 @@ describe('@lexical/y initialization', () => {
               ]),
           configExtension(YCollabExtension, {
             doc,
+            onYStatus: null,
             schemaVersion: 1,
             selfCheck: false,
           }),
@@ -761,6 +884,7 @@ describe('@lexical/y initialization', () => {
         {discrete: true},
       );
       const binding = new YBinding(editor, doc, {
+        onStatus: null,
         schemaVersion: 1,
         selfCheck: true,
       });
@@ -836,6 +960,7 @@ describe('@lexical/y initialization', () => {
           configExtension(YCollabExtension, {
             convert: true,
             doc,
+            onYStatus: null,
             schemaVersion: 1,
             selfCheck: false,
             selfCheckSample: 0.25,
@@ -882,7 +1007,11 @@ describe('@lexical/y initialization', () => {
     const editor = buildEditorFromExtensions(
       defineExtension({
         dependencies: [
-          configExtension(YCollabExtension, {doc, schemaVersion: 1}),
+          configExtension(YCollabExtension, {
+            doc,
+            onYStatus: null,
+            schemaVersion: 1,
+          }),
         ],
         name: 'app',
         nodes: NODES,
@@ -915,6 +1044,7 @@ describe('@lexical/y initialization', () => {
           dependencies: [
             configExtension(YCollabExtension, {
               doc: createYDoc(),
+              onYStatus: null,
               schemaVersion: 1,
             }),
             HistoryExtension,

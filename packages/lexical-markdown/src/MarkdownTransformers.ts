@@ -16,6 +16,9 @@ import {
 import {
   $createListItemNode,
   $createListNode,
+  $getListItemHead,
+  $isBlockListItemNode,
+  $isListItemContinuation,
   $isListItemNode,
   $isListNode,
   ListItemNode,
@@ -24,19 +27,28 @@ import {
 } from '@lexical/list';
 import {
   $createHeadingNode,
+  $createQuoteContainerNode,
   $createQuoteNode,
   $isHeadingNode,
+  $isQuoteContainerNode,
   $isQuoteNode,
   HeadingNode,
   type HeadingTagType,
+  QuoteContainerNode,
   QuoteNode,
 } from '@lexical/rich-text';
+import {$sliceSelectedTextNodeContent} from '@lexical/selection';
 import {
   $createLineBreakNode,
+  $createParagraphNode,
   $createTextNode,
   $findMatchingParent,
+  $generateNodesFromRawText,
   $getState,
+  $isElementNode,
   $isLineBreakNode,
+  $isNodeSelection,
+  $isParagraphNode,
   $isTextNode,
   $setState,
   type BaseSelection,
@@ -76,6 +88,15 @@ export type ElementTransformer = {
     // eslint-disable-next-line no-shadow
     traverseChildren: (node: ElementNode) => string,
     selection?: BaseSelection | null,
+    /**
+     * Exports the children of `node` as blocks, each with the element
+     * transformers of the export and separated by a blank line: what a node
+     * that holds blocks (a quote container) writes, where `traverseChildren`
+     * writes one line of inline content. Not given by callers written before
+     * it existed, so check for it.
+     */
+    // eslint-disable-next-line no-shadow
+    traverseBlocks?: (node: ElementNode) => string,
   ) => string | null;
   regExp: RegExp;
   /**
@@ -127,6 +148,13 @@ export type MultilineElementTransformer = {
     // eslint-disable-next-line no-shadow
     traverseChildren: (node: ElementNode) => string,
     selection?: BaseSelection | null,
+    /**
+     * Exports the children of `node` as blocks; see
+     * {@link ElementTransformer}'s `export`. Not given by callers written
+     * before it existed, so check for it.
+     */
+    // eslint-disable-next-line no-shadow
+    traverseBlocks?: (node: ElementNode) => string,
   ) => string | null;
   /**
    * This regex determines when to start matching
@@ -233,6 +261,21 @@ const UNORDERED_LIST_REGEX = /^(\s*)[-*+]\s/;
 const CHECK_LIST_REGEX = /^(\s*)(?:[-*+]\s)?\s?(\[(\s|x)?\])\s/i;
 const HEADING_REGEX = /^(#{1,6})\s/;
 const QUOTE_REGEX = /^>\s/;
+const QUOTE_BLANK_LINE_REGEX = /^>\s*$/;
+/**
+ * Whether `line` is a blank line of the quote `previous` is in: `>` alone (its
+ * space trimmed) right after a quote line.
+ */
+function isBlankQuoteLine(line: string, previous: string | undefined): boolean {
+  return (
+    QUOTE_BLANK_LINE_REGEX.test(line) &&
+    previous !== undefined &&
+    previous.startsWith('>')
+  );
+}
+
+/** A quote line, `>` and a space or `>` alone (see $replaceWithQuote). */
+const QUOTE_LINE_REGEX = /^>(\s|$)/;
 const CODE_START_REGEX = /^([ \t]*`{3,})([\w-]+)?[ \t]?/;
 const CODE_END_REGEX = /^[ \t]*`{3,}$/;
 const CODE_SINGLE_LINE_REGEX =
@@ -541,6 +584,107 @@ export function withListIndentColumns<T>(
 }
 
 /**
+ * Strips `column` columns of indentation from `line` (fewer where it has
+ * fewer), a tab counted as CommonMark counts it.
+ */
+export function stripColumns(line: string, column: number): string {
+  let at = 0;
+  let i = 0;
+  while (i < line.length && at < column) {
+    const char = line[i];
+    if (char === ' ') {
+      at++;
+    } else if (char === '\t') {
+      const next = at + LIST_INDENT_SIZE - (at % LIST_INDENT_SIZE);
+      if (next > column) {
+        // Part of the tab is left as spaces.
+        return ' '.repeat(next - column) + line.slice(i + 1);
+      }
+      at = next;
+    } else {
+      break;
+    }
+    i++;
+  }
+  return line.slice(i);
+}
+
+/**
+ * During an import into an editor whose list items hold blocks
+ * (`ListItemBlocksExtension`), the list item a line belongs to as a block
+ * of its own, and the column its content starts at: a line that is not a
+ * list line, indented at least to the content column of an open item (the
+ * deepest one it reaches), as CommonMark nests a block in a list item. A
+ * line indented under an item that its sublist follows belongs to that item
+ * after its sublist: it goes in a new item after the sublist's (see
+ * `$isListItemContinuation`), since a nested list is all the item that
+ * holds it holds. Null for any other line, and in an editor whose list
+ * items hold their text directly.
+ *
+ * @internal
+ */
+export function $listItemForIndentedLine(
+  rootNode: ElementNode,
+  lineText: string,
+): {item: ListItemNode; column: number} | null {
+  const columns = importListColumns;
+  if (
+    columns === null ||
+    columns.length === 0 ||
+    lineText.trim() === '' ||
+    UNORDERED_LIST_REGEX.test(lineText) ||
+    ORDERED_LIST_REGEX.test(lineText) ||
+    CHECK_LIST_REGEX.test(lineText)
+  ) {
+    return null;
+  }
+  const column = getColumn((lineText.match(/^[ \t]*/) || [''])[0]);
+  if (column < columns[0]) {
+    return null;
+  }
+  let top = rootNode.getLastChild();
+  if (importJoinsLooseLists) {
+    while (top !== null && isEmptyParagraph(top)) {
+      top = top.getPreviousSibling();
+    }
+  }
+  if (!$isListNode(top)) {
+    return null;
+  }
+  let list: ListNode = top;
+  let depth = 0;
+  for (;;) {
+    const last = list.getLastChild();
+    const nested = $isListItemNode(last) ? last.getFirstChild() : null;
+    if (
+      !$isListNode(nested) ||
+      depth + 1 >= columns.length ||
+      column < columns[depth + 1]
+    ) {
+      break;
+    }
+    list = nested;
+    depth++;
+  }
+  const last = list.getLastChild();
+  if (!$isListItemNode(last) || !$isBlockListItemNode(last)) {
+    return null;
+  }
+  if (!$isListNode(last.getFirstChild())) {
+    return {column: columns[depth], item: last};
+  }
+  // The item before the sublist's holds the line, after its sublist.
+  const before = last.getPreviousSibling();
+  if (!$isListItemNode(before) || $isListNode(before.getFirstChild())) {
+    return null;
+  }
+  const continuation = $createListItemNode(before.getChecked());
+  continuation.append($createParagraphNode());
+  last.insertAfter(continuation);
+  return {column: columns[depth], item: continuation};
+}
+
+/**
  * The indent `whitespaces` names given the levels open above it: the innermost
  * level whose content column it reaches, or 0 when it reaches none of them.
  */
@@ -744,15 +888,115 @@ function $retypeNestedList(
   }
 }
 
+/**
+ * Whether `node` or a node in it is selected: a list item's child is its
+ * text, or a block (its head among them, in a list item that holds blocks),
+ * which a selection of text within it does not select itself.
+ */
+function $holdsSelection(node: LexicalNode, selection: BaseSelection): boolean {
+  return (
+    node.isSelected(selection) ||
+    ($isElementNode(node) &&
+      !node.isInline() &&
+      node.getChildren().some(child => $holdsSelection(child, selection)))
+  );
+}
+
+/**
+ * Where the content of a list item starts after its marker, as CommonMark
+ * reads it: after the number or bullet and one space. A task item's `[ ] `
+ * is the start of its first paragraph (GFM), not part of the marker.
+ */
+function contentPrefixLength(prefix: string, listType: ListType): number {
+  return listType === 'check' ? prefix.length - '[ ] '.length : prefix.length;
+}
+
+/**
+ * The lines of `text`, Markdown of fenced code blocks only, without the
+ * blank lines between the blocks: a fence ends its block, so the blocks
+ * need none, and an import that keeps blank lines as content reads a block
+ * after a blank line as one after the list. Blank lines in a block are kept.
+ */
+function joinFencedCodeBlocks(text: string): string[] {
+  const lines: string[] = [];
+  let fence: string | null = null;
+  for (const line of text.split('\n')) {
+    if (fence === null) {
+      if (line === '') {
+        continue;
+      }
+      const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      fence = open ? open[1] : null;
+    } else {
+      const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+      if (
+        close &&
+        close[1][0] === fence[0] &&
+        close[1].length >= fence.length
+      ) {
+        fence = null;
+      }
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+/**
+ * The Markdown of the blocks a list item holds after its head (a list item
+ * that holds blocks, see `ListItemBlocksExtension`), written under the item,
+ * indented to `column`, where its content starts, as CommonMark nests a
+ * block in a list item; the import reads them back into the item. Code
+ * blocks only follow the item's line directly (a fence can interrupt a
+ * paragraph, and so the list stays tight); any other block follows a blank
+ * line, without which a paragraph would continue the item's text. Null when
+ * there is nothing to write.
+ */
+function $exportListItemBlocks(
+  listItemNode: ListItemNode,
+  column: number,
+  exportBlocks: ((node: ElementNode) => string) | undefined,
+  selection: BaseSelection | null | undefined,
+): string | null {
+  if (
+    exportBlocks === undefined ||
+    !$isBlockListItemNode(listItemNode) ||
+    listItemNode.getChildrenSize() < 2
+  ) {
+    return null;
+  }
+  const blocks = listItemNode.getChildren().slice(1);
+  if (selection && !blocks.some(block => $holdsSelection(block, selection))) {
+    return null;
+  }
+  // The export of the item's children leaves its head out: the head is the
+  // item's line.
+  const text = exportBlocks(listItemNode);
+  if (!text) {
+    return null;
+  }
+  const pad = ' '.repeat(column);
+  const indent = (lines: string[]) =>
+    lines.map(line => (line === '' ? line : pad + line)).join('\n');
+  return blocks.every($isCodeNode)
+    ? indent(joinFencedCodeBlocks(text))
+    : '\n' + indent(text.split('\n'));
+}
+
 const $listExport = (
   listNode: ListNode,
   exportChildren: (node: ElementNode) => string,
   depth: number,
   selection?: BaseSelection | null,
+  exportBlocks?: (node: ElementNode) => string,
 ): string => {
   const output = [];
   const children = listNode.getChildren();
   let index = 0;
+  // The column where the content of the last item written starts: an item
+  // after its sublist that holds what that item held after the sublist (see
+  // `$isListItemContinuation`) is written there.
+  let lastColumn = 0;
   for (const listItemNode of children) {
     if ($isListItemNode(listItemNode)) {
       if (listItemNode.getChildrenSize() === 1) {
@@ -763,6 +1007,7 @@ const $listExport = (
             exportChildren,
             depth + 1,
             selection,
+            exportBlocks,
           );
           if (nestedResult) {
             output.push(nestedResult);
@@ -773,9 +1018,25 @@ const $listExport = (
       // Skip unselected list items when selection is provided
       if (
         selection &&
-        !listItemNode.getChildren().some(child => child.isSelected(selection))
+        !listItemNode
+          .getChildren()
+          .some(child => $holdsSelection(child, selection))
       ) {
         continue;
+      }
+      if (index > 0 && $isListItemContinuation(listItemNode)) {
+        const blocks = $exportListItemBlocks(
+          listItemNode,
+          lastColumn,
+          exportBlocks,
+          selection,
+        );
+        if (blocks !== null) {
+          // After a blank line: right after the sublist's last item, a
+          // paragraph would continue that item's text.
+          output.push(blocks.startsWith('\n') ? blocks : '\n' + blocks);
+          continue;
+        }
       }
       const indent = ' '.repeat(depth * LIST_INDENT_SIZE);
       const listType = listNode.getListType();
@@ -786,11 +1047,27 @@ const $listExport = (
           : listType === 'check'
             ? `${listMarker} [${listItemNode.getChecked() ? 'x' : ' '}] `
             : listMarker + ' ';
-      let childrenText = exportChildren(listItemNode);
+      const head = $getListItemHead(listItemNode);
+      lastColumn = indent.length + contentPrefixLength(prefix, listType);
+      const blocks = $exportListItemBlocks(
+        listItemNode,
+        lastColumn,
+        exportBlocks,
+        selection,
+      );
+      // Without a head (an item that holds a nested list first, in a document
+      // not edited since it was stored so) all the item holds is in `blocks`.
+      let childrenText =
+        head === null && blocks !== null
+          ? ''
+          : exportChildren(head || listItemNode);
       if (listType !== 'number') {
         childrenText = childrenText.replace(/^(\s{0,3}\d+)(\.\s)/, '$1\\$2');
       }
       output.push(indent + prefix + childrenText);
+      if (blocks !== null) {
+        output.push(blocks);
+      }
       index++;
     }
   }
@@ -823,52 +1100,205 @@ export const HEADING: ElementTransformer = {
   type: 'element',
 };
 
+function exportQuote(
+  node: LexicalNode,
+  exportChildren: (element: ElementNode) => string,
+  traverseBlocks?: (element: ElementNode) => string,
+): string | null {
+  if (!$isQuoteNode(node)) {
+    return null;
+  }
+
+  // A quote that holds blocks (a quote container, or a QuoteNode with the
+  // `shadowRoot` state) exports each as a block of its own (a paragraph, a
+  // list, a nested quote), a blank line between two. A caller that passes no
+  // block exporter gets the paragraphs' inline content.
+  const content = !node.isShadowRoot()
+    ? exportChildren(node)
+    : traverseBlocks
+      ? traverseBlocks(node)
+      : node
+          .getChildren()
+          .map(child => ($isElementNode(child) ? exportChildren(child) : ''))
+          .join('\n\n');
+  const lines = content.split('\n');
+  const output = [];
+  for (const line of lines) {
+    output.push('> ' + line);
+  }
+  return output.join('\n');
+}
+
+/**
+ * Puts the content of one `> ` line into `quote`, a quote container. Lines
+ * that follow one another are one paragraph, a line break between them, and
+ * an empty line (`> ` alone) ends the paragraph. Only paragraphs are read:
+ * this importer works line by line, so `> - item` is a paragraph of text, not
+ * a list (`@lexical/mdast` reads the blocks of a quote).
+ */
+function $appendQuoteContainerLine(
+  quote: QuoteContainerNode,
+  children: LexicalNode[],
+): void {
+  const last = quote.getLastChild();
+  const isBlank = children.every(
+    child => $isTextNode(child) && child.getTextContentSize() === 0,
+  );
+  if (!$isParagraphNode(last)) {
+    quote.append($createParagraphNode().append(...children));
+  } else if (isBlank) {
+    if (!last.isEmpty()) {
+      quote.append($createParagraphNode());
+    }
+  } else if (last.isEmpty()) {
+    last.append(...children);
+  } else {
+    last.append($createMarkdownLineBreakNode(last), ...children);
+  }
+}
+
+function $replaceWithQuote(
+  $createQuote: () => QuoteNode,
+  parentNode: ElementNode,
+  children: LexicalNode[],
+  match: string[],
+  isImport: boolean,
+): boolean | void {
+  if (match[0] === '>') {
+    // A bare `>` (CommonMark: a quote marker needs no space): the blank line
+    // between two blocks of a quote that holds blocks. A quote of inline
+    // content keeps reading it as text, as it always has. Typed (Enter after
+    // a lone `>`), nothing happens: the shortcut strips the marker only when
+    // `replace` succeeds, so the text is left as it is.
+    if (!isImport) {
+      return false;
+    }
+    const previousNode = parentNode.getPreviousSibling();
+    if (!(
+      $isQuoteContainerNode(previousNode) || $createQuote().isShadowRoot()
+    )) {
+      for (const child of children) {
+        if ($isTextNode(child)) {
+          child.setTextContent('>' + child.getTextContent());
+          break;
+        }
+      }
+      return false;
+    }
+  }
+  if (isImport) {
+    const previousNode = parentNode.getPreviousSibling();
+    if ($isQuoteContainerNode(previousNode)) {
+      $appendQuoteContainerLine(previousNode, children);
+      parentNode.remove();
+      return;
+    }
+    if ($isQuoteNode(previousNode)) {
+      previousNode.splice(previousNode.getChildrenSize(), 0, [
+        $createMarkdownLineBreakNode(previousNode),
+        ...children,
+      ]);
+      parentNode.remove();
+      return;
+    }
+  }
+
+  const node = $createQuote();
+  if ($isQuoteContainerNode(node)) {
+    // A container holds blocks, so the line is a paragraph in it.
+    const paragraph = $createParagraphNode().append(...children);
+    parentNode.replace(node.append(paragraph));
+    if (!isImport) {
+      paragraph.select(0, 0);
+    }
+    return;
+  }
+  node.append(...children);
+  parentNode.replace(node);
+  if (!isImport) {
+    node.select(0, 0);
+  }
+}
+
 export const QUOTE: ElementTransformer = {
   dependencies: [QuoteNode],
-  export: (node, exportChildren) => {
-    if (!$isQuoteNode(node)) {
-      return null;
-    }
-
-    const lines = exportChildren(node).split('\n');
-    const output = [];
-    for (const line of lines) {
-      output.push('> ' + line);
-    }
-    return output.join('\n');
-  },
-  regExp: QUOTE_REGEX,
-  replace: (parentNode, children, _match, isImport) => {
-    if (isImport) {
-      const previousNode = parentNode.getPreviousSibling();
-      if ($isQuoteNode(previousNode)) {
-        previousNode.splice(previousNode.getChildrenSize(), 0, [
-          $createMarkdownLineBreakNode(previousNode),
-          ...children,
-        ]);
-        parentNode.remove();
-        return;
-      }
-    }
-
-    const node = $createQuoteNode();
-    node.append(...children);
-    parentNode.replace(node);
-    if (!isImport) {
-      node.select(0, 0);
-    }
-  },
+  export: (node, exportChildren, _selection, traverseBlocks) =>
+    exportQuote(node, exportChildren, traverseBlocks),
+  regExp: QUOTE_LINE_REGEX,
+  // Where QuoteNode is replaced by QuoteContainerNode, $createQuoteNode()
+  // makes a container, and the quote is imported as one.
+  replace: (parentNode, children, match, isImport) =>
+    $replaceWithQuote($createQuoteNode, parentNode, children, match, isImport),
   triggerOnEnter: true,
   type: 'element',
 };
 
+/**
+ * {@link QUOTE} for an editor that registers `QuoteContainerNode` next to
+ * `QuoteNode`: `> ` makes a quote container, a quote that holds blocks. Put
+ * it in place of `QUOTE` in the transformers; it exports both kinds of quote.
+ *
+ * An editor that replaces `QuoteNode` with `QuoteContainerNode`
+ * (`QuoteContainerReplacementExtension`) does not need it: there `QUOTE`
+ * makes a container already.
+ *
+ * Known limit: the importer reads a quote line by line, so it reads only
+ * paragraphs into a container (lines that follow one another are one
+ * paragraph, `> ` alone starts the next), and any other block inside the
+ * quote (`> - item`, `> # title`, a fenced code block) as a paragraph of
+ * text. Export writes every block. To import the blocks of a quote, use
+ * `@lexical/mdast` (`MdastQuoteContainerExtension`), which follows
+ * CommonMark: a block quote holds any blocks.
+ *
+ * @experimental
+ */
+export const QUOTE_CONTAINER: ElementTransformer = {
+  dependencies: [QuoteContainerNode],
+  export: (node, exportChildren, _selection, traverseBlocks) =>
+    exportQuote(node, exportChildren, traverseBlocks),
+  regExp: QUOTE_LINE_REGEX,
+  replace: (parentNode, children, match, isImport) =>
+    $replaceWithQuote(
+      $createQuoteContainerNode,
+      parentNode,
+      children,
+      match,
+      isImport,
+    ),
+  triggerOnEnter: true,
+  type: 'element',
+};
+
+function $getSelectedCodeTextContent(
+  node: LexicalNode,
+  selection: BaseSelection,
+): string {
+  if ($isNodeSelection(selection) && node.isSelected(selection)) {
+    return node.getTextContent();
+  }
+  if ($isElementNode(node)) {
+    return node
+      .getChildren()
+      .map(child => $getSelectedCodeTextContent(child, selection))
+      .join('');
+  }
+  if (!node.isSelected(selection)) {
+    return '';
+  }
+  return $isTextNode(node)
+    ? $sliceSelectedTextNodeContent(selection, node, 'clone').getTextContent()
+    : node.getTextContent();
+}
+
 export const CODE: MultilineElementTransformer = {
   dependencies: [CodeNode],
-  export: (node: LexicalNode) => {
+  export: (node: LexicalNode, _exportChildren, selection) => {
     if (!$isCodeNode(node)) {
       return null;
     }
-    const textContent = node.getTextContent();
+    const textContent = selection
+      ? $getSelectedCodeTextContent(node, selection)
+      : node.getTextContent();
     let fence = $getState(node, codeFenceState);
 
     if (textContent.indexOf(fence) > -1) {
@@ -1034,8 +1464,12 @@ export const CODE: MultilineElementTransformer = {
 
       $setState(codeBlockNode, codeFenceState, fence);
 
-      const textNode = $createTextNode(code);
-      codeBlockNode.append(textNode);
+      // The shape the editor writes in a code block (CodeNode.insertNewAfter,
+      // paste, HTML import, the highlighters): one TextNode per run of text,
+      // a LineBreakNode per line feed and a TabNode per tab. Spliced as a
+      // list, not spread: a block can hold more nodes than a call takes
+      // arguments.
+      codeBlockNode.splice(0, 0, $generateNodesFromRawText(code));
       rootNode.append(codeBlockNode);
     } else if (children) {
       if (!isImport && $isUnreplaceableBlock(rootNode)) {
@@ -1052,9 +1486,9 @@ export const CODE: MultilineElementTransformer = {
 
 export const UNORDERED_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: UNORDERED_LIST_REGEX,
@@ -1065,9 +1499,9 @@ export const UNORDERED_LIST: ElementTransformer = {
 
 export const CHECK_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: CHECK_LIST_REGEX,
@@ -1078,9 +1512,9 @@ export const CHECK_LIST: ElementTransformer = {
 
 export const ORDERED_LIST: ElementTransformer = {
   dependencies: [ListNode, ListItemNode],
-  export: (node, exportChildren, selection) => {
+  export: (node, exportChildren, selection, exportBlocks) => {
     return $isListNode(node)
-      ? $listExport(node, exportChildren, 0, selection)
+      ? $listExport(node, exportChildren, 0, selection, exportBlocks)
       : null;
   },
   regExp: ORDERED_LIST_REGEX,
@@ -1477,6 +1911,14 @@ export function normalizeMarkdown(
       HEADING_REGEX.test(lastLine) ||
       HEADING_REGEX.test(line) ||
       QUOTE_REGEX.test(line) ||
+      // A blank quote line (`>`, its space trimmed) inside a quote separates
+      // two blocks of it: it is not text to merge, and nothing merges into it.
+      isBlankQuoteLine(line, lastLine) ||
+      (lastLine !== undefined &&
+        isBlankQuoteLine(
+          lastLine,
+          sanitizedLines[sanitizedLines.length - 2],
+        )) ||
       ORDERED_LIST_REGEX.test(line) ||
       UNORDERED_LIST_REGEX.test(line) ||
       CHECK_LIST_REGEX.test(line) ||
@@ -1493,11 +1935,15 @@ export function normalizeMarkdown(
       // When not merging, preserve trailing whitespace (e.g. hard line-break
       // markers "  " or non-breaking spaces). Whitespace-only lines still
       // collapse to '' because trimEnd() already reduced them, so they
-      // continue to act as paragraph separators.
+      // continue to act as paragraph separators. When merging, a blank quote
+      // line inside a quote keeps the form `QUOTE` reads (`> `): trimmed to
+      // `>`, it would read as text.
       sanitizedLines.push(
-        (!shouldMergeAdjacentLines && line !== '') || hardLineBreak !== null
-          ? rawLine
-          : line,
+        shouldMergeAdjacentLines && isBlankQuoteLine(line, lastLine)
+          ? '> '
+          : (!shouldMergeAdjacentLines && line !== '') || hardLineBreak !== null
+            ? rawLine
+            : line,
       );
     } else {
       sanitizedLines[sanitizedLines.length - 1] =

@@ -49,13 +49,26 @@ afterEach(() => {
 export function typeCells(doc: YCollabInput['doc']): unknown[] {
   return [
     // @ts-expect-error layoutUpgrade is required
-    createYCollabConfig({doc, schemaVersion: 1}),
+    createYCollabConfig({
+      doc,
+      onYStatus: null,
+      schemaVersion: 1,
+      synced: false,
+    }),
     createYCollabConfig({
       doc,
       layoutUpgrade: createYServerLayoutUpgrade(),
+      onYStatus: null,
       schemaVersion: 1,
+      synced: false,
     }),
-    createYCollabConfig({doc, layoutUpgrade: null, schemaVersion: 1}),
+    createYCollabConfig({
+      doc,
+      layoutUpgrade: null,
+      onYStatus: null,
+      schemaVersion: 1,
+      synced: false,
+    }),
   ];
 }
 
@@ -115,6 +128,7 @@ describe.each([false, true])('layoutUpgrade, gc %s', gc => {
         createYCollabConfig({
           doc,
           layoutUpgrade: createYServerLayoutUpgrade(),
+          onYStatus: null,
           schemaVersion: 1,
           synced: true,
         }),
@@ -127,6 +141,7 @@ describe.each([false, true])('layoutUpgrade, gc %s', gc => {
         createYCollabConfig({
           doc,
           layoutUpgrade: null,
+          onYStatus: null,
           schemaVersion: 1,
           synced: true,
         }),
@@ -138,6 +153,7 @@ describe.each([false, true])('layoutUpgrade, gc %s', gc => {
       doc =>
         configExtension(YCollabExtension, {
           doc,
+          onYStatus: null,
           schemaVersion: 1,
           synced: true,
         }),
@@ -192,7 +208,7 @@ describe('the handle', () => {
     expect(isYLayoutUpgradeHandle(handle)).toBe(true);
     expect(Object.isFrozen(handle)).toBe(true);
     expect(handle.handshake({generation: 'inc/-', material: true})).toEqual({
-      features: [],
+      features: ['owned-lines-v1'],
       generation: 'inc/-',
       layouts: [MIN_LAYOUT, LAYOUT_VERSION],
       material: true,
@@ -246,7 +262,7 @@ describe('the handle', () => {
     // requires a feature this release does not support turns it away (its
     // material handed off first).
     const built = handle.handshake({generation: null, material: false});
-    expect(built).toMatchObject({features: [], v: 1});
+    expect(built).toMatchObject({features: ['owned-lines-v1'], v: 1});
     const requiring = serverEntry.createYDoc(rawDoc(SEED_LAYOUT));
     requiring.get('lexical-y').setAttr('lexical-y-require:future', true);
     const fenced = serverEntry.describeYRoom(requiring, {
@@ -273,7 +289,13 @@ describe('the handle', () => {
     const doc = createYDoc();
     const fake = {handshake: () => null, kind: 'server'} as never;
     expect(() =>
-      createYCollabConfig({doc, layoutUpgrade: fake, schemaVersion: 1}),
+      createYCollabConfig({
+        doc,
+        layoutUpgrade: fake,
+        onYStatus: null,
+        schemaVersion: 1,
+        synced: false,
+      }),
     ).toThrow(/layoutUpgrade/);
     expect(() =>
       buildEditorFromExtensions(
@@ -283,6 +305,7 @@ describe('the handle', () => {
             configExtension(YCollabExtension, {
               doc,
               layoutUpgrade: fake,
+              onYStatus: null,
               schemaVersion: 1,
             }),
           ],

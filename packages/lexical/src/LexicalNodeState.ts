@@ -52,8 +52,7 @@ export const NODE_STATE_DIRECT = 'direct';
 export const NODE_STATE_LATEST = 'latest';
 
 export type NodeStateVersion =
-  | typeof NODE_STATE_DIRECT
-  | typeof NODE_STATE_LATEST;
+  typeof NODE_STATE_DIRECT | typeof NODE_STATE_LATEST;
 
 /**
  * Get the value type (V) from a StateConfig
@@ -96,8 +95,7 @@ export interface NodeStateConfig<S extends AnyStateConfig> {
 }
 
 export type RequiredNodeStateConfig =
-  | NodeStateConfig<AnyStateConfig>
-  | AnyStateConfig;
+  NodeStateConfig<AnyStateConfig> | AnyStateConfig;
 
 export type StateConfigJSON<S> =
   S extends StateConfig<infer K, infer V>
@@ -775,12 +773,21 @@ type KnownStateMap = Map<AnyStateConfig, unknown>;
 type UnknownStateRecord = Record<string, unknown>;
 
 /**
+ * Whether `record` has its own entry under `key` (not one inherited from
+ * Object.prototype: a key named `toString` or `constructor` is unset until
+ * it is set).
+ */
+function hasOwn(record: object, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+/**
  * Keys that must never be written into an {@link UnknownStateRecord} from
  * serialized (potentially untrusted) input. Writing a `__proto__` entry would
- * re-parent the record's prototype, and because {@link NodeState.getValue}
- * resolves keys with the `in` operator (which walks the prototype chain) an
- * attacker could otherwise inject arbitrary state values via a crafted
- * `__proto__`. These are never produced by {@link createState}.
+ * re-parent the record's prototype, through which an attacker could inject
+ * arbitrary state values (lookups take own entries only, see hasOwn, but
+ * the record itself would no longer be a plain object). These are never
+ * produced by {@link createState}.
  */
 const UNSAFE_STATE_KEYS: ReadonlySet<string> = new Set([
   '__proto__',
@@ -908,7 +915,7 @@ export class NodeState<T extends LexicalNode> {
     }
     this.sharedNodeState.sharedConfigMap.set(stateConfig.key, stateConfig);
     let parsed = stateConfig.defaultValue;
-    if (this.unknownState && stateConfig.key in this.unknownState) {
+    if (this.unknownState && hasOwn(this.unknownState, stateConfig.key)) {
       const jsonValue = this.unknownState[stateConfig.key];
       if (jsonValue !== undefined) {
         parsed = stateConfig.parse(jsonValue);
@@ -1017,7 +1024,7 @@ export class NodeState<T extends LexicalNode> {
     const key = stateConfig.key;
     this.sharedNodeState.sharedConfigMap.set(key, stateConfig);
     const {knownState, unknownState} = this;
-    if (unknownState && key in unknownState) {
+    if (unknownState && hasOwn(unknownState, key)) {
       // The known value replaces the JSON copy, which getValue would
       // otherwise parse again once the known value is undefined. The key is
       // already counted in size.
@@ -1052,7 +1059,7 @@ export class NodeState<T extends LexicalNode> {
       this.updateFromKnown(stateConfig, stateConfig.parse(v));
     } else {
       this.unknownState = this.unknownState || {};
-      if (!(k in this.unknownState)) {
+      if (!hasOwn(this.unknownState, k)) {
         this.size++;
       }
       this.unknownState[k] = v;
@@ -1315,16 +1322,21 @@ function hasUnequalRecordEntry<T extends LexicalNode>(
  * node of another type, the NodeState of `from`: known values as they are,
  * values not read yet as their JSON, parsed with the configs of the type of
  * `to` where it has its own for a key. Default values are left out, and keys
- * that `to` already holds (set when it was made) keep their value.
+ * that `to` already holds (set when it was made) keep their value, unless
+ * `overwrite` (then the values of `from` replace them).
  */
-export function $carryNodeState(from: LexicalNode, to: LexicalNode): void {
+export function $carryNodeState(
+  from: LexicalNode,
+  to: LexicalNode,
+  overwrite = false,
+): void {
   const fromState = from.getLatest().__state;
   if (fromState === undefined || fromState.size === 0) {
     return;
   }
   const toState = to.getLatest().__state;
   const done = new Set<string>();
-  if (toState !== undefined) {
+  if (toState !== undefined && !overwrite) {
     for (const [stateConfig] of toState.knownState) {
       done.add(stateConfig.key);
     }
@@ -1358,6 +1370,46 @@ export function $carryNodeState(from: LexicalNode, to: LexicalNode): void {
       }
     }
   }
+}
+
+/**
+ * @internal
+ *
+ * Moves the NodeState of `from` to `to`, a node that stands for it (a list
+ * item for its head paragraph): what `to` does not hold yet is carried as
+ * {@link $carryNodeState} carries it (with `overwrite`, every value `from`
+ * holds replaces that of `to`), and `from` is left with its derived values
+ * alone (which its own code recomputes). Returns whether anything was moved
+ * or cleared.
+ */
+export function INTERNAL_$moveNodeState(
+  from: LexicalNode,
+  to: LexicalNode,
+  overwrite = false,
+): boolean {
+  const fromState = from.getLatest().__state;
+  if (fromState === undefined || fromState.size === 0) {
+    return false;
+  }
+  const kept = new Map<AnyStateConfig, unknown>();
+  let moves = fromState.unknownState !== undefined;
+  for (const [stateConfig, value] of fromState.knownState) {
+    if (stateConfig.derived) {
+      kept.set(stateConfig, value);
+    } else if (!stateConfig.isEqual(value, stateConfig.defaultValue)) {
+      moves = true;
+    }
+  }
+  if (!moves) {
+    return false;
+  }
+  $carryNodeState(from, to, overwrite);
+  const writable = from.getWritable();
+  writable.__state = undefined;
+  for (const [stateConfig, value] of kept) {
+    $setState(writable, stateConfig, value);
+  }
+  return true;
 }
 
 /**

@@ -31,6 +31,12 @@ const publicNpmNames = new Set(
   packagesManager.getPublicPackages().map(pkg => pkg.getNpmName()),
 );
 
+const publicPackageJsons = new Map(
+  packagesManager
+    .getPublicPackages()
+    .map(pkg => [pkg.getNpmName(), pkg.packageJson]),
+);
+
 describe('standalone projects are their own pnpm workspace root', () => {
   // Examples and integration fixtures live inside the monorepo tree but are
   // not workspace members. Each needs its own pnpm-workspace.yaml: it is what
@@ -111,6 +117,35 @@ describe('public package.json audits (`pnpm run update-packages` to fix most iss
           Object.keys(peerDependencies).filter(dep => publicNpmNames.has(dep)),
         ).toEqual([]);
       });
+      it('keeps its optional peerDependencies optional in the monorepo packages it depends on', () => {
+        // A peer marked optional here is required again by any monorepo
+        // package in this package's dependency tree that declares the same
+        // peer without marking it optional (e.g. @lexical/react depends on
+        // @lexical/yjs, which declares yjs).
+        const optionalPeers = Object.keys(peerDependencies).filter(
+          dep => packageJson.peerDependenciesMeta?.[dep]?.optional === true,
+        );
+        const requiredBelow: string[] = [];
+        const seen = new Set<string>([npmName]);
+        const queue = Object.keys(dependencies);
+        for (let dep = queue.shift(); dep !== undefined; dep = queue.shift()) {
+          const depJson = publicPackageJsons.get(dep);
+          if (seen.has(dep) || !depJson) {
+            continue;
+          }
+          seen.add(dep);
+          for (const peer of optionalPeers) {
+            if (
+              depJson.peerDependencies?.[peer] !== undefined &&
+              depJson.peerDependenciesMeta?.[peer]?.optional !== true
+            ) {
+              requiredBelow.push(`${dep} requires ${peer}`);
+            }
+          }
+          queue.push(...Object.keys(depJson.dependencies || {}));
+        }
+        expect(requiredBelow).toEqual([]);
+      });
       it('monorepo dependencies must use workspace:* as the version', () => {
         Object.entries(dependencies).forEach(([dep, version]) => {
           if (publicNpmNames.has(dep)) {
@@ -169,7 +204,7 @@ describe('public package.json audits (`pnpm run update-packages` to fix most iss
         test.each(exportsEntries)(
           'exports["%s"] redirects sub-minimum TypeScript before the "types" condition',
           (_subpath, entry) => {
-            for (const group of [entry, entry.browser]) {
+            for (const group of [entry, entry.browser, entry.workerd]) {
               if (!group) {
                 continue;
               }
@@ -179,6 +214,25 @@ describe('public package.json audits (`pnpm run update-packages` to fix most iss
               // `types` so it wins for the (old) versions it matches.
               expect(keys.indexOf(TYPESCRIPT_TOO_OLD_CONDITION)).toBe(
                 keys.indexOf('types') - 1,
+              );
+            }
+          },
+        );
+        test.each(
+          exportsEntries.filter(([, entry]) => entry.browser || entry.workerd),
+        )(
+          'exports["%s"] resolves workerd to the non-browser build',
+          (_subpath, entry) => {
+            const {browser, source: _source, workerd, ...conditions} = entry;
+            const keys = Object.keys(entry);
+            expect(browser).toBeDefined();
+            expect(workerd).toEqual(conditions);
+            expect(keys.indexOf('workerd')).toBeLessThan(
+              keys.indexOf('browser'),
+            );
+            if (keys.includes('source')) {
+              expect(keys.indexOf('source')).toBeLessThan(
+                keys.indexOf('workerd'),
               );
             }
           },

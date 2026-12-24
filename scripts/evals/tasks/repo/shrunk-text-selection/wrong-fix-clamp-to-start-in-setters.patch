@@ -1,0 +1,66 @@
+diff --git a/packages/lexical/src/nodes/LexicalTextNode.ts b/packages/lexical/src/nodes/LexicalTextNode.ts
+index d35912cf9..519f8c02c 100644
+--- a/packages/lexical/src/nodes/LexicalTextNode.ts
++++ b/packages/lexical/src/nodes/LexicalTextNode.ts
+@@ -657,6 +657,26 @@ export function INTERNAL_$recordTextRetype(
+   }
+ }
+ 
++/**
++ * A selection point on `node` past the end of its new text is moved to the
++ * start of the node, so no point is left outside it.
++ */
++function $moveSelectionPastEndToStart(node: TextNode): void {
++  const selection = $getSelection();
++  if (!$isRangeSelection(selection)) {
++    return;
++  }
++  for (const point of [selection.anchor, selection.focus]) {
++    if (
++      point.key === node.__key &&
++      point.type === 'text' &&
++      point.offset > node.__text.length
++    ) {
++      point.set(point.key, 0, 'text');
++    }
++  }
++}
++
+ /** @noInheritDoc */
+ // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
+ export class TextNode extends LexicalNode implements InlineFormattableNode {
+@@ -1156,6 +1176,7 @@ export class TextNode extends LexicalNode implements InlineFormattableNode {
+     const self = this.getWritable();
+     $recordTextContent(self, text);
+     self.__text = text;
++    $moveSelectionPastEndToStart(self);
+     return self;
+   }
+ 
+@@ -1274,6 +1295,7 @@ export class TextNode extends LexicalNode implements InlineFormattableNode {
+       );
+     }
+     writableSelf.__text = updatedText;
++    $moveSelectionPastEndToStart(writableSelf);
+     return writableSelf;
+   }
+ 
+@@ -1360,6 +1382,9 @@ export class TextNode extends LexicalNode implements InlineFormattableNode {
+       }
+     }
+ 
++    // The offsets the selection had before the node is shortened below.
++    const originalStartOffset = startTextPoint ? startTextPoint.offset : null;
++    const originalEndOffset = endTextPoint ? endTextPoint.offset : null;
+     if (self.isSegmented()) {
+       // Create a new TextNode
+       writableNode = $createTextNode(firstPart);
+@@ -1407,8 +1432,6 @@ export class TextNode extends LexicalNode implements InlineFormattableNode {
+     // generally left biased unless the end point would land on a
+     // later node in the split in which case it will prefer the start
+     // of that node so they will tend to be on the same node.
+-    const originalStartOffset = startTextPoint ? startTextPoint.offset : null;
+-    const originalEndOffset = endTextPoint ? endTextPoint.offset : null;
+     let startOffset = 0;
+     for (const node of splitNodes) {
+       if (!(startTextPoint || endTextPoint)) {

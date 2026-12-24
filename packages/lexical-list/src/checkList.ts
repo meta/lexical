@@ -21,6 +21,7 @@ import {
   type ElementNode,
   getActiveElement,
   getNearestEditorFromDOMNode,
+  getParentElement,
   IS_FIREFOX,
   isHTMLElement,
   KEY_ARROW_DOWN_COMMAND,
@@ -38,8 +39,18 @@ import {
   SKIP_SELECTION_FOCUS_TAG,
 } from 'lexical';
 
+import {
+  $isListItemHead,
+  CHECKBOX_CONTROL_ATTRIBUTE,
+  getCheckboxControl,
+} from './blockListItem';
 import {$insertList} from './formatList';
-import {$isListItemNode, type ListItemNode} from './LexicalListItemNode';
+import {
+  $getTaskListItemChecked,
+  $isListItemNode,
+  $setTaskListItemChecked,
+  type ListItemNode,
+} from './LexicalListItemNode';
 import {$isListNode} from './LexicalListNode';
 
 // What a focused check list item's own key handlers use: Space toggles it,
@@ -227,7 +238,7 @@ export function registerCheckList(
 
             if ($isListItemNode(listItemNode)) {
               event.preventDefault();
-              listItemNode.toggleChecked();
+              $toggleTaskListItem(listItemNode);
             }
           });
           return true;
@@ -259,15 +270,20 @@ export function registerCheckList(
 
             if (isElement || anchor.offset === 0) {
               const anchorNode = anchor.getNode();
-              const elementNode = $findMatchingParent(
+              const block = $findMatchingParent(
                 anchorNode,
                 node => $isElementNode(node) && !node.isInline(),
               );
+              // The head of an item that holds blocks is the item's line.
+              const elementNode = $isListItemHead(block)
+                ? block.getParent()
+                : block;
               if ($isListItemNode(elementNode)) {
                 const parent = elementNode.getParent();
                 if (
                   $isListNode(parent) &&
-                  parent.getListType() === 'check' &&
+                  // A check list item, or a task item of a bullet or number list
+                  $getTaskListItemChecked(elementNode) !== undefined &&
                   (isElement || elementNode.getFirstDescendant() === anchorNode)
                 ) {
                   const domNode = editor.getElementByKey(elementNode.__key);
@@ -275,11 +291,15 @@ export function registerCheckList(
                   // getActiveElement rather than document.activeElement, which
                   // reports the shadow host in a shadow root (so this would
                   // otherwise always re-focus and swallow the arrow key).
+                  const checkbox =
+                    domNode == null
+                      ? null
+                      : getCheckboxControl(domNode) || domNode;
                   if (
-                    domNode != null &&
-                    getActiveElement(domNode) !== domNode
+                    checkbox != null &&
+                    getActiveElement(checkbox) !== checkbox
                   ) {
-                    domNode.focus();
+                    checkbox.focus();
                     event.preventDefault();
                     return true;
                   }
@@ -389,6 +409,16 @@ function handleCheckItemEvent(
     return;
   }
 
+  // The checkbox control of an item that holds blocks: a press on it is a
+  // press on the check mark.
+  if (target.hasAttribute(CHECKBOX_CONTROL_ATTRIBUTE)) {
+    const li = getParentElement(target);
+    if (li !== null && isCheckListItem(li)) {
+      callback();
+    }
+    return;
+  }
+
   // Ignore clicks on LI that have nested lists
   const firstChild = target.firstChild;
 
@@ -399,10 +429,9 @@ function handleCheckItemEvent(
     return;
   }
 
-  const parentNode = target.parentNode;
-
-  // @ts-ignore internal field
-  if (!parentNode || parentNode.__lexicalListType !== 'check') {
+  if (!isCheckListItem(target) || getCheckboxControl(target) !== null) {
+    // An item with a checkbox control of its own toggles from the control
+    // only.
     return;
   }
   let clientX: number | null = null;
@@ -471,9 +500,9 @@ function handleClick(
               $addUpdateTag(SKIP_SELECTION_FOCUS_TAG);
               $addUpdateTag(SKIP_DOM_SELECTION_TAG);
             } else {
-              domNode.focus();
+              focusCheckbox(domNode);
             }
-            node.toggleChecked();
+            $toggleTaskListItem(node);
           }
         });
       }
@@ -520,12 +549,31 @@ function returnFocusToRoot(editor: LexicalEditor): void {
   if (
     rootElement !== null &&
     isHTMLElement(activeElement) &&
-    isCheckListItem(activeElement)
+    getCheckListItemOfCheckbox(activeElement) !== null
   ) {
     rootElement.focus({preventScroll: true});
   }
 }
 
+/**
+ * Ticks or unticks an item with a checkbox: an item of a check list, or a task
+ * item of a bullet or number list.
+ */
+function $toggleTaskListItem(listItem: ListItemNode): void {
+  const parent = listItem.getParent();
+  if ($isListNode(parent) && parent.getListType() === 'check') {
+    // As before, so a ListItemNode subclass that overrides toggleChecked()
+    // still sees the toggle.
+    listItem.toggleChecked();
+  } else {
+    $setTaskListItemChecked(listItem, !$getTaskListItemChecked(listItem));
+  }
+}
+
+/**
+ * Whether `dom` is an item with a checkbox: an item of a check list, or a task
+ * item in any other list, which gets `aria-checked` the same way.
+ */
 function isCheckListItem(dom: HTMLElement): boolean {
   const parentNode = dom.parentNode;
 
@@ -533,8 +581,28 @@ function isCheckListItem(dom: HTMLElement): boolean {
     dom.tagName === 'LI' &&
     parentNode != null &&
     // @ts-ignore internal field
-    parentNode.__lexicalListType === 'check'
+    (parentNode.__lexicalListType === 'check' ||
+      dom.hasAttribute('aria-checked') ||
+      getCheckboxControl(dom) !== null)
   );
+}
+
+/**
+ * The item whose checkbox `dom` is: the item itself, or the item of a
+ * checkbox control (an item that holds blocks), or null.
+ */
+function getCheckListItemOfCheckbox(dom: HTMLElement): HTMLElement | null {
+  if (dom.hasAttribute(CHECKBOX_CONTROL_ATTRIBUTE)) {
+    const li = getParentElement(dom);
+    return li !== null && isCheckListItem(li) ? li : null;
+  }
+  return isCheckListItem(dom) ? dom : null;
+}
+
+/** Focuses an item's checkbox: its control where it has one, else the item. */
+function focusCheckbox(dom: HTMLElement): void {
+  const li = getCheckListItemOfCheckbox(dom) || dom;
+  (getCheckboxControl(li) || li).focus();
 }
 
 // A click on a check mark focuses its item but leaves the selection where it
@@ -573,8 +641,8 @@ function getActiveCheckListItem(editor: LexicalEditor): HTMLElement | null {
   const rootElement = editor.getRootElement();
   const activeElement = rootElement ? getActiveElement(rootElement) : null;
 
-  return isHTMLElement(activeElement) && isCheckListItem(activeElement)
-    ? activeElement
+  return isHTMLElement(activeElement)
+    ? getCheckListItemOfCheckbox(activeElement)
     : null;
 }
 
@@ -652,7 +720,7 @@ function handleArrowUpOrDown(
             nextItemKey === null ? null : editor.getElementByKey(nextItemKey);
 
           if (dom != null) {
-            dom.focus();
+            focusCheckbox(dom);
           }
         },
       },

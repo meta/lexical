@@ -10,9 +10,9 @@
 import type {LexicalExtension, ExtensionConfigBase} from 'lexical';
 import type {Signal} from '@lexical/extension/signals';
 
-declare export var WatchEditableExtension: LexicalExtension<
+declare export const WatchEditableExtension: LexicalExtension<
   ExtensionConfigBase,
   '@lexical/extension/WatchEditable',
   Signal<boolean>,
-  void,
+  unknown,
 >;

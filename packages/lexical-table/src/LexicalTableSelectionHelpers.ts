@@ -239,7 +239,6 @@ const ARROW_KEY_COMMANDS_WITH_DIRECTION = [
 ] as const;
 const DELETE_TEXT_COMMANDS = [
   DELETE_WORD_COMMAND,
-  DELETE_LINE_COMMAND,
   DELETE_CHARACTER_COMMAND,
 ] as const;
 const DELETE_KEY_COMMANDS = [
@@ -874,7 +873,7 @@ export function applyTableHandlers(
     ),
   );
 
-  const $deleteTextHandler = () => {
+  const $deleteLineHandler = () => {
     const selection = $getSelection();
 
     if (!$isSelectionInTable(selection, tableNode)) {
@@ -890,15 +889,15 @@ export function applyTableHandlers(
     return false;
   };
 
-  for (const command of DELETE_TEXT_COMMANDS) {
-    tableObserver.listenersToRemove.add(
-      editor.registerCommand(
-        command,
-        $deleteTextHandler,
-        COMMAND_PRIORITY_HIGH,
-      ),
-    );
-  }
+  // Line deletion keeps its existing behavior and does not expand the
+  // selection around the table
+  tableObserver.listenersToRemove.add(
+    editor.registerCommand(
+      DELETE_LINE_COMMAND,
+      $deleteLineHandler,
+      COMMAND_PRIORITY_HIGH,
+    ),
+  );
 
   const $deleteCellHandler = (
     event: KeyboardEvent | ClipboardEvent | null,
@@ -916,15 +915,50 @@ export function applyTableHandlers(
     if (isAnchorInside !== isFocusInside) {
       const tablePoint = isAnchorInside ? 'anchor' : 'focus';
       const outerPoint = isAnchorInside ? 'focus' : 'anchor';
+      const isBefore = selection[tablePoint].isBefore(selection[outerPoint]);
       // Preserve the outer point
       const {key, offset, type} = selection[outerPoint];
       // Expand the selection around the table
       const newSelection =
-        tableNode[
-          selection[tablePoint].isBefore(selection[outerPoint])
-            ? 'selectPrevious'
-            : 'selectNext'
-        ]();
+        tableNode[isBefore ? 'selectPrevious' : 'selectNext']();
+      // selectPrevious/selectNext can land in another table (an adjacent one,
+      // or one at the edge of an element that cannot be empty), whose handler
+      // would then expand around that table too, or back in this table when
+      // it is the first or last child of an element that cannot be empty.
+      // Point beside the table instead, or beside the outermost element it is
+      // at that edge of, short of a cell, the top of the content or an element
+      // holding the other end, so an element the range empties from outside
+      // goes with the table. The core removal then keeps a shadow root holding
+      // both ends, even when it empties it, as it does without a table.
+      const landedIn = $findTableNode(newSelection[tablePoint].getNode());
+      if (landedIn !== null && !landedIn.isParentOf(tableNode)) {
+        const outerNode = $getNodeByKeyOrThrow(key);
+        let edge: LexicalNode = tableNode;
+        for (
+          let parent = edge.getParent();
+          parent !== null &&
+          parent.getParent() !== null &&
+          !$isTableCellNode(parent) &&
+          !parent.is(outerNode) &&
+          !parent.isParentOf(outerNode) &&
+          (isBefore ? edge.getPreviousSibling() : edge.getNextSibling()) ===
+            null;
+          parent = edge.getParent()
+        ) {
+          edge = parent;
+        }
+        // Stopped at a cell whose table the range also leaves: keep the point
+        // in this table. That table expands around itself as well, and a cut,
+        // which only runs the first table's handler, then still removes it.
+        const cell = edge.getParent();
+        const cellTable = $isTableCellNode(cell) ? $findTableNode(cell) : null;
+        if (cellTable === null || cellTable.isParentOf(outerNode)) {
+          $setPointFromCaret(
+            newSelection[tablePoint],
+            $getSiblingCaret(edge, isBefore ? 'previous' : 'next'),
+          );
+        }
+      }
       // Restore the outer point of the selection
       newSelection[outerPoint].set(key, offset, type);
       // Let the base implementation handle the rest
@@ -953,6 +987,16 @@ export function applyTableHandlers(
       editor.registerCommand(
         command,
         $deleteCellHandler,
+        COMMAND_PRIORITY_HIGH,
+      ),
+    );
+  }
+
+  for (const command of DELETE_TEXT_COMMANDS) {
+    tableObserver.listenersToRemove.add(
+      editor.registerCommand(
+        command,
+        () => $deleteCellHandler(null),
         COMMAND_PRIORITY_HIGH,
       ),
     );

@@ -88,6 +88,8 @@ import {
   getSuperclassOf,
   internalMarkNodeAsDirty,
   internalStopExportMemo,
+  isSameTypeReplacement,
+  warnLostFields,
 } from './LexicalUtils';
 
 const __DEV__ = process.env.NODE_ENV !== 'production';
@@ -124,7 +126,6 @@ export type SerializedLexicalNode = {
    * The `$` prefix keeps the framework-owned key out of the namespace a
    * third-party subclass may already use for its own serialized `slots`
    * property (mirroring the reserved NodeState `'$'` key).
-   * @experimental named-slots
    */
   $slots?: Record<string, SerializedLexicalNode>;
 };
@@ -135,9 +136,23 @@ export type SerializedLexicalNode = {
  * What an element may hold; see {@link StaticNodeConfigValue.children}.
  */
 export type NodeChildrenConfig =
-  | 'inline'
-  | 'block'
-  | readonly ('inline' | Klass<LexicalNode>)[];
+  'inline' | 'block' | readonly ('inline' | Klass<LexicalNode>)[];
+
+/**
+ * @experimental node-structure
+ *
+ * The head of a holder of blocks; see {@link StaticNodeConfigValue.head}.
+ */
+export interface NodeHeadConfig {
+  /** The class of the holder's first child (a subclass counts). */
+  readonly klass: Klass<ElementNode>;
+  /**
+   * Classes of a child that, as the holder's only child, stands in for its
+   * head: a list item that only nests a list (the item indent builds) has no
+   * head paragraph.
+   */
+  readonly unlessOnly?: readonly Klass<LexicalNode>[];
+}
 
 /**
  * @experimental node-structure
@@ -232,8 +247,6 @@ export interface StaticNodeConfigValue<
    */
   readonly stateConfigs?: readonly RequiredNodeStateConfig[];
   /**
-   * @experimental named-slots
-   *
    * Canonical order for this host's named slots. Declared names render,
    * fold, serialize, and traverse in this order; occupied names that are
    * not declared follow in code-unit order. Order is derived from this
@@ -294,6 +307,26 @@ export interface StaticNodeConfigValue<
    * it changes nothing. Inherited by subclasses that do not declare it.
    */
   readonly children?: NodeChildrenConfig;
+  /**
+   * @experimental node-structure
+   *
+   * For a class that holds blocks (`children: 'block'`) as a shadow root:
+   * the class of its first child, its head, which holds the line the node
+   * leads with (a list item's text, in a paragraph). The node always has
+   * one, even when it is empty, unless its only child is one of
+   * `unlessOnly`. A node whose first child is another block (a heading, a
+   * table) gets an empty head before it, and an empty node gets an empty
+   * head. Core adds it in the same update as the change, whether or not
+   * `NodeStructureExtension` is registered.
+   *
+   * Tools that read the declarations may treat the head's content as the
+   * node's own line: `@lexical/y` stores the head's inline content as the
+   * node's line, and each other block after it as a line or node of its own
+   * that names the node.
+   *
+   * Inherited by subclasses that do not declare it.
+   */
+  readonly head?: NodeHeadConfig;
   /**
    * @experimental node-structure
    *
@@ -385,8 +418,7 @@ export interface StaticNodeConfigValue<
  */
 export type BaseStaticNodeConfig = {
   readonly [K in string | symbol]?:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, K>;
+    undefined | StaticNodeConfigValue<LexicalNode, K>;
 };
 
 /**
@@ -785,17 +817,36 @@ export type LexicalParseJSON<S extends SerializedLexicalNode> = Pick<
   SerializedPartial<S>,
   Extract<keyof SerializedPartial<S>, typeof NODE_STATE_KEY | '$slots'>
 > & {
-  [K in keyof Omit<
-    SerializedPartial<S>,
-    '$slots' | 'children' | 'type' | typeof NODE_STATE_KEY | 'version'
-  >]?: unknown;
+  [
+    K in keyof Omit<
+      SerializedPartial<S>,
+      '$slots' | 'children' | 'type' | typeof NODE_STATE_KEY | 'version'
+    >
+  ]?: unknown;
 };
+
+/**
+ * @internal
+ *
+ * A parent's cached text as a balanced tree of its children's shares (each
+ * child's text and the double line break after it), by position: `texts`
+ * holds the leaves at `[leaves, leaves + size)` and each inner node `i` is
+ * `texts[2i] + texts[2i + 1]`, so `texts[1]` is the parent's text and a
+ * change to one child makes O(log size) concatenations, which the engine
+ * keeps as ropes (no copy of the whole text).
+ */
+export interface ChildTextIndex {
+  positions: Map<NodeKey, number>;
+  size: number;
+  leaves: number;
+  texts: string[];
+}
 
 /** @internal */
 export interface LexicalPrivateDOM {
   __lexicalTextContent?: string | undefined | null;
   /**
-   * @experimental named-slots. Byte length of the slot text folded slots-first
+   * Byte length of the slot text folded slots-first
    * into the front of `__lexicalTextContent` for a host element. The suffix
    * fast path splices the linked-list child suffix, which lives after this
    * prefix, so it strips this many leading chars to recover the child-only
@@ -812,6 +863,14 @@ export interface LexicalPrivateDOM {
    * carries the canonical first text descendant.
    */
   __lexicalFirstTextKey?: NodeKey | null | undefined;
+  /**
+   * `__lexicalTextContent` by child, for a parent of many children: kept by
+   * `$reconcileChildren` so that a change to children anywhere (not only at
+   * the end) puts their text into the parent's without stepping over the
+   * other children. Valid only for the `__lexicalTextContent` written with
+   * it; any other write clears it.
+   */
+  __lexicalChildTextIndex?: ChildTextIndex | undefined;
   __lexicalLineBreak?: HTMLBRElement | HTMLImageElement | undefined | null;
   /**
    * Kind of last child recorded for this element during the previous
@@ -823,11 +882,7 @@ export interface LexicalPrivateDOM {
    * `removeManagedLineBreak`.
    */
   __lexicalLastChildKind?:
-    | 'line-break'
-    | 'decorator'
-    | 'empty'
-    | null
-    | undefined;
+    'line-break' | 'decorator' | 'empty' | null | undefined;
   __lexicalDir?: 'ltr' | 'rtl' | null | undefined;
   __lexicalUnmanaged?: boolean | undefined;
   /**
@@ -1042,8 +1097,6 @@ const NON_ENUMERABLE_PROP_DESC: PropertyDescriptor = {
  * {@link $setSlot}) since most nodes have none. Declaring this off the base
  * {@link LexicalNode} is what lets {@link $setSlot} / {@link $removeSlot}
  * reject a non-host at compile time.
- *
- * @experimental
  */
 export interface SlotHostNode {
   /** @internal */
@@ -1055,8 +1108,6 @@ export interface SlotHostNode {
  * {@link DecoratorNode}. Its up-pointer is `__slotHost` rather than `__parent`
  * (the two are mutually exclusive), so the slot boundary behaves like a shadow
  * root.
- *
- * @experimental
  */
 export interface SlotChildNode {
   /** @internal */
@@ -1675,6 +1726,9 @@ export class LexicalNode {
       this.__type,
     );
     const mutableNode = $cloneWithProperties(latestNode);
+    if (__DEV__) {
+      warnLostFields(latestNode, mutableNode);
+    }
     cloneNotNeeded.set(key, mutableNode);
     nodeMap.set(key, mutableNode);
     internalMarkNodeAsDirty(mutableNode);
@@ -1750,8 +1804,6 @@ export class LexicalNode {
    * {@link ElementNode} overrides this to return an {@link ElementDOMSlot}
    * with children-management semantics (used by the reconciler to place
    * managed children).
-   *
-   * @experimental
    */
   getDOMSlot(element: HTMLElement): DOMSlot<HTMLElement> {
     return new DOMSlot(element);
@@ -2142,7 +2194,16 @@ function errorOnTypeKlassMismatch(
     );
   }
   const editorKlass = registeredNode.klass;
-  if (editorKlass !== klass) {
+  if (
+    editorKlass !== klass &&
+    // The class a same-type replacement replaces is constructed for its
+    // `replace` to turn into the replacement class.
+    !(
+      registeredNode.replace !== null &&
+      isSameTypeReplacement(registeredNode) &&
+      editorKlass.prototype instanceof klass
+    )
+  ) {
     invariant(
       false,
       'Create node: Type %s in node %s does not match registered node %s with the same type',

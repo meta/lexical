@@ -300,8 +300,7 @@ function $selectCell(row: number, column: number) {
     column
   ] as TableCellNode;
   const text = cell.getAllTextNodes().find(t => t.isSimpleText()) as
-    | TextNode
-    | undefined;
+    TextNode | undefined;
   if (text !== undefined) {
     const s = $createRangeSelection();
     s.anchor.set(text.getKey(), 0, 'text');

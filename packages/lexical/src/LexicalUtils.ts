@@ -52,11 +52,11 @@ import {
   DOM_TEXT_TYPE,
   ELEMENT_TYPE_TO_FORMAT,
   HAS_DIRTY_NODES,
-  LTR_REGEX,
   NO_DIRTY_NODES,
   NODE_STATE_KEY,
   PROTOTYPE_CONFIG_METHOD,
   RTL_REGEX,
+  STRONG_DIRECTION_REGEX,
   TEXT_TYPE_TO_FORMAT,
 } from './LexicalConstants';
 import {type DOMSlot, ElementDOMSlot} from './LexicalDOMSlot';
@@ -111,13 +111,16 @@ import {
   type PointType,
   type RangeSelection,
 } from './LexicalSelection';
+import {$exportNodeJSON} from './LexicalSerializedExport';
 import {
   $getSlot,
   $getSlotHostKey,
+  $getSlotNames,
   $isSlotChild,
   $isSlotHost,
 } from './LexicalSlot';
 import {
+  $parseSerializedNode,
   errorOnInfiniteTransforms,
   errorOnReadOnly,
   getActiveEditor,
@@ -237,7 +240,7 @@ export function $isSelectionCapturedInDecoratorInput(
   if (!isHTMLElement(activeElement)) {
     return false;
   }
-  // @experimental named-slots. A slot container is contentEditable inside an
+  // A slot container is contentEditable inside an
   // otherwise non-editable decorator host, but its content is Lexical-managed —
   // not a foreign editor input — so it must stay under Lexical's DOM-selection
   // control instead of being treated as captured.
@@ -333,15 +336,38 @@ export function getEditorPropertyFromDOMNode(node: Node | null): unknown {
   return node ? node.__lexicalEditor : null;
 }
 
-/** Returns the text direction ('ltr' or 'rtl') of the given string, or null if it contains no strong directional characters. */
+/**
+ * @internal
+ *
+ * Whether `element` is one of `editor`'s own editing hosts: its root element,
+ * or an editable island inside it, such as a named slot's container or any
+ * other element marked with {@link $markSlotEditable}.
+ */
+export function isEditorFocusHost(
+  editor: LexicalEditor,
+  rootElement: HTMLElement,
+  element: Element | null,
+): boolean {
+  return (
+    element === rootElement ||
+    (element !== null &&
+      rootElement.contains(element) &&
+      getEditorPropertyFromDOMNode(element) === editor)
+  );
+}
+
+/**
+ * Returns the direction of the first strong directional character in the
+ * text. This is the direction that the browser gives an element with
+ * `dir="auto"`. Characters with no strong direction before it (digits,
+ * punctuation, spaces, emoji) are skipped.
+ */
 export function getTextDirection(text: string): 'ltr' | 'rtl' | null {
-  if (RTL_REGEX.test(text)) {
-    return 'rtl';
+  const strong = STRONG_DIRECTION_REGEX.exec(text);
+  if (strong === null) {
+    return null;
   }
-  if (LTR_REGEX.test(text)) {
-    return 'ltr';
-  }
-  return null;
+  return RTL_REGEX.test(strong[0]) ? 'rtl' : 'ltr';
 }
 
 /**
@@ -514,7 +540,7 @@ function internalMarkParentElementsAsDirty(
       break;
     }
     dirtyElements.set(nextParentKey, false);
-    // @experimental named-slots. A slotted node has no __parent; its
+    // A slotted node has no __parent; its
     // up-pointer is __slotHost. Crossing that boundary here lets a slot
     // content edit dirty the host so it re-reconciles. Non-slot trees keep
     // __slotHost === null, so this is the plain __parent walk there.
@@ -575,7 +601,7 @@ export function internalMarkNodeAsDirty(node: LexicalNode): void {
     node.__key,
     node.__type,
   );
-  // @experimental named-slots. A slotted node's up-pointer is __slotHost,
+  // A slotted node's up-pointer is __slotHost,
   // not __parent; start the dirty walk from whichever is set so a slot
   // content edit propagates into the host. Non-slot trees keep
   // __slotHost === null, so this is the plain __parent start there.
@@ -733,8 +759,11 @@ export function cloneDecorators(
   return pendingDecorators;
 }
 
-export function getEditorStateTextContent(editorState: EditorState): string {
-  return editorState.read(() => $getRoot().getTextContent());
+export function getEditorStateTextContent(
+  editorState: EditorState,
+  editor: LexicalEditor,
+): string {
+  return editor.read(editorState, () => $getRoot().getTextContent());
 }
 
 export function markNodesWithTypesAsDirty(
@@ -845,7 +874,7 @@ export function $setSelection(selection: null | BaseSelection): void {
     }
     selection.dirty = true;
     selection.setCachedNodes(null);
-    // @experimental named-slots. A RangeSelection committed through the API
+    // A RangeSelection committed through the API
     // must not straddle a slot boundary (slots are shadow-root-isolated), the
     // programmatic counterpart of the DOM-read clamp in selection resolution.
     // Gated on `_slotsUsed` so editors that never slot anything skip the walk,
@@ -1194,9 +1223,7 @@ export type KeyboardEventModifiers = Pick<
  */
 export type KeyboardEventModifierMask = {
   [K in Exclude<keyof KeyboardEventModifiers, 'key' | 'code'>]?:
-    | boolean
-    | undefined
-    | 'any';
+    boolean | undefined | 'any';
 };
 
 export {CONTROL_OR_OTHER_KEY};
@@ -1520,8 +1547,7 @@ export function $nodesOfType<T extends LexicalNode>(klass: Klass<T>): T[] {
   const editorState = getActiveEditorState();
   if (editorState._readOnly) {
     const nodes = getCachedTypeToNodeMap(editorState).get(klassType) as
-      | undefined
-      | Map<string, T>;
+      undefined | Map<string, T>;
     return nodes ? Array.from(nodes.values()) : [];
   }
   const nodes = editorState._nodeMap;
@@ -2019,8 +2045,7 @@ const InlineNodeBrand: unique symbol = Symbol.for('@lexical/InlineNodeBrand');
 
 /** Returns true if the given node is an inline ElementNode or an inline DecoratorNode. */
 export function $isInlineElementOrDecoratorNode<T>(node: LexicalNode): node is (
-  | ElementNode
-  | DecoratorNode<T>
+  ElementNode | DecoratorNode<T>
 ) & {
   isInline(): true;
   [InlineNodeBrand]: never;
@@ -2103,6 +2128,93 @@ export function $copyNode<T extends LexicalNode>(
   return copy;
 }
 
+/**
+ * Returns a deep copy of node: the node itself, its children and its named
+ * slots, recursively, all with new keys. The copy is built by serializing the
+ * subtree and parsing it back, so it keeps everything a Lexical-JSON paste
+ * keeps (including NodeState). Like {@link $copyNode}, the copy is detached
+ * and must be separately added to the document.
+ *
+ * Unlike {@link $copyNode}, the copy is not reset: `resetOnCopyNodeFrom` is
+ * not called and NodeState declared with `resetOnCopyNode` keeps its value
+ * (a block id, a checked task), just as it would in a pasted copy. Properties
+ * that `exportJSON` does not write are not copied.
+ *
+ * A descendant ElementNode whose `excludeFromCopy('clone')` returns true is
+ * left out and its children take its place, as with the clipboard; its own
+ * NodeState and slots are not copied. The node passed in, and the value of
+ * each slot, are always copied.
+ *
+ * @param node - The node to be copied. It must not be the RootNode, which
+ * cannot be copied (copy its children instead).
+ * @returns The copy of the node and its subtree.
+ */
+export function $deepCopy<T extends LexicalNode>(node: T): T {
+  // RootNode.importJSON returns the existing root rather than a new node, so
+  // parsing would append the copied children to the live document.
+  invariant(
+    !$isRootNode(node),
+    '$deepCopy: the RootNode cannot be copied, copy its children instead',
+  );
+  return $parseSerializedNode($serializeForDeepCopy(node)) as T;
+}
+
+// The same walk as $exportNodeToJSON in LexicalEditorState, plus the
+// excludeFromCopy splice the clipboard export does; keep them in step.
+function $serializeForDeepCopy(node: LexicalNode): SerializedLexicalNode {
+  const serializedNode = $exportNodeJSON(node) as SerializedLexicalNode;
+  if ($isElementNode(node)) {
+    const children: SerializedLexicalNode[] = [];
+    $appendDeepCopyChildren(node, children);
+    (serializedNode as SerializedLexicalNode & {children: unknown}).children =
+      children;
+  }
+  const slotNames = $getSlotNames(node);
+  if (slotNames.length > 0) {
+    const slots: Record<string, SerializedLexicalNode> = {};
+    for (const name of slotNames) {
+      const slotNode = $getSlot(node, name);
+      invariant(
+        slotNode !== null,
+        '$deepCopy: Node %s has slot "%s" but it resolved to no node',
+        node.constructor.name,
+        name,
+      );
+      slots[name] = $serializeForDeepCopy(slotNode);
+    }
+    serializedNode.$slots = slots;
+  }
+  return serializedNode;
+}
+
+function $appendDeepCopyChildren(
+  parent: ElementNode,
+  target: SerializedLexicalNode[],
+): void {
+  for (const child of parent.getChildren()) {
+    if ($isElementNode(child) && child.excludeFromCopy('clone')) {
+      $appendDeepCopyChildren(child, target);
+    } else {
+      target.push($serializeForDeepCopy(child));
+    }
+  }
+}
+
+/**
+ * @internal
+ *
+ * Whether `registeredNode` is a replacement whose class keeps the type of the
+ * class it replaces (see `LexicalNodeReplacement.withKlass`): its
+ * `klass` is the replacement class, and its `replace` still turns a node of
+ * the replaced class into one.
+ */
+export function isSameTypeReplacement(registeredNode: RegisteredNode): boolean {
+  return (
+    registeredNode.replaceWithKlass !== null &&
+    registeredNode.klass === registeredNode.replaceWithKlass
+  );
+}
+
 /** Applies any registered node replacement for the given node's type, returning the replacement node or the original if none is registered. */
 export function $applyNodeReplacement<N extends LexicalNode>(node: N): N {
   const editor = getActiveEditor();
@@ -2115,7 +2227,13 @@ export function $applyNodeReplacement<N extends LexicalNode>(node: N): N {
     nodeType,
   );
   const {replace, replaceWithKlass} = registeredNode;
-  if (replace !== null) {
+  if (
+    replace !== null &&
+    // A node of a same-type replacement class is already the replacement.
+    !(
+      isSameTypeReplacement(registeredNode) && node instanceof replaceWithKlass!
+    )
+  ) {
     const replacementNode = replace(node);
     const replacementNodeKlass = replacementNode.constructor;
     if (replaceWithKlass !== null) {
@@ -2341,12 +2459,12 @@ export function getDOMSelectionFromTarget(
  * @param node A value that may be a DOM ShadowRoot.
  * @returns True if node is a DOM ShadowRoot (an open or closed shadow tree
  *   root), false otherwise. A ShadowRoot is a DocumentFragment with a host.
- *
- * @experimental Shape may change as shadow DOM support stabilizes.
  */
 export function isDOMShadowRoot(node: unknown): node is ShadowRoot {
   return isDocumentFragment(node) && 'host' in node;
 }
+
+const EMPTY_SHADOW_ROOTS: ShadowRoot[] = [];
 
 /**
  * Collects the DOM ShadowRoots between `node` and its document, innermost
@@ -2358,11 +2476,7 @@ export function isDOMShadowRoot(node: unknown): node is ShadowRoot {
  *
  * @param node The DOM node to start from (typically the editor root element).
  * @returns The enclosing ShadowRoots, innermost first.
- *
- * @experimental Shape may change as shadow DOM support stabilizes.
  */
-const EMPTY_SHADOW_ROOTS: ShadowRoot[] = [];
-
 export function getDOMShadowRoots(node: Node): ShadowRoot[] {
   const root = node.getRootNode();
   if (root === node || !isDOMShadowRoot(root)) {
@@ -2462,8 +2576,6 @@ export function $getDocument(): Document {
  * the latter). In the undefined case anchor/focus default to the composed
  * StaticRange's tree order; callers needing strict backward fidelity
  * inside a shadow root should check `direction !== undefined`.
- *
- * @experimental Shape may change as shadow DOM support stabilizes.
  */
 export interface DOMSelectionBoundaryPoints {
   anchorNode: Node | null;
@@ -2489,8 +2601,6 @@ export interface DOMSelectionBoundaryPoints {
  * @returns The composed StaticRange, or `null` when `rootElement` is in the
  *   light DOM, the platform does not implement `getComposedRanges`, or there
  *   is no selection.
- *
- * @experimental Shape may change as shadow DOM support stabilizes.
  */
 export function getComposedStaticRange(
   domSelection: Selection,
@@ -2544,8 +2654,6 @@ export function getComposedStaticRange(
  * StaticRange cannot provide.
  *
  * @returns A live Range, or null when the selection has no ranges.
- *
- * @experimental Shape may change as shadow DOM support stabilizes.
  */
 export function getDOMSelectionRange(
   domSelection: Selection,
@@ -2592,8 +2700,6 @@ export function getDOMSelectionRange(
  * via `points === domSelection` to detect when the return aliases
  * `domSelection`, rather than caching the returned reference across
  * selection mutations.
- *
- * @experimental Shape may change as shadow DOM support stabilizes.
  */
 export function getDOMSelectionPoints(
   domSelection: Selection,
@@ -2615,8 +2721,6 @@ export function getDOMSelectionPoints(
  *
  * @returns The composed Range plus the boundary points; the Range is null
  *   when the selection has no ranges.
- *
- * @experimental Shape may change as shadow DOM support stabilizes.
  */
 export function getDOMSelectionRangeAndPoints(
   domSelection: Selection,
@@ -2703,8 +2807,6 @@ function readDirection(
  *
  * @param node A node whose tree's active element is wanted.
  * @returns The active element, or null.
- *
- * @experimental Shape may change as shadow DOM support stabilizes.
  */
 export function getActiveElement(node: Node): Element | null {
   const root = node.getRootNode();
@@ -2721,8 +2823,6 @@ export function getActiveElement(node: Node): Element | null {
  *
  * @param root The Document or ShadowRoot to start from.
  * @returns The deepest active element, or null.
- *
- * @experimental Shape may change as shadow DOM support stabilizes.
  */
 export function getActiveElementDeep(
   root: Document | ShadowRoot,
@@ -2757,8 +2857,6 @@ export function getActiveElementDeep(
  *
  * @param event The dispatched event.
  * @returns The un-retargeted target, or null when the event has none.
- *
- * @experimental Shape may change as shadow DOM support stabilizes.
  */
 export function getComposedEventTarget(event: Event): EventTarget | null {
   const target = event.target;
@@ -2774,6 +2872,33 @@ export function getComposedEventTarget(event: Event): EventTarget | null {
     }
   }
   return target;
+}
+
+// Content can be as long as a user makes it (a pasted text with 300,000 line
+// feeds is one block of that many children), and the number of arguments a
+// call can take is bounded (a RangeError past 131,072 on Node's main
+// thread): lists of content are never spread into a call's arguments whole.
+const ARGUMENTS_CHUNK = 8192;
+
+/**
+ * `parent.append(...nodes)` for any number of nodes: in pieces, each through
+ * the class's own `append`.
+ *
+ * @internal
+ */
+export function $appendAll(
+  parent: ElementNode,
+  nodes: readonly LexicalNode[],
+): void {
+  if (nodes.length <= ARGUMENTS_CHUNK) {
+    // One call, as `append(...nodes)` (which marks the parent writable even
+    // when there is nothing to append).
+    parent.append(...nodes);
+    return;
+  }
+  for (let i = 0; i < nodes.length; i += ARGUMENTS_CHUNK) {
+    parent.append(...nodes.slice(i, i + ARGUMENTS_CHUNK));
+  }
 }
 
 /** Splits an ElementNode at the given child offset, returning [original, newCopy]. The original is mutated (children after offset moved out); the first element may be null per the return type contract. Recursively splits ancestors up to the nearest root or shadow root. */
@@ -2815,7 +2940,7 @@ export function $splitNode(
       const [leftTree, rightTree, newParent] = recurse(parent);
       const nextSiblings = currentNode.getNextSiblings();
 
-      newParent.append(nodeToMove, ...nextSiblings);
+      $appendAll(newParent, [nodeToMove, ...nextSiblings]);
       return [leftTree, rightTree, nodeToMove];
     }
   };
@@ -2958,8 +3083,6 @@ export function $getEditor(): LexicalEditor {
 }
 
 /**
- * @experimental
- *
  * Read the editor's `$getDOMSlot` configuration (defaulting to the base
  * implementation when no override is registered via {@link DOMRenderExtension}).
  * Cross-package consumers (`@lexical/utils`, `@lexical/react`) use this to
@@ -2972,8 +3095,6 @@ export function $getEditorDOMRenderConfig(
 }
 
 /**
- * @experimental
- *
  * Resolve the DOM slot for a node through the configured `$getDOMSlot` hook,
  * narrowing the return type via {@link DOMSlotForNode}: for an `ElementNode`
  * the result is an {@link ElementDOMSlot} (with children-management methods),
@@ -3026,8 +3147,6 @@ export function $getSlotContainer(
 }
 
 /**
- * @experimental
- *
  * Attach a host's named-slot container to `target` and make it visible.
  * The reconciler renders every slot subtree synchronously into a hidden
  * (`display: 'none'`) placeholder container parked slots-first in the host
@@ -3068,8 +3187,6 @@ export function mountSlotContainer(
 }
 
 /**
- * @experimental
- *
  * Reverse of {@link mountSlotContainer}: hide `container` again and park it
  * back in the host's DOM as the leading hidden placeholder, where the
  * reconciler manages it. Call when the mount target goes away while the host
@@ -3089,8 +3206,6 @@ export function unmountSlotContainer(
 }
 
 /**
- * @experimental
- *
  * Type guard narrowing a {@link DOMSlot} to an {@link ElementDOMSlot}, which
  * exposes children-management methods like `insertChild` and the managed
  * line-break helpers.
@@ -3102,8 +3217,6 @@ export function $isElementDOMSlot(
 }
 
 /**
- * @experimental
- *
  * Resolve the actual text DOM (`Text`) for a `TextNode` through the
  * configured `$getDOMSlot` hook. Unlike the plain {@link getDOMTextNode}
  * which descends the first child chain from a raw element, this routes
@@ -3121,6 +3234,40 @@ export function $getDOMTextNode(
 }
 
 const cachedSelectedKeys = new WeakMap<LexicalNode[], Set<NodeKey> | null>();
+const committedSelectedKeys = new WeakMap<
+  BaseSelection,
+  [EditorState, Set<NodeKey> | null]
+>();
+/**
+ * The keys of the nodes of a committed EditorState's own selection, read in
+ * read-only mode, from the second lookup on. A read does not cache
+ * `getNodes()` on the selection (a committed state is frozen), so without
+ * this each `isSelected()` in a read walks the whole selection again: a
+ * listener asking it of every table in a long document under a large
+ * selection was quadratic. A committed state and its selection never change,
+ * so the keys never go stale. Null when the lookup should scan instead.
+ */
+function $committedSelectionKeys(
+  selection: BaseSelection,
+): Set<NodeKey> | null {
+  if (!isCurrentlyReadOnlyMode()) {
+    return null;
+  }
+  const editorState = getActiveEditorState();
+  if (!editorState._readOnly || editorState._selection !== selection) {
+    return null;
+  }
+  const entry = committedSelectedKeys.get(selection);
+  if (entry === undefined || entry[0] !== editorState) {
+    // The first lookup scans, as an uncached one always did.
+    committedSelectedKeys.set(selection, [editorState, null]);
+    return null;
+  }
+  if (entry[1] === null) {
+    entry[1] = new Set(selection.getNodes().map(node => node.__key));
+  }
+  return entry[1];
+}
 /**
  * @internal
  * Whether the node with `key` is among the nodes of `selection`. When the
@@ -3132,6 +3279,10 @@ export function $isKeyInSelectionNodes(
   selection: BaseSelection,
   key: NodeKey,
 ): boolean {
+  const committedKeys = $committedSelectionKeys(selection);
+  if (committedKeys !== null) {
+    return committedKeys.has(key);
+  }
   const nodes = selection.getNodes();
   if (nodes === selection.getCachedNodes()) {
     let keys = cachedSelectedKeys.get(nodes);
@@ -3346,6 +3497,90 @@ export function $cloneWithProperties<T extends LexicalNode>(latestNode: T): T {
 }
 
 /**
+ * DEV only: warn when an edit gives a node a new version without a field value
+ * the old one had. Nothing else reports it, and it only shows once the field
+ * has a value other than its default, so every edit is checked until the
+ * class has been reported.
+ *
+ * Logs rather than calling `onWarn`, whose handler could throw or read the
+ * editor in the middle of the edit.
+ */
+export function warnLostFields(prevNode: LexicalNode, node: LexicalNode): void {
+  const klass = node.constructor as Klass<LexicalNode>;
+  // RootNode's text cache is meant to reset.
+  if (!isSynthesizedClone(klass.clone) || node.__key === 'root') {
+    return;
+  }
+  const record = getNodeClassRecord(klass);
+  if (record.checksLostFields === undefined) {
+    record.checksLostFields = !copiesFieldsByHand(klass);
+  }
+  if (!record.checksLostFields) {
+    return;
+  }
+  const lost = Object.keys(prevNode).filter(field => {
+    if (!field.startsWith('__')) {
+      return false;
+    }
+    // Descriptors, because reading a getter would run the app's code.
+    const prev = Object.getOwnPropertyDescriptor(prevNode, field);
+    const next = Object.getOwnPropertyDescriptor(node, field);
+    return (
+      prev !== undefined &&
+      prev.get === undefined &&
+      (next === undefined || next.get === undefined) &&
+      isLostValue(prev.value, next && next.value)
+    );
+  });
+  if (lost.length > 0) {
+    record.checksLostFields = false;
+    console.warn(
+      `${klass.name} (type ${klass.getType()}) lost the value of ${lost.join(', ')} in an edit, because nothing copies it to the new version of the node. To keep it and save it to JSON, declare it in the $config() schema with withField or use NodeState. To keep it without saving it, write an afterCloneFrom that calls super and copies every field of the class, including those in the schema. If it should reset on every edit, like a cache, use a WeakMap keyed by the node instead of a field. See https://lexical.dev/docs/concepts/node-cloning`,
+    );
+  }
+}
+
+/**
+ * Whether a custom class in the chain writes `afterCloneFrom`. It may reset a
+ * field on purpose, so its fields are not checked.
+ */
+function copiesFieldsByHand(klass: Klass<LexicalNode>): boolean {
+  for (
+    let ancestor = klass;
+    ancestor.prototype instanceof LexicalNode &&
+    ancestor !== ElementNode &&
+    ancestor !== DecoratorNode;
+    ancestor = Object.getPrototypeOf(ancestor)
+  ) {
+    if (declaresOwnAfterCloneFrom(ancestor)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether `next` can only be the field's default and not `prev`. Two objects
+ * can differ and still both be the default, such as a `{}` built for each
+ * node, so those count only if one is an array, `Set` or `Map` of another size.
+ */
+function isLostValue(prev: unknown, next: unknown): boolean {
+  if (Object.is(prev, next)) {
+    return false;
+  }
+  const isObject = (value: unknown) =>
+    typeof value === 'function' ||
+    (typeof value === 'object' && value !== null);
+  const sizeOf = (value: unknown) =>
+    Array.isArray(value)
+      ? value.length
+      : value instanceof Set || value instanceof Map
+        ? value.size
+        : 0;
+  return !isObject(prev) || !isObject(next) || sizeOf(prev) !== sizeOf(next);
+}
+
+/**
  * Returns a clone with {@link $cloneWithProperties} and then "detaches"
  * it from the state by overriding its getLatest and getWritable to always
  * return this. This node can not be added to an EditorState or become the
@@ -3426,8 +3661,6 @@ export function $setFormatFromDOM<T extends ElementNode>(
 
 /**
  * Options accepted by {@link setDOMUnmanaged}.
- *
- * @experimental
  */
 export interface SetDOMUnmanagedOptions {
   /**
@@ -3452,8 +3685,6 @@ export interface SetDOMUnmanagedOptions {
  * Pass `{captureSelection: true}` to additionally treat the subtree's
  * window selection as decorator-like, so resolution does not force-sync
  * the caret out of unmanaged DOM (see {@link isDOMCapturingSelection}).
- *
- * @experimental
  */
 export function setDOMUnmanaged(
   elementDom: HTMLElement & LexicalPrivateDOM,
@@ -3467,8 +3698,6 @@ export function setDOMUnmanaged(
 
 /**
  * True if this DOM node was marked with {@link setDOMUnmanaged}.
- *
- * @experimental
  */
 export function isDOMUnmanaged(elementDom: Node & LexicalPrivateDOM): boolean {
   return elementDom.__lexicalUnmanaged === true;
@@ -3482,8 +3711,6 @@ export function isDOMUnmanaged(elementDom: Node & LexicalPrivateDOM): boolean {
  * {@link $fullReconcile} re-applies this when {@link LexicalEditor.setEditable}
  * toggles. Call it for any other editable island an app attaches itself (e.g. a
  * `getDOMSlot` children element rendered inside a `contentEditable=false` shell).
- *
- * @experimental
  */
 export function $markSlotEditable(
   element: HTMLElement & {__lexicalEditor?: undefined | LexicalEditor},
@@ -3519,8 +3746,6 @@ export function $markSlotEditable(
  * DecoratorNode DOM is marked with `setDOMUnmanaged({captureSelection:
  * true})` by the reconciler, so decorator subtrees also report as
  * captured here.
- *
- * @experimental
  */
 export function isDOMCapturingSelection(
   elementDom: Node & LexicalPrivateDOM,
@@ -3531,7 +3756,7 @@ export function isDOMCapturingSelection(
     if (dom.__lexicalCapturedSelection === true) {
       return true;
     }
-    // @experimental named-slots. A decorator host's slot container is a
+    // A decorator host's slot container is a
     // key-less scaffolding wrapper made contentEditable so its Lexical-managed
     // content stays editable. Walking up from inside a slot would otherwise
     // reach the decorator host's captured-selection flag and misread the slot
@@ -3597,8 +3822,7 @@ export interface OwnStaticNodeConfig {
   klass: Klass<LexicalNode>;
   ownNodeType: undefined | string;
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>;
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>;
   /**
    * Whether `klass` declared `$config()` itself.
    *
@@ -3628,6 +3852,8 @@ interface NodeClassRecord {
   readonly config: OwnStaticNodeConfig;
   composed: undefined | ComposedSchema;
   compiled: undefined | CompiledNodeClass;
+  /** DEV only: whether {@link warnLostFields} still checks this class. */
+  checksLostFields: undefined | boolean;
   /** DEV only: whether validateOwnFields has run for this class. */
   ownFieldsValidated: boolean;
 }
@@ -4637,8 +4863,7 @@ function compileSetters(klass: Klass<LexicalNode>): readonly CompiledSetter[] {
 function resolveGenerated(
   klass: Klass<LexicalNode>,
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>,
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>,
   tables: Pick<CompiledNodeClass, 'getters' | 'setters'>,
 ): null | GeneratedJSONFactory {
   // The nearest declaration up the chain. A class with no `$config` of its own
@@ -5134,8 +5359,7 @@ function buildNodeClassRecord(klass: Klass<LexicalNode>): NodeClassRecord {
       ? ownGetType.call(klass)
       : undefined;
   let ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>;
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>;
   let ownNodeType = nodeType;
   if (nodeConfigRecord) {
     if (nodeType) {
@@ -5164,6 +5388,7 @@ function buildNodeClassRecord(klass: Klass<LexicalNode>): NodeClassRecord {
     }
   }
   const record: NodeClassRecord = {
+    checksLostFields: undefined,
     compiled: undefined,
     composed: undefined,
     config: {
@@ -5263,8 +5488,7 @@ export function isSynthesizedIsInline(isInline: unknown): boolean {
 function injectDeclaredIsInline(
   klass: Klass<LexicalNode>,
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>,
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>,
 ): void {
   if (
     !ownNodeConfig ||
@@ -5283,6 +5507,13 @@ function injectDeclaredIsInline(
   });
 }
 
+/** DEV only: marks a `clone` that {@link injectSynthesizedStatics} supplied. */
+const SYNTHESIZED_CLONE = '__lexicalSynthesizedClone';
+
+function isSynthesizedClone(clone: unknown): boolean {
+  return (clone as {[SYNTHESIZED_CLONE]?: true})[SYNTHESIZED_CLONE] === true;
+}
+
 /**
  * Give a concrete node class the statics it did not define for itself:
  * `getType`, `clone`, `importJSON` and `importDOM`, each derived from what its
@@ -5293,8 +5524,7 @@ function injectSynthesizedStatics(
   isAbstract: boolean,
   ownNodeType: undefined | string,
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>,
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>,
 ): void {
   if (!isAbstract && ownNodeType) {
     if (!hasOwnStaticMethod(klass, 'getType')) {
@@ -5356,6 +5586,9 @@ function injectSynthesizedStatics(
         }
         return node;
       };
+      if (__DEV__) {
+        (klass.clone as {[SYNTHESIZED_CLONE]?: true})[SYNTHESIZED_CLONE] = true;
+      }
     }
     if (!hasOwnStaticMethod(klass, 'importJSON')) {
       if (__DEV__ && IS_UNOPTIMIZED_DEV_BUILD) {
@@ -5684,8 +5917,6 @@ export function* iterStaticNodeConfigChain(
  * The result lets callers expand a base node type to all of its registered
  * subclass types up front, so a subclass instance can be matched by type
  * without a runtime `instanceof`.
- *
- * @experimental
  */
 export function getRegisteredSubtypeMap(
   nodes: Iterable<Klass<LexicalNode>>,

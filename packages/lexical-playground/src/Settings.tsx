@@ -19,6 +19,8 @@ export default function Settings(): JSX.Element {
     settings: {
       measureTypingPerf,
       isCollab,
+      useCollabY,
+      collabYOffline,
       isRichText,
       hasNestedTables,
       hasFitNestedTables,
@@ -39,6 +41,7 @@ export default function Settings(): JSX.Element {
       isCodeHighlighted,
       isCodeShiki,
       isShadowDOM,
+      listItemBlocks,
     },
   } = useSettings();
   const [showSettings, setShowSettings] = useState(false);
@@ -68,6 +71,18 @@ export default function Settings(): JSX.Element {
               }}
               checked={isCollab}
               text="Collaboration"
+            />
+          )}
+          {isRichText && isCollab && useCollabY && (
+            <Switch
+              onClick={() => {
+                // Read when the editor is built: reload with the new value.
+                const url = new URL(window.location.href);
+                url.searchParams.set('collabYOffline', String(!collabYOffline));
+                window.location.href = url.toString();
+              }}
+              checked={collabYOffline}
+              text="Collab Y Offline"
             />
           )}
           {isDevPlayground && (
@@ -222,6 +237,14 @@ export default function Settings(): JSX.Element {
             }}
             checked={isCodeShiki}
             text="Use Shiki for Code Highlighting"
+          />
+
+          <Switch
+            onClick={() => {
+              setOption('listItemBlocks', !listItemBlocks);
+            }}
+            checked={listItemBlocks}
+            text="List Items Hold Blocks"
           />
 
           <Switch

@@ -17,11 +17,13 @@ import type {
 } from './LexicalEditor';
 import type {EditorState} from './LexicalEditorState';
 import type {
+  ChildTextIndex,
   LexicalNode,
   LexicalPrivateDOM,
   NodeKey,
   NodeMap,
 } from './LexicalNode';
+import type {TextNode} from './nodes/LexicalTextNode';
 
 import invariant from '@lexical/internal/invariant';
 
@@ -220,6 +222,60 @@ function $setCachedTextSize(node: LexicalNode): void {
 const MIN_FAST_PATH_CHILDREN = 4;
 
 /**
+ * Minimum children count for a parent to keep a `ChildTextIndex`. Below it
+ * the walk over the children is cheap and the index is not worth its upkeep.
+ */
+const MIN_INDEXED_CHILDREN = 64;
+
+function $childTextIndexOf(
+  positions: Map<NodeKey, number>,
+  shares: string[],
+): ChildTextIndex {
+  const size = shares.length;
+  let leaves = 1;
+  while (leaves < size) {
+    leaves *= 2;
+  }
+  const texts: string[] = new Array(2 * leaves).fill('');
+  for (let i = 0; i < size; i++) {
+    texts[leaves + i] = shares[i];
+  }
+  for (let i = leaves - 1; i >= 1; i--) {
+    texts[i] = texts[2 * i] + texts[2 * i + 1];
+  }
+  return {leaves, positions, size, texts};
+}
+
+function $setChildText(
+  index: ChildTextIndex,
+  position: number,
+  text: string,
+): void {
+  const texts = index.texts;
+  let i = index.leaves + position;
+  if (texts[i] === text) {
+    return;
+  }
+  texts[i] = text;
+  for (i >>= 1; i >= 1; i >>= 1) {
+    texts[i] = texts[2 * i] + texts[2 * i + 1];
+  }
+}
+
+function $canIndexChildText(
+  nextElement: ElementNode,
+  cacheDom: HTMLElement & LexicalPrivateDOM,
+): boolean {
+  // The index covers the child-only text, so a slot host (whose cache folds
+  // its slots' text in front) and an element with its own text keep none.
+  return (
+    !$hasCustomTextContent(nextElement) &&
+    !cacheDom.__lexicalSlotTextLength &&
+    $readSlots(nextElement).size === 0
+  );
+}
+
+/**
  * @internal
  *
  * Bench-only escape hatch. When `skipChildrenFastPath` is true the children
@@ -314,7 +370,7 @@ let activePrevEditorState: EditorState;
 let activeNextNodeMap: NodeMap;
 let activePrevKeyToDOMMap: Map<NodeKey, HTMLElement & LexicalPrivateDOM>;
 let activeDirtyChildrenByParent: Map<NodeKey, Set<NodeKey>>;
-// @experimental named-slots. The previous slot container of each slot value
+// The previous slot container of each slot value
 // whose DOM this reconciliation has moved (see $createNode), recorded before
 // the move: once the DOM is moved, its parentElement no longer names the
 // container (see $slotContainerForKey).
@@ -490,7 +546,7 @@ function $setElementDirection(dom: HTMLElement, node: ElementNode): void {
   }
 }
 
-// @experimental named-slots. Slots are a separate channel from the
+// Slots are a separate channel from the
 // linked-list children: each slot subtree renders into its own
 // non-keyed container, and its text is concatenated with no separator to
 // match `ElementNode.getTextContent`. Containers are synchronous hidden
@@ -505,7 +561,7 @@ function $setElementDirection(dom: HTMLElement, node: ElementNode): void {
 // reconciles normally.
 // Leaves `subTreeTextContent` unchanged (restored on exit); the caller folds
 // the returned text in slots-first.
-// @experimental named-slots. Build a hidden slot placeholder element (DOM only,
+// Build a hidden slot placeholder element (DOM only,
 // no Lexical state), shared by the mount and reconcile paths so the two never
 // drift. The container is left unattached — the caller inserts it (appended on a
 // fresh mount, slots-first on reconcile) — and starts `display: none`, revealed
@@ -571,7 +627,7 @@ function $readSlots(node: LexicalNode): ReadonlyMap<string, NodeKey> {
     : EMPTY_SLOTS;
 }
 
-// @experimental named-slots. Synchronous in-lexical slot attachment: a host
+// Synchronous in-lexical slot attachment: a host
 // with a `$getSlotTargetElement` render-config override has the reconciler
 // attach and reveal the container in the same commit that (re)mounts it —
 // no listener or framework hop. A null target (the default) leaves placement
@@ -596,7 +652,7 @@ function $applySlotTarget(
   }
 }
 
-// @experimental named-slots. A slot value's DOM is mounted directly inside its
+// A slot value's DOM is mounted directly inside its
 // own `[data-lexical-slot]` container, so the container is that DOM's parent.
 // Resolving by the slotted key (rather than scanning the host's direct children
 // by name) survives the container being relocated out of the host — e.g. a
@@ -611,7 +667,7 @@ function $slotContainerForKey(slotKey: NodeKey): HTMLElement | null {
   return slotDom !== undefined ? slotDom.parentElement : null;
 }
 
-// @experimental named-slots. Reconcile mirror of `$mountSlotChildren`.
+// Reconcile mirror of `$mountSlotChildren`.
 // Slot containers already sit slots-first in the host DOM from the create
 // path, so reconciling each in place keeps DOM order. Same name + key →
 // reconcile in place; same name + new key → destroy old subtree, mount the
@@ -795,7 +851,7 @@ function $createNode(key: NodeKey, slot: DOMSlot | null): HTMLElement {
     if (indent !== 0) {
       setElementIndent(dom, indent);
     }
-    // @experimental named-slots. Slots render slots-first, ahead of the
+    // Slots render slots-first, ahead of the
     // linked-list children, each into its own container nested in the
     // host DOM. Their text folds into the host's cache ahead of the
     // child text to match `ElementNode.getTextContent`. The slots'
@@ -866,7 +922,7 @@ function $createNode(key: NodeKey, slot: DOMSlot | null): HTMLElement {
       }
       // Decorators are always non editable
       dom.contentEditable = 'false';
-      // @experimental named-slots. A decorator can host editable slots; each
+      // A decorator can host editable slots; each
       // mounts into its own detached contentEditable container that the
       // lexical-react component relocates into the decorate() chrome. The slot
       // text is already folded into `text` by getTextContent
@@ -1356,7 +1412,7 @@ function $tryReconcileSuffixWithSizeDelta(
       newSuffix += DOUBLE_LINE_BREAK;
     }
   }
-  // @experimental named-slots. `cachedParentText` holds the host's combined
+  // `cachedParentText` holds the host's combined
   // cache (slot text folded slots-first ahead of the child text). The suffix
   // we just rebuilt is child-only, so strip the slot prefix to recover the
   // child-only cache before splicing, and write child-only here — the slot
@@ -1421,7 +1477,9 @@ function $resolveSuffixPathFormat(
         // the prev cycle's value is still correct.
         subTreeTextFormat = textNode.getFormat();
         subTreeTextStyle = textNode.getStyle();
-        // Cache key is unchanged this cycle.
+        // The prefix's first text is the parent's, for the elements above
+        // it too. Cache key is unchanged this cycle.
+        subTreeFirstTextKey = cachedFirstTextKey;
         return;
       }
     }
@@ -1433,6 +1491,135 @@ function $resolveSuffixPathFormat(
   // first text descendant, recorded by the recursive suffix-child walks
   // into `subTreeFirstTextKey`.
   dom.__lexicalFirstTextKey = subTreeFirstTextKey;
+}
+
+// Reconciles a contiguous run of dirty children anywhere in a parent whose
+// keys and order did not change (the same gate as the same-size suffix path)
+// and puts the run's text into the parent's cached text through the
+// `ChildTextIndex`: O(run * log children), where the walk below steps over
+// every child, and with no copy of the parent's whole text (a slice of it
+// would copy it). It leaves the parent's first text, and the format and style
+// taken from it, as the walk would: the children before the one that held
+// the first text (the holder) hold none, so the first text is still the
+// holder's when the run comes after the holder, the run's own when it has
+// one, and else the holder's again. Returns false, before touching anything,
+// when the dirty children are not one run or the caches it reads are not
+// current (a holder whose first text left the parent).
+function $tryReconcileIndexedRun(
+  nextElement: ElementNode,
+  dom: HTMLElement,
+  cacheDom: HTMLElement & LexicalPrivateDOM,
+  dirtyChildren: Set<NodeKey>,
+  index: ChildTextIndex,
+): boolean {
+  const childrenSize = nextElement.__size;
+  if (index.size !== childrenSize) {
+    return false;
+  }
+  let start = childrenSize;
+  let end = -1;
+  let startKey: NodeKey | null = null;
+  for (const key of dirtyChildren) {
+    const position = index.positions.get(key);
+    if (position === undefined) {
+      return false;
+    }
+    if (position < start) {
+      start = position;
+      startKey = key;
+    }
+    if (position > end) {
+      end = position;
+    }
+  }
+  if (startKey === null || end - start + 1 !== dirtyChildren.size) {
+    return false;
+  }
+  const cachedFirstTextKey = cacheDom.__lexicalFirstTextKey;
+  if (cachedFirstTextKey === undefined) {
+    return false;
+  }
+  // The position of the child that held the parent's first text (null: the
+  // parent held no text), and that text when the holder is not in the run.
+  let holder: number | null = null;
+  let holderText: TextNode | null = null;
+  if (cachedFirstTextKey !== null) {
+    const parentKey = nextElement.__key;
+    let ancestor: NodeKey | null = cachedFirstTextKey;
+    while (ancestor !== null) {
+      const node = activeNextNodeMap.get(ancestor);
+      if (node === undefined) {
+        return false;
+      }
+      if (node.__parent === parentKey) {
+        break;
+      }
+      ancestor = node.__parent;
+    }
+    const position =
+      ancestor === null ? undefined : index.positions.get(ancestor);
+    if (position === undefined) {
+      return false;
+    }
+    holder = position;
+    if (holder < start || holder > end) {
+      const text = activeNextNodeMap.get(cachedFirstTextKey);
+      if (!$isTextNode(text)) {
+        return false;
+      }
+      holderText = text;
+    }
+  }
+  let cur: NodeKey | null = startKey;
+  for (let i = start; i <= end; i++) {
+    const node: LexicalNode | undefined =
+      cur === null ? undefined : activeNextNodeMap.get(cur);
+    invariant(
+      node !== undefined && cur !== null,
+      'reconcileChildren indexed run: missing child at position %s',
+      String(i),
+    );
+    const saved = $beginCaptureGuard();
+    $reconcileNode(cur, dom);
+    if ($isTextNode(node) && subTreeTextFormat === null) {
+      subTreeTextFormat = node.getFormat();
+      subTreeTextStyle = node.getStyle();
+      subTreeFirstTextKey = node.__key;
+    }
+    $endCaptureGuard(saved);
+    let text: string;
+    if ($isElementNode(node)) {
+      // The keyed DOM, not the prev snapshot: `$reconcileNode` may have
+      // replaced the child's DOM (see the same-size suffix path).
+      const childKeyedDom = activeEditor._keyToDOMMap.get(cur);
+      const cached = childKeyedDom && childKeyedDom.__lexicalTextContent;
+      invariant(
+        typeof cached === 'string',
+        'reconcileChildren indexed run: missing __lexicalTextContent on child of type %s after reconcile',
+        node.getType(),
+      );
+      text = cached;
+      if (i < childrenSize - 1 && !node.isInline()) {
+        text += DOUBLE_LINE_BREAK;
+      }
+    } else {
+      text = node.getTextContent();
+    }
+    $setChildText(index, i, text);
+    cur = node.__next;
+  }
+  cacheDom.__lexicalTextContent = index.texts[1];
+  if (
+    holderText !== null &&
+    holder !== null &&
+    (holder < start || subTreeFirstTextKey === null)
+  ) {
+    subTreeTextFormat = holderText.getFormat();
+    subTreeTextStyle = holderText.getStyle();
+    subTreeFirstTextKey = holderText.__key;
+  }
+  cacheDom.__lexicalFirstTextKey = subTreeFirstTextKey;
+  return true;
 }
 
 function $reconcileChildren(
@@ -1457,6 +1644,10 @@ function $reconcileChildren(
     '$reconcileChildren: Element with key %s missing from keyToDOMMap',
     nextElement.__key,
   );
+  // Valid only for the cached text written with it: each path below that
+  // writes the cache whole keeps it, or makes it again.
+  const childTextIndex = cacheDom.__lexicalChildTextIndex;
+  cacheDom.__lexicalChildTextIndex = undefined;
 
   const sizeDelta = nextChildrenSize - prevChildrenSize;
   if (
@@ -1496,6 +1687,25 @@ function $reconcileChildren(
     // — is unaffected.
     const cachedParentText = cacheDom.__lexicalTextContent;
     const dirtyChildren = activeDirtyChildrenByParent.get(prevElement.__key);
+    if (
+      sizeDelta === 0 &&
+      childTextIndex !== undefined &&
+      cachedParentText === childTextIndex.texts[1] &&
+      dirtyChildren !== undefined &&
+      $canIndexChildText(nextElement, cacheDom) &&
+      $tryReconcileIndexedRun(
+        nextElement,
+        dom,
+        cacheDom,
+        dirtyChildren,
+        childTextIndex,
+      )
+    ) {
+      cacheDom.__lexicalChildTextIndex = childTextIndex;
+      const newCachedText = cacheDom.__lexicalTextContent;
+      subTreeTextContent = previousSubTreeTextContent + newCachedText;
+      return;
+    }
     if (
       !treatAllNodesAsDirty &&
       // Custom element text need not be a concatenation of child text.
@@ -1571,7 +1781,7 @@ function $reconcileChildren(
             i++;
           }
 
-          // @experimental named-slots. Strip the slot prefix to recover the
+          // Strip the slot prefix to recover the
           // child-only cache, splice the child suffix, and write child-only —
           // the slot fold in `$reconcileNode` re-prepends the slot text.
           // `slotLen` is `0` for non-slot hosts (slice is a no-op), so their
@@ -1624,7 +1834,16 @@ function $reconcileChildren(
     if (sizeDelta === 0) {
       let nodeKey: NodeKey | null = prevElement.__first;
       let i = 0;
+      const indexed =
+        nextChildrenSize >= MIN_INDEXED_CHILDREN &&
+        $canIndexChildText(nextElement, cacheDom);
+      const positions: Map<NodeKey, number> | null = indexed ? new Map() : null;
+      const shares: string[] | null = indexed ? [] : null;
       while (nodeKey !== null) {
+        if (shares !== null) {
+          // Each child's share on its own; the index joins them below.
+          subTreeTextContent = '';
+        }
         const node = activeNextNodeMap.get(nodeKey);
         if (node === undefined) {
           break;
@@ -1673,8 +1892,23 @@ function $reconcileChildren(
           subTreeTextContent += DOUBLE_LINE_BREAK;
         }
         $endCaptureGuard(saved);
+        if (positions !== null && shares !== null) {
+          positions.set(nodeKey, i);
+          shares.push(subTreeTextContent);
+        }
         nodeKey = node.__next;
         i++;
+      }
+      if (positions !== null && shares !== null) {
+        if (i === nextChildrenSize) {
+          // The children's text, as the tree that the next change to a
+          // child updates.
+          const index = $childTextIndexOf(positions, shares);
+          cacheDom.__lexicalChildTextIndex = index;
+          subTreeTextContent = index.texts[1];
+        } else {
+          subTreeTextContent = shares.join('');
+        }
       }
       cacheDom.__lexicalTextContent = subTreeTextContent;
       cacheDom.__lexicalFirstTextKey = subTreeFirstTextKey;
@@ -1893,7 +2127,7 @@ function $reconcileNode(
     if (treatAllNodesAsDirty || nextFormat !== prevNode.__format) {
       setElementFormat(dom, nextFormat);
     }
-    // @experimental named-slots reconcile. Slot edits dirty the host
+    // Slot edits dirty the host
     // through __slotHost propagation, so a clean host means its slots are
     // unchanged and the cache already holds their text — only diff when
     // dirty and the node has (or had) slots. Returns the slot text to fold
@@ -2003,7 +2237,7 @@ function $reconcileNode(
       if (decorator !== null) {
         reconcileDecorator(key, decorator);
       }
-      // @experimental named-slots. Mirror the element-host slot reconcile for
+      // Mirror the element-host slot reconcile for
       // decorator hosts (including its isDirty gate: a clean host means its
       // slots are unchanged). Slot text is already folded into `text` by
       // getTextContent, so this is render-only ($reconcileSlotChildren

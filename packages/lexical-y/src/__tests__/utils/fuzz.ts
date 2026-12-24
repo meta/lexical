@@ -666,6 +666,13 @@ function $setComment(node: LexicalNode, i: number, on: boolean): void {
  * other ids and write the initial content once more.
  */
 function registerCommentState(editor: LexicalEditor): void {
+  // The root's NodeState (see $rootStateOp), registered the same way.
+  const rootShared = editor._nodes.get('root')!.sharedNodeState;
+  for (const config of [rootTitleState, rootTagsState]) {
+    if (!rootShared.sharedConfigMap.has(config.key)) {
+      rootShared.sharedConfigMap.set(config.key, config);
+    }
+  }
   if (COMMENTS_AS_KEYS) {
     return;
   }
@@ -673,6 +680,45 @@ function registerCommentState(editor: LexicalEditor): void {
   if (!sharedConfigMap.has(commentSetState.key)) {
     sharedConfigMap.set(commentSetState.key, commentSetState);
   }
+}
+
+// Root NodeState (D142): a scalar and a set-valued state on the root. In
+// the update of an op (any kind but undo and redo), with probability
+// FUZZ_ROOT_STATE (default 0.15), drawn from the op's own randomness so
+// that the scripts stay the same: the change joins that op's update (and
+// its undo step).
+const rootTitleState = createState('fuzz_root_title', {
+  parse: (v: unknown) => (typeof v === 'string' ? v : ''),
+});
+const rootTagsState = createState('fuzz_root_tags', {
+  parse: arraySetValue(stringValue()),
+});
+const ROOT_STATE_RATE = Number(process.env.FUZZ_ROOT_STATE ?? 0.15);
+
+function $rootStateOp(op: Op): string | null {
+  const frac = (x: number) => x - Math.floor(x);
+  if (frac(op.r[5] * 7919) >= ROOT_STATE_RATE) {
+    return null;
+  }
+  const root = $getRoot();
+  const which = frac(op.r[4] * 104729);
+  const member = `m${Math.floor(frac(op.r[3] * 7907) * 4)}`;
+  if (which < 0.35) {
+    $setState(root, rootTitleState, `t${op.id}`);
+    return `root title t${op.id}`;
+  }
+  if (which < 0.5) {
+    $setState(root, rootTitleState, '');
+    return 'root title cleared';
+  }
+  if (which < 0.8) {
+    $setState(root, rootTagsState, prev =>
+      prev.includes(member) ? prev : [...prev, member],
+    );
+    return `root tag +${member}`;
+  }
+  $setState(root, rootTagsState, prev => prev.filter(m => m !== member));
+  return `root tag -${member}`;
 }
 const URLS = ['https://a.x', 'https://b.x', 'https://c.x'];
 const LIST_TYPES: ListType[] = ['bullet', 'number', 'check'];
@@ -1238,6 +1284,7 @@ function runOp(world: World, round: number, op: Op) {
     world,
   };
   let desc: string | null = null;
+  let rootDesc: string | null = null;
   peer.side.stopCapturing();
   try {
     if (op.k === 'undo' || op.k === 'redo') {
@@ -1254,6 +1301,7 @@ function runOp(world: World, round: number, op: Op) {
       peer.editor.update(
         () => {
           desc = $op(ctx);
+          rootDesc = $rootStateOp(op);
         },
         {discrete: true},
       );
@@ -1308,7 +1356,10 @@ function runOp(world: World, round: number, op: Op) {
   if (desc !== null && REMOVAL_KINDS.has(op.k)) {
     world.removals.push({k: op.k, peer: op.p, round});
   }
-  world.log(`[r${round}] ${name} #${op.id} ${desc ?? `(${op.k} n/a)`}`);
+  world.log(
+    `[r${round}] ${name} #${op.id} ${desc ?? `(${op.k} n/a)`}` +
+      (rootDesc === null ? '' : `; ${rootDesc}`),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -1440,36 +1491,46 @@ function diffKey(d: string | null): string {
   return `${tail}.${field}`;
 }
 
-function normJson(p: FPeer): string {
-  return JSON.stringify(stripLimits(JSON.parse(p.json())));
-}
-
 function checkPeers(world: World, phase: string) {
-  const [a] = world.peers;
-  const raw = a.json();
-  for (const p of world.peers.slice(1)) {
-    if (p.json() !== raw && normJson(p) === normJson(a)) {
+  // Take one snapshot per peer at this checkpoint. Most checkpoints already
+  // match byte for byte, so only normalize field order and documented limits
+  // when the raw snapshots differ.
+  const snapshots = world.peers.map(peer => ({peer, raw: peer.json()}));
+  const [{peer: a, raw}] = snapshots;
+  if (snapshots.every(snapshot => snapshot.raw === raw)) {
+    return true;
+  }
+  const normalized = snapshots.map(snapshot =>
+    JSON.stringify(stripLimits(JSON.parse(snapshot.raw))),
+  );
+  const [ja] = normalized;
+  for (let i = 1; i < snapshots.length; i++) {
+    const {raw: other} = snapshots[i];
+    const jp = normalized[i];
+    if (other !== raw && jp === ja) {
       const sorted = (x: string) =>
         JSON.stringify(stripLimits(JSON.parse(x), false));
-      if (sorted(raw) === sorted(p.json())) {
+      if (sorted(raw) === sorted(other)) {
         world.fail('nit:json-key-order', `${a.describe()}`);
       } else {
         world.fail(
           'limit:group-textFormat/textStyle',
-          String(jsonDiff(JSON.parse(raw), JSON.parse(p.json()))),
+          String(jsonDiff(JSON.parse(raw), JSON.parse(other))),
         );
       }
     }
   }
-  const ja = normJson(a);
-  for (const p of world.peers.slice(1)) {
-    if (normJson(p) !== ja) {
+  for (let i = 1; i < snapshots.length; i++) {
+    const {peer: p} = snapshots[i];
+    const jp = normalized[i];
+    if (jp !== ja) {
       const sva = a.Y.encodeStateVector(a.doc as never).toString();
       const svp = p.Y.encodeStateVector(p.doc as never).toString();
-      const dk = diffKey(jsonDiff(JSON.parse(ja), JSON.parse(normJson(p))));
+      const difference = jsonDiff(JSON.parse(ja), JSON.parse(jp));
+      const dk = diffKey(difference);
       world.fail(
         `diverge${phase === 'final' ? '' : '-mid'}${sva === svp ? '' : '(yjs-sv-differs)'}:${dk}`,
-        `${jsonDiff(JSON.parse(ja), JSON.parse(normJson(p)))}\n${a.name}: ${a.describe()}\n${p.name}: ${p.describe()}`,
+        `${difference}\n${a.name}: ${a.describe()}\n${p.name}: ${p.describe()}`,
       );
       return false;
     }
@@ -1562,16 +1623,22 @@ function checkFinal(world: World) {
   for (const w of fresh.warnings) {
     world.fail('fresh-warn:' + norm(w), w);
   }
-  if (normJson(fresh) !== normJson(a)) {
-    const dk = diffKey(
-      jsonDiff(JSON.parse(normJson(a)), JSON.parse(normJson(fresh))),
-    );
-    world.fail(
-      (converged ? 'fresh-mismatch:' : 'fresh-mismatch(diverged):') + dk,
-      `${jsonDiff(JSON.parse(normJson(a)), JSON.parse(normJson(fresh)))}\npeer: ${a.describe()}\nfresh: ${fresh.describe()}`,
-    );
+  const raw = a.json();
+  const state = JSON.parse(raw);
+  const freshRaw = fresh.json();
+  if (freshRaw !== raw) {
+    const expected = stripLimits(state);
+    const actual = stripLimits(JSON.parse(freshRaw));
+    if (JSON.stringify(expected) !== JSON.stringify(actual)) {
+      const difference = jsonDiff(expected, actual);
+      world.fail(
+        (converged ? 'fresh-mismatch:' : 'fresh-mismatch(diverged):') +
+          diffKey(difference),
+        `${difference}\npeer: ${a.describe()}\nfresh: ${fresh.describe()}`,
+      );
+    }
   }
-  for (const s of canonical(JSON.parse(a.json()))) {
+  for (const s of canonical(state)) {
     world.fail('shape:' + s, a.describe());
   }
   const {counts, frags} = a.editor.getEditorState().read($tokensOf);
@@ -1638,6 +1705,8 @@ export type RunResult = {
   trace?: string[];
   metrics: World['metrics'];
   layout: Layout;
+  /** Each peer's final state, when asked for (see runScript). */
+  states?: Uint8Array[];
 };
 
 function $init(seed: number) {
@@ -1668,7 +1737,12 @@ function $init(seed: number) {
   );
 }
 
-export function runScript(script: Script, trace = false): RunResult {
+export function runScript(
+  script: Script,
+  trace = false,
+  /** Return each peer's final state too (`states`). */
+  withStates = false,
+): RunResult {
   const t0 = performance.now();
   const world = new World();
   if (trace) {
@@ -1758,6 +1832,9 @@ export function runScript(script: Script, trace = false): RunResult {
     nodes,
     ops,
     seed: script.seed,
+    states: withStates
+      ? world.peers.map(p => p.Y.encodeStateAsUpdate(p.doc as never))
+      : undefined,
     textLen,
     trace: world.trace ?? undefined,
   };

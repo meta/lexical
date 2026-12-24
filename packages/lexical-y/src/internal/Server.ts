@@ -23,13 +23,13 @@ import {
   type YLayoutMigration,
   type YMigrationReceipt,
 } from '../migrate';
-import {type ClientIDRange} from './ClientID';
 import {DEFAULT_ROOT_NAME, MIN_LAYOUT, SCHEMA_PREFIX} from './constants';
 import {
   epochRecordOf,
   existingRoot,
   layoutRecordOf,
   readRequirements,
+  rootHoldsContent,
   SUPPORTED_FEATURES,
 } from './Layouts';
 import {integrateHeldBehindGaps} from './LoadFully';
@@ -105,7 +105,6 @@ export interface YPrepareRoomOptions {
   readonly gc?: boolean;
   /** The target (default MIN_LAYOUT: only roots below the floor migrate). */
   readonly to?: number;
-  readonly clientIDRange?: ClientIDRange;
   readonly clientID?: (input: {
     readonly root: string;
     readonly step: string;
@@ -114,33 +113,55 @@ export interface YPrepareRoomOptions {
   }) => number;
 }
 
-/** @experimental What prepareYRoom returns. */
-export interface YPreparedRoom {
-  /** Whether the state was migrated (store the result) or not (store nothing). */
-  readonly changed: boolean;
-  /** The state to serve: the stored bytes themselves when nothing changed. */
-  readonly state: Uint8Array;
-  /** Its generation (see getYGeneration). */
-  readonly generation: string;
-  /**
-   * When changed: the stored state and its generation, to keep as the
-   * immutable base of that generation (`bases[generation] = state`).
-   */
-  readonly base: {
-    readonly generation: string;
-    readonly state: Uint8Array;
-  } | null;
-  /** Pending material split out of the stored state, for a `pending` record. */
-  readonly pending: Uint8Array | null;
-  readonly receipt: YMigrationReceipt;
-}
+/**
+ * @experimental What prepareYRoom returns: a union on `changed`, so what to
+ * store is reached only after narrowing on it, as one object (`write`)
+ * stored in one transaction.
+ */
+export type YPreparedRoom =
+  | {
+      /** Nothing was migrated: store nothing, serve `state`. */
+      readonly changed: false;
+      /** The state to serve: the stored bytes themselves. */
+      readonly state: Uint8Array;
+      /** Its generation (see getYGeneration). */
+      readonly generation: string;
+      readonly receipt: YMigrationReceipt;
+    }
+  | {
+      /** The state was migrated: store all of `write`, atomically. */
+      readonly changed: true;
+      readonly write: {
+        /** The migrated state, to store and serve. */
+        readonly state: Uint8Array;
+        /** Its generation (see getYGeneration). */
+        readonly generation: string;
+        /**
+         * The stored state and its generation, to keep as the immutable
+         * base of that generation (`bases[generation] = state`).
+         */
+        readonly base: {
+          readonly generation: string;
+          readonly state: Uint8Array;
+        };
+        /**
+         * Pending material split out of the stored state (null when there
+         * was none): store it as a `pending` record
+         * ({@link createYQuarantineRecord}), or the edits it holds are lost
+         * once the base is pruned.
+         */
+        readonly pending: Uint8Array | null;
+      };
+      readonly receipt: YMigrationReceipt;
+    };
 
 /**
  * @experimental The load-time migration of a stored document, minus
  * storage (y-server.md "Migrating stored documents", steps 2 to 4): run it
- * behind the room's barrier with every session out, then store `{state,
- * generation}`, `bases[base.generation] = base.state` and a `pending`
- * record, atomically, compare-and-set on the version read. Throws a
+ * behind the room's barrier with every session out, then, when `changed`,
+ * store all of `write` atomically (`{state, generation}`,
+ * `bases[base.generation] = base.state` and, when `pending` is not null, a
+ * `pending` record), compare-and-set on the version read. Throws a
  * YMigrationError when a root is refused or a check fails: store nothing,
  * leave the room stuck (it applies nothing) and alert.
  */
@@ -152,8 +173,9 @@ export function prepareYRoom(
   const gc = options.gc ?? true;
   const result = migrateYState(stored, options.steps ?? PUBLISHED_STEPS, {
     clientID: options.clientID,
-    clientIDRange: options.clientIDRange,
     gc,
+    // The authority's store path: the material is returned, always.
+    pending: 'return',
     roots,
     to: options.to ?? MIN_LAYOUT,
   });
@@ -167,21 +189,22 @@ export function prepareYRoom(
   };
   if (!result.receipt.changed) {
     return {
-      base: null,
       changed: false,
       generation: generation(stored),
-      pending: null,
       receipt: result.receipt,
       state: stored,
     };
   }
+  const state = result.split ? result.integrated : result.state;
   return {
-    base: {generation: generation(stored), state: stored},
     changed: true,
-    generation: generation(result.state),
-    pending: result.pending,
     receipt: result.receipt,
-    state: result.state,
+    write: {
+      base: {generation: generation(stored), state: stored},
+      generation: generation(state),
+      pending: result.split ? result.pending : null,
+      state,
+    },
   };
 }
 
@@ -244,7 +267,8 @@ export interface YRoomDescription {
   readonly seedContract: number;
   /**
    * The features the served roots require (`lexical-y-require:<feature>`
-   * set to true), sorted by code units, each once. A client must present
+   * set to true) and those describeYRoom was given, sorted by code units,
+   * each once. A client must present
    * every one of them (see checkYSession). A malformed requirement makes
    * its root unreadable instead.
    */
@@ -265,22 +289,27 @@ export function describeYRoom(
     /** The SEED_LAYOUT the room's incarnation was issued under. */
     readonly seedContract: number;
     readonly roots?: readonly string[];
+    /**
+     * Features the room needs beyond what its roots record: those of the
+     * content it is to be seeded with, which a never-seeded room records
+     * nowhere yet. A client without one would seed that content another
+     * way, and two different seeds do not merge: the content shows twice.
+     */
+    readonly requires?: readonly string[];
   },
 ): YRoomDescription {
   const roots = options.roots ?? [DEFAULT_ROOT_NAME];
   let layouts: [number, number] | null = null;
   const unreadable: string[] = [];
-  const requires = new Set<string>();
+  const requires = new Set<string>(options.requires);
   let hasMigration = false;
   let pristine = true;
   for (const name of [...roots].sort()) {
     const root = existingRoot(doc, name);
     // Live content only, as the runner reads a root: a root whose items and
-    // attributes were all deleted holds nothing to serve.
-    if (
-      root === null ||
-      (root.length === 0 && Object.keys(root.getAttrs()).length === 0)
-    ) {
+    // attributes were all deleted holds nothing to serve, nor does one that
+    // holds only root NodeState (D142).
+    if (root === null || !rootHoldsContent(root)) {
       continue;
     }
     pristine = false;
@@ -1481,7 +1510,7 @@ function holdsRange(
   clock: number,
   length: number,
 ): boolean {
-  for (let k = clock; k < clock + length; ) {
+  for (let k = clock; k < clock + length;) {
     const s = structAt(doc, client, k);
     if (s === null) {
       return false;

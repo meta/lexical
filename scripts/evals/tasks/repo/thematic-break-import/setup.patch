@@ -1,0 +1,117 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bb3a1ae55..8f6c12b4e 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -1233,7 +1233,6 @@ This file also ships in the `lexical` package as
+ - [lexical-list] Bug Fix: Write `li.value` only where the browser's count differs, so Enter near the top of a long list is not quadratic ([#9958](https://github.com/meta/lexical/pull/9958)) Emily Horsman
+ - [lexical-playground] Bug Fix: Safe clipboard permission query in ContextMenuPlugin ([#9910](https://github.com/meta/lexical/pull/9910)) Vishal Raj
+ - [lexical-a11y] Bug Fix: Match a roving item by its composed focus target ([#9416](https://github.com/meta/lexical/pull/9416)) Aashish Mahato
+-- [lexical-playground] Bug Fix: recognize spaced and longer thematic breaks ([#9786](https://github.com/meta/lexical/pull/9786)) Tarun Raj Gaur
+ - [lexical-react] Bug Fix: Route the time-travel read-only toggle through setEditable ([#9417](https://github.com/meta/lexical/pull/9417)) Aashish Mahato
+ - [lexical-react][lexical-playground] Bug Fix: DraggableBlockPlugin drops in the wrong position when the window is scrolled ([#9959](https://github.com/meta/lexical/pull/9959)) Vishisht Maroria
+ - [lexical-website] Documentation Update: Add NodeState application identity example ([#9174](https://github.com/meta/lexical/pull/9174)) McKade Picken
+diff --git a/packages/lexical-playground/__tests__/unit/MarkdownTransformers.test.ts b/packages/lexical-playground/__tests__/unit/MarkdownTransformers.test.ts
+index f1ef49b29..5328e9b87 100644
+--- a/packages/lexical-playground/__tests__/unit/MarkdownTransformers.test.ts
++++ b/packages/lexical-playground/__tests__/unit/MarkdownTransformers.test.ts
+@@ -8,12 +8,7 @@
+ 
+ // @vitest-environment node
+ 
+-import {
+-  $isHorizontalRuleNode,
+-  buildEditorFromExtensions,
+-  HorizontalRuleNode,
+-} from '@lexical/extension';
+-import {$isListNode, ListItemNode, ListNode} from '@lexical/list';
++import {buildEditorFromExtensions} from '@lexical/extension';
+ import {
+   $convertFromMarkdownString,
+   $convertToMarkdownString,
+@@ -43,73 +38,8 @@ import {
+   BLOCK_EQUATION,
+   EQUATION,
+   IMAGE,
+-  PLAYGROUND_TRANSFORMERS,
+ } from '../../src/plugins/MarkdownTransformers';
+ 
+-describe('playground HR markdown transformer', () => {
+-  it.each([
+-    '---',
+-    '***',
+-    '___',
+-    '----',
+-    '*****',
+-    '______',
+-    '- - -',
+-    '* * *',
+-    '_ _ _',
+-    '   -  -  -  -   ',
+-    '*\t*\t*\t',
+-  ])('imports %j as a horizontal rule before list transformers', markdown => {
+-    const editor = createEditor({
+-      nodes: [HorizontalRuleNode, ListNode, ListItemNode],
+-    });
+-
+-    editor.update(
+-      () => $convertFromMarkdownString(markdown, PLAYGROUND_TRANSFORMERS),
+-      {discrete: true},
+-    );
+-
+-    editor.read(() => {
+-      expect($isHorizontalRuleNode($getRoot().getFirstChild())).toBe(true);
+-      expect($convertToMarkdownString(PLAYGROUND_TRANSFORMERS)).toBe('***');
+-    });
+-  });
+-
+-  it.each(['--', '**', '__', '-*-', '_ _ -', '--- text', '    ---'])(
+-    'does not recognize %j as a horizontal rule',
+-    markdown => {
+-      const editor = createEditor({
+-        nodes: [HorizontalRuleNode, ListNode, ListItemNode],
+-      });
+-
+-      editor.update(
+-        () => $convertFromMarkdownString(markdown, PLAYGROUND_TRANSFORMERS),
+-        {discrete: true},
+-      );
+-
+-      editor.read(() => {
+-        expect($isHorizontalRuleNode($getRoot().getFirstChild())).toBe(false);
+-      });
+-    },
+-  );
+-
+-  it('preserves ordinary list items', () => {
+-    const editor = createEditor({
+-      nodes: [HorizontalRuleNode, ListNode, ListItemNode],
+-    });
+-
+-    editor.update(
+-      () => $convertFromMarkdownString('- item', PLAYGROUND_TRANSFORMERS),
+-      {discrete: true},
+-    );
+-
+-    editor.read(() => {
+-      expect($isListNode($getRoot().getFirstChild())).toBe(true);
+-      expect($getRoot().getTextContent()).toBe('item');
+-    });
+-  });
+-});
+-
+ const EQUATION_TRANSFORMERS = [BLOCK_EQUATION, EQUATION];
+ const MarkdownShortcutTestExtension = defineExtension({
+   dependencies: [RichTextExtension],
+diff --git a/packages/lexical-playground/src/plugins/MarkdownTransformers/index.ts b/packages/lexical-playground/src/plugins/MarkdownTransformers/index.ts
+index f4b87fb74..5989639f6 100644
+--- a/packages/lexical-playground/src/plugins/MarkdownTransformers/index.ts
++++ b/packages/lexical-playground/src/plugins/MarkdownTransformers/index.ts
+@@ -58,7 +58,7 @@ export const HR: ElementTransformer = {
+   export: (node: LexicalNode) => {
+     return $isHorizontalRuleNode(node) ? '***' : null;
+   },
+-  regExp: /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/,
++  regExp: /^(---|\*\*\*|___)\s?$/,
+   replace: (parentNode, _1, _2, isImport) => {
+     const line = $createHorizontalRuleNode();
+ 

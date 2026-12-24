@@ -5,7 +5,8 @@ on [Yjs 14](https://github.com/yjs/yjs) (`@y/y`). It is separate from
 `@lexical/yjs` (Yjs 13): the two use different Yjs libraries and document
 layouts, and a document uses one or the other. Entries: `@lexical/y`,
 `@lexical/y/headless`, `@lexical/y/migrate` (with a step per layout,
-`@lexical/y/migrate/<n>to<n+1>`) and `@lexical/y/server`. Every export is
+`@lexical/y/migrate/<n>to<n+1>`), `@lexical/y/offline` and
+`@lexical/y/server`. Every export is
 `@experimental`, and `@y/y` is a release candidate. `@experimental` is not
 an exception to API compatibility: once released, the public API and its types
 change only additively. No export is removed or renamed, and no published
@@ -15,16 +16,76 @@ release may stop reading an older one, and rooms stored in it then open read
 only until their server migrates them (see
 [Layout upgrades](https://lexical.dev/docs/collaboration/y#layout-upgrades)).
 
+## Start here
+
+1. `const doc = createYDoc()`: the shared document, for your provider.
+2. `yCollab({doc, schemaVersion, synced, onStatus})` in the editor's
+   `dependencies` (`createYBinding(editor, {...})` for an editor built
+   without extensions).
+3. Connect your provider, sending `collab.handshake(generation)` before any
+   sync message.
+4. `collab.markSynced()` after its first sync.
+5. `collab.freeze()` when the server says the room moved on (a stale
+   generation): store what it returns before any reload.
+
+```ts
+import {
+  buildEditorFromExtensions,
+  getExtensionDependencyFromEditor,
+} from '@lexical/extension';
+import {RichTextExtension} from '@lexical/rich-text';
+import {
+  createYDoc,
+  Y_DEFAULTS,
+  yCollab,
+  YCollabExtension,
+  type YStatus,
+} from '@lexical/y';
+import {defineExtension} from 'lexical';
+
+// Bump it when you add, remove or change a node class or its fields.
+const SCHEMA_VERSION = 1;
+const showStatus = (status: YStatus) => {
+  // Tell the user when the document is read only, and why (status.cause).
+};
+
+const doc = createYDoc();
+const editor = buildEditorFromExtensions(
+  defineExtension({
+    dependencies: [
+      RichTextExtension,
+      yCollab({
+        doc,
+        history: Y_DEFAULTS.history, // the default
+        onStatus: status => showStatus(status),
+        root: Y_DEFAULTS.root, // the default
+        schemaVersion: SCHEMA_VERSION,
+        synced: false, // markSynced() after the provider's first sync
+      }),
+    ],
+    name: 'app',
+  }),
+);
+const {collab} = getExtensionDependencyFromEditor(
+  editor,
+  YCollabExtension,
+).output;
+// Connect `doc` to a Yjs 14 provider, sending collab.handshake(generation)
+// (null for a client with no local state) first; then, after its first sync:
+collab.markSynced();
+```
+
 ## Install
 
 ```sh
-npm i --save-exact @lexical/y@nightly @lexical/extension@nightly \
-  @lexical/rich-text@nightly lexical@nightly @y/y@14.0.0-rc.29
+npm i --save-exact @lexical/y @lexical/extension @lexical/rich-text lexical \
+  @y/y@$(npm view @lexical/y peerDependencies.@y/y)
 ```
 
 `@y/y` is a peer dependency pinned to the one release candidate this package
-supports: install exactly that version, once. The peer dependency enforces
-the version (`@y/y` exposes none at run time); at run time `createYDoc`,
+supports: install exactly that version, once (the command above asks npm which
+one it is). The peer dependency enforces the version (`@y/y` exposes none at
+run time); at run time `createYDoc`,
 `YBinding` and the headless helpers throw a `YUnsupportedYjsError`
 (`data.supported` names the version) when the `@y/y` the app loaded lacks
 what the binding uses, or the document comes from a second copy. A release
@@ -34,10 +95,11 @@ declarations do not
 type-check on their own (an upstream issue): projects that run `tsc` need
 `skipLibCheck: true`.
 
-Until a Lexical release includes `@lexical/y`, npm's `latest` for it is a
-placeholder: install every Lexical package from the same nightly, in one
-command, as above; once a release includes it, install that release instead.
-Name the version of the `@y/*` packages you add too: the `latest` tags of
+Keep every Lexical package of your app on the same version: install them in
+one command, as above. For something that is not released yet, write
+`@nightly` after the name of every Lexical package in the command, the one
+inside `npm view` included. Name the version of the `@y/*` packages you add
+too: the `latest` tags of
 `@y/websocket` and `@y/protocols` are builds for the earlier `yjs@14.0.0-*`
 prereleases, so npm installs a second copy of Yjs next to `@y/y`. Use the
 release candidates that peer on `@y/y` (`@y/websocket@4.0.0-rc.2`,
@@ -47,48 +109,10 @@ as a relay either (see
 
 ## Usage
 
-```ts
-import {
-  buildEditorFromExtensions,
-  getExtensionDependencyFromEditor,
-} from '@lexical/extension';
-import {RichTextExtension} from '@lexical/rich-text';
-import {
-  createYCollabConfig,
-  createYDoc,
-  YCollabExtension,
-} from '@lexical/y';
-import {defineExtension} from 'lexical';
-
-// Yjs's format cleanup off (createYDoc(stored) for a stored state): the
-// binding takes no other document.
-const doc = createYDoc();
-const editor = buildEditorFromExtensions(
-  defineExtension({
-    dependencies: [
-      RichTextExtension,
-      // Required: the version of your editor's nodes (bump it when you add,
-      // remove or change one), and how documents below MIN_LAYOUT are
-      // upgraded. null: no server migrates this provider's stored
-      // documents, so one below the floor opens read only. An app whose
-      // server migrates passes createYServerLayoutUpgrade() and sends its
-      // handshake.
-      createYCollabConfig({
-        doc,
-        layoutUpgrade: null,
-        schemaVersion: 1,
-      }),
-    ],
-    name: 'app',
-  }),
-);
-const {binding} = getExtensionDependencyFromEditor(
-  editor,
-  YCollabExtension,
-).output;
-// Connect `doc` to any Yjs 14 provider, then after its first sync:
-binding.initialize();
-```
+See [Start here](#start-here). The earlier setup (`createYCollabConfig`,
+which requires `synced` and `onYStatus` too, and `binding.initialize()`)
+keeps working; [the guide](https://lexical.dev/docs/collaboration/y)
+covers both.
 
 ## Documentation
 
@@ -99,6 +123,16 @@ binding.initialize();
   `createYWriter` for who the server's edits are by, and `createYDoc` for a
   relay's copy of a document), and migrating stored documents
   (`@lexical/y/server`).
+- [Offline](https://lexical.dev/docs/collaboration/y#offline-local-persistence-and-edits-that-did-not-sync)
+  (EXPERIMENTAL): `@lexical/y/offline`, a local store for Yjs 14 documents
+  on IndexedDB (`openYOfflineStore`) and the offline session
+  (`attachYOfflineSession`, `recoverYOfflineEdits`, `replayUnsyncedEdits`)
+  with its rollout stages `'off'`, `'persist'` and `'replay'`. A replay
+  takes a required `leftovers`: the blocks it cannot apply are written into
+  the document (`{wrap: wrapLeftoversAsQuote('…')}`) or given to your
+  handler (`{handle}`), never dropped; and a required `autoReplay`
+  (`'replayable'`, `'none'` or `{maxBaseAge}`), so an app chooses whether an
+  old copy is merged by itself.
 - Layout migrations (EXPERIMENTAL): `@lexical/y/migrate` (the runner) and
   one frozen step per layout (`@lexical/y/migrate/1to2`); see
   [Changing the layout and migrating](https://lexical.dev/docs/collaboration/y#changing-the-layout-and-migrating).
@@ -113,10 +147,10 @@ of its own. A relay that cannot import it sets
 `doc.cleanupFormatting = false` on a new `Doc` before it applies updates.
 Otherwise Yjs's format cleanup deletes format items the clients keep, and
 the stored state reads differently from what the clients show. It is also
-slow on layout 3: loading a 20,000-word document takes about 150 ms with the
+slow with paired runs: loading a 20,000-word document takes about 150 ms with the
 cleanup on, against 19 ms with it off. See
 [Servers](https://lexical.dev/docs/collaboration/y#servers) for the other
-requirements (yrs versions, 32-bit client ids).
+requirements (yrs 0.28 or later).
 
 ## Running the long fuzz
 
@@ -155,8 +189,10 @@ change, never a range:
    version, and re-check each changed one in the code that uses it.
 3. Run the equivalence test (`Cursor.test.ts`, the binding's cursor against
    `Y.Node#applyDelta`), the catalog matrix (`src/__tests__/unit/matrix`)
-   and the long fuzz above, then update the version in the install
-   commands here and in the docs (`docs/collaboration/y.md`).
+   and the long fuzz above, then update the versions the text of
+   `docs/collaboration/y.md` names. The install commands here and there ask
+   npm for the `@y/y` version, so they need no change; `lib0` in the relay's
+   command moves when the release that needs it ships.
 
 ## Storage
 
@@ -173,6 +209,17 @@ type records its kind on the root (`k:<type>`); a later client whose class
 derives another kind uses the recorded one when it can, and opens read only
 otherwise.
 
+A block that always holds blocks as a shadow root and declares a `head`
+(`$config`'s `head`, a line class such as `ParagraphNode`) is a `line` too:
+a head line, such as `BlockListItemNode`. Its head's inline content is the
+line's, and each block after the head is a line (or a `b:<type>` node) of the
+same sequence, right after it, that names its item: `owner` on the block is
+the item's name, `headId` on the item's marker, else that marker's Yjs id
+(`<client>:<clock>`). The first such block records
+`lexical-y-require:owned-lines-v1` and `lexical-y-owned-lines:<item type>` on
+the root. How a reader finds a block's
+item is part of the format (DECISIONS.md D149, D150).
+
 ## Wire format
 
 **Private: read it, never write it.** The Yjs content under the binding's
@@ -187,17 +234,17 @@ local transaction of another origin that changes it
 (`RAW_YJS_WRITE_WARNING`).
 
 Each layout adds to the one before and is frozen once released: layout 1
-is the base, layout 2 adds member entries of set-valued NodeState, and
-layout 3 stores format runs as paired runs. This release writes layout 3
-(`MIN_LAYOUT` and `LAYOUT_VERSION`); a document that records only an older
-layout opens read only until its migration (see
-[layout 3](#wire-format-layout-3)).
+is the base, layout 2 adds member entries of set-valued NodeState, layout 3
+stores format runs as paired runs, and layout 4 stores flat NodeState on
+text as paired runs too. This release writes layout 4 (`MIN_LAYOUT` and
+`LAYOUT_VERSION`); a document that records only an older layout opens read
+only until its migration (see [layout 4](#wire-format-layout-4)).
 
 ### Wire format: layout 1
 
 Layout 1 is frozen: these names are stored in documents and do not change.
 A change to any of them is a new layout version, which older clients open
-read only. Move records (#9449) need a later layout.
+read only.
 
 - **Root:** the top-level type `lexical-y` (or the `root` option). Root
   attributes: `lexical-y:<n>` = `true` for each layout version `n` the
@@ -379,12 +426,12 @@ clients keep editing them.
 ### Wire format: layout 3
 
 Layout 3 is layout 2 with paired format runs, and is frozen the same way.
-It is the only layout this release writes: `MIN_LAYOUT`, `LAYOUT_VERSION`
-and `SEED_LAYOUT` are 3. A new document records `lexical-y:1` and
-`lexical-y:3` (and `lexical-y:2` when it holds a member entry) with its
-first content. A document that records only an older layout opens read
-only until the frozen step `@lexical/y/migrate/2to3` (after `1to2` for
-layout 1) rewrites its format runs, in place, keeping every content id.
+The release that wrote it recorded `lexical-y:1` and `lexical-y:3` (and
+`lexical-y:2` when the document held a member entry) with a new document's
+first content. The frozen step `@lexical/y/migrate/2to3` (after `1to2` for
+layout 1) rewrites the format runs of an older document, in place, keeping
+every content id. This release reads layout 3 only to show it (see
+[layout 4](#wire-format-layout-4)).
 
 - **Covered names.** The names whose runs are paired, by stored name: `t`
   and `k` (a text node's type and segment key), `f:<format>`, `p:<field>`
@@ -438,3 +485,121 @@ layout 1) rewrites its format runs, in place, keeping every content id.
   restored copy), before the transaction's update is encoded, so every peer
   receives a correct end. A copy of an end of a reserved shape (see Reading)
   keeps its value as it is.
+
+### Wire format: root NodeState
+
+NodeState on the root node is stored as attributes of the root type, next
+to its records, in every layout: `s:<key>` = the value for each key, and a
+set-valued state (a StateConfig whose parse is `arraySetValue`, or a set the
+reader joined without one) as one entry `s:<key>\u001f<member>` = `true`
+per member, with the member escaping of block NodeState (layout 2's member
+entries). A key that holds U+001F, starts with U+001E or holds a lone
+surrogate (an escaped key) is stored under `s:` U+001E and JSON, which
+writes those characters as ASCII escapes: its whole value under the key's
+JSON (a JSON string), a member of its set under the JSON of
+`[key, member]` (a JSON array) = `true`. The two forms are told apart by
+their JSON type, escaped names hold no U+001F, and member entries are the
+only other names with U+001F in them, so a key never shares a name with a
+set's member, whichever StateConfigs a client knows, sets under escaped
+keys merge by member too, and Yjs (which stores names as UTF-8) keeps
+every key as it is. A name with U+001F in it holding another value than
+`true` (a raw writer's) is read as a key of its own. Values are plain JSON, encoded as
+on a node stored as its own `Y.Node` (a primitive, object or array as is),
+as they are stored: a lone surrogate in a string as U+FFFD and an array
+hole as null (as Yjs stores them), and `-0` as `0` (which most comparisons
+take for 0, so a change between the two would not be written); the editor
+that set such a value reads it back as stored, as for text; a key at its default is absent. They are map values, not paired
+runs: two writes of one key keep one value (Yjs's map rule, the same on
+every client), and writes of different keys or members never touch each
+other. A key whose value is one object (or one JSON string) is one value:
+two collaborators who change different entries of it at once keep one of
+the two objects. Where collaborators edit entries independently, use a
+set-valued state or one key per entry.
+
+- **Writing.** A local update that changes root NodeState sets each
+  changed key (or added member) and deletes each removed one, in the
+  transaction of the rest of that update, so it is one undo step. A key the
+  update did not change is never written, so a value this editor reads but
+  cannot show (a key it does not know, a value of another type, a value
+  that is not plain JSON) stays as stored. An app's edit in the update of a
+  remote change's read is written as this client's change, out of the undo
+  history (D111); while read only, nothing is written and the root reads
+  the stored values again. A seed (`initialize`, `seedYState`) writes the
+  root NodeState right after the content, in the seed's own transaction
+  (one update, admitted once), on the same document the seed is written on
+  (an empty one for a pristine root), or on a copy of the document as it is
+  where the root already holds items under those names or its NodeState
+  changed before the write was admitted, in name order with each value in
+  canonical form (object keys sorted, `-0` as `0`), under a client id
+  hashed from those bytes (names, values, origins). The seed's bytes do not
+  depend on it (they are the bytes a seed without root NodeState stores),
+  so two clients that seed the same content merge it whatever their root
+  NodeState; equal root NodeState is the same items, and different values
+  of one key resolve as two writes of it do. A root that holds only root
+  NodeState (another client's, arrived before its seed) is still pristine
+  to a seed, and on a root that is not pristine the seed's id is hashed
+  from the document's state vector and deletes without the root's `s:`
+  items, so root NodeState that arrives first does not change it, except
+  an overwrite still pending when the root is seeded (see y.md, Limits).
+- **Reading.** A reader takes every `s:` root attribute as the root's
+  NodeState (member entries joined into their sets, keys sorted), on load
+  and when a change touches one, as a remote read. A key it does not know
+  stays unknown NodeState and is kept. Every other root attribute
+  (`lexical-y*` records, `k:` pins, the epoch) is the binding's, never
+  NodeState.
+- **Older releases** (before root NodeState was stored) ignore and keep
+  `s:` root attributes: the root observer of those releases reads only the
+  layout, schema and `k:` keys, so they stay active, show no root
+  NodeState, write none, and the attributes survive their edits and a
+  fresh load (measured on the release before this one). So storing it
+  needs no layout version and no `lexical-y-require` feature. An app whose
+  documents rely on a root NodeState value raises its `schemaVersion`,
+  which opens older builds of the app read only. One case differs: such a
+  release counts a root that holds only `s:` attributes as holding content,
+  so where it gets a seed's root NodeState before the seed itself (a relay
+  that splits updates by client can deliver them so; the seed and its root
+  NodeState are one update) and then initializes, it writes its initial
+  content as on a root that held content, and the content shows twice once
+  the seed arrives. This release counts such a root as empty: its seed,
+  the server's room description (`describeYRoom`) and the migration runner.
+
+### Wire format: layout 4
+
+Layout 4 is layout 3 with one mechanism for every name the binding writes
+on text, and is frozen the same way. It is the only layout this release
+writes: `MIN_LAYOUT`, `LAYOUT_VERSION` and `SEED_LAYOUT` are 4. A new
+document records only `lexical-y:4`, before its first content; a migrated
+document keeps its earlier records and adds `lexical-y:4`. Nothing records
+`lexical-y:2` any more (layout 4 includes member entries).
+
+- **Covered names.** Layout 3's, and flat NodeState: `t`, `k`,
+  `f:<format>`, `p:<field>`, `w:<type>` and every `s:` name, a flat value
+  `s:<key>` as well as a member entry `s:<key>\u001f<member>`. A flat
+  value is written as a paired run, read by the run stack, and removed with
+  a `[]` run, exactly as a text format is: two collaborators' overlapping
+  values nest, and a value's undo removes exactly its own run. Its value
+  encoding does not change (a primitive as is, an object or an array as
+  `{json}`).
+- **Any other name** is not the binding's: it reads by the plain-value
+  rules, and the binding never writes, changes or deletes an item of it.
+  Text typed next to such an item takes the value the name has there.
+- **Reading a layout 3 document.** A document that records layout 3 opens
+  read only (`'older'`) and is shown by the same reader: its flat NodeState
+  items have no ends, so they read as unpaired values, which is how layout
+  3 read them. The one difference is an array a raw writer stored under a
+  flat NodeState name (unsupported, D109): layout 3 read it as a value,
+  and the read-only display reads it as an end that names nothing.
+- **Migration.** The frozen step `@lexical/y/migrate/3to4` takes no
+  parameters. Per container it reads each countable unit's values as
+  layout 3 read them (flat NodeState by the plain fold), deletes every live
+  format item of a covered name except reserved shapes, which stay where
+  they are, and writes the values in the canonical whole-container form.
+  Every content id is kept, and the document reads the same before and
+  after. A run left dangling (an opener whose end is gone, an end naming
+  nothing) is migrated by what it showed: a value that read as open to the
+  end of its container becomes a paired run ending at the container's last
+  unit. An array a raw writer stored under a flat NodeState name is stored
+  as the value it showed (`{json}`). A container that holds no live item of
+  a flat NodeState name and already meets layout 4's pairing invariant is
+  left as it is (its bytes are kept): it reads the same under both layouts.
+

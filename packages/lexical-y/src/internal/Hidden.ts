@@ -12,6 +12,8 @@ import type {NodeKey} from 'lexical';
 
 import {type Item} from '@y/y';
 
+import {keepShown, unkeepShown} from './Keeps';
+
 /*
  * Remote changes held back while the local editor composes.
  *
@@ -24,15 +26,19 @@ import {type Item} from '@y/y';
  * line's marker. Every reader and writer of the line skips what is held (the
  * line is the editor's view of Yjs minus these items, see `hides`). A change
  * that removes something the editor shows (a deletion, a join) is read at
- * once and whole, held items still skipped: Yjs does not keep what it
- * removed, so the editor cannot go on showing it. Format items are the
- * exception, in documents read as paired runs (layout 3): a format item a
- * change deletes in the line is kept (see `keeps`), so the line goes on
- * showing it until the hold ends (a change that retokenizes the line, or an
- * identity write, deletes the line's format items and writes others). A kept
- * item a local edit leaves in another line (Enter before it) stays kept: the
- * local edit wrote that line as the editor showed it, and it is read again
- * when the hold ends, as every kept item's line is.
+ * once for its content changes, held items still skipped: Yjs does not keep
+ * what it removed, so the editor cannot go on showing it. On remote changes
+ * that delete shown content while composing a TextNode, in-line format items
+ * (re-tokenization, inline wrappers, text formats and node state; inserted
+ * ones hidden, deleted in-line ones kept, see `keeps`) and marker attribute
+ * changes are still held back until the hold ends, so a peer re-tokenizing a
+ * code block, wrapping text in a link, or applying bold/style/comment formats
+ * while deleting a character elsewhere never replaces, reparents or splits the
+ * composing node or its live DOM text node. Local undo/redo transactions
+ * bypass this selective hold on forced reads. A kept item a local edit leaves
+ * in another line (Enter before it) stays kept: the local edit wrote that line
+ * as the editor showed it, and it is read again when the hold ends, as every
+ * kept item's line is.
  *
  * The hold lasts while the composition goes on in that line and every held
  * item is still in it: it ends when the composition ends (or is cancelled,
@@ -51,8 +57,8 @@ import {type Item} from '@y/y';
  *   from the line's shown start.
  * - I2: every other line reads as a fresh read of the stored document. What
  *   the composed line hands on to the lines after it is folded from its
- *   stored items: held insertions in, kept deletions out (Seen.isStoredIn).
- *   Fold notes carry the lane they were folded in (Seen.FoldLane).
+ *   stored items: held insertions in, kept deletions out (Shown.isStoredIn).
+ *   Fold notes carry the lane they were folded in (Shown.FoldLane).
  * - I3: when the hold ends, the line reads what is stored.
  * - I4: the composer's own writes in the line are made, and self-checked,
  *   against its display, without bringing kept items back or dropping held
@@ -114,7 +120,7 @@ export class Hidden {
 
   /**
    * Show deleted format item `item` until the hold ends: every reader and
-   * writer of the line sees it live (see Seen.isGoneIn and isShownIn). It is
+   * writer of the line sees it live (see Shown.isGoneIn and isShownIn). It is
    * kept from the deleting transaction's garbage collection, which runs
    * after the change is read (Item.keep; a format item never merges with
    * its neighbours, so the flag changes nothing else).
@@ -123,11 +129,7 @@ export class Hidden {
     if (this.kept.has(item)) {
       return;
     }
-    const set = !item.keep;
-    if (set) {
-      item.keep = true;
-    }
-    this.kept.set(item, set);
+    this.kept.set(item, keepShown(item));
   }
 
   /**
@@ -143,7 +145,7 @@ export class Hidden {
       return;
     }
     if (set) {
-      item.keep = false;
+      unkeepShown(item);
     }
     this.kept.delete(item);
   }
@@ -167,7 +169,7 @@ export class Hidden {
   releaseKeeps(): void {
     for (const [item, set] of this.kept) {
       if (set) {
-        item.keep = false;
+        unkeepShown(item);
       }
     }
   }

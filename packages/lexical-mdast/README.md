@@ -54,6 +54,20 @@ GFM features:
 | `MdastAutolinkLiteralExtension` | – | literal autolinks (bare `https://…` in prose) |
 | `MdastTableExtension` | `TableNode`, … | tables |
 
+`MdastAutolinkLiteralExtension` reads bare URLs as GitHub does in comments:
+a URL links only where micromark finds one in the Markdown as written. So a URL
+that an escape or a character reference writes (`https\://x.com`,
+`&#x77;ww.x.com`) stays text, as does a `www.` URL right after `.`, `!`,
+`"` or a code span, and a URL typed as text, which export writes as
+`https\://x.com`, reads back as text. A URL that GitHub links but micromark
+does not find in the source stays text too, such as one with a `.` after it
+(`www._x.com. next`) or a `_` after a non-ASCII letter in its domain
+(`www.café_bar.com`). An email links where GitHub finds it in the decoded
+text, so one whose `@` is escaped or written as a reference (`a\@b.co`,
+`a&#64;b.co`) links, as on GitHub, and an email typed as text reads back as
+a link. A reference before an unescaped `@` can still cut an email short:
+`a&#98;c@d.co` links `c@d.co`.
+
 Behavior and convenience bundles:
 
 | Extension | Adds |
@@ -63,6 +77,7 @@ Behavior and convenience bundles:
 | `MdastRichTextExtension` | bundle of heading + blockquote |
 | `MdastExtension` | core registry, Markdown import and export |
 | `MdastShadowRootQuoteExtension` | opt-in: blockquotes as block containers (full-fidelity nested content) |
+| `MdastQuoteContainerExtension` | opt-in: blockquotes as `QuoteContainerNode`s (`@lexical/rich-text`), quotes that hold blocks and declare it |
 | `MdastHtmlExtension` | opt-in: raw HTML routed through the `@lexical/html` DOM import rules; HTML-encoded export via `$exportViaDOM` / `rawHtmlBlock` |
 | `MdastShortcutsExtension` | streaming keyboard shortcuts |
 
@@ -75,6 +90,14 @@ literal without `MdastBlockquoteExtension`).
 
 `MdastExtension` owns the shared configuration and exposes both import and
 export. Feature extensions depend on it automatically.
+
+In an editor with `ListItemBlocksExtension` (`@lexical/list`), whose list
+items hold a head paragraph and blocks, a `listItem` reads natively as
+`li > paragraph block*` (its first paragraph the head; an empty head before a
+first block of another kind) and writes back as one. A nested list is all the
+item that holds it holds, so blocks after a sublist go in an item after it
+(`$isListItemContinuation`), written back after the sublist in a loose item.
+Block shortcuts typed in a head do what they do in an item without blocks.
 
 ## Usage
 
@@ -182,17 +205,6 @@ configExtension(MdastExtension, {
 });
 ```
 
-Export time can grow with the square of a paragraph's size, because of how
-`mdast-util-to-markdown` (2.2.2 and earlier) picks emphasis, strong and
-strikethrough markers that read back correctly
-([syntax-tree/mdast-util-to-markdown#96](https://github.com/syntax-tree/mdast-util-to-markdown/issues/96)).
-The known cases are a paragraph of many short runs of formatting side by
-side whose markers have to change, such as alternating bold, italic, and
-bold italic text (2,000 runs take about 7.5 s), with or without
-strikethrough among them, and many empty emphasis,
-strong or strikethrough nodes side by side, which only a contributed handler
-or mdast tree makes (1,000 take about 14 s).
-
 ### Punctuation modes
 
 CommonMark doesn't let `**` open or close between a letter and punctuation,
@@ -226,11 +238,7 @@ reading of those.
 Export defaults to `'strict-commonmark'`: it writes a character reference
 where a marker would not open or close otherwise (`**你好。**&#x4E16;界`),
 which every CommonMark, GFM and CJK-friendly reader reads the same way, with
-three exceptions. A run of three or more markers that a pair uses only part
-of (`***a*b*c***` or `***x****y*`, as on earlier versions, or
-`**“***!。**」!a***`) is read
-differently by micromark and by commonmark.js and markdown-it, which apply the
-rule of 3 to the whole run. A selector after a tab, a line ending, a vertical
+two exceptions. A selector after a tab, a line ending, a vertical
 tab or a form feed that ends a run (`**。\v︎**`) reads as that whitespace in
 `markdown-it-cjk-friendly`, which leaves those markers literal.
 A vertical tab beside a marker (`p\v**.**\vq`) reads as whitespace in
@@ -244,9 +252,43 @@ amendment:
 configExtension(MdastExtension, {exportPunctuation: 'cjk-friendly'});
 ```
 
+It keeps the references beside a `_` run, which the export writes where
+formatting touches formatting and which no reader opens or closes between two
+letters (`&#x61;*__。__&#x4E16;*&#x62;`), also in CJK text: bold `日本`
+followed by bold italic `語` exports as `**日&#x672C;_&#x8A9E;_**`.
+
 A CJK-friendly import reads the `~~` runs of `MdastStrikethroughExtension`
 as it reads emphasis. A strikethrough syntax contributed some other way
 through `micromarkExtensions` is left as it is.
+
+cmark-gfm (GitHub's renderer) differs from micromark in two more ways beside
+a marker: it skips a `~` run beside a `*` or `_` run and reads the character
+beyond it, and it reads a symbol of the Basic Multilingual Plane, such as
+`©`, as a letter. Where either difference keeps a run from opening or
+closing, a strict export writes the character that cmark-gfm reads beside
+the run as a reference (``~~&#x61;~~*`b`*``, `&#xA9;_a_`). It leaves the
+text as it is where a reference could change how another reader reads it,
+or would not be enough: beside punctuation that cmark-gfm's Unicode table
+does not have yet (`⹏_a_`), for a character with no lossless reference, in
+an image or reference label, in a table cell with brackets other than those
+of an inline link (`[text](url)`), in a word that markdown-it may read as a
+link (`see readme.md→_x_`), in a bare URL that cmark-gfm reads across a
+space other than an ASCII space, tab or line ending, such as U+3000, in a
+paragraph with a backtick or a marker beside it that micromark does not read
+as syntax (``a`b ©_a_``), where cmark-gfm pairs markers that micromark leaves
+literal (`**a©**x`, which only an export rule writes), and where the search
+finds no repair.
+
+A strict export writes these references only where every micromark
+extension of the import is syntax that lexical provides (that of
+`MdastStrikethroughExtension`, `MdastTaskListExtension`,
+`MdastAutolinkLiteralExtension` and `MdastTableExtension`), or one in
+`micromarkExtensions` that only disables `autolink`, `codeIndented`,
+`htmlFlow` or `htmlText`. Any other extension turns them off for the whole
+export, even one that the document never uses, and even a GFM extension
+added directly, such as `gfmTable()` or `gfmFootnote()`: the export then
+leaves the text as it is (`x ©_a_`). Such syntax may read across blocks, so
+that matching cmark-gfm beside it would take parses of the whole document.
 
 ### Raw HTML (`MdastHtmlExtension`)
 
@@ -404,8 +446,12 @@ configExtension(MdastExtension, {
 Plain formatted text returned by text middleware is merged into adjacent text
 runs so shared and overlapping formats serialize correctly. Output containing
 extra fields such as `data`, or custom structure, is preserved as-is instead
-of merged. Such middleware must ensure its output serializes correctly on its
-own; adjacent bold nodes, for example, can produce `**a****b**`.
+of merged. Such middleware must ensure that each node it returns serializes
+correctly by itself. Two `delete` nodes that end up next to each other have no
+Markdown form (`~~a~~~~b~~` reads back as one strikethrough of `a~~~~b`), so
+while the stock strikethrough handler writes them, Markdown export joins them
+into one, which keeps the first one's fields; `$convertToMdast()` still
+returns both.
 
 Import rules use mdast type strings: mdast nodes are plain objects,
 without a Lexical node class hierarchy. Their `context.next()` runs the next

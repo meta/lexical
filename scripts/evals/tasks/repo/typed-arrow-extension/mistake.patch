@@ -1,0 +1,145 @@
+diff --git a/.changeset/typed-arrows.md b/.changeset/typed-arrows.md
+new file mode 100644
+index 0000000..ee3864b
+--- /dev/null
++++ b/.changeset/typed-arrows.md
+@@ -0,0 +1,6 @@
++---
++'@lexical/extension': patch
++'@lexical/react': patch
++---
++
++[feature] Turn `-->` into `→` as it is typed: call `registerTypedArrows(editor)` from `@lexical/extension`, or render `TypedArrowPlugin` from `@lexical/react/LexicalTypedArrowPlugin` inside a `LexicalComposer`
+diff --git a/packages/lexical-extension/src/__tests__/unit/registerTypedArrows.test.ts b/packages/lexical-extension/src/__tests__/unit/registerTypedArrows.test.ts
+new file mode 100644
+index 0000000..834650a
+--- /dev/null
++++ b/packages/lexical-extension/src/__tests__/unit/registerTypedArrows.test.ts
+@@ -0,0 +1,42 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {registerTypedArrows} from '@lexical/extension';
++import {createHeadlessEditor} from '@lexical/headless';
++import {registerRichText} from '@lexical/rich-text';
++import {
++  $createParagraphNode,
++  $createTextNode,
++  $getRoot,
++  CONTROLLED_TEXT_INSERTION_COMMAND,
++} from 'lexical';
++import {expect, test} from 'vitest';
++
++test('registerTypedArrows turns --> into an arrow as it is typed', () => {
++  const editor = createHeadlessEditor({
++    onError: error => {
++      throw error;
++    },
++  });
++  const unregister = registerTypedArrows(editor);
++  const unregisterRichText = registerRichText(editor);
++  editor.update(
++    () => {
++      const text = $createTextNode('');
++      $getRoot().append($createParagraphNode().append(text));
++      text.select();
++    },
++    {discrete: true},
++  );
++  for (const character of 'a --> b') {
++    editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, character);
++  }
++  expect(editor.read(() => $getRoot().getTextContent())).toBe('a \u2192 b');
++  unregister();
++  unregisterRichText();
++});
+diff --git a/packages/lexical-extension/src/index.ts b/packages/lexical-extension/src/index.ts
+index f7799d8..1cc4fd4 100644
+--- a/packages/lexical-extension/src/index.ts
++++ b/packages/lexical-extension/src/index.ts
+@@ -134,6 +134,7 @@ export {
+   type TabIndentationConfig,
+   TabIndentationExtension,
+ } from './TabIndentationExtension';
++export {registerTypedArrows} from './registerTypedArrows';
+ export {WatchEditableExtension} from './WatchEditableExtension';
+ export {watchedSignal} from './watchedSignal';
+ export {
+diff --git a/packages/lexical-extension/src/registerTypedArrows.ts b/packages/lexical-extension/src/registerTypedArrows.ts
+new file mode 100644
+index 0000000..1cd3861
+--- /dev/null
++++ b/packages/lexical-extension/src/registerTypedArrows.ts
+@@ -0,0 +1,41 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {
++  $getSelection,
++  $isRangeSelection,
++  type LexicalEditor,
++  TextNode,
++} from 'lexical';
++
++const TYPED = '-->';
++const ARROW = '\u2192';
++
++/**
++ * Turns `-->` into `→` as it is typed. Returns a function that stops it.
++ */
++export function registerTypedArrows(editor: LexicalEditor): () => void {
++  return editor.registerNodeTransform(TextNode, node => {
++    if (!node.isSimpleText() || node.hasFormat('code')) {
++      return;
++    }
++    const selection = $getSelection();
++    if (
++      !$isRangeSelection(selection) ||
++      !selection.isCollapsed() ||
++      selection.anchor.key !== node.getKey()
++    ) {
++      return;
++    }
++    const end = selection.anchor.offset;
++    const start = end - TYPED.length;
++    if (start >= 0 && node.getTextContent().slice(start, end) === TYPED) {
++      node.spliceText(start, TYPED.length, ARROW, true);
++    }
++  });
++}
+diff --git a/packages/lexical-react/src/LexicalTypedArrowPlugin.tsx b/packages/lexical-react/src/LexicalTypedArrowPlugin.tsx
+new file mode 100644
+index 0000000..0dd7b43
+--- /dev/null
++++ b/packages/lexical-react/src/LexicalTypedArrowPlugin.tsx
+@@ -0,0 +1,20 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {registerTypedArrows} from '@lexical/extension';
++import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
++import {useEffect} from 'react';
++
++/**
++ * Turns `-->` into `→` as it is typed. Render it inside a LexicalComposer.
++ */
++export function TypedArrowPlugin(): null {
++  const [editor] = useLexicalComposerContext();
++  useEffect(() => registerTypedArrows(editor), [editor]);
++  return null;
++}

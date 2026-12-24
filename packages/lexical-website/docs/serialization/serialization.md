@@ -58,6 +58,15 @@ Or, to get a string, use `JSON.stringify` directly:
 const jsonString = JSON.stringify(editor.getEditorState());
 ```
 
+Called on its own like this, the export runs with no active editor, so a node
+whose `exportJSON()` calls `$getEditor()` (for example, to read an extension's
+config) throws. Export inside a read of the state with the editor instead:
+
+```js
+const editorState = editor.getEditorState();
+const json = editorState.read(() => editorState.toJSON(), {editor});
+```
+
 ### JSON -> Lexical
 
 To restore a document, parse the JSON (or its string form) with
@@ -106,9 +115,8 @@ import {
   withField,
 } from 'lexical';
 
-// Above the class, as every built-in node does. A class's *type* is in scope
-// before its definition, and writing it inline turns the check into a cycle.
-// See "Where to write the schema" below.
+// CounterNode is already in scope as a type. Define the schema once and
+// reuse it in $config(). See "Where to write the schema" below.
 const counterSchema = nodeSchema<CounterNode>()({
   // `withField` says where the property is stored, which is what lets the
   // export read it, the parse assign it, and a clone carry it across.
@@ -265,29 +273,39 @@ the decision to make it.
 
 #### Names are checked against the node
 
-`nodeSchema<MyNode>()` takes one type argument naming the node, and that is
-what lets every `field`, accessor `method` and `when` predicate be verified to
-exist. A name the node does not have is a compile error at the property that
-declares it, with the correction suggested:
+`nodeSchema<MyNode>()` tells TypeScript which node to check `field`, accessor
+`method` and `when` names against. For example, if you write `__langauge`
+instead of `__language` on `CodeNode`, TypeScript can suggest the correction:
 
 ```
-Type '"field:__langauge"' is not assignable to type '... | TaggedNamesOf<CodeNode> | ObligationsOf<CodeNode>'.
+Type '"field:__langauge"' is not assignable to type 'MemberOf<CodeNode>'.
   Did you mean '"field:__language"'?
 ```
 
+These name checks are specific to TypeScript. At runtime, Lexical checks that an
+accessor method like `getter: 'getCount'` exists when it registers the node. It
+checks two other names only in development: a `method` given alongside a `field`,
+also at registration, and the `field` itself, when it first imports or exports
+JSON for the class.
+
 ### Where to write the schema
 
-Above the class, as a module-scope `const`, which is what every built-in node
-does. Defining it inline with `$config` makes checking that class a cycle,
-which TypeScript resolves by switching the check off for it with no diagnostic.
-The same is true of a node member whose type is derived from the node's own
-`$config()`: an unannotated helper returning `this.$config()`, or one annotated
-`toJSON(): LexicalExportJSON<this>`.
+Prefer a module-scope `const` above the class, like `counterSchema`. Each call
+to `$config()` then reuses the same schema. TypeScript can catch a typo like
+`field: '__coutn'` instead of `field: '__count'` both here and in a schema
+written inline in `$config()`.
 
-The check is TypeScript-only. Under Flow, or from JavaScript, the same mistakes
-are caught when the editor registers the node. That is later, but still before
-any document is serialized, so nothing depends on the compile-time check being
-the only line of defense.
+Keep helper return types independent of the inferred return type of `$config()`.
+For example, `helper() { return this.$config(); }` creates a cycle: checking the
+schema requires the type of `helper`, which depends on the schema. An annotation
+like `toJSON(): LexicalExportJSON<this>` can introduce the same cycle. With a
+module-scope schema, TypeScript can then miss a misspelled field or accessor.
+With an inline schema, it can report a circular reference even when every name
+is correct.
+
+If the helper only needs to return a general configuration, give it an
+independent return type: `helper(): BaseStaticNodeConfig { return this.$config(); }`.
+Import `BaseStaticNodeConfig` as a type from `lexical`.
 
 A schema's default is compared by identity, which is right for the primitive
 domains. `arrayValue` and `objectValue` return a fresh value per parse, so they
@@ -341,11 +359,12 @@ parsing and example generation in tests.
 #### Carrying properties across a clone
 
 A node is cloned on the first write of every update, and a property the clone
-does not carry reverts to its constructor default there. Silently, since the
-field still exists and still holds a valid value. Declaring a property as a
+does not carry reverts to its constructor default there. Development builds
+[log a warning](../concepts/node-cloning.md#what-is-afterclonefrom) the first
+time that happens to a class; production is silent. Declaring a property as a
 field says where it is stored, which is also where `afterCloneFrom` comes from:
-a class that declares only fields needs none at all, and one that declares some
-gets those carried without writing them out again.
+a class that declares only fields needs none at all. One you write replaces it,
+so copy every property of the class there, including the declared ones.
 
 ```ts
 const calloutSchema = nodeSchema<CalloutNode>()({
@@ -547,7 +566,7 @@ holds current versions. This matters only for a node reference you kept across
 a mutation and then exported by hand.
 
 
-### Node structure: `inline`, `children`, `mergeAdjacent`, `derived` {#node-structure}
+### Node structure: `inline`, `children`, `head`, `mergeAdjacent`, `derived` {#node-structure}
 
 :::warning Experimental
 
@@ -657,8 +676,9 @@ nodes changed or in which order their transforms ran. Updates applied with
 the normalization itself. Where it is registered, the link's and
 list item's own transforms leave lifting blocks to it, the link's and the
 list's leave merging to it, and core's shadow root transform leaves wrapping
-inline content in a paragraph to it (it wraps the root's on every update, as
-that transform does). Classes that declare
+inline content in a paragraph to it (it keeps the root's wrapped after every
+update, as that transform does, checking only the root's written children
+when the previous state is known to be normalized). Classes that declare
 nothing keep whatever they hold, and `isInline()` stays per instance for
 classes that compute it. The `OverflowNode` the character limit wraps around
 overflowing text is allowed anywhere, so it stays in its paragraph although
@@ -698,6 +718,54 @@ class CalloutNode extends ElementNode {
   }
 }
 ```
+
+A class that holds blocks may also declare its **head**, the block that
+holds the line it leads with, as a list item that holds blocks leads with its
+text in a paragraph:
+
+```ts
+class BlockListItemNode extends ListItemNode {
+  $config() {
+    return this.config('listitem', {
+      children: 'block',
+      extends: ListItemNode,
+      head: {klass: ParagraphNode, unlessOnly: [ListNode]},
+    });
+  }
+  isShadowRoot() {
+    return true;
+  }
+}
+```
+
+- `head: {klass, unlessOnly?}`: the node's first child is a node of `klass`
+  (a subclass counts). An empty node gets an empty head, and one whose first
+  child is another block gets an empty head before it, unless the node's only
+  child is one of `unlessOnly` (a list item that only nests a list). Core
+  adds the head in the same update as the change, with or without
+  `NodeStructureExtension`. It is valid only with `children: 'block'`.
+- The head stands for its holder in editing: inserting a block from inside it
+  puts the block right after it, and from its start before the holder, rather
+  than splitting it; Backspace at the start of the paragraph after it, and
+  Delete at its end, join the two paragraphs, while before another kind of
+  block, such as a table, the caret moves and no text does; `$setBlocksType`,
+  `$wrapNodes` and indenting act on the holder; a paste of blocks keeps it whole; `insertParagraph` (Enter) in
+  it calls the holder's `insertNewAfter` with the selection in the head, so
+  the holder splits (a list item gives a new item); a paste of blocks of the
+  holder parent's type (a list into a list item) adds holders next to it, the
+  holder keeping its content after the caret. A range deletion merges heads
+  as lines, except into the head of a holder that keeps blocks after it,
+  whose rest stays its line.
+  Backspace at the start of a block right after the holder, or Delete at the
+  end of one right before it, joins the block with the holder's line as with
+  any line when the holder holds only its head; next to a holder that holds
+  blocks after its head, no text moves into those blocks: Backspace moves the
+  caret, and Delete at the end of a holder's last block joins the next
+  holder's head and blocks to it as blocks. Tools read it as the holder's own
+  line:
+  `@lexical/y` stores the head's inline content as the holder's line, and each
+  other block after it as a line or node of its own that names the holder, and
+  `BlockIdExtension` identifies the holder rather than its head.
 
 Each key is inherited by subclasses that do not declare it. In development,
 the keys a class declares in its own `$config()` are checked when an editor

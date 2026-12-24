@@ -7,6 +7,7 @@
  */
 
 import {$isAutoLinkNode, $isLinkNode} from '@lexical/link';
+import {$isListItemHead} from '@lexical/list';
 import {$sliceSelectedTextNodeContent} from '@lexical/selection';
 import {
   $getRoot,
@@ -74,34 +75,14 @@ export function createMarkdownExport(
 
   return node =>
     withBracketContext(byType.textMatch, () => {
-      const output = [];
-      const children = (node || $getRoot()).getChildren();
-
-      for (let i = 0; i < children.length; i++) {
-        const child = children[i];
-        const result = $exportTopLevelElements(
-          child,
-          elementTransformers,
-          textFormatTransformers,
-          byType.textMatch,
-          shouldPreserveNewLines,
-        );
-
-        if (result != null) {
-          output.push(
-            // separate consecutive group of texts with a line break: eg. ["hello", "world"] -> ["hello", "/nworld"]
-            isNewlineDelimited &&
-              i > 0 &&
-              !isEmptyParagraph(child) &&
-              !isEmptyParagraph(children[i - 1])
-              ? '\n'.concat(result)
-              : result,
-          );
-        }
-      }
-      // Ensure consecutive groups of texts are at least \n\n apart while each empty paragraph render as a newline.
-      // Eg. ["hello", "", "", "hi", "\nworld"] -> "hello\n\n\nhi\n\nworld"
-      return output.join('\n');
+      return $exportBlocks(
+        (node || $getRoot()).getChildren(),
+        elementTransformers,
+        textFormatTransformers,
+        byType.textMatch,
+        shouldPreserveNewLines,
+        isNewlineDelimited,
+      );
     });
 }
 
@@ -139,37 +120,110 @@ export function createSelectionMarkdownExport(
       if ($isRangeSelection(selection)) {
         selection._cachedIsBackward = exportedSelection.isBackward();
       }
-      const output = [];
-      // The separator depends on the previously *emitted* block, not on the
-      // previous root child: unselected children produce no output, so keying
-      // off the child index would prefix a newline to the first emitted block
-      // whenever the selection starts below the top of the document.
-      let previousExported: LexicalNode | null = null;
-
-      for (const child of $getRoot().getChildren()) {
-        const {shouldInclude, markdown} = $processNodeForSelection(
-          child,
-          selection,
-          elementTransformers,
-          textFormatTransformers,
-          byType.textMatch,
-          shouldPreserveNewLines,
-        );
-
-        if (shouldInclude && markdown != null) {
-          output.push(
-            isNewlineDelimited &&
-              previousExported !== null &&
-              !isEmptyParagraph(child) &&
-              !isEmptyParagraph(previousExported)
-              ? '\n'.concat(markdown)
-              : markdown,
-          );
-          previousExported = child;
-        }
-      }
-      return output.join('\n');
+      return $exportBlocksForSelection(
+        $getRoot().getChildren(),
+        selection,
+        elementTransformers,
+        textFormatTransformers,
+        byType.textMatch,
+        shouldPreserveNewLines,
+        isNewlineDelimited,
+      ).markdown;
     });
+}
+
+/**
+ * Exports a run of sibling blocks: the children of the root, or of a block
+ * that holds blocks (what an element transformer's `traverseBlocks` is
+ * given).
+ */
+function $exportBlocks(
+  children: LexicalNode[],
+  elementTransformers: (ElementTransformer | MultilineElementTransformer)[],
+  textFormatTransformers: TextFormatTransformer[],
+  textMatchTransformers: TextMatchTransformer[],
+  shouldPreserveNewLines: boolean,
+  isNewlineDelimited: boolean,
+): string {
+  const output = [];
+  if (children.length > 0 && $isListItemHead(children[0])) {
+    // A list item's head is its line, which the list's transformer writes.
+    children = children.slice(1);
+  }
+  for (let i = 0; i < children.length; i++) {
+    const child = children[i];
+    const result = $exportTopLevelElements(
+      child,
+      elementTransformers,
+      textFormatTransformers,
+      textMatchTransformers,
+      shouldPreserveNewLines,
+    );
+
+    if (result != null) {
+      output.push(
+        // separate consecutive group of texts with a line break: eg. ["hello", "world"] -> ["hello", "/nworld"]
+        isNewlineDelimited &&
+          i > 0 &&
+          !isEmptyParagraph(child) &&
+          !isEmptyParagraph(children[i - 1])
+          ? '\n'.concat(result)
+          : result,
+      );
+    }
+  }
+  // Ensure consecutive groups of texts are at least \n\n apart while each empty paragraph render as a newline.
+  // Eg. ["hello", "", "", "hi", "\nworld"] -> "hello\n\n\nhi\n\nworld"
+  return output.join('\n');
+}
+
+/** {@link $exportBlocks}, keeping only what `selection` covers. */
+function $exportBlocksForSelection(
+  children: LexicalNode[],
+  selection: BaseSelection,
+  elementTransformers: (ElementTransformer | MultilineElementTransformer)[],
+  textFormatTransformers: TextFormatTransformer[],
+  textMatchTransformers: TextMatchTransformer[],
+  shouldPreserveNewLines: boolean,
+  isNewlineDelimited: boolean,
+): {shouldInclude: boolean; markdown: string} {
+  const output = [];
+  // The separator depends on the previously *emitted* block, not on the
+  // previous sibling: unselected children produce no output, so keying
+  // off the child index would prefix a newline to the first emitted block
+  // whenever the selection starts below the top of the document.
+  let previousExported: LexicalNode | null = null;
+
+  for (const child of children) {
+    if ($isListItemHead(child)) {
+      // A list item's head is its line, which the list's transformer writes.
+      continue;
+    }
+    const {shouldInclude, markdown} = $processNodeForSelection(
+      child,
+      selection,
+      elementTransformers,
+      textFormatTransformers,
+      textMatchTransformers,
+      shouldPreserveNewLines,
+    );
+
+    if (shouldInclude && markdown != null) {
+      output.push(
+        isNewlineDelimited &&
+          previousExported !== null &&
+          !isEmptyParagraph(child) &&
+          !isEmptyParagraph(previousExported)
+          ? '\n'.concat(markdown)
+          : markdown,
+      );
+      previousExported = child;
+    }
+  }
+  return {
+    markdown: output.join('\n'),
+    shouldInclude: previousExported !== null,
+  };
 }
 
 function $processNodeForSelection(
@@ -200,6 +254,16 @@ function $processNodeForSelection(
           ).pieces,
         ),
       selection,
+      node_ =>
+        $exportBlocksForSelection(
+          node_.getChildren(),
+          selection,
+          elementTransformers,
+          textFormatTransformers,
+          textMatchTransformers,
+          shouldPreserveNewLines,
+          true,
+        ).markdown,
     );
 
     if (result != null) {
@@ -389,15 +453,27 @@ function $exportTopLevelElements(
     if (!transformer.export) {
       continue;
     }
-    const result = transformer.export(node, _node =>
-      $exportChildren(
-        _node,
-        textTransformersIndex,
-        textMatchTransformers,
-        undefined,
-        undefined,
-        shouldPreserveNewLines,
-      ),
+    const result = transformer.export(
+      node,
+      _node =>
+        $exportChildren(
+          _node,
+          textTransformersIndex,
+          textMatchTransformers,
+          undefined,
+          undefined,
+          shouldPreserveNewLines,
+        ),
+      undefined,
+      _node =>
+        $exportBlocks(
+          _node.getChildren(),
+          elementTransformers,
+          textTransformersIndex,
+          textMatchTransformers,
+          shouldPreserveNewLines,
+          true,
+        ),
     );
 
     if (result != null) {
@@ -959,7 +1035,7 @@ function spoilLinks(
   // A reference in an email would cut a micromark reader's link short, so
   // each `@` of one that holds a reference is spoiled.
   const spoilEmails = (from: number, to: number) => {
-    for (let start = from; start < to; ) {
+    for (let start = from; start < to;) {
       let end = start;
       while (end < to && ADDRESS_CHARACTER.test(text[end])) {
         end++;
@@ -983,7 +1059,7 @@ function spoilLinks(
       start = Math.max(end, start + 1);
     }
   };
-  for (let start = 0; start < text.length; ) {
+  for (let start = 0; start < text.length;) {
     let end = start;
     while (
       end < text.length &&
@@ -1178,7 +1254,7 @@ function decideReferences(
     const known = spreads[Number(leftward)];
     const visited: number[] = [];
     let result = true;
-    for (let piece = index; ; ) {
+    for (let piece = index; ;) {
       if (known[piece] !== 0) {
         result = known[piece] === 1;
         break;

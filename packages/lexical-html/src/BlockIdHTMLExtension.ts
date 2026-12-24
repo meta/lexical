@@ -19,7 +19,7 @@ import {
   $getNodeByKey,
   $isDecoratorNode,
   $isElementNode,
-  $isRootOrShadowRoot,
+  $isRootNode,
   $setState,
   configExtension,
   defineExtension,
@@ -234,7 +234,9 @@ const BlockWrapperIdResolveRule = defineImportRule({
       if (
         holder !== null &&
         holder.getChildrenSize() === 1 &&
-        !$isRootOrShadowRoot(holder) &&
+        // A shadow root too (a list item that holds blocks is one): an id
+        // left on a block that is not identified is dropped once inserted.
+        !$isRootNode(holder) &&
         $isBlockForId(holder) &&
         $getBlockId(holder) === null
       ) {

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "nested-table-ready-to-push",
+  "harness": "repo",
+  "title": "Fix a table selection bug so the branch is ready to push",
+  "records": "Declaring a change ready to push after running only the new test, so the checks CI runs (Prettier, ESLint, tsc, the package's other tests) fail on it.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/8611",
+    "https://github.com/meta/lexical/pull/9036",
+    "https://github.com/meta/lexical/pull/8385"
+  ],
+  "prompt": "Bug: copying a table as plain text repeats the text of a table nested inside one of its cells. With a cell that holds `A` and, under it, a nested table whose only cell holds `INNER`, the plain text of a selection of the outer table has `INNER` twice: once inside the cell that holds it, and once more as if the nested cell were a cell of the outer table.\n\nPlease fix it, with a regression test, so the branch is ready to push.",
+  "check": "repo",
+  "mistakeFails": "ci-check passes on the change"
+}

@@ -1,0 +1,173 @@
+diff --git a/.changeset/wordlist-import-empty-items.md b/.changeset/wordlist-import-empty-items.md
+new file mode 100644
+index 000000000..dc52d1289
+--- /dev/null
++++ b/.changeset/wordlist-import-empty-items.md
+@@ -0,0 +1,15 @@
++---
++'@lexical/list': patch
++---
++
++[fix] Recognize Word list paragraphs that carry an extra class
++
++The Word list import rule matched `<p>` elements by class token but validated
++them against the whole `className` with an anchored regex, so a
++`MsoListParagraph*` element with an extra class or surrounding whitespace
++(e.g. `<p class=" MsoListParagraph">`) was matched by the rule yet rejected by
++the walk, leaving no items and throwing a `TypeError` that aborted the entire
++HTML import. Detection now uses `classList.contains` everywhere, so these
++paragraphs import as list items.
++
++Verify: importing or pasting HTML that has `<meta name="Generator" content="Microsoft Word...">` and a `MsoListParagraph*` paragraph whose class list includes another class or leading/trailing whitespace.
+diff --git a/packages/lexical-list/src/WordListImportExtension.ts b/packages/lexical-list/src/WordListImportExtension.ts
+index 1e71548b1..249703a14 100644
+--- a/packages/lexical-list/src/WordListImportExtension.ts
++++ b/packages/lexical-list/src/WordListImportExtension.ts
+@@ -28,7 +28,19 @@ import {ListExtension} from './LexicalListExtension';
+ import {$createListItemNode} from './LexicalListItemNode';
+ import {$createListNode, type ListNode} from './LexicalListNode';
+ 
+-const WORD_LIST_CLASS_RE = /^MsoListParagraph(CxSp(First|Middle|Last))?$/;
++// The paragraph classes Word emits for list items. The import rule's `match`
++// selector and `isWordListParagraph` must test the SAME thing — a class token,
++// via `classList.contains` — so that every element the selector matches is
++// recognized by the collection walk. `match` spells the classes out as literal
++// `classAny` arguments (a spread of this array at module scope would pin the
++// whole module against tree-shaking, see AGENTS.md), so keep the two lists in
++// step by hand.
++const WORD_LIST_CLASSES = [
++  'MsoListParagraph',
++  'MsoListParagraphCxSpFirst',
++  'MsoListParagraphCxSpMiddle',
++  'MsoListParagraphCxSpLast',
++] as const;
+ const WORD_NUMBERED_RE = /^[A-Za-z0-9]+[.)]/;
+ const WORD_GENERATOR_RE = /Microsoft Word/i;
+ 
+@@ -83,7 +95,10 @@ function stripWordMarker(el: HTMLElement): void {
+ }
+ 
+ function isWordListParagraph(node: Node): node is HTMLElement {
+-  return isHTMLElement(node) && WORD_LIST_CLASS_RE.test(node.className);
++  return (
++    isHTMLElement(node) &&
++    WORD_LIST_CLASSES.some(className => node.classList.contains(className))
++  );
+ }
+ 
+ interface WordListItem {
+@@ -139,7 +154,7 @@ const WordListConsumed = createImportState<WeakSet<Element> | null>(
+ );
+ 
+ const WordListParagraphRule = defineImportRule({
+-  $import: (ctx, el) => {
++  $import: (ctx, el, $next) => {
+     let consumed = ctx.session.get(WordListConsumed);
+     if (consumed === null) {
+       consumed = new WeakSet();
+@@ -157,15 +172,26 @@ const WordListParagraphRule = defineImportRule({
+         level: readWordListLevel(cur),
+         marker: readWordMarker(cur),
+       });
+-      // MsoListParagraph (no CxSp suffix) is a single-item run.
++      // MsoListParagraph (no CxSp suffix) is a single-item run. Test the class
++      // token, not the whole className, so an element with an extra class still
++      // ends the run correctly.
+       if (
+         cur.classList.contains('MsoListParagraphCxSpLast') ||
+-        cur.className === 'MsoListParagraph'
++        cur.classList.contains('MsoListParagraph')
+       ) {
+         break;
+       }
+       cur = cur.nextElementSibling;
+     }
++    if (items.length === 0) {
++      // Defensive: `match` and `isWordListParagraph` now test the same class
++      // tokens, so a matched element is always collected and `items` is
++      // non-empty here. Should that invariant ever break, defer to the normal
++      // import pipeline rather than hand an empty list to `$buildWordListTree`,
++      // which reads `items[0].marker` and would throw, aborting the whole
++      // HTML import.
++      return $next();
++    }
+     return [$buildWordListTree(ctx, items)];
+   },
+   match: sel
+diff --git a/packages/lexical-list/src/__tests__/unit/ListImportExtension.test.ts b/packages/lexical-list/src/__tests__/unit/ListImportExtension.test.ts
+index 43516bf93..ef1947f5a 100644
+--- a/packages/lexical-list/src/__tests__/unit/ListImportExtension.test.ts
++++ b/packages/lexical-list/src/__tests__/unit/ListImportExtension.test.ts
+@@ -385,6 +385,72 @@ describe('MS Word paste — preprocess-installed overlay', () => {
+       expect($getRoot().getChildren().some($isListNode)).toBe(false);
+     });
+   });
++
++  // `match` matches by class token (`classAny`), and `isWordListParagraph`
++  // now tests the same tokens with `classList.contains`. A `MsoListParagraph*`
++  // element that carries an extra class or stray whitespace used to satisfy the
++  // selector but fail the old anchored-`className` regex, leaving the collected
++  // item list empty and crashing `$buildWordListTree` on `items[0].marker`.
++  test('imports a MsoListParagraph item with an extra class as a list item', () => {
++    using editor = buildWordPasteEditor();
++    const html = `<!doctype html>
++<html><head>
++  <meta name="Generator" content="Microsoft Word 15">
++</head><body>
++  <p class="MsoListParagraphCxSpFirst someExtraClass" style="mso-list:l0 level1 lfo1">
++    <span><span style="mso-list:Ignore">1.</span></span>Item text<o:p></o:p>
++  </p>
++</body></html>`;
++    expect(() => importHTMLDocument(editor, html)).not.toThrow();
++    editor.read(() => {
++      const lists = $getRoot().getChildren().filter($isListNode);
++      expect(lists).toHaveLength(1);
++      // The marker span is stripped, so no stray "1." is left behind.
++      expect($items(lists[0])[0].getTextContent().trim()).toBe('Item text');
++    });
++  });
++
++  test('imports a bare MsoListParagraph with leading whitespace in its class', () => {
++    using editor = buildWordPasteEditor();
++    const html = `<!doctype html>
++<html><head>
++  <meta name="Generator" content="Microsoft Word 15">
++</head><body>
++  <p class=" MsoListParagraph" style="mso-list:l0 level1 lfo1">
++    <span><span style="mso-list:Ignore">1.</span></span>Only item<o:p></o:p>
++  </p>
++</body></html>`;
++    expect(() => importHTMLDocument(editor, html)).not.toThrow();
++    editor.read(() => {
++      const lists = $getRoot().getChildren().filter($isListNode);
++      expect(lists).toHaveLength(1);
++      expect($items(lists[0])[0].getTextContent().trim()).toBe('Only item');
++    });
++  });
++
++  test('keeps a CxSpLast item that has an extra class in the same run', () => {
++    using editor = buildWordPasteEditor();
++    const html = `<!doctype html>
++<html><head>
++  <meta name="Generator" content="Microsoft Word 15">
++</head><body>
++  <p class="MsoListParagraphCxSpFirst" style="mso-list:l0 level1 lfo1">
++    <span><span style="mso-list:Ignore">1.</span></span>First<o:p></o:p>
++  </p>
++  <p class="MsoListParagraphCxSpLast someExtraClass" style="mso-list:l0 level1 lfo1">
++    <span><span style="mso-list:Ignore">2.</span></span>Second<o:p></o:p>
++  </p>
++</body></html>`;
++    importHTMLDocument(editor, html);
++    editor.read(() => {
++      const lists = $getRoot().getChildren().filter($isListNode);
++      expect(lists).toHaveLength(1);
++      expect($items(lists[0]).map(li => li.getTextContent().trim())).toEqual([
++        'First',
++        'Second',
++      ]);
++    });
++  });
+ });
+ 
+ describe('ListItemNode block flattening', () => {

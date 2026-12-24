@@ -16,12 +16,14 @@
 // peers converge with no duplicate and no loss.
 import {
   $createHorizontalRuleNode,
+  $getBlockId,
   HorizontalRuleNode,
 } from '@lexical/extension';
 import {$createLinkNode, LinkNode} from '@lexical/link';
 import {
   $createListItemNode,
   $createListNode,
+  $handleListInsertParagraph,
   $isListItemNode,
   $isListNode,
   type ListItemNode,
@@ -38,7 +40,9 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
   $isElementNode,
+  $isRangeSelection,
   $isTextNode,
   createEditor,
   type ElementNode,
@@ -60,11 +64,13 @@ import {
   flush,
   freshReader,
   mainNormalizes,
+  type NodeEntry,
   NODES,
   type Peer,
   type Setup,
   setup,
 } from '../utils/harness';
+import {BLOCK_ITEM_NODES} from '../utils/listItemBlocks';
 
 /** Run `fn` on `peer` without Lexical's transforms (no normalization). */
 function unnormalized(peer: Peer, fn: () => void) {
@@ -81,8 +87,7 @@ function count(text: string, tok: string): number {
  * change.
  */
 async function expectClean(t: Setup, tokens: string[]) {
-  await expectConverged(t.peers);
-  const fresh = await freshReader(t.a);
+  const fresh = await expectConverged(t.peers);
   const text = t.a.read(() => $getRoot().getTextContent());
   for (const tok of tokens) {
     expect([tok, count(text, tok)]).toEqual([tok, 1]);
@@ -545,12 +550,17 @@ describe('unnormalized content converges with no duplicate and no loss (3 peers)
   for (const c of CASES) {
     describe(c.name, () => {
       for (const s of SCHEDULES) {
+        // Concurrent cases always start offline, so their "all online" run
+        // was identical to "offline, then one sync" for every ID order.
+        if (c.concurrent && s.live) {
+          continue;
+        }
         test.each(ID_ORDERS)(`${s.name}, ids %i,%i,%i`, async (...ids) => {
           const t = await setup(
             c.init ?? (() => $getRoot().append($p('start'))),
             {delivery: s.delivery, ids, nodes: [...NODES, HorizontalRuleNode]},
           );
-          if (!s.live || c.concurrent) {
+          if (!s.live) {
             t.offline();
           }
           c.run(t);
@@ -581,8 +591,6 @@ describe('unnormalized content converges with no duplicate and no loss (3 peers)
           await t.sync();
           if (c.concurrentNormalization && s.delivery === 'sender') {
             await expectConverged(t.peers);
-            const fresh = await freshReader(t.a);
-            expect(fresh.describe()).toBe(t.a.describe());
             const text = t.a.read(() => $getRoot().getTextContent());
             // The list that moves shows once per peer, the other once.
             const [first, ...rest] = c.tokens.map(tok => count(text, tok));
@@ -630,7 +638,10 @@ test('a setEditorState replacement is normalized by its author, who matches a fr
         throw e;
       },
     });
-    const binding = new YBinding(editor, doc, {schemaVersion: 1});
+    const binding = new YBinding(editor, doc, {
+      onStatus: null,
+      schemaVersion: 1,
+    });
     binding.start();
     return {binding, editor};
   };
@@ -959,6 +970,141 @@ const FUZZ_SUMMARY = {
   seeds: 0,
 };
 
+/** Every element's block id, in document order. */
+function blockIdsOf(peer: Peer): (string | null)[] {
+  return peer.read(() => {
+    const out: (string | null)[] = [];
+    const walk = (n: LexicalNode) => {
+      if ($isElementNode(n)) {
+        out.push($getBlockId(n) ?? null);
+        n.getChildren().forEach(walk);
+      }
+    };
+    walk($getRoot());
+    return out;
+  });
+}
+
+/**
+ * One fuzz run (see below): 3 peers, partial delivery, random edits written
+ * with and without the normalization, then a full exchange; the peers and a
+ * fresh reader must converge with nothing lost and nothing Lexical's own
+ * normalization still changes.
+ */
+async function fuzzRun(
+  seed: number,
+  {
+    $edit: $editFn,
+    $init,
+    nodes,
+    summary,
+    salt,
+  }: {
+    $edit: (r: ReturnType<typeof rng>, typed: string[]) => string;
+    $init: () => void;
+    nodes?: readonly NodeEntry[];
+    summary: typeof FUZZ_SUMMARY;
+    salt: number;
+  },
+): Promise<void> {
+  const r = rng(salt + seed);
+  const t = await setup($init, {
+    delivery: r.p(0.5) ? 'causal' : 'sender',
+    ids: r.pick(ID_ORDERS),
+    nodes,
+  });
+  const typed: string[] = [];
+  const trace: string[] = [];
+  for (let round = 0; round < 4; round++) {
+    for (const peer of t.peers) {
+      peer.online = r.p(0.5);
+    }
+    for (const [pi, peer] of t.peers.entries()) {
+      const n = r.int(3);
+      for (let i = 0; i < n; i++) {
+        const raw = r.p(Number(process.env.NORMALIZE_FUZZ_RAW ?? 0.4));
+        const $fn = () => {
+          trace.push(
+            `r${round} p${pi + 1}${raw ? ' raw' : ''}: ${$editFn(r, typed)}`,
+          );
+        };
+        if (raw) {
+          unnormalized(peer, $fn);
+        } else {
+          peer.update($fn);
+        }
+        if (process.env.NORMALIZE_FUZZ_TRACE === String(seed)) {
+          trace.push(`  = ${peer.describe()}`);
+          if (process.env.NORMALIZE_FUZZ_TRACE_STORED === '1') {
+            trace.push(
+              `  stored ${JSON.stringify(peer.doc.get('lexical-y').toJSON().children)}`,
+            );
+          }
+        }
+      }
+    }
+    if (r.p(0.5)) {
+      await t.sync();
+      trace.push(`synced = ${t.a.describe()}`);
+    }
+  }
+  await t.sync();
+  // Then a full state exchange, as a provider's sync on reconnect: the
+  // harness's merged partial deliveries can leave a peer holding pending
+  // structs it never gets the start of (seen without any normalization
+  // too); a state exchange delivers everything.
+  for (let round = 0; round < 3; round++) {
+    for (const from of t.peers) {
+      for (const to of t.peers) {
+        if (from !== to) {
+          Y.applyUpdate(to.doc, Y.encodeStateAsUpdate(from.doc), to.net);
+        }
+      }
+    }
+    await t.sync();
+  }
+  if (process.env.NORMALIZE_FUZZ_TRACE === String(seed)) {
+    // eslint-disable-next-line no-console
+    console.log(trace.join('\n'));
+  }
+  // Converged: every peer and a fresh reader show the same tree. A
+  // remote self-check mismatch is healed by reading again (counted).
+  const first = t.a.describe();
+  for (const peer of t.peers) {
+    expect(peer.errors).toEqual([]);
+    expect(peer.describe()).toBe(first);
+  }
+  const fresh = await freshReader(t.a);
+  expect(fresh.describe()).toBe(first);
+  if (t.a.withBlockIds) {
+    // With BlockIdExtension, every peer shows the block ids a fresh reader
+    // derives (D35): the tree describe() shows does not show them.
+    const ids = blockIdsOf(fresh);
+    for (const peer of t.peers) {
+      expect({ids: blockIdsOf(peer), seed}).toEqual({ids, seed});
+    }
+  }
+  const text = t.a.read(() => $getRoot().getTextContent());
+  const lost = typed.filter(tok => count(text, tok) === 0);
+  const dup = typed.filter(tok => count(text, tok) > 1);
+  expect({lost, seed}).toEqual({lost: [], seed});
+  summary.seeds++;
+  if (dup.length > 0) {
+    // Two peers normalized one shape at once, each as its own move (see
+    // the README, Limits).
+    summary.duplicated.push(seed);
+  }
+  if (t.peers.some(p => p.warnings.some(w => w.includes('self-check')))) {
+    summary.healed.push(seed);
+  }
+  for (const peer of [...t.peers, fresh]) {
+    expect({main: mainNormalizes(peer), seed}).toEqual({
+      main: null,
+      seed,
+    });
+  }
+}
+
 describe('fuzz: unnormalized writes by 3 peers with partial delivery', () => {
   const SEEDS = Number(process.env.NORMALIZE_FUZZ_SEEDS ?? 100);
   // Seeds of runs of 2,000 that found bugs since fixed: an author's
@@ -969,10 +1115,10 @@ describe('fuzz: unnormalized writes by 3 peers with partial delivery', () => {
   test.each([
     ...Array.from({length: SEEDS}, (_, i) => i + 1),
     ...FOUND.filter(seed => seed > SEEDS),
-  ])('seed %i', async seed => {
-    const r = rng(7000 + seed);
-    const t = await setup(
-      () =>
+  ])('seed %i', seed =>
+    fuzzRun(seed, {
+      $edit,
+      $init: () =>
         $getRoot().append(
           $p('alpha beta'),
           $createListNode('bullet').append(
@@ -980,88 +1126,152 @@ describe('fuzz: unnormalized writes by 3 peers with partial delivery', () => {
           ),
           $p('gamma'),
         ),
-      {
-        delivery: r.p(0.5) ? 'causal' : 'sender',
-        ids: r.pick(ID_ORDERS),
-      },
-    );
-    const typed: string[] = [];
-    const trace: string[] = [];
-    for (let round = 0; round < 4; round++) {
-      for (const peer of t.peers) {
-        peer.online = r.p(0.5);
-      }
-      for (const [pi, peer] of t.peers.entries()) {
-        const n = r.int(3);
-        for (let i = 0; i < n; i++) {
-          const raw = r.p(Number(process.env.NORMALIZE_FUZZ_RAW ?? 0.4));
-          const $fn = () => {
-            trace.push(
-              `r${round} p${pi + 1}${raw ? ' raw' : ''}: ${$edit(r, typed)}`,
-            );
-          };
-          if (raw) {
-            unnormalized(peer, $fn);
-          } else {
-            peer.update($fn);
-          }
-        }
-      }
-      if (r.p(0.5)) {
-        await t.sync();
-        trace.push(`synced = ${t.a.describe()}`);
-      }
-    }
-    await t.sync();
-    // Then a full state exchange, as a provider's sync on reconnect: the
-    // harness's merged partial deliveries can leave a peer holding pending
-    // structs it never gets the start of (seen without any normalization
-    // too); a state exchange delivers everything.
-    for (let round = 0; round < 3; round++) {
-      for (const from of t.peers) {
-        for (const to of t.peers) {
-          if (from !== to) {
-            Y.applyUpdate(to.doc, Y.encodeStateAsUpdate(from.doc), to.net);
-          }
-        }
-      }
-      await t.sync();
-    }
-    if (process.env.NORMALIZE_FUZZ_TRACE === String(seed)) {
-      // eslint-disable-next-line no-console
-      console.log(trace.join('\n'));
-    }
-    // Converged: every peer and a fresh reader show the same tree. A
-    // remote self-check mismatch is healed by reading again (counted).
-    const first = t.a.describe();
-    for (const peer of t.peers) {
-      expect(peer.errors).toEqual([]);
-      expect(peer.describe()).toBe(first);
-    }
-    const fresh = await freshReader(t.a);
-    expect(fresh.describe()).toBe(first);
-    const text = t.a.read(() => $getRoot().getTextContent());
-    const lost = typed.filter(tok => count(text, tok) === 0);
-    const dup = typed.filter(tok => count(text, tok) > 1);
-    expect({lost, seed}).toEqual({lost: [], seed});
-    FUZZ_SUMMARY.seeds++;
-    if (dup.length > 0) {
-      // Two peers normalized one shape at once, each as its own move (see
-      // the README, Limits).
-      FUZZ_SUMMARY.duplicated.push(seed);
-    }
-    if (t.peers.some(p => p.warnings.some(w => w.includes('self-check')))) {
-      FUZZ_SUMMARY.healed.push(seed);
-    }
-    for (const peer of [...t.peers, fresh]) {
-      expect({main: mainNormalizes(peer), seed}).toEqual({
-        main: null,
-        seed,
-      });
-    }
-  });
+      salt: 7000,
+      summary: FUZZ_SUMMARY,
+    }),
+  );
   afterAll(() => {
     // eslint-disable-next-line no-console
     console.log('normalization fuzz: ' + JSON.stringify(FUZZ_SUMMARY));
+  });
+});
+
+/**
+ * One random edit of a document whose list items hold blocks (D149):
+ * the edits of $edit, and blocks added to an item, Enter in an item's head
+ * and in its blocks, Backspace and forward Delete at the boundary of a head
+ * and its first block (D152), Tab and outdent. Never deletes or moves text,
+ * so loss or duplication shows.
+ */
+function $editBlockItems(r: ReturnType<typeof rng>, typed: string[]): string {
+  const items = $getRoot()
+    .getAllTextNodes()
+    .map(n => n.getParent()?.getParent())
+    .filter((p): p is ListItemNode => $isListItemNode(p));
+  const k = r.int(16);
+  if (k < 8 || items.length === 0) {
+    return $edit(r, typed);
+  }
+  const item = r.pick(items);
+  const head = item.getFirstChild();
+  const tok = token();
+  if (k === 8) {
+    typed.push(tok);
+    const block = r.p(0.5)
+      ? $createHeadingNode('h3').append($createTextNode(tok))
+      : $p(tok);
+    const children = item.getChildren();
+    const at = 1 + r.int(children.length);
+    item.splice(at, 0, [block]);
+    return `block ${tok} into an item at ${at}`;
+  }
+  if (k === 9 && $isElementNode(head) && head.getTextContentSize() > 0) {
+    const text = head.getAllTextNodes();
+    const node = r.pick(text);
+    const at = r.pick(boundaries(node.getTextContent()));
+    node.select(at, at);
+    $handleListInsertParagraph();
+    return 'enter in a head';
+  }
+  if (k === 10 && item.getChildrenSize() > 1) {
+    const block = item.getChildAtIndex(1 + r.int(item.getChildrenSize() - 1));
+    const text = $isElementNode(block) ? block.getAllTextNodes() : [];
+    if (text.length > 0) {
+      const node = r.pick(text);
+      const at = r.pick(boundaries(node.getTextContent()));
+      node.select(at, at).insertParagraph();
+      return 'enter in a block';
+    }
+  }
+  if ((k === 11 || k >= 14) && $isElementNode(head)) {
+    // The boundary of a head and its first block (D152), and the joins
+    // next to an item (Backspace at the start of its head, Delete at the
+    // end of its last block, D153).
+    const at = k === 11 ? r.int(2) : k === 14 ? 2 : 3;
+    const last = item.getLastChild();
+    if (at === 0 && item.getChildrenSize() > 1) {
+      const first = item.getChildAtIndex(1);
+      if ($isElementNode(first)) {
+        first.selectStart();
+      }
+    } else if (at === 1) {
+      head.selectEnd();
+    } else if (at === 2) {
+      head.selectStart();
+    } else if ($isElementNode(last)) {
+      last.selectEnd();
+    }
+    const backward = at === 0 || at === 2;
+    const selection = $getSelection();
+    if ($isRangeSelection(selection)) {
+      try {
+        selection.deleteCharacter(backward);
+      } catch (e) {
+        // A delete that is not at a block boundary extends the selection
+        // through the DOM, which this headless editor has none of.
+        if (String(e).includes('window object not found')) {
+          return 'noop';
+        }
+        throw e;
+      }
+    }
+    return [
+      'backspace at a block start',
+      'delete at a head end',
+      'backspace at a head start',
+      'delete at an item end',
+    ][at];
+  }
+  if (k === 12) {
+    const indent = item.getIndent();
+    item.setIndent(indent > 0 && r.p(0.5) ? indent - 1 : indent + 1);
+    return 'indent';
+  }
+  if (k === 13 && $isElementNode(head)) {
+    // A heading written into a head (lifted by the normalization).
+    typed.push(tok);
+    head.append($createHeadingNode('h3').append($createTextNode(tok)));
+    return `heading ${tok} into a head`;
+  }
+  return 'noop';
+}
+
+const BLOCK_FUZZ_SUMMARY = {
+  duplicated: [] as number[],
+  healed: [] as number[],
+  seeds: 0,
+};
+
+describe('fuzz: list items that hold blocks, unnormalized writes by 3 peers with partial delivery', () => {
+  const SEEDS = Number(process.env.NORMALIZE_FUZZ_BLOCK_SEEDS ?? 100);
+  test.each(Array.from({length: SEEDS}, (_, i) => i + 1))('seed %i', seed =>
+    fuzzRun(seed, {
+      $edit: $editBlockItems,
+      $init: () =>
+        $getRoot().append(
+          $p('alpha beta'),
+          $createListNode('bullet').append(
+            $createListItemNode().splice(0, 0, [$p('one')]),
+            // An item with a block before another: Backspace at the start of
+            // the next item's head joins it.
+            $createListItemNode().splice(0, 0, [$p('half'), $p('half body')]),
+            $createListItemNode().splice(0, 0, [
+              $p('two'),
+              $p('body one'),
+              $createHeadingNode('h2').append($createTextNode('body two')),
+            ]),
+          ),
+          $p('gamma'),
+        ),
+      nodes: BLOCK_ITEM_NODES,
+      salt: 9000,
+      summary: BLOCK_FUZZ_SUMMARY,
+    }),
+  );
+  afterAll(() => {
+    // eslint-disable-next-line no-console
+    console.log(
+      'normalization fuzz, block items: ' + JSON.stringify(BLOCK_FUZZ_SUMMARY),
+    );
   });
 });

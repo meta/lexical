@@ -14,6 +14,7 @@ import type {ElementNode} from './nodes/LexicalElementNode';
 import devInvariant from '@lexical/internal/devInvariant';
 import invariant from '@lexical/internal/invariant';
 import {LEXICAL_VERSION} from '@lexical/internal/version';
+import warnOnlyOnce from '@lexical/internal/warnOnlyOnce';
 
 import {
   $createParagraphNode,
@@ -28,6 +29,7 @@ import {
 import {FULL_RECONCILE, NO_DIRTY_NODES} from './LexicalConstants';
 import {DequeSet} from './LexicalDequeSet';
 import {
+  $isEditorState,
   cloneEditorState,
   type CompactSerializedEditorState,
   createEmptyEditorState,
@@ -42,7 +44,11 @@ import {
   restoreInputModeIOS,
 } from './LexicalEvents';
 import {GenMap} from './LexicalGenMap';
-import {flushRootMutations, initMutationObserver} from './LexicalMutations';
+import {
+  flushRootMutations,
+  initMutationObserver,
+  setTextEntryRootElement,
+} from './LexicalMutations';
 import {
   type DOMConversion,
   type DOMConversionMap,
@@ -85,6 +91,7 @@ import {
   getRegisteredNode,
   getStaticNodeConfig,
   hasOwnStaticMethod,
+  isSameTypeReplacement,
   iterStaticNodeConfigChain,
   markNodesWithTypesAsDirty,
   setNodeKeyOnDOMNode,
@@ -178,6 +185,13 @@ export type EditorSetOptions = {
  */
 export type EditorReadMode = 'force-commit' | 'pending' | 'latest';
 
+const unrecognizedReadModeWarning = warnOnlyOnce(
+  `editor.read() was called with a first argument that is not a read mode, ` +
+    `so it read the editor's committed state without flushing pending ` +
+    `updates. Pass one of 'force-commit', 'pending' or 'latest', or a state ` +
+    `of this editor.`,
+);
+
 export interface EditorFocusOptions {
   /**
    * Where to move selection when the editor is
@@ -214,6 +228,12 @@ export interface EditorThemeClasses {
     listitem?: EditorThemeClassName;
     listitemChecked?: EditorThemeClassName;
     listitemUnchecked?: EditorThemeClassName;
+    /**
+     * The checkbox control of an item of a check list (or a task item) that
+     * holds blocks (`BlockListItemNode`), a `<span role="checkbox">` before
+     * the item's content.
+     */
+    listitemCheckbox?: EditorThemeClassName;
     nested?: {
       list?: EditorThemeClassName;
       listitem?: EditorThemeClassName;
@@ -329,6 +349,12 @@ export interface InputState {
 
   isInsertTextAfterHandledSelectionCommand: boolean;
   handledSelectionCommandTimeoutId: ReturnType<typeof setTimeout> | null;
+  /**
+   * A text format change requested while the browser was composing, applied
+   * to the collapsed caret once the composition ends. The bits in `mask` take
+   * their value from `value`; the other bits keep the caret's own format.
+   */
+  pendingCompositionFormat: null | {mask: number; value: number};
 }
 
 /** @internal */
@@ -355,6 +381,7 @@ export function createInputState(): InputState {
     lastKeyDownTimeStamp: 0,
     lastPointerType: '',
     mouseDrag: null,
+    pendingCompositionFormat: null,
     postDeleteSelectionToRestore: null,
     savedInputMode: undefined,
     selectionChangeFromDOMUpdatePoints: null,
@@ -389,6 +416,15 @@ export type LexicalNodeReplacement = {
    * {@link LexicalEditor.registerMutationListener} subscriptions registered
    * against `replace` also fire for the replacement. Will be required in a
    * future version.
+   *
+   * It usually declares a type of its own, and its nodes serialize with it.
+   * It may instead keep the type of `replace` (`$config()` with the same
+   * type name, `extends: replace`): it then takes the place of `replace`
+   * under that type, and need not be listed in `nodes` on its own. The
+   * editor constructs it, reads JSON of that type with it, and runs its
+   * `$config()` declarations and transforms, while its nodes serialize as
+   * nodes of `replace` do, so another editor that does not register the
+   * replacement still reads them.
    */
   withKlass?: Klass<LexicalNode>;
 };
@@ -404,8 +440,6 @@ export type HTMLConfig = {
 export type LexicalNodeConfig = Klass<LexicalNode> | LexicalNodeReplacement;
 
 /**
- * @experimental
- *
  * The slot type produced by `$getDOMSlot` for a given node, narrowed via
  * the node's static class: `ElementNode` resolves to {@link ElementDOMSlot}
  * (with children-management methods), other nodes to the base
@@ -416,15 +450,15 @@ export type DOMSlotForNode<N extends LexicalNode> = N extends ElementNode
   ? ElementDOMSlot<HTMLElement>
   : DOMSlot<HTMLElement>;
 
-/** @internal @experimental */
+/** @internal */
 export interface EditorDOMRenderConfig {
-  /** @internal @experimental */
+  /** @internal */
   $createDOM: <T extends LexicalNode>(
     node: T,
     editor: LexicalEditor,
   ) => HTMLElement;
   /**
-   * @internal @experimental
+   * @internal
    *
    * The default impl dispatches to `node.getDOMSlot(dom)`. The return type is
    * narrowed via {@link DOMSlotForNode}: callers passing an `ElementNode` get
@@ -436,12 +470,12 @@ export interface EditorDOMRenderConfig {
     dom: HTMLElement,
     editor: LexicalEditor,
   ) => DOMSlotForNode<N>;
-  /** @internal @experimental */
+  /** @internal */
   $exportDOM: <T extends LexicalNode>(
     node: T,
     editor: LexicalEditor,
   ) => DOMExportOutput;
-  /** @internal @experimental */
+  /** @internal */
   $extractWithChild: <T extends LexicalNode>(
     node: T,
     childNode: LexicalNode,
@@ -449,7 +483,7 @@ export interface EditorDOMRenderConfig {
     destination: 'clone' | 'html',
     editor: LexicalEditor,
   ) => boolean;
-  /** @internal @experimental */
+  /** @internal */
   $decorateDOM: <T extends LexicalNode>(
     node: T,
     prevNode: null | T,
@@ -457,7 +491,7 @@ export interface EditorDOMRenderConfig {
     editor: LexicalEditor,
   ) => void;
   /**
-   * @internal @experimental named-slots
+   * @internal
    *
    * Where a named slot's container should attach, for hosts rendered
    * entirely in-lexical (no chrome framework). The reconciler consults
@@ -479,20 +513,20 @@ export interface EditorDOMRenderConfig {
     hostDom: HTMLElement,
     editor: LexicalEditor,
   ) => HTMLElement | null;
-  /** @internal @experimental */
+  /** @internal */
   $updateDOM: <T extends LexicalNode>(
     nextNode: T,
     prevNode: T,
     dom: HTMLElement,
     editor: LexicalEditor,
   ) => boolean;
-  /** @internal @experimental */
+  /** @internal */
   $shouldInclude: <T extends LexicalNode>(
     node: T,
     selection: null | BaseSelection,
     editor: LexicalEditor,
   ) => boolean;
-  /** @internal @experimental */
+  /** @internal */
   $shouldExclude: <T extends LexicalNode>(
     node: T,
     selection: null | BaseSelection,
@@ -784,13 +818,15 @@ export interface Listeners {
 }
 
 export type MapListeners = {
-  [K in keyof Listeners as Listeners[K] extends Map<
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (...args: any[]) => void | undefined | (() => void),
-    undefined | (() => void)
-  >
-    ? K
-    : never]: Listeners[K] extends Map<
+  [
+    K in keyof Listeners as Listeners[K] extends Map<
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (...args: any[]) => void | undefined | (() => void),
+      undefined | (() => void)
+    >
+      ? K
+      : never
+  ]: Listeners[K] extends Map<
     (...args: infer Args) => void | undefined | (() => void),
     undefined | (() => void)
   >
@@ -956,7 +992,7 @@ export function getTransformSetFromKlass(
   return transforms;
 }
 
-/** @internal @experimental */
+/** @internal */
 export const DEFAULT_EDITOR_DOM_CONFIG: EditorDOMRenderConfig = {
   $createDOM: (node, editor) => node.createDOM(editor._config, editor),
   $decorateDOM: (_node, _prevNode, _dom, _editor) => {},
@@ -1095,17 +1131,41 @@ export function createEditor(editorConfig?: CreateEditorArgs): LexicalEditor {
           }
         }
       }
-      if (__DEV__) {
-        validateNodeStructure(klass);
-      }
       const type = klass.getType();
-      const transforms = getTransformSetFromKlass(klass);
+      const existing = registeredNodes.get(type);
+      if (
+        replace === null &&
+        existing !== undefined &&
+        isSameTypeReplacement(existing) &&
+        (existing.klass === klass || existing.klass.prototype instanceof klass)
+      ) {
+        // A same-type replacement (see LexicalNodeReplacement.withKlass)
+        // already registered this type: the replaced class, and the
+        // replacement class itself, listed again keep it.
+        continue;
+      }
+      // A replacement class with the replaced class's own type takes its
+      // place under that type: it is the class the editor constructs, reads
+      // JSON with, and runs transforms and declarations of.
+      const registeredKlass =
+        replaceWithKlass !== null && replaceWithKlass.getType() === type
+          ? replaceWithKlass
+          : klass;
+      if (__DEV__) {
+        validateNodeStructure(registeredKlass);
+      }
+      const transforms = getTransformSetFromKlass(registeredKlass);
       registeredNodes.set(type, {
-        exportDOM: html && html.export ? html.export.get(klass) : undefined,
-        klass,
+        exportDOM:
+          html && html.export
+            ? html.export.get(registeredKlass) || html.export.get(klass)
+            : undefined,
+        klass: registeredKlass,
         replace,
         replaceWithKlass,
-        sharedNodeState: createSharedNodeState(nodes[i]),
+        sharedNodeState: createSharedNodeState(
+          registeredKlass === klass ? nodes[i] : registeredKlass,
+        ),
         transforms,
       });
     }
@@ -1257,7 +1317,7 @@ export class LexicalEditor {
   /** @internal */
   _blockCursorElement: null | HTMLDivElement;
   /**
-   * @internal @experimental
+   * @internal
    *
    * Latches to `true` the first time {@link $setSlot} runs in this
    * editor. Gates the commit-time slot-containment clamp so editors that never
@@ -1572,7 +1632,10 @@ export class LexicalEditor {
   resolveRegisteredNodeAfterReplacements(
     registeredNode: RegisteredNode,
   ): RegisteredNode {
-    while (registeredNode.replaceWithKlass) {
+    while (
+      registeredNode.replaceWithKlass &&
+      !isSameTypeReplacement(registeredNode)
+    ) {
       registeredNode = this.getRegisteredNode(registeredNode.replaceWithKlass);
     }
     return registeredNode;
@@ -1732,6 +1795,7 @@ export class LexicalEditor {
       resetEditor(this, prevRootElement, nextRootElement, pendingEditorState, {
         preserveUpdateQueue: true,
       });
+      setTextEntryRootElement(this, prevRootElement, nextRootElement);
 
       if (prevRootElement !== null) {
         // TODO: remove this flag once we no longer use UEv2 internally
@@ -1849,6 +1913,7 @@ export class LexicalEditor {
     this._dirtyType = FULL_RECONCILE;
     this._dirtyElements.set('root', false);
     this._compositionKey = null;
+    this._inputState.pendingCompositionFormat = null;
     this._slotsUsed = this._slotsUsed || editorState._slotsUsed;
 
     // Only commit pending updates if not already in an editor.update
@@ -1943,15 +2008,44 @@ export class LexicalEditor {
    */
   read<T>(callbackFn: () => T): T;
   /**
+   * Reads `editorState` with this editor active, without flushing anything:
+   * use it for a state of this editor that is not its current one, such as
+   * the `editorState` and `prevEditorState` an update listener receives. Node
+   * methods called in the read can use `$getEditor()`.
+   *
+   * Releases before this overload read the editor's current state instead of
+   * `editorState` (or throw, on the oldest). Code that may run on such a
+   * release (a library whose peer range includes one) should use
+   * `editorState.read(callbackFn, {editor})` instead.
+   * @param editorState - The state to read, one of this editor's.
+   * @param callbackFn - A function that has access to read-only editor state.
+   */
+  read<T>(editorState: EditorState, callbackFn: () => T): T;
+  /**
    * Executes a read of the editor's state in the given `mode`, with the editor
    * context available. See {@link EditorReadMode} for the available modes.
    * @param mode - Which editor state to read and whether to flush first.
    * @param callbackFn - A function that has access to read-only editor state.
    */
   read<T>(mode: EditorReadMode, callbackFn: () => T): T;
-  read<T>(...args: [() => T] | [EditorReadMode, () => T]): T {
-    const [mode, callbackFn]: [EditorReadMode, () => T] =
+  read<T>(...args: [() => T] | [EditorReadMode | EditorState, () => T]): T {
+    const [modeOrState, callbackFn]: [EditorReadMode | EditorState, () => T] =
       args.length === 1 ? ['force-commit', args[0]] : args;
+    if ($isEditorState(modeOrState)) {
+      return modeOrState.read(callbackFn, {editor: this});
+    }
+    const mode = modeOrState;
+    if (mode !== 'force-commit' && mode !== 'pending' && mode !== 'latest') {
+      // An object here is a state from another copy of lexical, whose
+      // committed-state fallback would read the wrong document.
+      invariant(
+        typeof mode !== 'object' || mode === null,
+        'editor.read: the first argument is an object but not an EditorState from the lexical package used by this editor',
+      );
+      // Any other value (undefined forwarded from an optional mode) keeps
+      // reading the committed state, as before.
+      unrecognizedReadModeWarning();
+    }
     if (mode === 'force-commit') {
       if (!isDispatchingCommitListeners(this)) {
         $commitPendingUpdates(this);
@@ -1962,8 +2056,8 @@ export class LexicalEditor {
             `update was not committed early, so that listeners observe ` +
             `commits in order, and the read observed the state being ` +
             `committed. Inside listeners, read with ` +
-            `editor.getEditorState().read(fn, {editor}) or ` +
-            `editor.read('latest', fn) instead.`,
+            `editor.read(editorState, fn) or editor.read('latest', fn) ` +
+            `instead.`,
         );
       }
     }
@@ -2091,13 +2185,17 @@ export class LexicalEditor {
    *
    * The form is passed on explicitly rather than picked up by the call below:
    * `EditorState.toJSON()` with no argument always writes the legacy form, so
-   * that its return type is true of what it returns.
+   * that its return type is true of what it returns. The state is read with
+   * this editor active, so its nodes' exportJSON can call $getEditor().
    *
    * @returns A JSON-serializable javascript object
    */
   toJSON(): SerializedEditor {
     return {
-      editorState: this._editorState.toJSON($isCompactExport()),
+      editorState: this._editorState.toJSON({
+        compact: $isCompactExport(),
+        editor: this,
+      }),
     };
   }
 }
