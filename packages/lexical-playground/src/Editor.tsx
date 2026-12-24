@@ -119,13 +119,21 @@ export default function Editor(): JSX.Element {
   return (
     <>
       {isRichText && (
-        <ToolbarPlugin
-          editor={editor}
-          activeEditor={activeEditor}
-          setActiveEditor={setActiveEditor}
-          setIsLinkEditMode={setIsLinkEditMode}
-          setIsRubyEditMode={setIsRubyEditMode}
-        />
+        <>
+          <button
+            className="skip-to-editor"
+            type="button"
+            onClick={() => editor.focus()}>
+            Skip to editor
+          </button>
+          <ToolbarPlugin
+            editor={editor}
+            activeEditor={activeEditor}
+            setActiveEditor={setActiveEditor}
+            setIsLinkEditMode={setIsLinkEditMode}
+            setIsRubyEditMode={setIsRubyEditMode}
+          />
+        </>
       )}
       <div
         className={`editor-container ${showTreeView ? 'tree-view' : ''} ${
