@@ -12,8 +12,14 @@ import {
   $generateNodesFromDOMViaExtension,
   contextValue,
   CoreImportExtension,
+  createImportState,
+  defineImportRule,
+  defineOverlayRules,
+  type DOMPreprocessFn,
+  ImportOverlays,
   ImportSource,
   ImportSourceDataTransfer,
+  sel,
 } from '@lexical/html';
 import {
   $createTabNode,
@@ -23,6 +29,9 @@ import {
   $setSelection,
   type BaseSelection,
   defineExtension,
+  isBlockDomNode,
+  isDOMDocumentNode,
+  type LexicalNode,
   type RangeSelection,
   safeCast,
   shallowMergeConfig,
@@ -490,6 +499,71 @@ export const ClipboardImportExtension = defineExtension({
   name: '@lexical/clipboard/Import',
 });
 
+const INLINE_FRAGMENT_ROOT_ATTR = 'data-lexical-inline-root';
+
+interface InlineFragmentRootState {
+  marker: Node | null;
+  nodes: LexicalNode[] | null;
+}
+
+// Per-call holder for the synthetic inline-root rule. The default is `null`
+// so a session without the clipboard handler's holder installs no overlay
+// and mutates no shared state.
+const InlineFragmentRoot = createImportState<InlineFragmentRootState | null>(
+  '@lexical/clipboard/inline-fragment-root',
+  () => null,
+);
+
+// A top-level rule's output is normalized by RootSchema, which wraps stray
+// inline runs in paragraphs; returning the fragment's children would wrap
+// them again. Hand them back through the holder and return [] instead, the
+// same shape as the mdast inline importer's synthetic root rule.
+const InlineFragmentRootRule = defineImportRule({
+  $import: (ctx, el, $next) => {
+    const holder = ctx.get(InlineFragmentRoot);
+    if (holder === null || el !== holder.marker) {
+      return $next();
+    }
+    holder.nodes = ctx.$importChildren(el);
+    return [];
+  },
+  match: sel.tag('span').attr(INLINE_FRAGMENT_ROOT_ATTR, true),
+  name: '@lexical/clipboard/inline-fragment-root',
+});
+
+const InlineFragmentRootOverlay = defineOverlayRules([InlineFragmentRootRule]);
+
+// Legacy $generateNodesFromDOM leaves a top-level inline fragment unwrapped,
+// so insertNodes inserts it at the caret (e.g. inside a heading), while
+// RootSchema wraps it in a paragraph. Wrap an inline-only fragment in a
+// marker span and install the overlay so it imports with no root schema;
+// fragments with a top-level block keep RootSchema.
+const $installInlineFragmentRoot: DOMPreprocessFn = (dom, ctx, $next) => {
+  $next();
+  const root: ParentNode | null = isDOMDocumentNode(dom) ? dom.body : dom;
+  const holder = ctx.session.get(InlineFragmentRoot);
+  if (root === null || holder === null || holder.marker !== null) {
+    return;
+  }
+  const children = Array.from(root.childNodes);
+  if (children.length === 0 || children.some(child => isBlockDomNode(child))) {
+    return;
+  }
+  const ownerDocument = root.ownerDocument;
+  if (ownerDocument === null) {
+    return;
+  }
+  const marker = ownerDocument.createElement('span');
+  marker.setAttribute(INLINE_FRAGMENT_ROOT_ATTR, 'true');
+  marker.append(...children);
+  root.append(marker);
+  holder.marker = marker;
+  ctx.session.update(ImportOverlays, prev => [
+    ...prev,
+    InlineFragmentRootOverlay,
+  ]);
+};
+
 /**
  * Drop-in extension that routes `text/html` clipboard pastes and drops
  * through the {@link DOMImportExtension} pipeline (rules, schemas,
@@ -501,7 +575,10 @@ export const ClipboardImportExtension = defineExtension({
  * to activate the pipeline for pastes. {@link CoreImportExtension} (the
  * paragraph/text/inline-format baseline) is a dependency of this
  * extension, so even an editor with no rule-contributing node extensions
- * gets sensible text handling.
+ * gets sensible text handling. An inline-only top-level fragment (e.g. a
+ * copied `<span>`) imports without the document root paragraph wrapper, so
+ * pasting it over selected text in a heading inserts inline as the legacy
+ * importer did; fragments with a top-level block keep the root schema.
  *
  * The original {@link DataTransfer} and `'paste'` source kind are forwarded
  * into the import context so rules and preprocessors can read them via
@@ -537,13 +614,23 @@ export const ClipboardDOMImportExtension = defineExtension({
               trustHTML(html) as string,
               'text/html',
             );
+            const inlineFragment: InlineFragmentRootState = {
+              marker: null,
+              nodes: null,
+            };
             const nodes = $generateNodesFromDOMViaExtension(dom, {
               context: [
                 contextValue(ImportSource, 'paste'),
                 contextValue(ImportSourceDataTransfer, dataTransfer),
+                contextValue(InlineFragmentRoot, inlineFragment),
               ],
+              preprocess: [$installInlineFragmentRoot],
             });
-            $insertGeneratedNodes($getEditor(), nodes, selection);
+            $insertGeneratedNodes(
+              $getEditor(),
+              inlineFragment.nodes ?? nodes,
+              selection,
+            );
             return true;
           },
         ],
