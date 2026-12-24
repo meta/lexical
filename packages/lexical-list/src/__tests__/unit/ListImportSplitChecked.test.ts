@@ -10,13 +10,18 @@ import {
   buildEditorFromExtensions,
   getExtensionDependencyFromEditor,
 } from '@lexical/extension';
-import {$generateNodesFromDOM, DOMImportExtension} from '@lexical/html';
+import {
+  $generateHtmlFromNodes,
+  $generateNodesFromDOM,
+  DOMImportExtension,
+} from '@lexical/html';
 import {
   $isListItemNode,
   $isListNode,
   ListExtension,
   ListItemBlocksExtension,
 } from '@lexical/list';
+import {RichTextExtension} from '@lexical/rich-text';
 import {$getEditor, $getRoot, defineExtension, type LexicalNode} from 'lexical';
 import {assert, describe, expect, test} from 'vitest';
 
@@ -101,6 +106,58 @@ describe('HTML import of a checklist item with content after a nested list', () 
         ['c', checked],
         ['d', !checked],
       ]);
+    },
+  );
+
+  test.each(
+    IMPORTERS.flatMap(([importer, $import]) =>
+      [true, false].map(checked => ({$import, checked, importer})),
+    ),
+  )(
+    '$importer: a block after the nested list of an item checked $checked is exported back into that item',
+    ({$import, checked}) => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [ListItemBlocksExtension, RichTextExtension],
+          name: 'host',
+        }),
+      );
+      const [, li] = FORMS[0];
+      const read = (html: string) => {
+        editor.update(
+          () => {
+            const dom = new DOMParser().parseFromString(html, 'text/html');
+            $getRoot()
+              .clear()
+              .append(...$import(dom));
+          },
+          {discrete: true},
+        );
+        return editor.read(() => {
+          const list = $getRoot().getFirstChild();
+          assert($isListNode(list), 'a list');
+          return list
+            .getChildren()
+            .filter($isListItemNode)
+            .map(item => [item.getTextContent().trim(), item.getChecked()]);
+        });
+      };
+      const items = read(
+        `<ul class="contains-task-list" __lexicallisttype="check">${li(
+          checked,
+          'a<ul><li>b</li></ul><h2>c</h2>',
+        )}${li(!checked, 'd')}</ul>`,
+      );
+      expect(items.filter(([text]) => text !== 'b')).toEqual([
+        ['a', checked],
+        ['c', checked],
+        ['d', !checked],
+      ]);
+      const html = editor.read(() => $generateHtmlFromNodes(editor));
+      const dom = new DOMParser().parseFromString(html, 'text/html');
+      const top = [...dom.querySelectorAll('body > ul > li')];
+      expect(top.map(item => item.textContent!.trim())).toEqual(['abc', 'd']);
+      expect(read(html)).toEqual(items);
     },
   );
 });

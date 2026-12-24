@@ -390,14 +390,25 @@ function $structureMerges(link: LinkNode, next: LinkNode): boolean {
  * link. A block inside it (a table cell's paragraph, a list's item) gets the
  * same, at any depth, so that no block ends up inside a link. A link in it
  * stays as it is: links do not nest.
+ *
+ * A decorator that is not inline is linked (an image in a paragraph), unless
+ * it is in a list item or a table cell (a horizontal rule there).
  */
-function $wrapBlockContentInLink(link: LinkNode, block: ElementNode): void {
+function $wrapBlockContentInLink(
+  link: LinkNode,
+  block: ElementNode,
+  linksBlocks = true,
+): void {
   let innerLink: LinkNode | null = null;
   for (const child of block.getChildren()) {
     if ($isElementNode(child) && !child.isInline()) {
-      $wrapBlockContentInLink(link, child);
+      $wrapBlockContentInLink(
+        link,
+        child,
+        linksBlocks && !child.isParentRequired() && child.canBeEmpty(),
+      );
       innerLink = null;
-    } else if ($isLinkNode(child)) {
+    } else if ($isLinkNode(child) || !(linksBlocks || child.isInline())) {
       innerLink = null;
     } else {
       if (innerLink === null) {
