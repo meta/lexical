@@ -71,7 +71,11 @@ import {
   $importBlockListItemChildren,
   getListItemCheckedFromDOM,
 } from './listItemImport';
-import {$getNewListStart, $isNestedListNode} from './utils';
+import {
+  $getNewListStart,
+  $isNestedListNode,
+  $isOnlyNestedListNode,
+} from './utils';
 
 /**
  * Marks a task item of a bullet or number list, and whether it is checked.
@@ -597,8 +601,8 @@ export class ListItemNode extends ElementNode {
     if (
       prevSibling &&
       nextSibling &&
-      $isNestedListNode(prevSibling) &&
-      $isNestedListNode(nextSibling) &&
+      $isOnlyNestedListNode(prevSibling) &&
+      $isOnlyNestedListNode(nextSibling) &&
       // Only join the surrounding sublists when they are the same kind of
       // list, otherwise the second one loses its listType.
       prevSibling.getFirstChild().getListType() ===
