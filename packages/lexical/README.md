@@ -177,4 +177,21 @@ const WordCountExtension = defineExtension({
 
 Add `WordCountExtension` to your editor's `dependencies` alongside the extensions it already uses.
 
+## Coding agents
+
+This package ships a short guide for coding agents that build apps with Lexical:
+two mistakes they often make, each with an example of the right code. To give it
+to Claude Code, add this line to your project's `CLAUDE.md`:
+
+```md
+@node_modules/lexical/docs/agent-guide.md
+```
+
+For an agent that doesn't follow `@` imports, add this to its instructions
+file, such as `AGENTS.md`:
+
+```md
+Before you write or change code that uses Lexical, read `node_modules/lexical/docs/agent-guide.md`.
+```
+
 To learn more, see the [Lexical documentation](https://lexical.dev/docs/intro).

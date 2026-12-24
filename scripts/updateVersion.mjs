@@ -614,7 +614,9 @@ function updatePublicPackage(pkg) {
     // history ships with it (node_modules/lexical/CHANGELOG.md) for people
     // and tools upgrading from any version. prepare-release copies the
     // root CHANGELOG.md into the package; the copy is not committed.
-    packageJson.files.push('CHANGELOG.md');
+    // The guide for coding agents that build apps ships with it too, so that
+    // it always describes the installed version.
+    packageJson.files.push('CHANGELOG.md', 'docs/agent-guide.md');
   }
   ensureLicense(pkg);
 }
