@@ -41,6 +41,7 @@ import {
   MdastGfmExtension,
   MdastShortcutsExtension,
   MdastTableExtension,
+  MdastTaskListExtension,
 } from '../../index';
 
 /*
@@ -253,6 +254,36 @@ describe('list items that hold blocks in Markdown (mdast)', () => {
     expect(exportMarkdown(editor)).toBe('- a\n\n  - b\n\n  c\n- d');
     expectReadBack(editor);
   });
+
+  for (const checked of [true, false]) {
+    it(`a paragraph after the sublist of a task item keeps its checked state (${checked}), and is written back after the sublist`, () => {
+      using editor = createEditor(true, MdastTaskListExtension);
+      const box = checked ? '[x]' : '[ ]';
+      const other = checked ? '[ ]' : '[x]';
+      const markdown = `- ${box} a\n\n  - b\n\n  c\n- ${other} d`;
+      importMarkdown(editor, markdown);
+      const items = () =>
+        editor.read(() => {
+          const list = $getRoot().getFirstChild();
+          return $isListNode(list)
+            ? list
+                .getChildren()
+                .filter($isListItemNode)
+                .filter(item => !$isListNode(item.getFirstChild()))
+                .map(item => [item.getTextContent().trim(), item.getChecked()])
+            : null;
+        });
+      const expected = [
+        ['a', checked],
+        ['c', checked],
+        ['d', !checked],
+      ];
+      expect(items()).toEqual(expected);
+      expect(exportMarkdown(editor)).toBe(markdown);
+      importMarkdown(editor, exportMarkdown(editor));
+      expect(items()).toEqual(expected);
+    });
+  }
 
   it('a lazy line continues the paragraph of an item it follows', () => {
     using editor = createEditor();

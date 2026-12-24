@@ -8,10 +8,18 @@
 
 import {$insertDataTransferForRichText} from '@lexical/clipboard';
 import {
+  $createHorizontalRuleNode,
   buildEditorFromExtensions,
+  HorizontalRuleExtension,
+  HorizontalRuleNode,
   NodeStructureExtension,
 } from '@lexical/extension';
-import {$createLinkNode, $isLinkNode, LinkExtension} from '@lexical/link';
+import {
+  $createLinkNode,
+  $isLinkNode,
+  LinkExtension,
+  LinkNode,
+} from '@lexical/link';
 import {
   $createListItemNode,
   $createListNode,
@@ -30,8 +38,10 @@ import {
   $getRoot,
   $getSelection,
   $isElementNode,
+  $nodesOfType,
   type AnyLexicalExtensionArgument,
   defineExtension,
+  type ElementNode,
   type LexicalNode,
 } from 'lexical';
 import {assert, describe, expect, test} from 'vitest';
@@ -96,16 +106,29 @@ const CASES: [string, string, string[]][] = [
   ['a list between text', a('x<ul><li>one</li></ul>y'), ['x', 'one', 'y']],
 ];
 
+/** The whole tree of `cells of every kind`, by editor. */
+const cellsOfEveryKind = (items: string) =>
+  `table(tablerow(tablecell(quote(link("q"))) tablecell(list(${items})) tablecell(heading(link("h")) paragraph(link("txt"))) tablecell(paragraph())))`;
+const CELLS_OF_EVERY_KIND: Record<string, string> = {
+  plain: cellsOfEveryKind('listitem(link("one")) listitem(link("two"))'),
+  'with ListItemBlocksExtension': cellsOfEveryKind(
+    'listitem(paragraph(link("one"))) listitem(paragraph(link("two")))',
+  ),
+  'with NodeStructureExtension': cellsOfEveryKind(
+    'listitem(link("one")) listitem(link("two"))',
+  ),
+};
+
 const EDITORS: [string, AnyLexicalExtensionArgument[]][] = [
   ['plain', []],
   ['with NodeStructureExtension', [NodeStructureExtension]],
   ['with ListItemBlocksExtension', [ListItemBlocksExtension]],
 ];
 
-describe.each(EDITORS)('pasting a link around blocks, %s', (_name, extra) => {
+describe.each(EDITORS)('pasting a link around blocks, %s', (name, extra) => {
   test.each(CASES)(
     '%s: every text is there, once, in the link',
-    (_c, html, texts) => {
+    (paste, html, texts) => {
       using editor = buildEditorFromExtensions(
         defineExtension({
           dependencies: [
@@ -142,6 +165,9 @@ describe.each(EDITORS)('pasting a link around blocks, %s', (_name, extra) => {
       }
       // Inline content only.
       expect(shown).not.toMatch(/link\((?!")/);
+      if (paste === 'cells of every kind') {
+        expect(shown).toBe(CELLS_OF_EVERY_KIND[name]);
+      }
     },
   );
 
@@ -255,6 +281,99 @@ describe.each(EDITORS)('pasting a link around blocks, %s', (_name, extra) => {
         ['d', 'https://example.com'],
         ['in', 'https://inner.example.com'],
       ]);
+    },
+  );
+
+  test('a horizontal rule in a cell: it stays outside the link, and the text around it is linked', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        dependencies: [
+          RichTextExtension,
+          LinkExtension,
+          ListExtension,
+          TableExtension,
+          HorizontalRuleExtension,
+          ...extra,
+        ],
+        name: 'host',
+        onError: e => {
+          throw e;
+        },
+      }),
+    );
+    editor.setRootElement(document.createElement('div'));
+    editor.update(
+      () => {
+        const data = new DataTransfer();
+        data.setData('text/html', a(table('one<hr>two')));
+        $insertDataTransferForRichText(
+          data,
+          $getRoot().clear().selectEnd(),
+          editor,
+        );
+      },
+      {discrete: true},
+    );
+    editor.read(() => {
+      const rules = $nodesOfType(HorizontalRuleNode);
+      expect(rules.length).toBe(1);
+      expect(rules[0].getParents().filter($isLinkNode)).toEqual([]);
+      const texts = $getRoot().getAllTextNodes();
+      expect(texts.map(text => text.getTextContent())).toEqual(['one', 'two']);
+      expect(texts.every(text => $isLinkNode(text.getParent()))).toBe(true);
+    });
+  });
+
+  test.each([0, 1, 2])(
+    'a decorator that is not inline, in a linked paragraph (in %i quotes): as before, it keeps the link',
+    quotes => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            RichTextExtension,
+            LinkExtension,
+            HorizontalRuleExtension,
+            ...extra,
+          ],
+          name: 'host',
+          nodes: () => [QuoteContainerNode],
+          onError: e => {
+            throw e;
+          },
+        }),
+      );
+      editor.update(
+        () => {
+          // As a pasted `<a><p>one<img></p></a>`, where the image is a block.
+          const $paragraph = () =>
+            $createParagraphNode().append(
+              $createTextNode('one'),
+              $createHorizontalRuleNode(),
+            );
+          let content: ElementNode = $paragraph();
+          for (let n = 0; n < quotes; n++) {
+            content = $createQuoteContainerNode().append(content);
+          }
+          $getRoot()
+            .clear()
+            .append(
+              $createParagraphNode().append(
+                $createLinkNode('https://example.com').append(content),
+              ),
+            );
+        },
+        {discrete: true},
+      );
+      editor.read(() => {
+        const links = $nodesOfType(LinkNode);
+        expect(links.length).toBe(1);
+        // NodeStructureExtension takes it out itself, as it did before.
+        expect(links[0].getChildren().map(node => node.getType())).toEqual(
+          extra.includes(NodeStructureExtension)
+            ? ['text']
+            : ['text', 'horizontalrule'],
+        );
+      });
     },
   );
 

@@ -25,6 +25,7 @@ import {
 } from '@lexical/list';
 import {
   $convertFromMarkdownString,
+  $convertSelectionToMarkdownString,
   $convertToMarkdownString,
   CHECK_LIST,
   registerMarkdownShortcuts,
@@ -35,6 +36,7 @@ import {$createTableNodeWithDimensions, TableExtension} from '@lexical/table';
 import {
   $createLineBreakNode,
   $createParagraphNode,
+  $createRangeSelection,
   $createTextNode,
   $getRoot,
   $getSelection,
@@ -408,6 +410,50 @@ describe('list items that hold blocks in @lexical/markdown', () => {
     expectRoundTrip(markdown, [
       {bullet: [['a'], [{bullet: [['b']]}], ['', 'heading'], ['c']]},
     ]);
+  });
+
+  it('an item stored with a nested list first and more after it is written once', () => {
+    using editor = createEditor();
+    // Held as it is by an update without transforms, as a document read from
+    // storage holds it: an edit would put each part in an item of its own.
+    editor.update(
+      () => {
+        const $li = (text: string) =>
+          $createListItemNode().append(
+            $createParagraphNode().append($createTextNode(text)),
+          );
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $li('one'),
+              $createListItemNode().splice(0, 0, [
+                $createListNode('bullet').append($li('two')),
+                $createListNode('number').append($li('three')),
+                $createParagraphNode().append($createTextNode('four')),
+              ]),
+              $li('five'),
+            ),
+          );
+      },
+      {discrete: true, skipTransforms: true},
+    );
+    expect(exportMarkdown(editor).match(/\w{3,}/g)).toEqual([
+      'one',
+      'two',
+      'three',
+      'four',
+      'five',
+    ]);
+    // What a selection leaves out of the blocks is not left out of the text.
+    const selected = editor.read(() => {
+      const two = $getRoot().getAllTextNodes()[1];
+      const selection = $createRangeSelection();
+      selection.anchor.set(two.getKey(), 0, 'text');
+      selection.focus.set(two.getKey(), 3, 'text');
+      return $convertSelectionToMarkdownString(TRANSFORMERS, selection);
+    });
+    expect(selected.match(/\w{3,}/g)).toEqual(['two']);
   });
 
   it('a check list item keeps its blocks and its check', () => {
