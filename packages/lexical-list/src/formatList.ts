@@ -60,6 +60,7 @@ import {
   $getNewListStart,
   $getTopListNode,
   $isNestedListNode,
+  $isOnlyNestedListNode,
   $removeHighestEmptyListParent,
 } from './utils';
 
@@ -476,11 +477,15 @@ export function mergeLists(list1: ListNode, list2: ListNode): void {
   joinLists(list1, list2, false);
 }
 
-function joinLists(list1: ListNode, list2: ListNode, onlyChild: boolean): void {
+function joinLists(
+  list1: ListNode,
+  list2: ListNode,
+  normalizing: boolean,
+): void {
   mergeNestedListsAtSeam(
     list1.getLastChild(),
     list2.getFirstChild(),
-    onlyChild,
+    normalizing,
   );
 
   const toMerge = list2.getChildren();
@@ -494,37 +499,36 @@ function joinLists(list1: ListNode, list2: ListNode, onlyChild: boolean): void {
 /**
  * Where two lists meet (`listItem1` the last item of the first, `listItem2`
  * the first item of the second), join two items that only wrap nested lists
- * of the same type into one.
+ * of the same type into one. An item that holds anything else is left as it
+ * is: joined, what follows the nested list would be removed with the second
+ * item, or come after the second list's items.
  *
- * With `onlyChild` (the node structure normalization, `NodeStructureExtension`),
- * an item counts as one that only wraps a nested list when that list is its
- * only child. Without it, as `mergeLists` has always done, an item whose first
- * child is a list counts too: what follows that list in the second item is
- * then removed with it, and the second list's items go before what follows it
- * in the first.
+ * `normalizing` is for the node structure normalization
+ * (`NodeStructureExtension`).
  *
  * @internal
  */
 export function mergeNestedListsAtSeam(
   listItem1: LexicalNode | null,
   listItem2: LexicalNode | null,
-  onlyChild = false,
+  normalizing = false,
 ): void {
   if (
     listItem1 &&
     listItem2 &&
-    $isNestedListNode(listItem1) &&
-    $isNestedListNode(listItem2) &&
-    (!onlyChild ||
-      (listItem1.getChildrenSize() === 1 &&
-        listItem2.getChildrenSize() === 1)) &&
+    $isOnlyNestedListNode(listItem1) &&
+    $isOnlyNestedListNode(listItem2) &&
     // A nested <ul> must not swallow a nested <ol>, same rule as
     // mergeNextSiblingListIfSameType applies at the top level.
     listItem1.getFirstChild().getListType() ===
       listItem2.getFirstChild().getListType()
   ) {
-    joinLists(listItem1.getFirstChild(), listItem2.getFirstChild(), onlyChild);
-    if (!onlyChild) {
+    joinLists(
+      listItem1.getFirstChild(),
+      listItem2.getFirstChild(),
+      normalizing,
+    );
+    if (!normalizing) {
       listItem2.remove();
       return;
     }
@@ -578,6 +582,7 @@ export function $removeList(): void {
       }
       let insertionPoint: LexicalNode = listNode;
 
+      $splitAfterNestedLists(listNode);
       const listItems = $getAllListItems(listNode);
 
       for (const listItemNode of listItems) {
@@ -635,6 +640,66 @@ export function $removeList(): void {
         listItemNode.remove();
       }
       listNode.remove();
+    }
+  }
+}
+
+/**
+ * Gives what an item of `list` (or of a list in it) holds after a nested list
+ * an item of its own, in the same order: each further list one, and what is
+ * between them one. `$getAllListItems` reads an item whose first child is a
+ * list as that list alone.
+ */
+function $splitAfterNestedLists(list: ListNode): void {
+  for (const item of list.getChildren()) {
+    if (!$isNestedListNode(item)) {
+      continue;
+    }
+    $splitAfterNestedLists(item.getFirstChild());
+    const rest = item.getChildren().slice(1);
+    $keepPointsBeside(item, () => {
+      let last: ListItemNode = item;
+      let inList = true;
+      for (const child of rest) {
+        const isList = $isListNode(child);
+        if (isList || inList) {
+          const next = $copyNode(last);
+          last.insertAfter(next);
+          last = next;
+        }
+        last.append(child);
+        if (isList) {
+          $splitAfterNestedLists(child);
+        }
+        inList = isList;
+      }
+    });
+  }
+}
+
+/**
+ * Keeps the selection's points on `item` itself (a caret beside an inline
+ * decorator) next to the same child when `$move` moves children out of it: the
+ * one before the point or, if that is a list, the one after it.
+ */
+function $keepPointsBeside(item: ListItemNode, $move: () => void): void {
+  const selection = $getSelection();
+  const saved = $isRangeSelection(selection)
+    ? [selection.anchor, selection.focus]
+        .filter(point => point.key === item.getKey())
+        .map(point => {
+          const previous = item.getChildAtIndex(point.offset - 1);
+          const next = item.getChildAtIndex(point.offset);
+          const after = previous !== null && !(next && $isListNode(previous));
+          return {after, child: after ? previous : next, point};
+        })
+    : [];
+  $move();
+  for (const {after, child, point} of saved) {
+    const parent = child && child.getParent();
+    if (child && parent) {
+      const index = child.getIndexWithinParent() + (after ? 1 : 0);
+      point.set(parent.getKey(), index, 'element');
     }
   }
 }
@@ -759,6 +824,7 @@ export function $handleIndent(listItemNode: ListItemNode): void {
       const nextInnerList = nextSibling.getFirstChild();
 
       if (
+        $isOnlyNestedListNode(nextSibling) &&
         $isListNode(nextInnerList) &&
         // Only pull in the following sublist when it is the same kind of
         // list, otherwise it loses its listType.
