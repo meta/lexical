@@ -210,6 +210,14 @@
     ]
   },
   {
+    "file": "packages/lexical-link/src/__tests__/unit/LinkAroundBlocks.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "pasting a link around blocks, plain cells of every kind: every text is there, once, in the link",
+      "pasting a link around blocks, with NodeStructureExtension cells of every kind: every text is there, once, in the link"
+    ]
+  },
+  {
     "file": "packages/lexical-list/src/__tests__/unit/LexicalListNode.test.ts",
     "reason": "by design: the checkbox of an item that holds blocks is a control of its own (<span role=\"checkbox\">), not the <li>; test mode artifact: the test mocks platform modules, needs a window, or registers its own ListItemNode replacement, which the mode's createEditor wrapper interferes with; representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
     "tests": [
@@ -232,9 +240,6 @@
     "file": "packages/lexical-list/src/__tests__/unit/ListItemAfterNestedList.test.ts",
     "reason": "by design: a block in an item stays in it, where an inline item lifts it out of the list or splits the list around it; representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
     "tests": [
-      "turning the list off keeps a caret beside a decorator that follows the nested list: after it, before another list",
-      "turning the list off keeps a caret beside a decorator that follows the nested list: after it, last in the item",
-      "turning the list off keeps a caret beside a decorator that follows the nested list: before it",
       "what follows the list stays as it is where the items are joined, and next to them"
     ]
   },
@@ -444,6 +449,14 @@
     "file": "packages/lexical/src/__tests__/unit/HTMLCopyAndPaste.test.ts",
     "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
     "tests": ["HTMLCopyAndPaste tests HTML copy paste: google doc checklist"]
+  },
+  {
+    "file": "packages/lexical/src/__tests__/unit/InsertBesideBlock.test.ts",
+    "reason": "representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "a caret between the block and the text, and one in a link",
+      "where the caret is not in such a block, a paste is what it was between two blocks, with no text beside them"
+    ]
   },
   {
     "file": "packages/lexical/src/__tests__/unit/Issue8722Repro.test.ts",

@@ -15,6 +15,7 @@
 import {
   $createListItemNode,
   $createListNode,
+  $isBlockListItemNode,
   $isListItemNode,
   $removeList,
   type ListItemNode,
@@ -30,12 +31,16 @@ import {describe, expect, onTestFinished, test} from 'vitest';
 
 import {Network, type Peer} from './utils/listItemBlocksPeers';
 
-const $li = (...content: (string | LexicalNode)[]): ListItemNode =>
-  $createListItemNode().splice(
-    0,
-    0,
-    content.map(c => (typeof c === 'string' ? $createTextNode(c) : c)),
+/** With ListItemBlocksExtension, text goes in a paragraph (`append` adds it). */
+const $li = (...content: (string | LexicalNode)[]): ListItemNode => {
+  const item = $createListItemNode();
+  const nodes = content.map(c =>
+    typeof c === 'string' ? $createTextNode(c) : c,
   );
+  return $isBlockListItemNode(item)
+    ? item.append(...nodes)
+    : item.splice(0, 0, nodes);
+};
 const $ul = (...items: ListItemNode[]) =>
   $createListNode('bullet').append(...items);
 const $ol = (...items: ListItemNode[]) =>
@@ -130,44 +135,53 @@ const plain = (tree: string) => tree.replace(/ \/ /g, ' ');
 const root = (tree: string) => tree.replace(/^root\((.*)\)$/, '$1');
 
 describe.each([
-  [1, false],
-  [1, true],
-  [2, false],
-  [2, true],
-] as const)('V%i, NodeStructureExtension: %s', (version, structure) => {
-  describe.each(DOCUMENTS)('%s', (name, $init) => {
-    test.each(EDITS)('%s in any item', (edit, run) => {
-      for (const word of WORDS) {
-        // Backspace deletes there, and needs the DOM for it.
-        if (
-          edit === 'Backspace' &&
-          name === 'text after the nested lists' &&
-          (word === 'w2' || word === 'w5')
-        ) {
-          continue;
+  {structure: false, version: 1},
+  {structure: true, version: 1},
+  {blocks: true, structure: true, version: 1},
+  {structure: false, version: 2},
+  {structure: true, version: 2},
+  {blocks: true, structure: true, version: 2},
+] as {blocks?: boolean; structure: boolean; version: 1 | 2}[])(
+  '%o',
+  ({blocks = false, structure, version}) => {
+    describe.each(DOCUMENTS)('%s', (name, $init) => {
+      test.each(EDITS)('%s in any item', (edit, run) => {
+        for (const word of WORDS) {
+          // Backspace deletes there, and needs the DOM for it.
+          if (
+            edit === 'Backspace' &&
+            name === 'text after the nested lists' &&
+            (word === 'w2' || word === 'w5')
+          ) {
+            continue;
+          }
+          const net = new Network(version);
+          onTestFinished(() => net.dispose());
+          const author = net.add('author', {blocks, structure});
+          author.editor.update(
+            () =>
+              void $getRoot()
+                .clear()
+                .append(...$init()),
+            {discrete: true, skipTransforms: true},
+          );
+          author.flush();
+          const a = net.add('a', {blocks, structure});
+          const b = net.add('b', {blocks, structure});
+          net.sync();
+          const written = b.localYjsUpdates;
+          run(a, word);
+          net.sync();
+          const tree = plain(b.describe());
+          expect(tree, word).toBe(plain(a.describe()));
+          if (!blocks) {
+            // An item's head is stored as its text, without the paragraph.
+            expect(tree, word).toBe(root(b.shared()));
+          }
+          expect(b.localYjsUpdates - written, word).toBe(0);
+          expect(tree.match(/w\d/g)!.sort(), `${word}: ${tree}`).toEqual(WORDS);
         }
-        const net = new Network(version);
-        onTestFinished(() => net.dispose());
-        const a = net.add('a', {structure});
-        a.editor.update(
-          () =>
-            void $getRoot()
-              .clear()
-              .append(...$init()),
-          {discrete: true, skipTransforms: true},
-        );
-        a.flush();
-        const b = net.add('b', {structure});
-        net.sync();
-        const written = b.localYjsUpdates;
-        run(a, word);
-        net.sync();
-        const tree = plain(b.describe());
-        expect(tree, word).toBe(plain(a.describe()));
-        expect(tree, word).toBe(root(b.shared()));
-        expect(b.localYjsUpdates - written, word).toBe(0);
-        expect(tree.match(/w\d/g)!.sort(), `${word}: ${tree}`).toEqual(WORDS);
-      }
+      });
     });
-  });
-});
+  },
+);

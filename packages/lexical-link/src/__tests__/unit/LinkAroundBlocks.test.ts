@@ -284,45 +284,54 @@ describe.each(EDITORS)('pasting a link around blocks, %s', (name, extra) => {
     },
   );
 
-  test('a horizontal rule in a cell: it stays outside the link, and the text around it is linked', () => {
-    using editor = buildEditorFromExtensions(
-      defineExtension({
-        dependencies: [
-          RichTextExtension,
-          LinkExtension,
-          ListExtension,
-          TableExtension,
-          HorizontalRuleExtension,
-          ...extra,
-        ],
-        name: 'host',
-        onError: e => {
-          throw e;
+  test.each([
+    ['a cell', table('one<hr>two')],
+    ['a list item', '<ul><li>one<hr>two</li></ul>'],
+  ])(
+    'a horizontal rule in %s: it stays outside the link, and the text around it is linked',
+    (_holder, html) => {
+      using editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            RichTextExtension,
+            LinkExtension,
+            ListExtension,
+            TableExtension,
+            HorizontalRuleExtension,
+            ...extra,
+          ],
+          name: 'host',
+          onError: e => {
+            throw e;
+          },
+        }),
+      );
+      editor.setRootElement(document.createElement('div'));
+      editor.update(
+        () => {
+          const data = new DataTransfer();
+          data.setData('text/html', a(html));
+          $insertDataTransferForRichText(
+            data,
+            $getRoot().clear().selectEnd(),
+            editor,
+          );
         },
-      }),
-    );
-    editor.setRootElement(document.createElement('div'));
-    editor.update(
-      () => {
-        const data = new DataTransfer();
-        data.setData('text/html', a(table('one<hr>two')));
-        $insertDataTransferForRichText(
-          data,
-          $getRoot().clear().selectEnd(),
-          editor,
-        );
-      },
-      {discrete: true},
-    );
-    editor.read(() => {
-      const rules = $nodesOfType(HorizontalRuleNode);
-      expect(rules.length).toBe(1);
-      expect(rules[0].getParents().filter($isLinkNode)).toEqual([]);
-      const texts = $getRoot().getAllTextNodes();
-      expect(texts.map(text => text.getTextContent())).toEqual(['one', 'two']);
-      expect(texts.every(text => $isLinkNode(text.getParent()))).toBe(true);
-    });
-  });
+        {discrete: true},
+      );
+      editor.read(() => {
+        const rules = $nodesOfType(HorizontalRuleNode);
+        expect(rules.length).toBe(1);
+        expect(rules[0].getParents().filter($isLinkNode)).toEqual([]);
+        const texts = $getRoot().getAllTextNodes();
+        expect(texts.map(text => text.getTextContent())).toEqual([
+          'one',
+          'two',
+        ]);
+        expect(texts.every(text => $isLinkNode(text.getParent()))).toBe(true);
+      });
+    },
+  );
 
   test.each([0, 1, 2])(
     'a decorator that is not inline, in a linked paragraph (in %i quotes): as before, it keeps the link',

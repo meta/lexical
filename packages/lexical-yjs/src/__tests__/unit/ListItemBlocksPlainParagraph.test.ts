@@ -123,6 +123,23 @@ describe.each([
   [2, false],
   [2, true],
 ] as const)('V%i, NodeStructureExtension: %s', (version, structure) => {
+  test('an item stored with a paragraph and then text: who opens it shows it so, and does not write it back otherwise', () => {
+    const [net, a, b] = open(version, structure, () => [
+      $createParagraphNode().append($text('x')),
+      $text('y'),
+    ]);
+    const stored = 'list(listitem(paragraph("x") "y"))';
+    expect(tree(b.describe())).toBe(stored);
+    b.update(() => void $textOf('y').select(1, 1).insertText('!'));
+    net.sync();
+    // An edit in the item flattens it with NodeStructureExtension.
+    const edited = structure
+      ? 'list(listitem("x" br "y!"))'
+      : 'list(listitem(paragraph("x") "y!"))';
+    expect(tree(b.shared())).toBe(edited);
+    expect(tree(a.describe())).toBe(edited);
+  });
+
   describe.each(BLOCKS)('%s', (_block, $block) => {
     test.each(
       ITEMS.flatMap(([item, $content]) =>

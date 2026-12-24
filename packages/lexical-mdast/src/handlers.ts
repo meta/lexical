@@ -339,6 +339,9 @@ export const $importList: MdastImportHandler<List> = (node, ctx) => {
   return list;
 };
 
+const getChecked = ({checked}: ListItem): boolean | undefined =>
+  typeof checked === 'boolean' ? checked : undefined;
+
 /**
  * A `listItem` read into a list item that holds blocks (`BlockListItemNode`,
  * see `ListItemBlocksExtension`): its blocks in order, the first paragraph
@@ -364,9 +367,9 @@ function $importBlockListItem(
     if (current === null) {
       // An empty head: the blocks are the item's after its sublist, written
       // back there (see `$isListItemContinuation`), not an item's text.
-      // Its checked state is the field, not getChecked(), which reads the type
-      // of the item's list: the item is not in one yet.
-      current = $append($createListItemNode(item.getLatest().__checked), [
+      // Its checked state is the one `item` was made with: item.getChecked() reads
+      // the type of the item's list, and the item is not in one yet.
+      current = $append($createListItemNode(getChecked(node)), [
         $createParagraphNode(),
       ]);
       items.push(current);
@@ -383,9 +386,7 @@ function $importBlockListItem(
 }
 
 export const $importListItem: MdastImportHandler<ListItem> = (node, ctx) => {
-  const item = $createListItemNode(
-    typeof node.checked === 'boolean' ? node.checked : undefined,
-  );
+  const item = $createListItemNode(getChecked(node));
   if ($isBlockListItemNode(item)) {
     return $importBlockListItem(item, node, ctx);
   }
