@@ -462,6 +462,11 @@ export function $getImportOutput(): ClipboardImportOutput {
  *   ],
  * });
  * ```
+ *
+ * The handler above applies the document root schema, so an inline-only
+ * top-level fragment (a copied `<span>`) still becomes a paragraph;
+ * {@link ClipboardDOMImportExtension} imports such fragments without that
+ * wrapper.
  */
 export const ClipboardImportExtension = defineExtension({
   build: (_editor, config): ClipboardImportOutput => ({
@@ -555,7 +560,9 @@ const $installInlineFragmentRoot: DOMPreprocessFn = (dom, ctx, $next) => {
   }
   const marker = ownerDocument.createElement('span');
   marker.setAttribute(INLINE_FRAGMENT_ROOT_ATTR, 'true');
-  marker.append(...children);
+  for (const child of children) {
+    marker.appendChild(child);
+  }
   root.append(marker);
   holder.marker = marker;
   ctx.session.update(ImportOverlays, prev => [
@@ -585,7 +592,9 @@ const $installInlineFragmentRoot: DOMPreprocessFn = (dom, ctx, $next) => {
  * `ctx.get(ImportSourceDataTransfer)` / `ctx.get(ImportSource)`.
  *
  * Equivalent to stacking this `text/html` handler manually via
- * `configExtension(ClipboardImportExtension, {...})`.
+ * `configExtension(ClipboardImportExtension, {...})`, plus the inline-fragment
+ * handling above. Without that handling, a manual handler applies the
+ * document root schema and wraps an inline-only fragment in a paragraph.
  *
  * @example
  * ```ts
