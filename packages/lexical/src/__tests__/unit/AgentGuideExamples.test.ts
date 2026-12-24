@@ -6,6 +6,8 @@
  *
  */
 
+// @vitest-environment node
+
 /* eslint-disable no-console -- the guide's example logs */
 
 import {buildEditorFromExtensions} from '@lexical/extension';
@@ -68,8 +70,10 @@ test('these are the examples of the guide', () => {
   const read = (file: string) =>
     readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const examples = Array.from(
-    read('../../../docs/agent-guide.md').matchAll(/```ts\n([^]*?)\n```/g),
-    ([, code]) => code.replace(/^import [^]*? from 'lexical';\n\n/, ''),
+    read('../../../docs/agent-guide.md').matchAll(
+      /```ts\nimport \{([^}]*)\} from 'lexical';\n\n([^]*?)\n```/g,
+    ),
+    ([, names, code]) => ({code, names: names.split(',').map(s => s.trim())}),
   );
   const copies = Array.from(
     read('./AgentGuideExamples.test.ts').matchAll(
@@ -78,7 +82,13 @@ test('these are the examples of the guide', () => {
     ([, code]) => code,
   );
   expect(copies).toHaveLength(2);
-  expect(copies).toEqual(examples);
+  expect(copies).toEqual(examples.map(({code}) => code));
+  // The copies compile against the imports of this file, so the guide's own
+  // are checked by name.
+  expect(examples.map(({names}) => names)).toEqual([
+    ['$create', 'nodeSchema', 'ParagraphNode', 'stringValue', 'withField'],
+    ['$getRoot', 'defineExtension'],
+  ]);
 });
 
 test("a card keeps its label, and the listener reads the editor's text", () => {
