@@ -367,7 +367,7 @@ function $importBlockListItem(
     if (current === null) {
       // An empty head: the blocks are the item's after its sublist, written
       // back there (see `$isListItemContinuation`), not an item's text.
-      // Its checked state is the one `item` was made with: getChecked() reads
+      // Its checked state is the one `item` was made with: item.getChecked() reads
       // the type of the item's list, and the item is not in one yet.
       current = $append($createListItemNode(getChecked(node)), [
         $createParagraphNode(),
