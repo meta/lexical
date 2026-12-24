@@ -5679,13 +5679,44 @@ export class YBinding {
       )
     ) {
       this.deferredQueued = true;
-      this.queueFirst(
+      const editor = this._editor;
+      // A command dispatched by a later listener starts immediately and
+      // drains the queue inside its own update. Lexical applies a nested
+      // update's options before calling it, so queue this check untagged
+      // and non-discrete: the command must not commit inside the listener.
+      const deferredReadCheck: LexicalEditor['_updates'][number] = [
         () => {
-          this.deferredQueued = false;
-          this.readDeferred();
+          const hasPendingEdits =
+            editor._dirtyLeaves.size > 0 || editor._dirtyElements.size > 0;
+          if (hasPendingEdits && isDispatchingCommitListeners(editor)) {
+            // Each pass of $processNestedUpdates drains the array it
+            // started with. Leave it empty and stay first in the next
+            // queue, ahead of edits queued before or after dispatchCommand.
+            editor._updates = editor._updates.splice(0);
+            editor._updates.unshift(deferredReadCheck);
+            return;
+          }
+          // With no pending edits, read the remote changes now. Otherwise,
+          // commit the edits without remote tags so the binding's update
+          // listener writes them and reschedules the read before queueFirst
+          // hands back the queued app updates.
+          this.queueFirst(
+            () => {
+              this.deferredQueued = false;
+              if (!hasPendingEdits) {
+                this.readDeferred();
+              }
+            },
+            {
+              discrete: true,
+              skipTransforms: true,
+              tag: hasPendingEdits ? undefined : REMOTE_TAGS,
+            },
+          );
         },
-        {discrete: true, skipTransforms: true, tag: REMOTE_TAGS},
-      );
+        undefined,
+      ];
+      editor._updates.unshift(deferredReadCheck);
     }
   }
 
