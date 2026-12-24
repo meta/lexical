@@ -159,4 +159,49 @@ describe('an item that starts or stops wrapping a nested list', () => {
     );
     expect(editor.read(() => $itemValues($listAt(0)))).toEqual([1, 2, 2]);
   });
+
+  test('batched updates that flip an item and flip it back keep the numbering', async () => {
+    using editor = buildEditor();
+    const $appendNested = () => {
+      $itemAt($listAt(0), 0).append(
+        $createListNode('number').append(
+          $createListItemNode().append($createTextNode('x')),
+        ),
+      );
+    };
+    const $removeNested = () => {
+      const nested = $itemAt($listAt(0), 0).getFirstChild();
+      assert($isListNode(nested), 'expected a nested list');
+      $itemAt(nested, 0).remove();
+    };
+    editor.update(
+      () => {
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('number').append(
+              $createListItemNode(),
+              $createListItemNode().append($createTextNode('b')),
+              $createListItemNode().append($createTextNode('c')),
+            ),
+          );
+      },
+      {discrete: true},
+    );
+    expect(editor.read(() => $itemValues($listAt(0)))).toEqual([1, 2, 3]);
+
+    // Updates in the same tick share one pending state and commit together.
+    editor.update($appendNested);
+    editor.update($removeNested);
+    await Promise.resolve();
+    expect(editor.read(() => $itemValues($listAt(0)))).toEqual([1, 2, 3]);
+
+    editor.update($appendNested, {discrete: true});
+    expect(editor.read(() => $itemValues($listAt(0)))).toEqual([1, 1, 2]);
+
+    editor.update($removeNested);
+    editor.update($appendNested);
+    await Promise.resolve();
+    expect(editor.read(() => $itemValues($listAt(0)))).toEqual([1, 1, 2]);
+  });
 });

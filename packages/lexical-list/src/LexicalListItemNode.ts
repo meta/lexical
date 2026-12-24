@@ -182,6 +182,14 @@ function applyMarkerStyles(
   }
 }
 
+/**
+ * Whether an item wrapped a nested list when its transform last ran. Batched
+ * updates share one pending state, and with it the item's instance, so the
+ * committed state alone misses an item that one update changes and a later
+ * one changes back.
+ */
+const wrapsNestedList = new WeakMap<ListItemNode, boolean>();
+
 // eslint-disable-next-line @typescript-eslint/no-unsafe-declaration-merging
 export interface ListItemNode {
   exportJSON(compact?: false): SerializedListItemNode;
@@ -221,16 +229,23 @@ export class ListItemNode extends ElementNode {
           // (see updateChildrenListItemValue). An edit inside the item that
           // adds or removes that list does not mark the list itself, so
           // renumber the list when the item starts or stops wrapping one.
-          const nodeMap = $getEditor().getEditorState()._nodeMap;
-          const previous = nodeMap.get(node.getKey());
-          if (
-            $isListItemNode(previous) &&
-            $isListNode(
-              previous.__first === null ? null : nodeMap.get(previous.__first),
-            ) !== $isListNode(node.getFirstChild())
-          ) {
+          const isWrapper = $isListNode(node.getFirstChild());
+          let wasWrapper = wrapsNestedList.get(node);
+          if (wasWrapper === undefined) {
+            const nodeMap = $getEditor().getEditorState()._nodeMap;
+            const previous = nodeMap.get(node.getKey());
+            wasWrapper = $isListItemNode(previous)
+              ? $isListNode(
+                  previous.__first === null
+                    ? null
+                    : nodeMap.get(previous.__first),
+                )
+              : isWrapper;
+          }
+          if (isWrapper !== wasWrapper) {
             parent.markDirty();
           }
+          wrapsNestedList.set(node, isWrapper);
         } else if (parent) {
           const newParent = node.createParentElementNode();
           invariant(
