@@ -16,10 +16,13 @@ import {
   $createListItemNode,
   $createListNode,
   $getListItemHead,
+  $getTaskListItemChecked,
   $isBlockListItemNode,
   $isListItemHead,
   $isListItemNode,
+  $isListNode,
   $removeList,
+  $setTaskListItemChecked,
   BlockListItemNode,
   CheckListExtension,
   INSERT_ORDERED_LIST_COMMAND,
@@ -250,6 +253,63 @@ describe('BlockListItemNode', () => {
       ],
     ]);
   });
+
+  test.each(
+    (['check', 'bullet', 'number'] as const).flatMap(listType =>
+      [true, false, undefined].map(checked => ({checked, listType})),
+    ),
+  )(
+    'an item stored with a nested list first keeps its check on the text after it ($listType, $checked)',
+    ({listType, checked}) => {
+      using editor = build({check: true});
+      const $nested = (text: string) =>
+        $createListNode('bullet').append($li(text));
+      const $items = () =>
+        (
+          $getRoot().getFirstChildOrThrow() as ListNode
+        ).getChildren() as ListItemNode[];
+      // As a stored document can hold them: without transforms.
+      editor.update(
+        () => {
+          const first = $createListItemNode().splice(0, 0, [
+            $nested('one'),
+            $p('text'),
+            $nested('two'),
+            $p('more'),
+          ]);
+          const second = $createListItemNode().splice(0, 0, [
+            $p('head'),
+            $nested('three'),
+            $p('rest'),
+          ]);
+          $getRoot()
+            .clear()
+            .append($createListNode(listType).append(first, second));
+          $setTaskListItemChecked(first, checked);
+          $setTaskListItemChecked(second, checked);
+        },
+        {discrete: true, skipTransforms: true},
+      );
+      update(editor, () => $items().forEach(item => item.markDirty()));
+      // An item of a check list is a task; elsewhere the copies of one are.
+      const moved = listType === 'check' || checked !== undefined;
+      editor.read(() => {
+        expect(
+          $items()
+            .filter(item => !$isListNode(item.getFirstChild()))
+            .map(item => [
+              item.getTextContent(),
+              $getTaskListItemChecked(item),
+            ]),
+        ).toEqual([
+          ['text', moved ? Boolean(checked) : undefined],
+          ['more', moved ? false : undefined],
+          ['head', moved ? Boolean(checked) : undefined],
+          ['rest', moved ? false : undefined],
+        ]);
+      });
+    },
+  );
 
   test('inline content appended to an item goes into its head', () => {
     using editor = build();

@@ -20,9 +20,12 @@ import {
   $isRangeSelection,
   $isTextNode,
   COLLABORATION_TAG,
+  COMMAND_PRIORITY_BEFORE_CRITICAL,
   type EditorState,
   HISTORIC_TAG,
+  type LexicalEditor,
   type NodeKey,
+  SELECTION_CHANGE_COMMAND,
   SKIP_SCROLL_INTO_VIEW_TAG,
 } from 'lexical';
 import {
@@ -193,6 +196,46 @@ function $syncEvent(binding: Binding, event: any): void {
   }
 }
 
+const quietEditors = new WeakSet<LexicalEditor>();
+const readStates = new WeakSet<EditorState>();
+const $skip = () => {};
+
+/**
+ * Keeps transforms off what this update reads. If it moved the selection,
+ * Lexical dispatches SELECTION_CHANGE_COMMAND in an update of its own as this
+ * one commits, which would run them all. An update nested in that one that
+ * skips them makes it skip them too. If another listener commits first, it is
+ * not needed any more, and is dropped so that nothing else joins it.
+ */
+function $skipTransformsOnSelectionChange(editor: LexicalEditor): void {
+  if (!quietEditors.has(editor)) {
+    quietEditors.add(editor);
+    editor.registerCommand(
+      SELECTION_CHANGE_COMMAND,
+      () => {
+        const pending = editor._pendingEditorState;
+        if (pending !== null && readStates.has(pending)) {
+          editor.update($skip, {skipTransforms: true});
+        }
+        return false;
+      },
+      COMMAND_PRIORITY_BEFORE_CRITICAL,
+    );
+    editor.registerUpdateListener(() => {
+      // In place: Lexical can be going through them.
+      const updates = editor._updates;
+      for (let i = updates.length - 1; i >= 0; i--) {
+        if (updates[i][0] === $skip) {
+          updates.splice(i, 1);
+        }
+      }
+    });
+  }
+  if (editor._pendingEditorState !== null) {
+    readStates.add(editor._pendingEditorState);
+  }
+}
+
 export function syncYjsChangesToLexical(
   binding: Binding,
   provider: Provider,
@@ -233,6 +276,7 @@ export function syncYjsChangesToLexical(
         // since the user might've intentionally scrolled somewhere else in the document.
         $addUpdateTag(SKIP_SCROLL_INTO_VIEW_TAG);
       }
+      $skipTransformsOnSelectionChange(editor);
     },
     {
       onUpdate: () => {
@@ -576,6 +620,7 @@ export function syncYjsChangesToLexicalV2__EXPERIMENTAL(
         // since the user might've intentionally scrolled somewhere else in the document.
         $addUpdateTag(SKIP_SCROLL_INTO_VIEW_TAG);
       }
+      $skipTransformsOnSelectionChange(editor);
     },
     {
       // Need any text node normalization to be synchronously updated back to Yjs, otherwise the
@@ -605,6 +650,7 @@ export function syncYjsStateToLexicalV2__EXPERIMENTAL(
       $getRoot().clear();
       $createOrUpdateNodeFromYElement(binding.root, binding, null, true);
       $addUpdateTag(COLLABORATION_TAG);
+      $skipTransformsOnSelectionChange(editor);
     },
     {
       // Need any text node normalization to be synchronously updated back to Yjs, otherwise the
