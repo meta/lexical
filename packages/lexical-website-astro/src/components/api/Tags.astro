@@ -1,0 +1,27 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import type {Tag} from '../../lib/api-types';
+
+import Callout from '../Callout.astro';
+
+const {tags = []} = Astro.props as {tags?: Tag[]};
+const label = (tag: string) => tag[0].toUpperCase() + tag.slice(1).replace(/-/g, ' ');
+---
+
+{tags.map(({tag, md}) =>
+  tag === 'deprecated' ? (
+    <Callout type="caution" title="Deprecated"><Fragment set:html={md} /></Callout>
+  ) : (
+    <Fragment>
+      <p><strong>{label(tag)}</strong></p>
+      <Fragment set:html={md} />
+    </Fragment>
+  ),
+)}

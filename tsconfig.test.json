@@ -472,7 +472,8 @@
     "**/node_modules/**",
     "./packages/*/*.js",
     "./packages/lexical-devtools/**",
-    "./packages/lexical-website/**"
+    "./packages/lexical-website/**",
+    "./packages/lexical-website-astro/**"
   ],
   "extends": "./tsconfig.json"
 }

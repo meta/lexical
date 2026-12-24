@@ -82,6 +82,9 @@ export default [
       'packages/**/npm/',
       '**/__tests__/integration/fixtures/',
       'packages/lexical-website/static/dev-examples/',
+      'packages/lexical-website/static/examples/',
+      'packages/lexical-website-astro/.astro/',
+      'packages/lexical-website-astro/.generated/',
       '**/dist-size/',
       '**/*.js.flow',
       '**/*.d.ts',
@@ -448,6 +451,7 @@ export default [
       'packages/**/src/__tests__/**',
       'packages/lexical-playground/**',
       'packages/lexical-devtools/**',
+      'packages/lexical-website-astro/**',
     ],
     rules: {
       '@lexical/internal/no-optional-chaining': OFF,
@@ -468,6 +472,7 @@ export default [
       'packages/lexical-playground/**',
       'packages/lexical-devtools/**',
       'packages/lexical-website/**',
+      'packages/lexical-website-astro/**',
     ],
     rules: {
       '@lexical/no-document-in-dom-methods': ERROR,

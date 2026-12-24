@@ -62,6 +62,8 @@ jobs:
       # throws at runtime (a green `build` alone does not catch this — see
       # #8860).
       - run: pnpm run --filter @lexical/website test-examples
+      - run: pnpm run --filter @lexical/website-astro build:site
+      - run: pnpm run --filter @lexical/website-astro test-site
       - run: pnpm run --filter lexical-playground build-vercel
 
   unit:

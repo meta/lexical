@@ -6,17 +6,20 @@
  *
  */
 
-import {useColorMode} from '@docusaurus/theme-common';
 import React from 'react';
 
 interface ImageSwitcherProps {
-  light: React.ComponentType;
-  dark: React.ComponentType;
+  light: React.ComponentType<{className?: string}>;
+  dark: React.ComponentType<{className?: string}>;
 }
 
 export default function ImageSwitcher({light, dark}: ImageSwitcherProps) {
   const Light = light;
   const Dark = dark;
-  const {isDarkTheme} = useColorMode();
-  return isDarkTheme ? <Dark /> : <Light />;
+  return (
+    <>
+      <Light className="dark:hidden" />
+      <Dark className="not-dark:hidden" />
+    </>
+  );
 }

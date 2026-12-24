@@ -1,0 +1,51 @@
+{
+  "name": "@lexical/website-astro",
+  "version": "0.54.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "pnpm -C ../.. run build && pnpm -C ../.. run build:dev-examples && pnpm -C ../.. run build:doc-examples && astro build",
+    "build:site": "astro build",
+    "start": "astro dev --port 3002",
+    "serve": "node scripts/serve.mjs",
+    "tsc": "astro check",
+    "test-site": "node scripts/check.mjs"
+  },
+  "dependencies": {
+    "@astrojs/markdown-satteri": "0.5.0",
+    "@astrojs/mdx": "8.2.0",
+    "@astrojs/react": "7.1.10",
+    "@astrojs/sitemap": "3.7.8",
+    "@huggingface/transformers": "^4.2.0",
+    "@lexical/extension": "workspace:*",
+    "@lexical/hashtag": "workspace:*",
+    "@lexical/history": "workspace:*",
+    "@lexical/list": "workspace:*",
+    "@lexical/react": "workspace:*",
+    "@lexical/rich-text": "workspace:*",
+    "@lexical/selection": "workspace:*",
+    "@lexical/utils": "workspace:*",
+    "@tailwindcss/vite": "^4.3.3",
+    "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.0.0",
+    "astro": "7.5.2",
+    "clsx": "^2.1.1",
+    "infima": "0.2.0-alpha.45",
+    "lexical": "workspace:*",
+    "mermaid": "^11.16.1",
+    "pagefind": "^1.6.0",
+    "prism-react-renderer": "^2.4.1",
+    "react": "^19.2.5",
+    "react-dom": "^19.2.5",
+    "tailwindcss": "^4.3.3"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.4",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "typedoc": "^0.28.20",
+    "typedoc-plugin-no-inherit": "^1.6.1",
+    "typedoc-plugin-rename-defaults": "^0.7.3",
+    "typescript": "^6.0.3"
+  }
+}

@@ -1,0 +1,17 @@
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+/*
+ * The look of the current site: Infima, which is the stylesheet of
+ * Docusaurus, the site's own styles, and what Docusaurus's theme adds.
+ */
+@import 'infima/dist/css/default/default.css';
+@import '../../../lexical-website/src/css/custom.css';
+@import './theme.css';
+
+@source '../../../lexical-website/src';

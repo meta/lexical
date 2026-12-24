@@ -6,7 +6,6 @@
  *
  */
 
-import {useColorMode} from '@docusaurus/theme-common';
 import Translate from '@docusaurus/Translate';
 import AccessibleSvg from '@site/static/img/accessible.svg';
 import FastSvg from '@site/static/img/fast.svg';
@@ -17,10 +16,7 @@ type SvgComponent = React.ComponentType<React.SVGProps<SVGSVGElement>>;
 
 interface FeatureItem {
   Svg: SvgComponent;
-  cardBg: string;
-  cardBgDark: string;
-  cardBorder: string;
-  cardBorderDark: string;
+  card: string;
   description: React.ReactNode;
   iconGradient: string;
   title: string;
@@ -29,10 +25,7 @@ interface FeatureItem {
 const FeatureList: FeatureItem[] = [
   {
     Svg: ReliableSvg,
-    cardBg: '#eef3ff',
-    cardBgDark: '#1a2240',
-    cardBorder: '1px solid #c5d5f5',
-    cardBorderDark: '1px solid #2a3a60',
+    card: 'border-[#c5d5f5] bg-[#eef3ff] dark:border-[#2a3a60] dark:bg-[#1a2240]',
     description: (
       <Translate
         id="page.home.features.reliable"
@@ -47,10 +40,7 @@ const FeatureList: FeatureItem[] = [
   },
   {
     Svg: AccessibleSvg,
-    cardBg: '#fdf4ff',
-    cardBgDark: '#201228',
-    cardBorder: '1px solid #e8cdf8',
-    cardBorderDark: '1px solid #3a1f50',
+    card: 'border-[#e8cdf8] bg-[#fdf4ff] dark:border-[#3a1f50] dark:bg-[#201228]',
     description: (
       <Translate
         id="page.home.features.accessible"
@@ -65,10 +55,7 @@ const FeatureList: FeatureItem[] = [
   },
   {
     Svg: FastSvg,
-    cardBg: '#f0faf0',
-    cardBgDark: '#142214',
-    cardBorder: '1px solid #bfe8bf',
-    cardBorderDark: '1px solid #1f3d1f',
+    card: 'border-[#bfe8bf] bg-[#f0faf0] dark:border-[#1f3d1f] dark:bg-[#142214]',
     description: (
       <Translate
         id="page.home.features.fast"
@@ -83,25 +70,9 @@ const FeatureList: FeatureItem[] = [
   },
 ];
 
-function Feature({
-  Svg,
-  title,
-  description,
-  cardBg,
-  cardBgDark,
-  cardBorder,
-  cardBorderDark,
-  iconGradient,
-}: FeatureItem) {
-  const {colorMode} = useColorMode();
-  const isDark = colorMode === 'dark';
+function Feature({Svg, title, description, card, iconGradient}: FeatureItem) {
   return (
-    <div
-      className="rounded-2xl px-6"
-      style={{
-        backgroundColor: isDark ? cardBgDark : cardBg,
-        border: isDark ? cardBorderDark : cardBorder,
-      }}>
+    <div className={`rounded-2xl border border-solid px-6 ${card}`}>
       <div
         className="relative mt-6 mb-4 flex h-16 w-16 items-center justify-center overflow-hidden rounded-full"
         style={{background: iconGradient}}>
