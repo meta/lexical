@@ -851,7 +851,14 @@ export function doesSelectionNeedRecovering(
       // If we've split a node, then the offset might not be right
       ($isTextNode(anchorNode) &&
         anchor.offset > anchorNode.getTextContentSize()) ||
-      ($isTextNode(focusNode) && focus.offset > focusNode.getTextContentSize())
+      ($isTextNode(focusNode) &&
+        focus.offset > focusNode.getTextContentSize()) ||
+      (anchor.type === 'element' &&
+        $isElementNode(anchorNode) &&
+        anchor.offset > anchorNode.getChildrenSize()) ||
+      (focus.type === 'element' &&
+        $isElementNode(focusNode) &&
+        focus.offset > focusNode.getChildrenSize())
     ) {
       recoveryNeeded = true;
     }

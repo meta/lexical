@@ -17,12 +17,14 @@ import {
   $getRoot,
   $getSelection,
   $getWritableNodeState,
+  $isElementNode,
   $isRangeSelection,
   $isTextNode,
   COLLABORATION_TAG,
   type EditorState,
   HISTORIC_TAG,
   type NodeKey,
+  type PointType,
   SKIP_SCROLL_INTO_VIEW_TAG,
 } from 'lexical';
 import {
@@ -301,6 +303,18 @@ function isOnlyListItemBlocksMark(
   );
 }
 
+function $clampElementPointOffset(point: PointType): void {
+  if (point.type === 'element') {
+    const node = $getNodeByKey(point.key);
+    if ($isElementNode(node) && node.isAttached()) {
+      const end = node.getChildrenSize();
+      if (point.offset > end) {
+        point.set(point.key, end, 'element');
+      }
+    }
+  }
+}
+
 function $syncCursorFromYjs(
   editorState: EditorState,
   binding: AnyBinding,
@@ -314,6 +328,8 @@ function $syncCursorFromYjs(
 
       if ($isRangeSelection(prevSelection)) {
         $syncLocalCursorPosition(binding, provider);
+        $clampElementPointOffset(selection.anchor);
+        $clampElementPointOffset(selection.focus);
         if (doesSelectionNeedRecovering(selection)) {
           // If the selected node is deleted, move the selection to the previous or parent node.
           const anchorNodeKey = selection.anchor.key;
