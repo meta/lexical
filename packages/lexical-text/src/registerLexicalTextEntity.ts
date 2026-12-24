@@ -17,6 +17,7 @@ import {
   INTERNAL_$recordTextMove,
   INTERNAL_$recordTextRetype,
   INTERNAL_getActiveEditorState,
+  INTERNAL_getTransformPass,
   type Klass,
   type LexicalEditor,
   type LexicalNode,
@@ -30,9 +31,14 @@ export type EntityMatch = {end: number; start: number};
 // where its transform returns before the loop that checks that node.
 const MAX_MATCHES_PASSED = 8;
 
-// How many times one update turns the same token or segmented entity back into
-// text before it leaves it as an entity.
+// How many times one `$applyAllTransforms` run turns the same token or
+// segmented entity back into text before leaving it as an entity.
 const MAX_TURNED_INTO_TEXT = 2;
+
+// How many distinct transform passes in one `$applyAllTransforms` run may
+// turn token or segmented entities back into text when another transform
+// recreates surrounding node keys on every pass (#9737).
+const MAX_TURNED_INTO_TEXT_PASSES = 4;
 
 /**
  * Give `to`, the text node that takes the place of `from` with the same
@@ -338,21 +344,26 @@ export function registerLexicalTextEntity<T extends TextNode>(
     INTERNAL_$recordTextRetype(node, textNode);
   };
 
-  // The keys of the text nodes the entity transform marked dirty, by pending
-  // editor state (one update, or the updates batched into one commit).
-  const markedInUpdate = new WeakMap<EditorState, Set<NodeKey>>();
+  // The keys of the text nodes the entity transform marked dirty, by
+  // `$applyAllTransforms` run (or pending editor state outside transforms).
+  const markedInRun = new WeakMap<object, Set<NodeKey>>();
 
-  // How many times each token or segmented entity was turned back into text,
-  // by pending editor state (one update, or the updates batched into one
-  // commit) and its parent, place and text.
-  const turnedIntoTextInUpdate = new WeakMap<
-    EditorState,
-    Map<string, number>
+  // How many times each token or segmented entity was turned back into text
+  // within one `$applyAllTransforms` run, tracked both by its parent, place
+  // and text and by distinct transform pass (for transforms such as AutoLink
+  // that copy adjacent nodes with fresh keys on each round).
+  const turnedIntoTextInRun = new WeakMap<
+    object,
+    {
+      byKey: Map<string, number>;
+      byPass: Map<string, {count: number; lastPass: number}>;
+    }
   >();
 
   // Whether a token or segmented entity with the same parent, place and text
-  // as `entity` was turned back into text as many times as it may be in one
-  // update; counts this time if not.
+  // as `entity` (or this registration across transform passes in the same
+  // `$applyAllTransforms` run) was turned back into text as many times as it
+  // may be; counts this time if not.
   const $wasTurnedIntoText = (entity: TextNode, why = ''): boolean => {
     // Told by the first node before it that is no text entity, which the
     // transforms leave in place while they make the entity and turn it back
@@ -367,18 +378,39 @@ export function registerLexicalTextEntity<T extends TextNode>(
     const at = `${before === null ? '' : before.getKey()}+${entitiesBefore}`;
     const parent = entity.getParent();
     const id = `${why}${parent === null ? '' : parent.getKey()}:${at}:${entity.getTextContent()}`;
-    const updateState =
-      INTERNAL_getActiveEditorState() || editor.getEditorState();
-    let turned = turnedIntoTextInUpdate.get(updateState);
-    if (turned === undefined) {
-      turned = new Map();
-      turnedIntoTextInUpdate.set(updateState, turned);
+    const transformPass = INTERNAL_getTransformPass();
+    const runKey =
+      transformPass !== null
+        ? transformPass.run
+        : INTERNAL_getActiveEditorState() || editor.getEditorState();
+    let state = turnedIntoTextInRun.get(runKey);
+    if (state === undefined) {
+      state = {byKey: new Map(), byPass: new Map()};
+      turnedIntoTextInRun.set(runKey, state);
     }
-    const count = turned.get(id) || 0;
-    if (count >= MAX_TURNED_INTO_TEXT) {
+    const keyCount = state.byKey.get(id) || 0;
+    if (keyCount >= MAX_TURNED_INTO_TEXT) {
       return true;
     }
-    turned.set(id, count + 1);
+    const passEntry =
+      transformPass !== null ? state.byPass.get(why) : undefined;
+    if (
+      transformPass !== null &&
+      passEntry !== undefined &&
+      transformPass.pass > passEntry.lastPass &&
+      passEntry.count >= MAX_TURNED_INTO_TEXT_PASSES
+    ) {
+      return true;
+    }
+    state.byKey.set(id, keyCount + 1);
+    if (transformPass !== null) {
+      if (passEntry === undefined) {
+        state.byPass.set(why, {count: 1, lastPass: transformPass.pass});
+      } else if (transformPass.pass > passEntry.lastPass) {
+        passEntry.count++;
+        passEntry.lastPass = transformPass.pass;
+      }
+    }
     return false;
   };
 
@@ -766,14 +798,18 @@ export function registerLexicalTextEntity<T extends TextNode>(
     ) {
       // The text after this entity may have changed so that the transforms
       // no longer keep it after the text before it: the transform of the text
-      // node before it turns it back into text then. Once per pending editor
-      // state, as the transforms of other entities may leave it dirty again.
-      const updateState =
-        INTERNAL_getActiveEditorState() || editor.getEditorState();
-      let marked = markedInUpdate.get(updateState);
+      // node before it turns it back into text then. Once per
+      // `$applyAllTransforms` run, as the transforms of other entities may
+      // leave it dirty again.
+      const transformPass = INTERNAL_getTransformPass();
+      const runKey =
+        transformPass !== null
+          ? transformPass.run
+          : INTERNAL_getActiveEditorState() || editor.getEditorState();
+      let marked = markedInRun.get(runKey);
       if (marked === undefined) {
         marked = new Set();
-        markedInUpdate.set(updateState, marked);
+        markedInRun.set(runKey, marked);
       }
       if (!marked.has(prevSibling.getKey())) {
         marked.add(prevSibling.getKey());
