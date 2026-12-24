@@ -40,6 +40,7 @@ import {
   $isElementNode,
   $isLineBreakNode,
   $isTextNode,
+  type AnyLexicalExtension,
   COLLABORATION_TAG,
   HISTORIC_TAG,
   type LexicalNode,
@@ -85,6 +86,8 @@ export interface PeerOptions {
   structure?: boolean;
   /** The Y.Doc client id (decides the order of concurrent inserts). */
   clientID?: number;
+  /** More extensions. */
+  extensions?: AnyLexicalExtension[];
 }
 
 /** A compact text form of a node: `type(children)` or `"text"`. */
@@ -167,6 +170,7 @@ export class Peer {
         ListExtension,
         ...(options.blocks ? [ListItemBlocksExtension] : []),
         ...(options.structure ? [NodeStructureExtension] : []),
+        ...(options.extensions || []),
       ],
       name: `[collab-${name}]`,
       onError: error => {

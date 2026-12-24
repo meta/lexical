@@ -1178,6 +1178,11 @@ export class RangeSelection implements BaseSelection {
     if (nodes.length === 0) {
       return;
     }
+    // Found before the selected text is removed: that may be all its block
+    // holds next to another block.
+    const selectedBlock = this.isCollapsed()
+      ? null
+      : $getTextBlock((this.isBackward() ? this.focus : this.anchor).getNode());
     if (!this.isCollapsed()) {
       this.removeText();
     }
@@ -1269,20 +1274,28 @@ export class RangeSelection implements BaseSelection {
       ($isElementNode(node) || $isDecoratorNode(node)) && !node.isInline();
 
     if (!nodes.some(notInline)) {
+      // The caret's own block, also when its first child is a block (a list
+      // item that holds a heading, then text), for which firstBlock is an
+      // outer block or null.
+      const textBlock =
+        $getTextBlock(firstNode) ||
+        (firstNode.is(selectedBlock) ? selectedBlock : firstBlock);
       invariant(
-        $isElementNode(firstBlock),
+        $isElementNode(textBlock),
         'Expected node %s of type %s to have a block ElementNode ancestor',
         firstNode.constructor.name,
         firstNode.getType(),
       );
-      // The split walk normally ends on firstBlock, but it stops early on an
+      // The split walk normally ends on textBlock, but it stops early on an
       // inline ElementNode that cannot be split, which is the only position
       // that preserves the caret for content pasted inside such a node
       // (#6477).
-      const [container, index] = $removeTextAndSplitBlock(this, true);
-      const insertionParent = $isElementNode(container)
-        ? container
-        : firstBlock;
+      const [container, index] = $removeTextAndSplitBlock(
+        this,
+        true,
+        textBlock,
+      );
+      const insertionParent = $isElementNode(container) ? container : textBlock;
       insertionParent.splice(index, 0, nodes);
       last.selectEnd();
       return;
@@ -5253,6 +5266,7 @@ export function INTERNAL_$removeTextAndSplitBlock(
 function $removeTextAndSplitBlock(
   selection: RangeSelection,
   stopAtUnsplittableNode = false,
+  textBlock: ElementNode | null = null,
 ): [container: LexicalNode, offset: number] {
   let selection_ = selection;
   if (!selection.isCollapsed()) {
@@ -5279,7 +5293,11 @@ function $removeTextAndSplitBlock(
   // (e.g. a container-shaped slot value with element children) — otherwise
   // $splitNodeAtPoint's parentless fallback would append a stray paragraph
   // to the document root.
-  while (!INTERNAL_$isBlock(node) && $getSlotHostKey(node) === null) {
+  while (
+    !INTERNAL_$isBlock(node) &&
+    $getSlotHostKey(node) === null &&
+    !node.is(textBlock)
+  ) {
     const prevNode = node;
     [node, offset] = $splitNodeAtPoint(node, offset, stopAtUnsplittableNode);
     if (prevNode.is(node)) {
@@ -5288,6 +5306,25 @@ function $removeTextAndSplitBlock(
   }
 
   return [node, offset];
+}
+
+/**
+ * The block that holds the inline content `node` is or is in, whatever its
+ * first child is, unlike INTERNAL_$isBlock: a list item can hold a heading and
+ * then text. Null for one that holds blocks only, or can't be empty.
+ */
+function $getTextBlock(node: LexicalNode): ElementNode | null {
+  const block = $findMatchingParent(
+    node,
+    (n): n is ElementNode => $isElementNode(n) && !n.isInline(),
+  );
+  return block !== null &&
+    !$isRootNode(block) &&
+    block.canBeEmpty() !== false &&
+    (INTERNAL_$isBlock(block) ||
+      block.getChildren().some(child => child.isInline()))
+    ? block
+    : null;
 }
 
 /**

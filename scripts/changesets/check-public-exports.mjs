@@ -329,11 +329,16 @@ function changedRange(root, base, head) {
       '--end-of-options',
       `${ref}^{commit}`,
     ]).trim();
-  const from = git(root, [
-    'merge-base',
-    commit(base),
-    commit(head || 'HEAD'),
-  ]).trim();
+  const ends = [commit(head || 'HEAD')];
+  if (!head) {
+    // In an uncommitted merge, the files already have the other side's changes.
+    try {
+      ends.push(commit('MERGE_HEAD'));
+    } catch {
+      // No merge in progress.
+    }
+  }
+  const from = git(root, ['merge-base', commit(base), ...ends]).trim();
   const to = head ? commit(head) : undefined;
   // --numstat rather than --name-only: in CI's blobless clone it makes Git
   // fetch every changed file at once, before snapshot() reads them one by one.
@@ -475,7 +480,7 @@ function run({base: ref, head, root}) {
       console.error('Removed public exports without a breaking changeset:');
       removed.forEach(problem => console.error(`  ${problem}`));
       console.error(
-        'Keep the old export as a deprecated alias, or add a [breaking] changeset for that package that has each name alone in backticks, like `oldName`. See "Removing public exports" in .changeset/README.md.',
+        'Put them back, so that code that imports them keeps working. After a rename, export the old name too, with a `@deprecated` comment that names the new one, and add a [deprecation] changeset. If a name really has to go, see "Removing public exports" in .changeset/README.md.',
       );
       process.exitCode = 1;
     } else {

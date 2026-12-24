@@ -141,7 +141,9 @@ function $createContinuationItem(
   listNode: ListNode,
 ): ListItemNode {
   const next = listNode.createListItemNode();
-  next.setChecked(item.getChecked());
+  // The field, not getChecked(), which reads the type of the item's list: the
+  // item is not in one yet.
+  next.setChecked(item.getLatest().__checked);
   next.setFormat(item.getFormatType());
   next.setDirection(item.getDirection());
   return next;

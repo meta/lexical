@@ -403,6 +403,20 @@ export function $isHeadOf(node: LexicalNode | null): boolean {
 }
 
 /**
+ * Whether `child` is of a class that stands in for the head of a node of the
+ * head line class `klass` (its `head`'s `unlessOnly`): the nested list of a
+ * list item that only nests one.
+ */
+export function standsInForHead(
+  klass: Klass<LexicalNode>,
+  child: LexicalNode | null | undefined,
+): boolean {
+  const head = headOf(klass);
+  const unlessOnly = head === null ? undefined : head.unlessOnly;
+  return unlessOnly !== undefined && unlessOnly.some(k => child instanceof k);
+}
+
+/**
  * Whether `klass` is a class of the items `spec` declares: one of them, or
  * a subclass of one that keeps its type (a same-type node replacement, as
  * `BlockListItemNode` is of `ListItemNode`).

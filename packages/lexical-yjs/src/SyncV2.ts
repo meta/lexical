@@ -466,7 +466,9 @@ const $spliceChildren = (node: ElementNode, nextChildren: LexicalNode[]) => {
   const removeOldChildren = nextIndex > nextEndIndex;
 
   if (appendNewChildren && !removeOldChildren) {
-    node.append(...nextChildren.slice(nextIndex));
+    // Not append: a class can take a child in another form there (a list item
+    // unwraps a paragraph), so this editor would not show what is stored.
+    node.splice(nextIndex, 0, nextChildren.slice(nextIndex));
   } else if (removeOldChildren && !appendNewChildren) {
     node.splice(
       nextChildren.length,

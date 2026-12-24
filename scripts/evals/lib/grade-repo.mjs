@@ -179,11 +179,7 @@ export async function gradeRepo({workspace, base, task, gradeDir}) {
   // The base's installed packages, whatever the session did to its own: a
   // session's pnpm can remove them, and what a configuration loads comes
   // from them.
-  await freshModules(
-    base,
-    workspace,
-    path.join(gradeDir, 'session-node_modules'),
-  );
+  await freshModules(base, workspace);
   const changed = await repoChanges(workspace);
   /** @type {Check[]} */
   const checks = [];

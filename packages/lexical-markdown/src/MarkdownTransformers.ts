@@ -1056,11 +1056,6 @@ const $listExport = (
             ? `${bulletMarker} [${listItemNode.getChecked() ? 'x' : ' '}] `
             : bulletMarker + ' ';
       const head = $getListItemHead(listItemNode);
-      let childrenText = exportChildren(head || listItemNode);
-      if (listType !== 'number') {
-        childrenText = childrenText.replace(/^(\s{0,3}\d+)([.)]\s)/, '$1\\$2');
-      }
-      output.push(indent + prefix + childrenText);
       lastColumn = indent.length + contentPrefixLength(prefix, listType);
       const blocks = $exportListItemBlocks(
         listItemNode,
@@ -1068,6 +1063,16 @@ const $listExport = (
         exportBlocks,
         selection,
       );
+      // Without a head (an item that holds a nested list first, in a document
+      // not edited since it was stored so) all the item holds is in `blocks`.
+      let childrenText =
+        head === null && blocks !== null
+          ? ''
+          : exportChildren(head || listItemNode);
+      if (listType !== 'number') {
+        childrenText = childrenText.replace(/^(\s{0,3}\d+)([.)]\s)/, '$1\\$2');
+      }
+      output.push(indent + prefix + childrenText);
       if (blocks !== null) {
         output.push(blocks);
       }

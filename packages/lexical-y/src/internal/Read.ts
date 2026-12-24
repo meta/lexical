@@ -35,7 +35,7 @@ import {
   $isTextNode,
   $parseSerializedNode,
   $setSelection,
-  type ElementNode,
+  ElementNode,
   type Klass,
   type LexicalNode,
   type NodeKey,
@@ -47,7 +47,7 @@ import {
 import {$appendAll, pushAll, spliceAll} from './Arrays';
 import {$innerBlockIdsOf, BlockIdSettler, NO_IDS} from './BlockIds';
 import {type Formats} from './Cursor';
-import {groupKeySig, groupSig} from './Groups';
+import {$ownContentOf, groupKeySig, groupSig} from './Groups';
 import {Hidden} from './Hidden';
 import {
   attrsOf,
@@ -64,6 +64,7 @@ import {
   repairPendingCopies,
   stepFormat,
 } from './Ident';
+import {OWNED_LINES_KEY} from './Layouts';
 import {
   $foreignFlatKeys,
   $groupFields,
@@ -100,6 +101,7 @@ import {
   hasOwn,
   INLINE_PREFIX,
   isGroupItemClass,
+  isHeadLineClass,
   isUnsafeKey,
   joinSetMembers,
   joinSetMembersInJSON,
@@ -122,6 +124,7 @@ import {
   SEGMENT_KEY,
   SET_MEMBER_SEPARATOR,
   stableStringify,
+  standsInForHead,
   STATE_PREFIX,
   storedTypeOf,
   TEXT_FORMAT_PREFIX,
@@ -233,6 +236,13 @@ type GroupItem = {
   keys: (Attrs | null)[];
   /** The fields of the wrapper item at each outer level (null: none). */
   wrappers: (Attrs | null)[];
+};
+
+/** A stored unit of a region being read, with the nodes it shows as. */
+type Entry = {
+  unit: Unit;
+  nodes: LexicalNode[];
+  group: GroupItem | null;
 };
 
 type Pool = {
@@ -1554,6 +1564,39 @@ export class Reader {
     return out;
   }
 
+  /**
+   * Whether units `i` to `j` of a list stored as a node, and the `parsed` they
+   * read as now, are items without blocks, no block follows them, and every
+   * block in the document is right after its item (or after another block of
+   * it): then no block changes its item by them.
+   */
+  private readsPlainItems(
+    units: readonly Unit[],
+    i: number,
+    j: number,
+    parsed: readonly Parsed[],
+  ): boolean {
+    const {dangling, displaced} = this.state;
+    for (const blocks of [dangling, displaced]) {
+      for (const key of blocks) {
+        if ($getNodeByKey(key) === null) {
+          blocks.delete(key);
+        }
+      }
+    }
+    const plain = (end: Item | null) =>
+      end !== null &&
+      (end.deleted || (nameOf(end) === MARKER && !typeOf(end)._map.has(OWNER)));
+    return (
+      displaced.size === 0 &&
+      dangling.size === 0 &&
+      parsed.every(p => p.kind === 'line' && plain(p.end)) &&
+      units
+        .slice(i, j + 2)
+        .every(u => u.kind === 'line' && u.first === u.key && plain(u.end))
+    );
+  }
+
   private $readRegion(
     cs: CS,
     el: ElementNode,
@@ -1605,7 +1648,12 @@ export class Reader {
         }
       }
     };
-    if (this.state.displaced.size > 0) {
+    // A container that is a group itself (a list stored as a node), where
+    // blocks can name items.
+    const ownedItems =
+      this.state.root.getAttr(OWNED_LINES_KEY) === true &&
+      this.$containerGroupSpec(cs) !== null;
+    if (!ownedItems && this.state.displaced.size > 0) {
       // A block can show in an item stored anywhere before it in these lists
       // (D150): read them whole.
       const inLists = (u: Unit) =>
@@ -1654,6 +1702,16 @@ export class Reader {
         u.end !== null &&
         !u.end.deleted &&
         typeof typeOf(u.end).getAttr(OWNER) === 'string';
+      if (
+        ownedItems &&
+        (i > 0 || j < len) &&
+        !this.readsPlainItems(units, i, j, parsed)
+      ) {
+        // Read whole, as the lists above are.
+        i = 0;
+        j = len;
+        continue;
+      }
       if (i > 0 && owned(parsed[0])) {
         const top = units[i - 1].first;
         do {
@@ -1776,7 +1834,13 @@ export class Reader {
         // Nodes the read moved elsewhere (reused groups) stay where they are.
         if (!keep.has(n.getKey()) && parent !== null && parent.is(el)) {
           this.takenOut.add(n.getKey());
-          $keepingSelection(() => n.remove(true));
+          $keepingSelection(() =>
+            // Not a list item's own remove, which joins the nested lists of
+            // the items around it: in such a container they are stored apart.
+            this.$containerGroupSpec(cs) === null
+              ? n.remove(true)
+              : ElementNode.prototype.remove.call(n, true),
+          );
         }
       }
       // The region's children go after the node that preceded the old ones
@@ -1870,6 +1934,22 @@ export class Reader {
     }
   }
 
+  /**
+   * The blocks after list item `line`'s own content (see ownContentOf), units
+   * of their own that a read of its line leaves as they are. Found before
+   * that read, which can move its content into a new head: the first block
+   * would then pass for the head.
+   */
+  private $blocksOf(line: ElementNode): LexicalNode[] {
+    if (!$isHeadLine(line)) {
+      return [];
+    }
+    const own = $ownContentOf(this.state, line);
+    return line
+      .getChildren()
+      .filter(block => !own.some(node => node.is(block)));
+  }
+
   private $readLineInPlace(u: Unit): boolean {
     const line = u.key === null ? null : $getNodeByKey(u.key);
     if (!$isElementNode(line) || u.end === null || u.end.deleted) {
@@ -1892,11 +1972,12 @@ export class Reader {
     this.$applyLineAttrs(
       line,
       attrs,
-      this.$derivedFor(u.cs, group),
+      this.$derivedFor(u.cs, group, attrs),
       this.attrChanged.has(u),
     );
     const left = prevShownEnd(this.view, u.end, hidden);
     const first = left === null ? u.cs.y._start : left.right;
+    const blocks = this.$blocksOf(line);
     // The line being composed reads as it shows (see Reader#held); every
     // other line, and what this one hands on (below), as stored.
     const children = this.$readInlineAs(
@@ -1906,14 +1987,7 @@ export class Reader {
       u.start || EMPTY_FORMATS,
       line,
     );
-    // The blocks after its head are units of their own, not read here.
-    if ($isHeadLine(line)) {
-      for (const block of line.getChildren()) {
-        if (!$isHeadOf(block)) {
-          children.push(block);
-        }
-      }
-    }
+    pushAll(children, blocks);
     this.$setChildren(line, children);
     // Whether it keeps the id it derives, as a line placed anew does (see
     // $commitUnits): the attributes just applied can change that (a quote
@@ -1968,15 +2042,31 @@ export class Reader {
     return el === null ? null : getContainerGroupSpec(klassOf(el));
   }
 
+  /** The derived fields of the line of marker `attrs`: a group item's. */
   private $derivedFor(
     cs: CS,
     group: GroupItemInfo | null,
+    attrs: Attrs,
   ): ReadonlySet<string> | null {
     if (group !== null) {
       return group.spec.derived;
     }
     const spec = this.$containerGroupSpec(cs);
-    return spec === null ? null : spec.derived;
+    return spec === null || !this.isItemType(spec, attrs[TYPE_KEY])
+      ? null
+      : spec.derived;
+  }
+
+  /** Whether this editor's items of `type` hold blocks (see headOf). */
+  private holdsBlocks(type: string): boolean {
+    const info = this.state.editor._nodes.get(type);
+    return info !== undefined && isHeadLineClass(info.klass);
+  }
+
+  /** Whether `type` is the type of an item of the group `spec` declares. */
+  private isItemType(spec: GroupSpec, type: unknown): boolean {
+    const info = this.state.editor._nodes.get(String(type));
+    return info !== undefined && isGroupItemClass(spec.items, info.klass);
   }
 
   /** The group a marker puts its line in, or null. */
@@ -2135,12 +2225,15 @@ export class Reader {
         }
       }
     }
-    type Entry = {unit: Unit; nodes: LexicalNode[]; group: GroupItem | null};
     const entries: Entry[] = [];
     // The children of each item that holds blocks, set once its blocks are
     // known: set without them first, the item would let go of a block being
     // composed in, and the selection and the composition would leave it.
     const heads = new Map<NodeKey, LexicalNode[]>();
+    const containerGroup = this.$containerGroupSpec(cs);
+    // In a container that is a group itself: the names of the items read so
+    // far that a block can belong to (as `holders` in $placeEntries).
+    const names = new Set<unknown>();
     for (const p of parsed) {
       if (p.kind === 'node') {
         const y = typeOf(p.end!);
@@ -2166,6 +2259,9 @@ export class Reader {
         // units' reads start from this value).
         unit.start = p.start.size > 0 ? p.start : null;
         entries.push({group: null, nodes: node === null ? [] : [node], unit});
+        if (node === null) {
+          names.clear();
+        }
         parsedPrevEnd = p.end;
         continue;
       }
@@ -2204,6 +2300,7 @@ export class Reader {
         unit.kind = 'run';
         unit.start = p.start.size > 0 ? p.start : null;
         entries.push({group: null, nodes, unit});
+        names.clear();
         parsedPrevEnd = p.end;
         continue;
       }
@@ -2212,7 +2309,6 @@ export class Reader {
       // is a group itself (a list stored as a node) as an item of the group:
       // the class Lexical would wrap it in, on every reader. With block ids,
       // its id is derived from its first character (see implicitBlockId).
-      const containerGroup = this.$containerGroupSpec(cs);
       let attrs: Attrs =
         p.kind === 'line'
           ? shownMarkerAttrs(p.end!, state.hidden)
@@ -2222,22 +2318,8 @@ export class Reader {
                   ? 'paragraph'
                   : containerGroup.items[0].getType(),
             };
-      // A line of another type in a container that is a group itself (a
-      // quote in a list stored as a node, left by concurrent edits) reads as
-      // an item of the group holding its content, as Lexical converts a block
-      // put into the group (ListNode.splice), on every reader. A type this
-      // editor does not register as a line is not converted: it makes the
-      // binding read only (see $lineFromMarker), so that what it holds is
-      // never rewritten as another type.
       if (containerGroup !== null && p.kind === 'line') {
-        const info = this.state.editor._nodes.get(String(attrs[TYPE_KEY]));
-        if (
-          info !== undefined &&
-          getLineSpec(info.klass) !== null &&
-          !isGroupItemClass(containerGroup.items, info.klass)
-        ) {
-          attrs = {[TYPE_KEY]: containerGroup.items[0].getType()};
-        }
+        attrs = this.asGroupLine(containerGroup, p.end!, attrs, names);
       }
       // A line whose marker stores no block id (written without
       // BlockIdExtension, or by a client whose naming was not written) has
@@ -2257,7 +2339,7 @@ export class Reader {
             ? $getNodeByKey(prevUnit.key)
             : null;
       const ginfo = this.$groupOf(cs, attrs);
-      const derived = this.$derivedFor(cs, ginfo);
+      const derived = this.$derivedFor(cs, ginfo, attrs);
       // A line the change did not touch (pulled in to regroup) keeps its
       // node, attributes and content.
       const untouched =
@@ -2375,12 +2457,76 @@ export class Reader {
       entries.push({group, nodes: [line], unit});
       parsedPrevEnd = p.end;
     }
+    return this.$placeEntries(containerGroup, entries, heads, pool);
+  }
+
+  /**
+   * What line `end`, of marker attributes `attrs`, reads as in a container
+   * that is a group itself (`group`: a list stored as a node). A line of
+   * another type (a quote left there by concurrent edits) reads as an item of
+   * the group holding its content, as Lexical converts a block put into the
+   * group (ListNode.splice), on every reader. One that names an item before
+   * it (`names`, to which this adds an item's own) is a block of that item
+   * (D149) and stays as it is. A type this editor does not register as a line
+   * is not converted: it makes the binding read only (see $lineFromMarker), so
+   * that what it holds is never rewritten as another type.
+   */
+  private asGroupLine(
+    group: GroupSpec,
+    end: Item,
+    attrs: Attrs,
+    names: Set<unknown>,
+  ): Attrs {
+    const y = typeOf(end);
+    let line = attrs;
+    if (!names.has(y.getAttr(OWNER))) {
+      const info = this.state.editor._nodes.get(String(attrs[TYPE_KEY]));
+      if (
+        info !== undefined &&
+        getLineSpec(info.klass) !== null &&
+        !isGroupItemClass(group.items, info.klass)
+      ) {
+        const type = group.items[0].getType();
+        const idKey = STATE_PREFIX + blockIdState.key;
+        const id = attrs[idKey];
+        line = {[TYPE_KEY]: type};
+        // A block whose item is gone keeps the block id it stores.
+        if (
+          id !== undefined &&
+          this.state.blockIds !== null &&
+          this.holdsBlocks(type)
+        ) {
+          line[idKey] = id;
+        }
+      }
+    }
+    if (this.isItemType(group, line[TYPE_KEY])) {
+      const given = y.getAttr(HEAD_ID);
+      names.add(typeof given === 'string' ? given : markerName(end));
+    }
+    return line;
+  }
+
+  /**
+   * The tops and the units of a region's `all`, each with its nodes made: the
+   * blocks that name an item go into it (`heads`, the children of the items
+   * that hold blocks, set here), and consecutive group items form groups.
+   * `containerGroup` is the group the container is itself, if any.
+   *
+   * Apart from $materialize, which a container's read calls again for each
+   * container inside it: what it keeps on the stack is there once per level.
+   */
+  private $placeEntries(
+    containerGroup: GroupSpec | null,
+    all: Entry[],
+    heads: Map<NodeKey, LexicalNode[]>,
+    pool: Pool,
+  ): {tops: LexicalNode[]; units: Unit[]} {
     // Every stored unit stays a unit, for the diff and positions. A block
     // that names an item before it in the same list goes into that item,
     // even past items a collaborator added between; one whose item is not
     // there is a block of its own (D149, D150).
-    const all = entries.slice();
-    entries.length = 0;
+    const entries: Entry[] = [];
     const attached: [Unit, Unit][] = [];
     const holders = new Map<string, {entry: Entry; parts: LexicalNode[]}>();
     let last: Entry | null = null;
@@ -2417,8 +2563,22 @@ export class Reader {
         }
         continue;
       }
-      if (typeof owner === 'string' && e.nodes.length === 1) {
+      if (e.nodes.length === 1) {
+        const key = e.nodes[0].getKey();
+        if (typeof owner === 'string') {
+          this.state.dangling.add(key);
+        } else {
+          this.state.dangling.delete(key);
+        }
+      }
+      if (
+        containerGroup !== null &&
+        e.unit.kind === 'node' &&
+        e.nodes.length === 1 &&
+        !isGroupItemClass(containerGroup.items, klassOf(e.nodes[0]))
+      ) {
         this.state.dangling.add(e.nodes[0].getKey());
+        e.nodes = [this.$itemAround(containerGroup, e.nodes[0], end!)];
       }
       entries.push(e);
       const isItem = $isHeadLine(e.nodes[0]);
@@ -2485,6 +2645,43 @@ export class Reader {
       child.last = owner.last;
     }
     return {tops, units: all.map(e => e.unit)};
+  }
+
+  /**
+   * What shows `block`, a node stored in a container that is a group itself
+   * (`spec`) that names no item there (its item was deleted or moved while a
+   * collaborator added it): an item of its own, as a line there shows (see
+   * $materialize), its head empty and its block id derived from the node
+   * (`end`). Not stored until it holds more (see Writer#$isShownItem). The
+   * block itself where the editor's items hold no blocks.
+   */
+  private $itemAround(
+    spec: GroupSpec,
+    block: LexicalNode,
+    end: Item,
+  ): LexicalNode {
+    const type = spec.items[0].getType();
+    if (!this.holdsBlocks(type)) {
+      return block;
+    }
+    const parent = block.getParent();
+    const item = this.$lineFromMarker(
+      {[TYPE_KEY]: type},
+      $isHeadLine(parent) && !this.state.unitByKey.has(parent.getKey())
+        ? parent
+        : null,
+      spec.derived,
+    );
+    const first = item.getFirstChild();
+    const head = $isHeadOf(first) ? [first as ElementNode] : [];
+    this.$setChildren(
+      item,
+      standsInForHead(klassOf(item), block)
+        ? [block]
+        : [$headOf(item, [], [], head, this.settler), block],
+    );
+    this.settler.noteInlineRun(item, end);
+    return item;
   }
 
   private $buildGroups(
@@ -3724,18 +3921,38 @@ export class Reader {
       finish(stack.pop()!);
     }
     this.lastFormats = endFormats;
+    // The nested lists at the end of an item's line show beside its head, or
+    // in its place (see ownContentOf).
+    const isItem = $isHeadLine(el);
+    let lists = top.length;
+    while (
+      isItem &&
+      lists > 0 &&
+      standsInForHead(klassOf(el), top[lists - 1])
+    ) {
+      lists--;
+    }
     // An item that starts or stops holding a nested group first (a link put
     // around its nested list) is numbered differently by its group.
     const holder = el === null ? null : el.getParent();
     if (
       holder !== null &&
       $isGroupNode(holder) &&
-      firstWasGroup !== $isGroupNode(top.length > 0 ? top[0] : null)
+      firstWasGroup !==
+        ((lists === 0 || !isItem) &&
+          $isGroupNode(top.length > 0 ? top[0] : null))
     ) {
       state.refresh.add(holder.getKey());
     }
-    if (el !== null && $isHeadLine(el)) {
-      return [$headOf(el, top, topItems, shown, this.settler)];
+    if (isItem) {
+      const nested = top.splice(lists);
+      if (lists > 0 || nested.length === 0) {
+        return [$headOf(el, top, topItems, shown, this.settler), ...nested];
+      }
+      for (const p of shown) {
+        this.settler.noteInlineRun(p, null);
+      }
+      return nested;
     }
     if (el !== null && el.isShadowRoot()) {
       return $inShadowRoot(top, topItems, shown, this.settler);

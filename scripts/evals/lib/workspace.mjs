@@ -21,8 +21,19 @@ export const REPO_ROOT = path.resolve(
   '../../..',
 );
 
-/** Where an evaluation writes its runs unless `--out` names a folder. */
-export const RUNS_ROOT = path.join(os.tmpdir(), 'lexical-evals');
+/** The shared folders for temporary files, by the paths a session can use. */
+export const TEMP_ROOTS = [os.tmpdir(), '/tmp', '/var/tmp'];
+
+/**
+ * Where an evaluation writes its runs unless `--out` names a folder: in the
+ * system's folder for temporary files that outlive a restart. macOS empties
+ * `os.tmpdir()` and `/tmp` at every start, one file at a time and before
+ * anyone can log in, and some Linux systems hold `/tmp` in memory.
+ */
+export const RUNS_ROOT =
+  process.getuid === undefined
+    ? path.join(os.tmpdir(), 'lexical-evals')
+    : `/var/tmp/lexical-evals-${process.getuid()}`;
 
 /**
  * @typedef {object} RunResult
@@ -187,6 +198,79 @@ export function assertOutsideRepo(dir) {
     );
   }
   return resolved;
+}
+
+/**
+ * Whether a path is a folder itself, not a link to one. One in a closed folder
+ * is taken for none.
+ * @param {string} file
+ */
+export function isFolder(file) {
+  try {
+    return fs.lstatSync(file).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The folders in a folder, links aside; none when it is no folder, or closed.
+ * @param {string} dir
+ * @returns {string[]}
+ */
+export function subfolders(dir) {
+  try {
+    return isFolder(dir)
+      ? fs
+          .readdirSync(dir, {withFileTypes: true})
+          .filter(entry => entry.isDirectory())
+          .map(entry => path.join(dir, entry.name))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Whether a path is a folder of this user's, not a link or another user's:
+ * others can write in `/var/tmp` too.
+ * @param {string} dir
+ */
+export function isOwnFolder(dir) {
+  return (
+    isFolder(dir) &&
+    (process.getuid === undefined || fs.statSync(dir).uid === process.getuid())
+  );
+}
+
+/**
+ * Makes a folder that only this user can open, or closes one that is there.
+ * @param {string} dir
+ */
+export function ownFolder(dir) {
+  fs.mkdirSync(dir, {mode: 0o700, recursive: true});
+  if (!isOwnFolder(dir)) {
+    throw new Error(`not a folder of this user's: ${dir}`);
+  }
+  fs.chmodSync(dir, 0o700);
+}
+
+/** The last removal asked for, which the next one waits for. */
+let lastRemoval = Promise.resolve();
+
+/**
+ * Removes a folder with everything in it, links as links, without holding up
+ * the sessions this process reads meanwhile. One removal runs at a time: it
+ * already uses several threads, and packages are over 100,000 files.
+ * @param {string} dir
+ * @returns {Promise<void>}
+ */
+export function removeTree(dir) {
+  const removal = lastRemoval.then(() =>
+    fs.promises.rm(dir, {force: true, recursive: true}),
+  );
+  lastRemoval = removal.catch(() => {});
+  return removal;
 }
 
 /** Calls macOS's clonefile(2) on a source and a destination. */

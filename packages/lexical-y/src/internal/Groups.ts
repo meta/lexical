@@ -7,6 +7,7 @@
  */
 
 import {
+  $getNodeByKey,
   $isElementNode,
   type ElementNode,
   type LexicalNode,
@@ -20,10 +21,13 @@ import {
   $isGroupNode,
   type Attrs,
   getGroupSpec,
+  headOf,
   isGroupItemClass,
   klassOf,
   stableStringify,
+  standsInForHead,
 } from './Schema';
+import {type State} from './State';
 
 // Groups (lists) in the editor: the canonical shape the binding keeps them
 // in (see $canonicalizeGroup), the item change that renumbers a group (see
@@ -208,4 +212,52 @@ export function groupKeySig(gattrs: Attrs, outer: Attrs[]): string {
 /** The signature of a group item: what decides its place in the groups. */
 export function groupSig(type: string, gsig: string, level: number): string {
   return type + '\u0000' + gsig + '\u0000' + level;
+}
+
+/**
+ * The children of head line `line` (a list item that holds blocks) that are
+ * its line's own content, not blocks stored beside it (D149): its head, and
+ * the nested lists after it, or that stand in for it. A nested list is
+ * stored so where the item is no nesting level (its list, or the nested one,
+ * is stored as a node), as in an item that holds inline content. `get` reads
+ * `line`'s state. Not own content: a list after an empty head, which a
+ * reader could not tell from one that stands in for it, and one stored
+ * beside the item.
+ */
+export function ownContentOf(
+  state: State,
+  line: ElementNode,
+  get: (key: NodeKey) => LexicalNode | null | undefined,
+): LexicalNode[] {
+  const klass = klassOf(line);
+  const head = headOf(klass);
+  const own: LexicalNode[] = [];
+  let key = line.__first;
+  let child = key === null ? null : get(key);
+  if (head !== null && child instanceof head.klass) {
+    own.push(child);
+    if ((child as ElementNode).__first === null) {
+      return own;
+    }
+    key = child.__next;
+    child = key === null ? null : get(key);
+  }
+  while (key !== null && child && standsInForHead(klass, child)) {
+    const y = own.length === 0 ? undefined : state.yByKey.get(key);
+    if (y !== undefined && y._item !== null && state.unitByEnd.has(y._item)) {
+      break;
+    }
+    own.push(child);
+    key = child.__next;
+    child = key === null ? null : get(key);
+  }
+  return own;
+}
+
+/** {@link ownContentOf} in the update running. */
+export function $ownContentOf(state: State, line: ElementNode): LexicalNode[] {
+  return ownContentOf(state, line.getLatest(), key => {
+    const node = $getNodeByKey(key);
+    return node === null ? null : node.getLatest();
+  });
 }

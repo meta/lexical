@@ -270,9 +270,7 @@ export class ListNode extends ElementNode {
    * (`NodeStructureExtension`), which `lexical` implements and so cannot
    * import list code, on this list once it has merged the next one into it
    * (`last` was this list's last item, `first` the other's first): joins
-   * nested lists at the seam, as mergeLists does, but only items whose only
-   * child is the nested list, so that nothing else in them is removed or
-   * moved.
+   * nested lists at the seam, as mergeLists does.
    */
   INTERNAL_$afterStructureMerge(
     last: LexicalNode | null,

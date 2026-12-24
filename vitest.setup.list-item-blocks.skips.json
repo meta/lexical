@@ -229,6 +229,16 @@
     ]
   },
   {
+    "file": "packages/lexical-list/src/__tests__/unit/ListItemAfterNestedList.test.ts",
+    "reason": "by design: a block in an item stays in it, where an inline item lifts it out of the list or splits the list around it; representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
+    "tests": [
+      "turning the list off keeps a caret beside a decorator that follows the nested list: after it, before another list",
+      "turning the list off keeps a caret beside a decorator that follows the nested list: after it, last in the item",
+      "turning the list off keeps a caret beside a decorator that follows the nested list: before it",
+      "what follows the list stays as it is where the items are joined, and next to them"
+    ]
+  },
+  {
     "file": "packages/lexical-list/src/__tests__/unit/ListNestedItemStructure.test.ts",
     "reason": "by design: a block in an item stays in it, where an inline item lifts it out of the list or splits the list around it; representation: the test builds or reads the inline item shape (li > text), or compares tree, JSON, HTML, keys or offsets that show the head paragraph",
     "tests": [
