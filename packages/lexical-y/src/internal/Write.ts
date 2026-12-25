@@ -3986,6 +3986,7 @@ export class Writer {
           atoms,
           ctx.cursorAt,
           oldOrigins,
+          storedStartFormats,
         );
       } finally {
         this.frontier = null;
@@ -4461,7 +4462,10 @@ export class Writer {
    * what is stored, as do the line's marker and its text, which the update
    * did not change. Nothing is written where the line's content does not
    * match what is stored (its characters, inline nodes and line breaks, in
-   * order).
+   * order), except when a transform flattened one or more inline decorators
+   * into their text: then the line is aligned back onto the stored atoms,
+   * each flattened decorator stays as stored, and surrounding changes and
+   * `heldIds` are written and recorded as usual.
    */
   private $writeSkippedLine(key: NodeKey): void {
     const unit = this.state.unitByKey.get(key);
@@ -4480,7 +4484,12 @@ export class Writer {
     $pushInline(atoms, $lineChildren(this.$lineDesired(node)), this.$ctx(true));
     const left = prevShownEnd(this.view, unit.end, this.state.hidden);
     const startFormats = unit.start || EMPTY_FORMATS;
+    const storedStartFormats = this.storedStart(unit) || EMPTY_FORMATS;
     const frontier = frontierOf(this.view, unit.start, left, unit.cs.y, null);
+    const storedFrontier =
+      storedStartFormats === startFormats
+        ? frontier
+        : frontierOf(this.view, storedStartFormats, left, unit.cs.y, null);
     const old = new Atoms();
     const ids: string[] = [];
     old.ids = ids;
@@ -4495,19 +4504,56 @@ export class Writer {
       // Without what readers leave out, as the desired atoms and the
       // format pass (see leftOut).
       null,
-      startFormats,
+      storedStartFormats,
       this.leftOut,
+      storedFrontier,
     );
-    if (old.text !== atoms.text) {
-      return;
-    }
-    // The line's characters, by their stored ids: once the hold ends, the
-    // line is read as stored and its transforms run again (see heldIds).
-    for (const id of ids) {
-      if (id !== undefined) {
-        this.heldIds.add(id);
+    const layout = this.stateLayout();
+    // The NodeState and formats of each character of the line in the editor
+    // before this update (the line held the same atoms then): on the nodes
+    // the transform made, a value that changed in this update is the
+    // update's own (a value the user or the app set, which a tokenizer
+    // carried onto its tokens), see keepMadeAsStored. In the atoms' terms
+    // (see $pushInline): a text node's text, a line break's newline, a
+    // wrapper's content, one atom for any other node (an inline decorator,
+    // also recorded with its flattened text so a tokenizer turning it into
+    // text tokens can still align with the stored line).
+    const before = this.state.editor.read(this.prevState, () => {
+      const prev = $getNodeByKey(key);
+      if (!$isElementNode(prev)) {
+        return null;
       }
-    }
+      const runs: Run[] = [];
+      const decos = new Map<number, FlattenedDeco>();
+      let text = '';
+      const visit = (children: readonly LexicalNode[]) => {
+        for (const n of children) {
+          if ($isTextNode(n)) {
+            const shown = toWellFormed(n.getTextContent());
+            if (shown.length > 0) {
+              runs.push({
+                attrs: carriedState($textAttrs(n, null), layout),
+                end: text.length + shown.length,
+                start: text.length,
+              });
+              text += shown;
+            }
+          } else if ($isLineBreakNode(n)) {
+            text += '\n';
+          } else if ($isWrapper(n)) {
+            visit((n as ElementNode).getChildren());
+          } else {
+            decos.set(text.length, {
+              flat: toWellFormed(n.getTextContent()),
+              key: n.getKey(),
+            });
+            text += '\ufffc';
+          }
+        }
+      };
+      visit(prev.getChildren());
+      return {decos, runs, text};
+    });
     // The nodes holding the line's atoms that the update kept (or split off
     // one it kept), with their type: what changed on them is the update's
     // own. The transform's tokens are nodes it made.
@@ -4527,84 +4573,61 @@ export class Writer {
         now !== null && from !== undefined && from.getType() === now.getType()
       );
     };
-    const ranges: [number, number, boolean][] = [];
+    const rawRanges: [number, number, boolean][] = [];
     for (const [a, b, k] of atoms.textNodes) {
-      ranges.push([a, b, kept(k)]);
+      rawRanges.push([a, b, kept(k)]);
     }
     for (const [at, k] of atoms.nodes) {
-      ranges.push([at, at + 1, kept(k)]);
+      rawRanges.push([at, at + 1, kept(k)]);
     }
-    ranges.sort((x, y) => x[0] - y[0]);
-    // How the class of the type of `attrs` stores a NodeState key: flat (at
-    // the top level of its JSON, stored as a field `p:<key>`, see
-    // $textAttrs; another field of the same name is an ordinary one), and
-    // with what StateConfig.
-    const nodes = this.state.editor._nodes;
-    const infoOf = (attrs: Attrs) => {
-      const type = attrs[TYPE_KEY];
-      return nodes.get(typeof type === 'string' ? type : 'text');
-    };
-    const layout: StateLayout = {
-      config: (attrs, k) => {
-        const info = infoOf(attrs);
-        return info === undefined
-          ? undefined
-          : info.sharedNodeState.sharedConfigMap.get(k);
-      },
-      flat: (attrs, k) => {
-        const info = infoOf(attrs);
-        return info !== undefined && info.sharedNodeState.flatKeys.has(k);
-      },
-    };
-    // The NodeState and formats of each character of the line in the editor
-    // before this update (the line held the same atoms then): on the nodes
-    // the transform made, a value that changed in this update is the
-    // update's own (a value the user or the app set, which a tokenizer
-    // carried onto its tokens), see keepMadeAsStored. In the atoms' terms
-    // (see $pushInline): a text node's text, a line break's newline, a
-    // wrapper's content, one atom for any other node (an inline decorator).
-    const before = this.state.editor.read(this.prevState, () => {
-      const prev = $getNodeByKey(key);
-      if (!$isElementNode(prev)) {
-        return null;
+    rawRanges.sort((x, y) => x[0] - y[0]);
+    let writeAtoms = atoms;
+    let ranges: SkippedRange[] = rawRanges;
+    if (old.text !== atoms.text) {
+      if (
+        before === null ||
+        before.text !== old.text ||
+        before.decos.size === 0
+      ) {
+        return;
       }
-      const runs: Run[] = [];
-      let text = '';
-      const visit = (children: readonly LexicalNode[]) => {
-        for (const n of children) {
-          if ($isTextNode(n)) {
-            const shown = toWellFormed(n.getTextContent());
-            if (shown.length > 0) {
-              runs.push({
-                attrs: carriedState($textAttrs(n, null), layout),
-                end: text.length + shown.length,
-                start: text.length,
-              });
-              text += shown;
-            }
-          } else if ($isLineBreakNode(n)) {
-            text += '\n';
-          } else if ($isWrapper(n)) {
-            visit((n as ElementNode).getChildren());
-          } else {
-            text += '\ufffc';
-          }
-        }
-      };
-      visit(prev.getChildren());
-      return {runs, text};
-    });
-    atoms.runs = keepMadeAsStored(
-      atoms.runs,
+      const projected = projectFlattenedDecorators(
+        old,
+        atoms,
+        before.decos,
+        rawRanges,
+      );
+      if (projected === null) {
+        return;
+      }
+      writeAtoms = projected.atoms;
+      ranges = projected.ranges;
+    }
+    // The line's characters, by their stored ids: once the hold ends, the
+    // line is read as stored and its transforms run again (see heldIds).
+    for (const id of ids) {
+      if (id !== undefined) {
+        this.heldIds.add(id);
+      }
+    }
+    writeAtoms.runs = keepMadeAsStored(
+      writeAtoms.runs,
       old.runs,
       ranges,
-      atoms.length,
-      before !== null && before.text === atoms.text ? before.runs : null,
+      writeAtoms.length,
+      before !== null && before.text === writeAtoms.text ? before.runs : null,
       layout,
     );
     this.frontier = frontier;
     try {
-      this.$formatPass(unit.cs.y, left, startFormats, atoms);
+      this.$formatPass(
+        unit.cs.y,
+        left,
+        startFormats,
+        writeAtoms,
+        storedStartFormats,
+        storedFrontier,
+      );
     } finally {
       this.frontier = null;
     }
@@ -4641,6 +4664,11 @@ export class Writer {
       this.refused.add(u.cs);
     }
     const at = atoms.length;
+    const storedStartFormats = this.storedStart(u) || EMPTY_FORMATS;
+    const storedFrontier =
+      storedStartFormats === (u.start || EMPTY_FORMATS)
+        ? frontier
+        : frontierOf(this.view, storedStartFormats, left, u.cs.y, null);
     let end: Item;
     if (u.end === null) {
       // Text without a marker (left by a concurrent edit): diff the content
@@ -4656,6 +4684,8 @@ export class Writer {
           atoms,
           ctx.cursorAt,
           oldOrigins,
+          storedStartFormats,
+          storedFrontier,
         );
         const c = this.cursor(u.cs.y, left, u.start || EMPTY_FORMATS);
         c.advance(at);
@@ -4678,6 +4708,8 @@ export class Writer {
           atoms,
           ctx.cursorAt,
           oldOrigins,
+          storedStartFormats,
+          storedFrontier,
         );
         end = items.get(at)!;
       } finally {
@@ -5282,6 +5314,8 @@ export class Writer {
     atoms: Atoms,
     cursorAt: number,
     oldOrigins: [number, number, string][] | null = null,
+    storedStartFormats: Formats = startFormats,
+    storedFrontier: Item | null = this.frontier,
   ): Map<number, Item> {
     const startItem = left === null ? y._start : left.right;
     const old = new Atoms();
@@ -5628,7 +5662,14 @@ export class Writer {
       (cursor, from, to) => this.$insertAtoms(cursor, atoms, from, to, items),
       oldStop,
     );
-    this.$formatPass(y, left, startFormats, atoms);
+    this.$formatPass(
+      y,
+      left,
+      startFormats,
+      atoms,
+      storedStartFormats,
+      storedFrontier,
+    );
     return items;
   }
 
@@ -6204,9 +6245,17 @@ export class Writer {
     left: Item | null,
     startFormats: Formats,
     atoms: Atoms,
+    storedStartFormats: Formats = startFormats,
+    storedFrontier: Item | null = this.frontier,
   ): void {
     const startItem = left === null ? y._start : left.right;
     const actual = new Atoms();
+    const remapStored =
+      this.state.hidden !== null &&
+      (this.state.editor._compositionKey === null || this.skippedLine !== null);
+    if (remapStored) {
+      actual.storedRuns = [];
+    }
     const fold = readAtomsLimited(
       this.view,
       this.frontier,
@@ -6216,6 +6265,8 @@ export class Writer {
       actual,
       this.state.hidden,
       this.leftOut,
+      storedStartFormats,
+      storedFrontier,
     );
     // Kept for $fixStartsAfter while nothing is written.
     this.passFold =
@@ -6226,7 +6277,13 @@ export class Writer {
             fold,
           }
         : null;
-    const ops: {start: number; end: number; formats: Attrs; sig: string}[] = [];
+    const ops: {
+      start: number;
+      end: number;
+      formats: Attrs;
+      forceKeys: Set<string> | null;
+      sig: string;
+    }[] = [];
     // A line break carries wrapper formats and its own NodeState; a child
     // node carries wrapper formats only. Of those, what this editor owns
     // (see ownsFormat).
@@ -6244,12 +6301,18 @@ export class Writer {
     // (where only wrapper formats apply), not characters: the cost is in
     // runs, so a keystroke in a long line stays cheap.
     const text = atoms.text;
+    const storedRuns = actual.storedRuns;
     const cuts: number[] = [0, atoms.length];
     for (const r of atoms.runs) {
       cuts.push(r.start, r.end);
     }
     for (const r of actual.runs) {
       cuts.push(r.start, r.end);
+    }
+    if (storedRuns !== null) {
+      for (const r of storedRuns) {
+        cuts.push(r.start, r.end);
+      }
     }
     for (const at of atoms.specials.keys()) {
       cuts.push(at, at + 1);
@@ -6264,6 +6327,9 @@ export class Writer {
     cuts.sort((a, b) => a - b);
     let ra = 0;
     let rb = 0;
+    let rs = 0;
+    let lineLeft = left;
+    const layout = remapStored ? this.stateLayout() : null;
     for (let c = 0; c < cuts.length - 1; c++) {
       const start = cuts[c];
       const end = Math.min(cuts[c + 1], atoms.length);
@@ -6275,6 +6341,10 @@ export class Writer {
         special !== undefined &&
         (special.kind === 'marker' || special.kind === 'runEnd')
       ) {
+        const marker = actual.items.get(start);
+        if (marker !== undefined) {
+          lineLeft = marker;
+        }
         continue;
       }
       while (ra < atoms.runs.length && atoms.runs[ra].end <= start) {
@@ -6282,6 +6352,11 @@ export class Writer {
       }
       while (rb < actual.runs.length && actual.runs[rb].end <= start) {
         rb++;
+      }
+      if (storedRuns !== null) {
+        while (rs < storedRuns.length && storedRuns[rs].end <= start) {
+          rs++;
+        }
       }
       const want =
         ra < atoms.runs.length && atoms.runs[ra].start <= start
@@ -6312,13 +6387,93 @@ export class Writer {
           (diff || (diff = {}))[k] = null;
         }
       }
+      let forceKeys: Set<string> | null = null;
+      if (
+        diff !== null &&
+        layout !== null &&
+        storedRuns !== null &&
+        !wrappersOnly &&
+        want[TYPE_KEY] === have[TYPE_KEY]
+      ) {
+        const storedHave =
+          rs < storedRuns.length && storedRuns[rs].start <= start
+            ? storedRuns[rs].attrs
+            : {};
+        const storedNodeType = storedHave[TYPE_KEY];
+        const storedKnown =
+          storedNodeType === undefined ||
+          (typeof storedNodeType === 'string' &&
+            this.state.editor._nodes.has(storedNodeType));
+        if (storedKnown && storedNodeType !== have[TYPE_KEY]) {
+          // A collaborator's held change re-typed this text (for example,
+          // turning a code block into a paragraph whose text class stores
+          // a NodeState key differently from the shown highlight class).
+          // Because this ending update keeps the shown type (leaving the
+          // held stored type intact), translate changed non-set NodeState
+          // keys into the stored class's flat/nested slot so they are not
+          // ignored once the hold ends.
+          for (const k of Object.keys(diff)) {
+            const val = diff[k];
+            if (k.startsWith(FIELD_PREFIX)) {
+              const name = k.slice(FIELD_PREFIX.length);
+              const shownCfg = layout.config(want, name);
+              if (
+                layout.flat(want, name) &&
+                !layout.flat(storedHave, name) &&
+                (shownCfg === undefined || !isSetStateConfig(shownCfg)) &&
+                !readsAsSet(storedHave, name, val, layout)
+              ) {
+                delete diff[k];
+                const targetKey = STATE_PREFIX + name;
+                if (
+                  !(targetKey in diff) &&
+                  !equalFormatValue(val, storedHave[targetKey] ?? null)
+                ) {
+                  diff[targetKey] = val;
+                  (forceKeys || (forceKeys = new Set())).add(targetKey);
+                }
+                this.noteRemapped(y, lineLeft, k, targetKey);
+              }
+            } else if (k.startsWith(STATE_PREFIX)) {
+              const name = k.slice(STATE_PREFIX.length);
+              const storedCfg = layout.config(storedHave, name);
+              if (
+                !layout.flat(want, name) &&
+                layout.flat(storedHave, name) &&
+                !isSetMember(want, name, layout) &&
+                !isSetMember(have, name, layout) &&
+                (storedCfg === undefined || !isSetStateConfig(storedCfg))
+              ) {
+                delete diff[k];
+                const targetKey = FIELD_PREFIX + name;
+                if (
+                  !(targetKey in diff) &&
+                  !equalFormatValue(val, storedHave[targetKey] ?? null)
+                ) {
+                  diff[targetKey] = val;
+                  (forceKeys || (forceKeys = new Set())).add(targetKey);
+                }
+                this.noteRemapped(y, lineLeft, k, targetKey);
+              }
+            }
+          }
+          if (Object.keys(diff).length === 0) {
+            diff = null;
+          }
+        }
+      }
       if (diff !== null) {
-        const sig = stableStringify(diff);
+        const sig =
+          forceKeys === null
+            ? stableStringify(diff)
+            : stableStringify(diff) +
+              '\u0000' +
+              [...forceKeys].sort().join('\u0001');
         const prev = ops[ops.length - 1];
         if (prev !== undefined && prev.end === start && prev.sig === sig) {
           prev.end = end;
         } else {
-          ops.push({end, formats: diff, sig, start});
+          ops.push({end, forceKeys, formats: diff, sig, start});
         }
       }
     }
@@ -6329,7 +6484,11 @@ export class Writer {
     let pos = 0;
     for (const op of ops) {
       cursor.advance(op.start - pos);
-      cursor.format(op.end - op.start, {...op.formats});
+      if (op.forceKeys !== null) {
+        cursor.formatForced(op.end - op.start, {...op.formats}, op.forceKeys);
+      } else {
+        cursor.format(op.end - op.start, {...op.formats});
+      }
       pos = op.end;
     }
   }
@@ -7088,6 +7247,63 @@ export class Writer {
   readonly heldIds = new Set<string>();
 
   /**
+   * Format keys remapped to the held stored type's flat/nested layout per
+   * line (`(y, prevShownEnd)`) as a composition ended: their shown-view self
+   * check is skipped because the hold releases immediately afterward.
+   */
+  private readonly remappedPasses = new Map<
+    YNode,
+    Map<Item | null, Set<string>>
+  >();
+
+  private noteRemapped(
+    y: YNode,
+    lineLeft: Item | null,
+    fromKey: string,
+    toKey: string,
+  ): void {
+    let byLeft = this.remappedPasses.get(y);
+    if (byLeft === undefined) {
+      byLeft = new Map();
+      this.remappedPasses.set(y, byLeft);
+    }
+    let keys = byLeft.get(lineLeft);
+    if (keys === undefined) {
+      keys = new Set();
+      byLeft.set(lineLeft, keys);
+    }
+    keys.add(fromKey);
+    keys.add(toKey);
+  }
+
+  /** Format keys remapped by `$formatPass` for the line after `left`, if any. */
+  remappedKeys(y: YNode, left: Item | null): ReadonlySet<string> | undefined {
+    const byLeft = this.remappedPasses.get(y);
+    return byLeft === undefined ? undefined : byLeft.get(left);
+  }
+
+  /** How each registered text class stores NodeState keys (see StateLayout). */
+  private stateLayout(): StateLayout {
+    const nodes = this.state.editor._nodes;
+    const infoOf = (attrs: Attrs) => {
+      const type = attrs[TYPE_KEY];
+      return nodes.get(typeof type === 'string' ? type : 'text');
+    };
+    return {
+      config: (attrs, k) => {
+        const info = infoOf(attrs);
+        return info === undefined
+          ? undefined
+          : info.sharedNodeState.sharedConfigMap.get(k);
+      },
+      flat: (attrs, k) => {
+        const info = infoOf(attrs);
+        return info !== undefined && info.sharedNodeState.flatKeys.has(k);
+      },
+    };
+  }
+
+  /**
    * Decide as `decision` (the recovery of a write taken under it): an update
    * that inserts no character stays one, whatever the failed write left.
    */
@@ -7447,6 +7663,8 @@ function readAtomsLimited(
   out: Atoms,
   hidden: Hidden | null,
   leftOut: LeftOut = null,
+  storedFormats: Formats = formats,
+  storedFrontier: Item | null = frontier,
 ): PassFold {
   let stop: Item | null = start;
   let n = 0;
@@ -7464,8 +7682,9 @@ function readAtomsLimited(
     hidden,
     frontier,
     end,
-    formats,
+    storedFormats,
     leftOut,
+    storedFrontier,
   );
   return {
     after,
@@ -8190,6 +8409,191 @@ function putScalarAsStored(
   }
 }
 
+/** Inline decorator recorded in `before` for flattened-decorator alignment. */
+type FlattenedDeco = {flat: string; key: NodeKey};
+
+/** Range of atoms for a node in `$writeSkippedLine` (optional full token span in `before`). */
+type SkippedRange =
+  [number, number, boolean] | [number, number, boolean, number, number];
+
+/**
+ * Project desired `atoms` and `ranges` back onto `old`'s coordinates when a
+ * transform (such as a code highlighter) flattened one or more inline
+ * decorator nodes into their `getTextContent()` text tokens. Each flattened
+ * decorator keeps its stored special and attributes from `old` so `$formatPass`
+ * leaves it untouched, while surrounding characters keep their desired runs
+ * and full token `before` spans. Returns null when `atoms` does not align.
+ */
+function projectFlattenedDecorators(
+  old: Atoms,
+  atoms: Atoms,
+  decos: ReadonlyMap<number, FlattenedDeco>,
+  rawRanges: readonly [number, number, boolean][],
+): {atoms: Atoms; ranges: SkippedRange[]} | null {
+  const m = old.length;
+  const n = atoms.length;
+  const atomNodeKeyAt = new Map<number, NodeKey>();
+  for (const [at, k] of atoms.nodes) {
+    atomNodeKeyAt.set(at, k);
+  }
+  const decoPositions = [...decos.keys()].sort((a, b) => a - b);
+  const decoIndexAt = new Map<number, number>();
+  decoPositions.forEach((pos, idx) => decoIndexAt.set(pos, idx));
+  const oldToNew = new Int32Array(m);
+  const failed = new Set<number>();
+  const stride = n + 1;
+  const match = (i: number, j: number): boolean => {
+    let curI = i;
+    let curJ = j;
+    while (curI < m) {
+      const deco = decos.get(curI);
+      if (deco === undefined) {
+        if (
+          curJ >= n ||
+          atoms.specials.has(curJ) ||
+          atoms.text.charCodeAt(curJ) !== old.text.charCodeAt(curI)
+        ) {
+          return false;
+        }
+        oldToNew[curI] = curJ;
+        curI++;
+        curJ++;
+        continue;
+      }
+      const stateKey = decoIndexAt.get(curI)! * stride + curJ;
+      if (failed.has(stateKey)) {
+        return false;
+      }
+      const canKeep =
+        curJ < n &&
+        atoms.specials.has(curJ) &&
+        atoms.text.charCodeAt(curJ) === 0xfffc;
+      const flat = deco.flat;
+      const oldSp = old.specials.get(curI);
+      let canFlatten =
+        oldSp !== undefined &&
+        oldSp.kind === 'oldNode' &&
+        curJ + flat.length <= n &&
+        atoms.text.startsWith(flat, curJ);
+      if (canFlatten) {
+        for (let k = 0; k < flat.length; k++) {
+          if (atoms.specials.has(curJ + k)) {
+            canFlatten = false;
+            break;
+          }
+        }
+      }
+      const preferKeep = canKeep && atomNodeKeyAt.get(curJ) === deco.key;
+      const tryKeep = (): boolean => {
+        if (!canKeep) {
+          return false;
+        }
+        oldToNew[curI] = curJ;
+        return match(curI + 1, curJ + 1);
+      };
+      const tryFlatten = (): boolean => {
+        if (!canFlatten) {
+          return false;
+        }
+        oldToNew[curI] = -1;
+        return match(curI + 1, curJ + flat.length);
+      };
+      if (preferKeep ? tryKeep() || tryFlatten() : tryFlatten() || tryKeep()) {
+        return true;
+      }
+      failed.add(stateKey);
+      return false;
+    }
+    return curJ === n;
+  };
+  if (!match(0, 0)) {
+    return null;
+  }
+  const newToOld = new Int32Array(n).fill(-1);
+  for (let i = 0; i < m; i++) {
+    const j = oldToNew[i];
+    if (j >= 0) {
+      newToOld[j] = i;
+    }
+  }
+  const projected = new Atoms();
+  projected.text = old.text;
+  let rOld = 0;
+  let rNew = 0;
+  const pushProjectedRun = (at: number, attrs: Attrs | null) => {
+    if (attrs === null) {
+      return;
+    }
+    const last = projected.runs[projected.runs.length - 1];
+    if (last !== undefined && last.end === at && last.attrs === attrs) {
+      last.end = at + 1;
+    } else {
+      projected.runs.push({attrs, end: at + 1, start: at});
+    }
+  };
+  const flattenedIndices: number[] = [];
+  for (let i = 0; i < m; i++) {
+    const j = oldToNew[i];
+    if (j < 0) {
+      flattenedIndices.push(i);
+      const sp = old.specials.get(i);
+      if (sp !== undefined) {
+        projected.specials.set(i, sp);
+      }
+      while (rOld < old.runs.length && old.runs[rOld].end <= i) {
+        rOld++;
+      }
+      const attrs =
+        rOld < old.runs.length && old.runs[rOld].start <= i
+          ? old.runs[rOld].attrs
+          : null;
+      pushProjectedRun(i, attrs);
+    } else {
+      const sp = atoms.specials.get(j);
+      if (sp !== undefined) {
+        projected.specials.set(i, sp);
+      }
+      while (rNew < atoms.runs.length && atoms.runs[rNew].end <= j) {
+        rNew++;
+      }
+      const attrs =
+        rNew < atoms.runs.length && atoms.runs[rNew].start <= j
+          ? atoms.runs[rNew].attrs
+          : null;
+      pushProjectedRun(i, attrs);
+    }
+  }
+  const ranges: SkippedRange[] = [];
+  for (const [a, b, isKept] of rawRanges) {
+    const segs: [number, number][] = [];
+    for (let j = a; j < b; j++) {
+      const oi = newToOld[j];
+      if (oi < 0) {
+        continue;
+      }
+      const last = segs[segs.length - 1];
+      if (last !== undefined && last[1] === oi) {
+        last[1] = oi + 1;
+      } else {
+        segs.push([oi, oi + 1]);
+      }
+    }
+    if (segs.length === 0) {
+      continue;
+    }
+    const fullStart = segs[0][0];
+    const fullEnd = segs[segs.length - 1][1];
+    for (const [s, e] of segs) {
+      ranges.push([s, e, isKept, fullStart, fullEnd]);
+    }
+  }
+  for (const i of flattenedIndices) {
+    ranges.push([i, i + 1, true, i, i + 1]);
+  }
+  ranges.sort((x, y) => x[0] - y[0]);
+  return {atoms: projected, ranges};
+}
+
 /**
  * Runs of desired atoms (`runs`) where the atoms of each node the update made
  * (`ranges`: the atom range of each node holding the line's atoms, and
@@ -8213,7 +8617,7 @@ function putScalarAsStored(
 function keepMadeAsStored(
   runs: readonly Run[],
   stored: readonly Run[],
-  ranges: readonly [number, number, boolean][],
+  ranges: readonly SkippedRange[],
   length: number,
   before: readonly Run[] | null,
   layout: StateLayout,
@@ -8279,7 +8683,9 @@ function keepMadeAsStored(
       // transform (a token made of several nodes), and is left as stored, as
       // is a set-valued or object value, and a format bit the node no longer
       // has. The node's type and style stay as stored (the highlighter's).
-      const [ra, rb] = ranges[r];
+      const range = ranges[r];
+      const ra = range[3] ?? range[0];
+      const rb = range[4] ?? range[1];
       // Once per node, entry and value: a node the transform made of many
       // nodes is cut at each of their ends.
       if (r !== hadRange) {
