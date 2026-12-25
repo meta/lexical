@@ -80,6 +80,7 @@ import {
   type NodeKey,
   PASTE_COMMAND,
   type PointCaret,
+  type PointType,
   type RangeSelection,
   registerEventListener,
   registerEventListeners,
@@ -708,37 +709,28 @@ function $handleTableClick(
     tableObservers.touchTapCellKey = cellNode ? cellNode.getKey() : null;
   }
   const tableNode = $getTableNodeByKeyOrThrow(tableObserver.tableNodeKey);
-  const prevSelection = $getPreviousSelection();
-  // We can't trust Firefox to do the right thing with the selection and
-  // we don't have a proper state machine to do this "correctly" but
-  // if we go ahead and make the table selection now it will work.
-  //
-  // Only the nearest cell's observer is given the pointerdown
-  // (getTableObserverFromCellNode resolves one), so shift-clicking into a table
-  // nested inside a cell arrives here with `tableNode` set to that nested table
-  // and a previous anchor in the cell around it — outside `tableNode`, so
-  // $isSelectionInTable alone would skip it and leave the case to Firefox,
-  // which resets the anchor to the start of the cell. The branches below do
-  // resolve it, so widen to it and to nothing else: an anchor in an unrelated
-  // table is not something they can resolve, and the second one would put the
-  // focus on this table's edge rather than on the cell that was clicked.
-  const prevAnchorNestedCell =
-    $isRangeSelection(prevSelection) || $isTableSelection(prevSelection)
-      ? $findCellNode(prevSelection.anchor.getNode())
-      : null;
-  const isShiftClickIntoNestedTable =
-    prevAnchorNestedCell !== null && prevAnchorNestedCell.isParentOf(tableNode);
+  // Firefox can reset the anchor when shift-clicking into a nested table
+  // or select cells in the starting table when clicking into another one.
+  // Preserve a range anchor in a cell so normalization can expand both ends.
+  const prevSelection =
+    IS_FIREFOX && event.shiftKey ? $getPreviousSelection() : null;
+  const hasTablePoints =
+    $isRangeSelection(prevSelection) || $isTableSelection(prevSelection);
+  const anchorCell = hasTablePoints
+    ? $findCellNode(prevSelection.anchor.getNode())
+    : null;
+  const fromAnotherTable =
+    anchorCell !== null &&
+    (anchorCell.isParentOf(tableNode) ||
+      ($isRangeSelection(prevSelection) && !tableNode.isParentOf(anchorCell)));
   if (
-    IS_FIREFOX &&
-    event.shiftKey &&
-    ($isRangeSelection(prevSelection) || $isTableSelection(prevSelection)) &&
-    ($isSelectionInTable(prevSelection, tableNode) ||
-      isShiftClickIntoNestedTable)
+    hasTablePoints &&
+    ($isSelectionInTable(prevSelection, tableNode) || fromAnotherTable)
   ) {
     const prevAnchorNode = prevSelection.anchor.getNode();
     const prevAnchorCell = $findParentTableCellNodeInTable(
       tableNode,
-      prevSelection.anchor.getNode(),
+      prevAnchorNode,
     );
     if (prevAnchorCell) {
       const prevAnchorDOMCell = $getObserverCellFromCellNodeOrThrow(
@@ -1411,6 +1403,26 @@ export function $syncTableSelectionObservers(
   }
 }
 
+function $setPointAtTableEdge(
+  point: PointType,
+  table: TableNode,
+  atStart: boolean,
+): void {
+  // Use document order. A cell spanning the bottom-right grid position
+  // can belong to an earlier row, and a fully covered row has no cells.
+  for (
+    let row = atStart ? table.getFirstChild() : table.getLastChild();
+    $isTableRowNode(row);
+    row = atStart ? row.getNextSibling() : row.getPreviousSibling()
+  ) {
+    const cell = atStart ? row.getFirstChild() : row.getLastChild();
+    if ($isTableCellNode(cell)) {
+      point.set(cell.getKey(), atStart ? 0 : cell.getChildrenSize(), 'element');
+      return;
+    }
+  }
+}
+
 /**
  * Handles cases where range selections cross into, out of, or within tables.
  */
@@ -1460,7 +1472,9 @@ function $fixRangeSelectionForSelectedTable(
       return;
     }
   }
-  const isBackward = selection.isBackward();
+  if (!anchorCellTable && !focusCellTable) {
+    return;
+  }
 
   const isSameTable =
     anchorCellNode &&
@@ -1469,50 +1483,19 @@ function $fixRangeSelectionForSelectedTable(
     focusCellTable &&
     anchorCellTable.is(focusCellTable);
 
-  // The focus should be moved (to cover the whole focus table) if it is moved outside of the anchor's table.
-  // For example, when dragging from outside a table into it.
-  const shouldMoveFocus =
-    focusCellTable &&
-    (!anchorCellTable || anchorCellTable.isParentOf(focusCellTable));
-  // The anchor should be moved (to cover the whole anchor table) if the focus is moved outside of the anchor table.
-  // For example, when dragging from inside a table out of it.
-  const shouldMoveAnchor =
-    anchorCellTable &&
-    (!focusCellTable || focusCellTable.isParentOf(anchorCellTable));
-
-  if (shouldMoveFocus) {
-    // Select the whole focus table.
+  // Expand each end whose table the range leaves. Between separate tables
+  // both ends move, but between nested tables only the inner end moves.
+  if (!isSameTable) {
+    const isBackward = selection.isBackward();
     const newSelection = selection.clone();
-    const [tableMap] = $computeTableMap(
-      focusCellTable,
-      focusCellNode!,
-      focusCellNode!,
-    );
-    const firstCell = tableMap[0][0].cell;
-    const lastCell = tableMap[tableMap.length - 1].at(-1)!.cell;
-    newSelection.focus.set(
-      isBackward ? firstCell.getKey() : lastCell.getKey(),
-      isBackward ? 0 : lastCell.getChildrenSize(),
-      'element',
-    );
+    if (anchorCellTable && !anchorCellTable.isParentOf(focusNode)) {
+      $setPointAtTableEdge(newSelection.anchor, anchorCellTable, !isBackward);
+    }
+    if (focusCellTable && !focusCellTable.isParentOf(anchorNode)) {
+      $setPointAtTableEdge(newSelection.focus, focusCellTable, isBackward);
+    }
     $setSelection(newSelection);
-  } else if (shouldMoveAnchor) {
-    // Select the whole anchor table.
-    const newSelection = selection.clone();
-    const [tableMap] = $computeTableMap(
-      anchorCellTable,
-      anchorCellNode!,
-      anchorCellNode!,
-    );
-    const firstCell = tableMap[0][0].cell;
-    const lastCell = tableMap[tableMap.length - 1].at(-1)!.cell;
-    newSelection.anchor.set(
-      isBackward ? lastCell.getKey() : firstCell.getKey(),
-      isBackward ? lastCell.getChildrenSize() : 0,
-      'element',
-    );
-    $setSelection(newSelection);
-  } else if (isSameTable) {
+  } else {
     // Handle case when selection spans across multiple cells but still
     // has range selection, then we convert it into table selection
     // For example, this fires when dragging up from first cell, outside of the table, or when clicking a cell
