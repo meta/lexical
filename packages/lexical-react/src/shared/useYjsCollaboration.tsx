@@ -41,6 +41,7 @@ import {
   BLUR_COMMAND,
   CAN_REDO_COMMAND,
   CAN_UNDO_COMMAND,
+  COLLABORATION_TAG,
   COMMAND_PRIORITY_EDITOR,
   FOCUS_COMMAND,
   getActiveElement,
@@ -117,6 +118,7 @@ export function useYjsCollaboration(
 
   useEffect(() => {
     const {root} = binding;
+    const sharedRoot = root.getSharedType();
 
     const onYjsTreeChanges: OnYjsTreeChanges = (events, transaction) => {
       const origin = transaction.origin;
@@ -133,7 +135,7 @@ export function useYjsCollaboration(
     };
 
     // This updates the local editor state when we receive updates from other clients
-    root.getSharedType().observeDeep(onYjsTreeChanges);
+    sharedRoot.observeDeep(onYjsTreeChanges);
     const removeListener = editor.registerUpdateListener(
       ({
         prevEditorState,
@@ -158,8 +160,24 @@ export function useYjsCollaboration(
       },
     );
 
+    // Register the listener first so a preload can repair normalization merges.
+    if (root.isEmpty() && sharedRoot.length > 0) {
+      editor.update(
+        () => {
+          root.syncPropertiesFromYjs(binding, null);
+          root.applyChildrenYjsDelta(binding, sharedRoot.toDelta());
+          root.syncChildrenFromYjs(binding);
+        },
+        {
+          discrete: true,
+          skipTransforms: true,
+          tag: COLLABORATION_TAG,
+        },
+      );
+    }
+
     return () => {
-      root.getSharedType().unobserveDeep(onYjsTreeChanges);
+      sharedRoot.unobserveDeep(onYjsTreeChanges);
       removeListener();
     };
   }, [binding, provider, editor, setDoc, docMap, id, syncCursorPositionsFn]);
