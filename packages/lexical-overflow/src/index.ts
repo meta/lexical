@@ -25,7 +25,8 @@ export type SerializedOverflowNode = SerializedElementNode;
 /**
  * The node `CharacterLimitPlugin` wraps around the content past its
  * `maxLength`. It renders a `<span>` with the `characterLimit` theme class,
- * removes itself when it becomes empty, and is excluded from copy.
+ * removes itself when it becomes empty, and is left out of copies, where its
+ * content takes its place.
  *
  * @noInheritDoc
  */

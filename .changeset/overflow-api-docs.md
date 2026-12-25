@@ -2,4 +2,4 @@
 '@lexical/overflow': patch
 ---
 
-[docs] Document `$createOverflowNode`, `$isOverflowNode` and `SerializedOverflowNode`
+[docs] Document `OverflowNode`, `$createOverflowNode`, `$isOverflowNode` and `SerializedOverflowNode`
