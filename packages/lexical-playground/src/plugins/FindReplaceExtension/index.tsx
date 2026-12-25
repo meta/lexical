@@ -837,6 +837,11 @@ function FindReplacePanel({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // Enter and Escape also confirm and cancel an IME conversion; leave
+    // those to the IME. Safari reports them with keyCode 229 instead.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+      return;
+    }
     if (e.key === 'Escape') {
       e.preventDefault();
       editor.dispatchCommand(CLOSE_FIND_REPLACE_COMMAND);
