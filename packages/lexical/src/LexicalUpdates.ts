@@ -84,6 +84,8 @@ const __DEV__ = process.env.NODE_ENV !== 'production';
 let activeEditorState: null | EditorState = null;
 let activeEditor: null | LexicalEditor = null;
 let isReadOnlyMode = false;
+// Whether the read was told that it has no editor, with `{editor: null}`.
+let isReadWithoutEditor = false;
 let isAttemptingToRecoverFromReconcilerError = false;
 // True for the duration of $commitPendingUpdates (including its listener
 // phases and the enqueued update pump at its tail). Commands dispatched while
@@ -97,9 +99,13 @@ let isCommittingPendingUpdates = false;
 // budget. See `scheduleCascadeReset`.
 const editorsWithPendingCascadeReset = new Set<LexicalEditor>();
 const editorsWithPendingSelectionChange = new Set<LexicalEditor>();
-// Editors that are notifying the listeners of a commit. See
-// `isDispatchingCommitListeners`.
-const editorsDispatchingCommitListeners = new Set<LexicalEditor>();
+// The commits whose listeners are being notified, the latest last: a listener
+// can make its own editor or another one commit. Each has the states before and
+// after it. See `isDispatchingCommitListeners`.
+const commitNotifications: {
+  editor: LexicalEditor;
+  states: readonly EditorState[];
+}[] = [];
 let infiniteTransformCount = 0;
 
 /**
@@ -130,7 +136,7 @@ const observerOptions = {
  * @internal
  */
 export function isDispatchingCommitListeners(editor: LexicalEditor): boolean {
-  return editorsDispatchingCommitListeners.has(editor);
+  return commitNotifications.some(commit => commit.editor === editor);
 }
 
 /** Returns true if the current editor update context is read-only. */
@@ -183,8 +189,34 @@ export function $assumeActiveEditor(editor: LexicalEditor): void {
   );
 }
 
+/**
+ * The editor that is telling its listeners about a commit from or to this
+ * state. A listener's `editorState.read(fn)` doesn't say which editor it is
+ * for, and this is the one that gave it the state. Two editors can start from
+ * one state, so the latest commit comes first.
+ */
+function findNotifyingEditor(
+  editorState: null | EditorState,
+): null | LexicalEditor {
+  if (editorState !== null) {
+    for (let i = commitNotifications.length - 1; i >= 0; i--) {
+      const {editor, states} = commitNotifications[i];
+      if (states.includes(editorState)) {
+        return editor;
+      }
+    }
+  }
+  return null;
+}
+
 export function getActiveEditor(): LexicalEditor {
   if (activeEditor === null) {
+    const notifyingEditor = isReadWithoutEditor
+      ? null
+      : findNotifyingEditor(activeEditorState);
+    if (notifyingEditor !== null) {
+      return notifyingEditor;
+    }
     invariant(
       false,
       'Unable to find an active editor. ' +
@@ -246,6 +278,14 @@ function collectBuildInformation(): string {
 
 export function internalGetActiveEditor(): LexicalEditor | null {
   return activeEditor;
+}
+
+/**
+ * The editor for a read inside the current one: the active editor, null if the
+ * current read was told that it has none, or undefined if it wasn't given one.
+ */
+export function internalGetReadEditor(): undefined | null | LexicalEditor {
+  return activeEditor || (isReadWithoutEditor ? null : undefined);
 }
 
 export function internalGetActiveEditorState(): EditorState | null {
@@ -590,18 +630,24 @@ export function parseEditorState(
 // exposure to the module's active bindings, we have this
 // function here
 
+/**
+ * @param editor null for a read that has no editor. If it is undefined,
+ * {@link getActiveEditor} can still find the one that is notifying listeners.
+ */
 export function readEditorState<V>(
-  editor: LexicalEditor | null,
+  editor: undefined | null | LexicalEditor,
   editorState: EditorState,
   callbackFn: () => V,
 ): V {
   const previousActiveEditorState = activeEditorState;
   const previousReadOnlyMode = isReadOnlyMode;
   const previousActiveEditor = activeEditor;
+  const previousReadWithoutEditor = isReadWithoutEditor;
 
   activeEditorState = editorState;
   isReadOnlyMode = true;
-  activeEditor = editor;
+  activeEditor = editor || null;
+  isReadWithoutEditor = editor === null;
 
   try {
     return callbackFn();
@@ -609,6 +655,7 @@ export function readEditorState<V>(
     activeEditorState = previousActiveEditorState;
     isReadOnlyMode = previousReadOnlyMode;
     activeEditor = previousActiveEditor;
+    isReadWithoutEditor = previousReadWithoutEditor;
   }
 }
 
@@ -847,10 +894,16 @@ function $commitPendingUpdatesImpl(
     }
   }
 
-  // Save and restore because a listener can force a nested commit of this
-  // editor (e.g. a discrete update), whose listeners run inside this block.
-  const previouslyDispatching = editorsDispatchingCommitListeners.has(editor);
-  editorsDispatchingCommitListeners.add(editor);
+  commitNotifications.push({
+    editor,
+    // In a recovery, mutation listeners get the emptied state, and the others
+    // the one before the failed commit.
+    states: [
+      currentEditorState,
+      recoveryEditorState || currentEditorState,
+      pendingEditorState,
+    ],
+  });
   try {
     if (mutatedNodes !== null) {
       triggerMutationListeners(
@@ -891,9 +944,7 @@ function $commitPendingUpdatesImpl(
       tags,
     });
   } finally {
-    if (!previouslyDispatching) {
-      editorsDispatchingCommitListeners.delete(editor);
-    }
+    commitNotifications.pop();
   }
   // A commit can be forced while an outer update is still running (for
   // example, setEditorState() inside editor.update()). Keep $onUpdate
