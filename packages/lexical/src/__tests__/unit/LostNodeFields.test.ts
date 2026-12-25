@@ -81,7 +81,7 @@ function undeclared(type: string, getDefault: () => unknown = () => 'none') {
 
 describe('a node field that nothing copies to the next version', () => {
   test('is reported once per class, naming the class and the field', () => {
-    const {tone, warnings} = edit(undeclared('text-field'), 'loud');
+    const {tone, warnings} = edit(undeclared('text-field'), ['loud']);
     expect(tone).toBe('none');
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('UndeclaredNode (type text-field)');
@@ -95,7 +95,7 @@ describe('a node field that nothing copies to the next version', () => {
         return this.config('decorator-field', {extends: DecoratorNode});
       }
     }
-    expect(edit(UndeclaredDecoratorNode, 'loud').warnings).toHaveLength(1);
+    expect(edit(UndeclaredDecoratorNode, ['loud']).warnings).toHaveLength(1);
   });
 
   test.each<[string, () => unknown, unknown]>([
@@ -222,13 +222,13 @@ describe('a node field that nothing copies to the next version', () => {
       }
     }
     expect(edit(LazyNode).warnings).toEqual([]);
-    const {warnings} = edit(LazyNode, 'loud');
+    const {warnings} = edit(LazyNode, ['loud']);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('lost the value of __tone in');
   });
 
   test('says how to keep a value and how to cache one', () => {
-    const [warning] = edit(undeclared('advice'), 'loud').warnings;
+    const [warning] = edit(undeclared('advice'), ['loud']).warnings;
     expect(warning).toContain('To keep it and save it to JSON');
     expect(warning).toContain(
       'copies every field of the class, including those in the schema',
