@@ -6,6 +6,9 @@
  *
  */
 
+const isHighSurrogate = (c: number): boolean => c >= 0xd800 && c <= 0xdbff;
+const isLowSurrogate = (c: number): boolean => c >= 0xdc00 && c <= 0xdfff;
+
 export default function simpleDiffWithCursor(
   a: string,
   b: string,
@@ -25,6 +28,10 @@ export default function simpleDiffWithCursor(
   ) {
     left++;
   }
+  // Never split a surrogate pair: Yjs replaces both halves with U+FFFD
+  if (left > 0 && isHighSurrogate(a.charCodeAt(left - 1))) {
+    left--;
+  }
   // Iterate right to the left until we find a changed character
   while (
     right + left < aLength &&
@@ -33,6 +40,9 @@ export default function simpleDiffWithCursor(
   ) {
     right++;
   }
+  if (right > 0 && isLowSurrogate(a.charCodeAt(aLength - right))) {
+    right--;
+  }
   // Try to iterate left further to the right without caring about the current cursor position
   while (
     right + left < aLength &&
@@ -40,6 +50,9 @@ export default function simpleDiffWithCursor(
     a[left] === b[left]
   ) {
     left++;
+  }
+  if (left > 0 && isHighSurrogate(a.charCodeAt(left - 1))) {
+    left--;
   }
   return {
     index: left,
