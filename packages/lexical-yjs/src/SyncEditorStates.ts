@@ -16,6 +16,7 @@ import {
   $getNodeByKey,
   $getRoot,
   $getSelection,
+  $getSlotNames,
   $getWritableNodeState,
   $isRangeSelection,
   $isTextNode,
@@ -234,6 +235,37 @@ function $skipTransformsOnSelectionChange(editor: LexicalEditor): void {
   if (editor._pendingEditorState !== null) {
     readStates.add(editor._pendingEditorState);
   }
+}
+
+/**
+ * Initialize a fresh v1 binding from an already populated shared root.
+ * Unlike incremental updates, the full delta can only be applied once.
+ */
+export function syncYjsStateToLexical(
+  binding: Binding,
+  provider: Provider,
+  syncCursorPositionsFn: SyncCursorPositionsFn = syncCursorPositions,
+): void {
+  const {editor, root} = binding;
+  if (!root.isEmpty() || binding.collabNodeMap.size !== 0) {
+    return;
+  }
+  registerListItemBlocksGate(binding);
+  editor.update(
+    () => {
+      $getRoot().clear();
+      root.syncPropertiesFromYjs(binding, null);
+      root.applyChildrenYjsDelta(binding, root.getSharedType().toDelta());
+      root.syncChildrenFromYjs(binding);
+      $skipTransformsOnSelectionChange(editor);
+    },
+    {
+      discrete: true,
+      onUpdate: () => syncCursorPositionsFn(binding, provider),
+      skipTransforms: true,
+      tag: COLLABORATION_TAG,
+    },
+  );
 }
 
 export function syncYjsChangesToLexical(
@@ -658,8 +690,14 @@ export function syncYjsStateToLexicalV2__EXPERIMENTAL(
       discrete: true,
       onUpdate: () => {
         syncCursorPositions(binding, provider);
+        // A root with only named slots has no ordinary children, but it
+        // isn't empty. Reading it must not write a paragraph back to Yjs.
         if (binding.root.length === 0) {
-          editor.update(() => $ensureEditorNotEmpty());
+          editor.update(() => {
+            if ($getSlotNames($getRoot()).length === 0) {
+              $ensureEditorNotEmpty();
+            }
+          });
         }
       },
       skipTransforms: true,

@@ -542,6 +542,12 @@ declare export function syncCursorPositions(
   options?: SyncCursorPositionsOptions,
 ): void;
 
+declare export function syncYjsStateToLexical(
+  binding: Binding,
+  provider: Provider,
+  syncCursorPositionsFn?: SyncCursorPositionsFn,
+): void;
+
 declare export function syncYjsChangesToLexical(
   binding: Binding,
   provider: Provider,

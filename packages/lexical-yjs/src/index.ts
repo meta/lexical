@@ -164,5 +164,6 @@ export {
   syncLexicalUpdateToYjsV2__EXPERIMENTAL,
   syncYjsChangesToLexical,
   syncYjsChangesToLexicalV2__EXPERIMENTAL,
+  syncYjsStateToLexical,
   syncYjsStateToLexicalV2__EXPERIMENTAL,
 } from './SyncEditorStates';

@@ -10,12 +10,15 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSlot,
   $getState,
   $isParagraphNode,
   $isTextNode,
+  $setSlot,
   $setState,
   createState,
   ParagraphNode,
+  TextNode,
   UNDO_COMMAND,
 } from 'lexical';
 import {$assertNodeType} from 'lexical/src/__tests__/utils';
@@ -65,6 +68,101 @@ describe('Collaboration', () => {
   describe.each([[false], [true]])(
     'useCollabV2: %s',
     (useCollabV2: boolean) => {
+      it('loads root slots synced before mount without inserting a paragraph', async () => {
+        const connector = createTestConnection(useCollabV2);
+        const writer = connector.createClient('writer');
+        const reader = connector.createClient('reader');
+        writer.start(container!, undefined, {shouldBootstrapEditor: false});
+        reader.connect();
+        await waitForReact(() => {
+          writer.update(() => {
+            $setSlot(
+              $getRoot(),
+              'banner',
+              $createParagraphNode().append($createTextNode('Banner')),
+            );
+          });
+        });
+        const onUpdate = vi.fn();
+        reader.getDoc().on('update', onUpdate);
+        await waitForReact(() => {
+          reader.start(container!, undefined, {shouldBootstrapEditor: false});
+        });
+        reader.getEditorState().read(() => {
+          expect($getSlot($getRoot(), 'banner')?.getTextContent()).toBe(
+            'Banner',
+          );
+        });
+        expect(onUpdate).not.toHaveBeenCalled();
+        reader.stop();
+        writer.stop();
+      });
+
+      it('loads a document synced before mount and keeps collaborating', async () => {
+        const connector = createTestConnection(useCollabV2);
+        const writer = connector.createClient('writer');
+        const reader = connector.createClient('reader');
+        writer.start(container!, undefined, {shouldBootstrapEditor: false});
+        // The provider is already connected when the second editor mounts.
+        reader.connect();
+        await waitForReact(() => {
+          writer.update(() => {
+            $getRoot().append(
+              $createParagraphNode().append($createTextNode('Hello')),
+            );
+          });
+        });
+
+        const onUpdate = vi.fn();
+        reader.getDoc().on('update', onUpdate);
+        await waitForReact(() => {
+          reader.start(container!, undefined, {shouldBootstrapEditor: false});
+        });
+        expect(reader.getContainer().textContent).toBe('Hello');
+        expect(onUpdate).not.toHaveBeenCalled();
+
+        await waitForReact(() => {
+          reader.update(() => {
+            $assertNodeType(
+              $getRoot().getFirstDescendant(),
+              $isTextNode,
+            ).setTextContent('Hello world');
+          });
+        });
+        expect(writer.getContainer().textContent).toBe('Hello world');
+        await waitForReact(() => {
+          writer.update(() => {
+            $assertNodeType(
+              $getRoot().getFirstDescendant(),
+              $isTextNode,
+            ).setTextContent('Updated');
+          });
+        });
+        expect(reader.getContainer().textContent).toBe('Updated');
+        reader.stop();
+
+        // Reopen the same Doc with a cursor in a placeholder paragraph.
+        reader.connect();
+        await waitForReact(() => {
+          reader.start(container!, undefined, {
+            editorState: editor => {
+              editor.registerNodeTransform(TextNode, node => {
+                if (node.getTextContent() === 'Updated') {
+                  node.setTextContent('Transformed');
+                }
+              });
+              const paragraph = $createParagraphNode();
+              $getRoot().append(paragraph);
+              paragraph.select();
+            },
+            shouldBootstrapEditor: false,
+          });
+        });
+        expect(reader.getContainer().textContent).toBe('Updated');
+        reader.stop();
+        writer.stop();
+      });
+
       it('Should collaborate basic text insertion between two clients', async () => {
         const connector = createTestConnection(useCollabV2);
 
