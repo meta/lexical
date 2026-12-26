@@ -19,6 +19,7 @@ import {
   destroyBinding__EXPERIMENTAL,
   DIFF_VERSIONS_COMMAND__EXPERIMENTAL,
   type ExcludedProperties,
+  hasYjsRootContent,
   initLocalState,
   type Provider,
   registerBinding__EXPERIMENTAL,
@@ -31,6 +32,7 @@ import {
   syncLexicalUpdateToYjsV2__EXPERIMENTAL,
   syncYjsChangesToLexical,
   syncYjsChangesToLexicalV2__EXPERIMENTAL,
+  syncYjsStateToLexical,
   syncYjsStateToLexicalV2__EXPERIMENTAL,
   TOGGLE_CONNECT_COMMAND,
 } from '@lexical/yjs';
@@ -110,7 +112,11 @@ export function useYjsCollaboration(
 
   const onBootstrap = useCallback(() => {
     const {root} = binding;
-    if (shouldBootstrap && root.isEmpty() && root._xmlText._length === 0) {
+    if (
+      shouldBootstrap &&
+      root.isEmpty() &&
+      !hasYjsRootContent(root.getSharedType())
+    ) {
       bootstrapEditor(binding, editor, initialEditorState);
     }
   }, [binding, editor, initialEditorState, shouldBootstrap]);
@@ -133,7 +139,8 @@ export function useYjsCollaboration(
     };
 
     // This updates the local editor state when we receive updates from other clients
-    root.getSharedType().observeDeep(onYjsTreeChanges);
+    const sharedRoot = root.getSharedType();
+    sharedRoot.observeDeep(onYjsTreeChanges);
     const removeListener = editor.registerUpdateListener(
       ({
         prevEditorState,
@@ -158,8 +165,12 @@ export function useYjsCollaboration(
       },
     );
 
+    // observeDeep only reports future changes. Read an already-synced
+    // document once, before the provider can deliver another update.
+    syncYjsStateToLexical(binding, provider, syncCursorPositionsFn);
+
     return () => {
-      root.getSharedType().unobserveDeep(onYjsTreeChanges);
+      sharedRoot.unobserveDeep(onYjsTreeChanges);
       removeListener();
     };
   }, [binding, provider, editor, setDoc, docMap, id, syncCursorPositionsFn]);
@@ -262,7 +273,7 @@ export function useYjsCollaborationV2__EXPERIMENTAL(
 
   const onBootstrap = useCallback(() => {
     const {root} = binding;
-    if (shouldBootstrap && root._length === 0) {
+    if (shouldBootstrap && !hasYjsRootContent(root)) {
       bootstrapEditor(binding, editor);
     }
   }, [binding, editor, shouldBootstrap]);
@@ -346,6 +357,11 @@ export function useYjsCollaborationV2__EXPERIMENTAL(
         }
       },
     );
+
+    // Do not replay existing content when the same binding resubscribes.
+    if (!binding.mapping.has(root) && hasYjsRootContent(root)) {
+      syncYjsStateToLexicalV2__EXPERIMENTAL(binding, provider);
+    }
 
     return () => {
       root.unobserveDeep(onYjsTreeChanges);

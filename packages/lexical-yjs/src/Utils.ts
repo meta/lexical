@@ -435,7 +435,19 @@ export function $getOrInitCollabNodeFromSharedType(
   | CollabDecoratorNode {
   const collabNode = sharedType._collabNode;
 
-  if (collabNode === undefined) {
+  // A shared type outlives its editor. When a new binding reads an existing
+  // document, don't apply its children again to the previous binding's tree.
+  // A flat line is a synthetic parent sharing its holder's Yjs type.
+  if (
+    collabNode === undefined ||
+    (parent !== undefined &&
+      collabNode._parent !== parent &&
+      !(
+        collabNode._parent instanceof CollabElementNode &&
+        collabNode._parent._flat &&
+        collabNode._parent._parent === parent
+      ))
+  ) {
     const registeredNodes = binding.editor._nodes;
     const type = getNodeTypeFromSharedType(sharedType);
     invariant(

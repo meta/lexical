@@ -184,6 +184,7 @@ export class Client implements Provider {
     rootContainer: Container,
     awarenessData?: object,
     options: {
+      editorState?: InitialConfigType['editorState'];
       nodes?: InitialConfigType['nodes'];
       shouldBootstrapEditor?: boolean;
     } = {},
@@ -200,7 +201,7 @@ export class Client implements Provider {
         <LexicalCollaboration>
           <LexicalComposer
             initialConfig={{
-              editorState: null,
+              editorState: options.editorState ?? null,
               namespace: '',
               nodes: options.nodes,
               onError: e => {
