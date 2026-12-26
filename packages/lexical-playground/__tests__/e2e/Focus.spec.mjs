@@ -17,6 +17,25 @@ import {
 
 test.describe('Focus', () => {
   test.beforeEach(({isCollab, page}) => initialize({isCollab, page}));
+  test('can skip the toolbar and type in the editor', async ({
+    browserName,
+    isCollab,
+    isRichText,
+    page,
+  }) => {
+    test.skip(isCollab || !isRichText || browserName === 'webkit');
+    const editor = page.locator('.editor-shell .ContentEditable__root');
+    const skipButton = page.getByRole('button', {name: 'Skip to editor'});
+
+    await page.getByRole('link', {name: 'Lexical Logo'}).focus();
+    await page.keyboard.press('Tab');
+    await expect(skipButton).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(editor).toBeFocused();
+    await page.keyboard.type('Hello world');
+    await expect(editor).toHaveText('Hello world');
+  });
+
   test.describe(() => {
     test.skip(
       ({browserName, isRichText}) => isRichText || browserName === 'webkit',
