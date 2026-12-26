@@ -355,6 +355,18 @@ export interface InputState {
    * their value from `value`; the other bits keep the caret's own format.
    */
   pendingCompositionFormat: null | {mask: number; value: number};
+  /**
+   * Android Chrome: a composition that started where
+   * `$isAtInlineParentEdge` holds (the end of a LinkNode's text). The node,
+   * its text and the caret format and style at that moment, so the text the
+   * composition adds can be moved out of the parent when it ends.
+   */
+  compositionEdge: null | {
+    format: number;
+    key: NodeKey;
+    style: string;
+    text: string;
+  };
 }
 
 /** @internal */
@@ -368,6 +380,7 @@ export function createInputState(): InputState {
       timeStamp: 0,
     },
     composedSegmentedKey: null,
+    compositionEdge: null,
     compositionPhase: 'idle',
     hadOrphanedCompositionEvents: false,
     handledSelectionCommandTimeoutId: null,
@@ -1914,6 +1927,7 @@ export class LexicalEditor {
     this._dirtyElements.set('root', false);
     this._compositionKey = null;
     this._inputState.pendingCompositionFormat = null;
+    this._inputState.compositionEdge = null;
     this._slotsUsed = this._slotsUsed || editorState._slotsUsed;
 
     // Only commit pending updates if not already in an editor.update
