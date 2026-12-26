@@ -27,12 +27,15 @@ import {
   $normalizeCaret,
   $setPointFromCaret,
   ElementNode,
+  INTERNAL_$ensureHead,
   INTERNAL_$isBlock,
+  INTERNAL_$moveNodeState,
   INTERNAL_isInlineContent,
   INTERNAL_isNodeStructureEnforced,
   type LexicalNode,
   type NodeKey,
   type ParagraphNode,
+  type RangeSelection,
 } from 'lexical';
 
 import {
@@ -46,10 +49,18 @@ import {
   type ListNode,
 } from './';
 import {
+  $getListItemHead,
+  $insertParagraphInBlockListItem,
+  $isBlockListItemNode,
+  $isEmptyBlockListItem,
+  $isListItemHead,
+} from './blockListItem';
+import {
   $getAllListItems,
   $getNewListStart,
   $getTopListNode,
   $isNestedListNode,
+  $isOnlyNestedListNode,
   $removeHighestEmptyListParent,
 } from './utils';
 
@@ -57,6 +68,13 @@ function $isSelectingEmptyListItem(
   anchorNode: ListItemNode | LexicalNode,
   nodes: LexicalNode[],
 ): boolean {
+  // The empty head of an item that holds nothing else stands for the item.
+  const item = $emptyBlockListItemOfHead(anchorNode);
+  if (item !== null) {
+    return (
+      nodes.length === 0 || (nodes.length === 1 && anchorNode.is(nodes[0]))
+    );
+  }
   return (
     $isListItemNode(anchorNode) &&
     (nodes.length === 0 ||
@@ -64,6 +82,20 @@ function $isSelectingEmptyListItem(
         anchorNode.is(nodes[0]) &&
         anchorNode.getChildrenSize() === 0))
   );
+}
+
+/**
+ * The item `node` is the head of, when it is an empty item that holds blocks
+ * (its head empty, nothing after it), or null.
+ */
+function $emptyBlockListItemOfHead(node: LexicalNode): ListItemNode | null {
+  if (!$isListItemHead(node) || !node.isEmpty()) {
+    return null;
+  }
+  const item = node.getParentOrThrow();
+  return $isBlockListItemNode(item) && item.getChildrenSize() === 1
+    ? item
+    : null;
 }
 
 /**
@@ -130,6 +162,18 @@ export function $insertList(listType: ListType): void {
           nodes = paragraph.select().getNodes();
         }
       } else if ($isSelectingEmptyListItem(anchorNode, nodes)) {
+        const emptyItem = $emptyBlockListItemOfHead(anchorNode);
+        if (emptyItem !== null) {
+          // As for an empty item below: its list changes type.
+          const parent = emptyItem.getParentOrThrow();
+          if ($getSlotHost(parent) === null) {
+            const list = $newListFrom(parent, listType);
+            append(list, parent.getChildren());
+            $resetTaskItems(list);
+            parent.replace(list);
+          }
+          return;
+        }
         if ($isBlockContainer(anchorNodeParent)) {
           const list = $createListNode(listType);
           anchorNode.replace(list);
@@ -161,6 +205,26 @@ export function $insertList(listType: ListType): void {
     const kept = $keptTops(nodes);
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
+
+      if ($isBlockOfListItem(node)) {
+        // A block of an item that holds blocks (its head or a block after
+        // it) stands for the item: its list changes type (an empty block
+        // included, which the branch below would make a list of its own).
+        const list = node.getParentOrThrow().getParentOrThrow();
+        const listKey = list.getKey();
+        if (
+          $isListNode(list) &&
+          !handled.has(listKey) &&
+          $getSlotHost(list) === null
+        ) {
+          const newListNode = $newListFrom(list, listType);
+          append(newListNode, list.getChildren());
+          $resetTaskItems(newListNode);
+          list.replace(newListNode);
+          handled.add(listKey);
+        }
+        continue;
+      }
 
       if (
         $isElementNode(node) &&
@@ -208,6 +272,13 @@ export function $insertList(listType: ListType): void {
         } else {
           const nextParent = parent.getParent();
 
+          if ($isBlockOfListItem(parent) && nextParent !== null) {
+            // A block of an item stands for the item: its list is the one
+            // to change.
+            parent = nextParent.getParent();
+            continue;
+          }
+
           if ($isBlockContainer(nextParent)) {
             const target = $listTarget(parent, node, kept);
             if (target !== null && !handled.has(target.getKey())) {
@@ -222,6 +293,18 @@ export function $insertList(listType: ListType): void {
       }
     }
   }
+}
+
+/**
+ * Whether `node` is a block of a list item that holds blocks (its head or a
+ * block after it, not a nested list).
+ */
+function $isBlockOfListItem(node: LexicalNode): node is ElementNode {
+  return (
+    $isElementNode(node) &&
+    !$isListNode(node) &&
+    $isBlockListItemNode(node.getParent())
+  );
 }
 
 /**
@@ -317,7 +400,16 @@ function $createListOrMerge(node: ElementNode, listType: ListType): ListNode {
   const previousSibling = node.getPreviousSibling();
   const nextSibling = node.getNextSibling();
   const listItem = $createListItemNode();
-  append(listItem, node.getChildren());
+  // An item that holds blocks takes a paragraph itself as its head, so the
+  // paragraph keeps its key (a collaborative binding stores the change as a
+  // new list item line, with no text copied).
+  const keepsNode =
+    $isBlockListItemNode(listItem) &&
+    $isParagraphNode(node) &&
+    !node.isShadowRoot();
+  if (!keepsNode) {
+    append(listItem, node.getChildren());
+  }
 
   let targetList;
   if (
@@ -340,7 +432,11 @@ function $createListOrMerge(node: ElementNode, listType: ListType): ListNode {
   } else {
     const list = $createListNode(listType);
     list.append(listItem);
-    node.replace(list);
+    if (keepsNode) {
+      node.insertBefore(list);
+    } else {
+      node.replace(list);
+    }
     targetList = list;
   }
   // listItem needs to be attached to root prior to setting indent
@@ -362,7 +458,11 @@ function $createListOrMerge(node: ElementNode, listType: ListType): ListNode {
     }
   }
 
-  node.remove();
+  if (keepsNode) {
+    listItem.append(node);
+  } else {
+    node.remove();
+  }
 
   return targetList;
 }
@@ -377,11 +477,15 @@ export function mergeLists(list1: ListNode, list2: ListNode): void {
   joinLists(list1, list2, false);
 }
 
-function joinLists(list1: ListNode, list2: ListNode, onlyChild: boolean): void {
+function joinLists(
+  list1: ListNode,
+  list2: ListNode,
+  normalizing: boolean,
+): void {
   mergeNestedListsAtSeam(
     list1.getLastChild(),
     list2.getFirstChild(),
-    onlyChild,
+    normalizing,
   );
 
   const toMerge = list2.getChildren();
@@ -395,37 +499,36 @@ function joinLists(list1: ListNode, list2: ListNode, onlyChild: boolean): void {
 /**
  * Where two lists meet (`listItem1` the last item of the first, `listItem2`
  * the first item of the second), join two items that only wrap nested lists
- * of the same type into one.
+ * of the same type into one. An item that holds anything else is left as it
+ * is: joined, what follows the nested list would be removed with the second
+ * item, or come after the second list's items.
  *
- * With `onlyChild` (the node structure normalization, `NodeStructureExtension`),
- * an item counts as one that only wraps a nested list when that list is its
- * only child. Without it, as `mergeLists` has always done, an item whose first
- * child is a list counts too: what follows that list in the second item is
- * then removed with it, and the second list's items go before what follows it
- * in the first.
+ * `normalizing` is for the node structure normalization
+ * (`NodeStructureExtension`).
  *
  * @internal
  */
 export function mergeNestedListsAtSeam(
   listItem1: LexicalNode | null,
   listItem2: LexicalNode | null,
-  onlyChild = false,
+  normalizing = false,
 ): void {
   if (
     listItem1 &&
     listItem2 &&
-    $isNestedListNode(listItem1) &&
-    $isNestedListNode(listItem2) &&
-    (!onlyChild ||
-      (listItem1.getChildrenSize() === 1 &&
-        listItem2.getChildrenSize() === 1)) &&
+    $isOnlyNestedListNode(listItem1) &&
+    $isOnlyNestedListNode(listItem2) &&
     // A nested <ul> must not swallow a nested <ol>, same rule as
     // mergeNextSiblingListIfSameType applies at the top level.
     listItem1.getFirstChild().getListType() ===
       listItem2.getFirstChild().getListType()
   ) {
-    joinLists(listItem1.getFirstChild(), listItem2.getFirstChild(), onlyChild);
-    if (!onlyChild) {
+    joinLists(
+      listItem1.getFirstChild(),
+      listItem2.getFirstChild(),
+      normalizing,
+    );
+    if (!normalizing) {
       listItem2.remove();
       return;
     }
@@ -452,7 +555,9 @@ export function $removeList(): void {
     const anchorNode = selection.anchor.getNode();
 
     if ($isSelectingEmptyListItem(anchorNode, nodes)) {
-      listNodes.add($getTopListNode(anchorNode));
+      listNodes.add(
+        $getTopListNode($emptyBlockListItemOfHead(anchorNode) || anchorNode),
+      );
     } else {
       for (let i = 0; i < nodes.length; i++) {
         const node = nodes[i];
@@ -475,11 +580,22 @@ export function $removeList(): void {
       if ($getSlotHost(listNode) !== null) {
         continue;
       }
-      let insertionPoint: ListNode | ParagraphNode = listNode;
+      let insertionPoint: LexicalNode = listNode;
 
+      $splitAfterNestedLists(listNode);
       const listItems = $getAllListItems(listNode);
 
       for (const listItemNode of listItems) {
+        if ($isBlockListItemNode(listItemNode)) {
+          // The head becomes the paragraph (it keeps its key, so the text in
+          // it stays where it is), and the item's other blocks follow it.
+          insertionPoint = $unwrapBlockListItem(
+            listItemNode,
+            insertionPoint,
+            selection,
+          );
+          continue;
+        }
         const paragraph = $createParagraphNode()
           .setTextStyle(selection.style)
           .setTextFormat(selection.format);
@@ -526,6 +642,119 @@ export function $removeList(): void {
       listNode.remove();
     }
   }
+}
+
+/**
+ * Gives what an item of `list` (or of a list in it) holds after a nested list
+ * an item of its own, in the same order: each further list one, and what is
+ * between them one. `$getAllListItems` reads an item whose first child is a
+ * list as that list alone.
+ */
+function $splitAfterNestedLists(list: ListNode): void {
+  for (const item of list.getChildren()) {
+    if (!$isNestedListNode(item)) {
+      continue;
+    }
+    $splitAfterNestedLists(item.getFirstChild());
+    const rest = item.getChildren().slice(1);
+    $keepPointsBeside(item, () => {
+      let last: ListItemNode = item;
+      let inList = true;
+      for (const child of rest) {
+        const isList = $isListNode(child);
+        if (isList || inList) {
+          const next = $copyNode(last);
+          last.insertAfter(next);
+          last = next;
+        }
+        last.append(child);
+        if (isList) {
+          $splitAfterNestedLists(child);
+        }
+        inList = isList;
+      }
+    });
+  }
+}
+
+/**
+ * Keeps the selection's points on `item` itself (a caret beside an inline
+ * decorator) next to the same child when `$move` moves children out of it: the
+ * one before the point or, if that is a list, the one after it.
+ */
+function $keepPointsBeside(item: ListItemNode, $move: () => void): void {
+  const selection = $getSelection();
+  const saved = $isRangeSelection(selection)
+    ? [selection.anchor, selection.focus]
+        .filter(point => point.key === item.getKey())
+        .map(point => {
+          const previous = item.getChildAtIndex(point.offset - 1);
+          const next = item.getChildAtIndex(point.offset);
+          const after = previous !== null && !(next && $isListNode(previous));
+          return {after, child: after ? previous : next, point};
+        })
+    : [];
+  $move();
+  for (const {after, child, point} of saved) {
+    const parent = child && child.getParent();
+    if (child && parent) {
+      const index = child.getIndexWithinParent() + (after ? 1 : 0);
+      point.set(parent.getKey(), index, 'element');
+    }
+  }
+}
+
+/**
+ * `$removeList` for an item that holds blocks: its head goes after
+ * `insertionPoint` as a paragraph with the item's own element state, and its
+ * other blocks after it. Returns the last node moved.
+ */
+function $unwrapBlockListItem(
+  item: ListItemNode,
+  insertionPoint: LexicalNode,
+  selection: RangeSelection,
+): LexicalNode {
+  INTERNAL_$ensureHead(item);
+  const children = item.getChildren();
+  const head = $getListItemHead(item);
+  const parent = insertionPoint.getParentOrThrow();
+  if (head !== null) {
+    head
+      .setFormat(item.getFormatType())
+      .setIndent(item.getIndent())
+      .setDirection(item.getDirection())
+      .setStyle(item.getStyle());
+    if (head.isEmpty()) {
+      head.setTextStyle(selection.style).setTextFormat(selection.format);
+    }
+  }
+  let at = insertionPoint;
+  for (const child of children) {
+    at.insertAfter(child, false);
+    at = child;
+  }
+  // A point on the item itself goes between the same blocks where they are
+  // now (at the start, into the head).
+  for (const point of [selection.anchor, selection.focus]) {
+    if (point.key === item.getKey()) {
+      const before = point.offset > 0 ? children[point.offset - 1] : null;
+      if (before === null || before === undefined) {
+        if (head !== null) {
+          point.set(head.getKey(), 0, 'element');
+        }
+      } else {
+        const index = before.getIndexWithinParent() + 1;
+        point.set(parent.getKey(), index, 'element');
+      }
+    }
+  }
+  if (head !== null) {
+    // The head becomes the block the item was: what the item carried for its
+    // line (NodeState, such as a block id) goes with it.
+    INTERNAL_$moveNodeState(item, head);
+  }
+  item.remove();
+  return at;
 }
 
 /**
@@ -595,6 +824,7 @@ export function $handleIndent(listItemNode: ListItemNode): void {
       const nextInnerList = nextSibling.getFirstChild();
 
       if (
+        $isOnlyNestedListNode(nextSibling) &&
         $isListNode(nextInnerList) &&
         // Only pull in the following sublist when it is the same kind of
         // list, otherwise it loses its listType.
@@ -786,7 +1016,16 @@ export function $handleListInsertParagraph(
 
   let listItem: ListItemNode | null = null;
 
-  if ($isListItemNode(anchor) && anchor.getChildrenSize() === 0) {
+  const blockItem = $findMatchingParent(anchor, $isBlockListItemNode);
+  if (blockItem !== null) {
+    // An item that holds blocks: Enter in its head is the item's (see
+    // $insertParagraphInBlockListItem); in an empty one it leaves the list
+    // as below.
+    if (!$isEmptyBlockListItem(blockItem)) {
+      return $insertParagraphInBlockListItem(blockItem, selection);
+    }
+    listItem = blockItem;
+  } else if ($isListItemNode(anchor) && anchor.getChildrenSize() === 0) {
     // Truly empty list item (element selection)
     listItem = anchor;
   } else if ($isTextNode(anchor)) {
@@ -818,19 +1057,27 @@ export function $handleListInsertParagraph(
 
   let replacementNode: ParagraphNode | ListItemNode;
 
-  if ($isBlockContainer(grandparent)) {
-    replacementNode = $createParagraphNode();
-    topListNode.insertAfter(replacementNode);
-  } else if ($isListItemNode(grandparent)) {
+  // A list item first: one that holds blocks is a shadow root too.
+  if ($isListItemNode(grandparent)) {
     replacementNode = $copyNode(grandparent);
     grandparent.insertAfter(replacementNode);
+  } else if ($isBlockContainer(grandparent)) {
+    replacementNode = $createParagraphNode();
+    topListNode.insertAfter(replacementNode);
   } else {
     return false;
   }
-  replacementNode
-    .setTextStyle(selection.style)
-    .setTextFormat(selection.format)
-    .select();
+  replacementNode.setTextStyle(selection.style).setTextFormat(selection.format);
+  const replacementHead = $isBlockListItemNode(replacementNode)
+    ? replacementNode
+        .append(
+          $createParagraphNode()
+            .setTextStyle(selection.style)
+            .setTextFormat(selection.format),
+        )
+        .getFirstChild()
+    : null;
+  (replacementHead || replacementNode).selectStart();
 
   const nextSiblings = listItem.getNextSiblings();
 

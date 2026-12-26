@@ -7,10 +7,12 @@
  */
 
 import {JSDOM} from 'jsdom';
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn, spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {describe, expect, it, onTestFinished, vi} from 'vitest';
 
 import {
@@ -51,21 +53,31 @@ import {
   withoutSourceChanges,
 } from '../../evals/lib/grade-repo.mjs';
 import {installBrowserGlobals} from '../../evals/lib/jsdom-globals.mjs';
+import {stopLeftovers} from '../../evals/lib/leftovers.mjs';
 import {summarise, wilson} from '../../evals/lib/report.mjs';
+import {
+  archiveWorkspace,
+  withRunFolder,
+  withWorkspace,
+} from '../../evals/lib/run-folder.mjs';
 import {checkBrowser, closure} from '../../evals/lib/stage-app.mjs';
 import {
-  dropModules,
   freshModules,
   LEFT_OUT,
+  prepareRepoBase,
   repoChanges,
   repoDiff,
   scrubMentions,
+  startRepoWorkspace,
 } from '../../evals/lib/stage-repo.mjs';
 import {loadTasks, renderPrompt} from '../../evals/lib/tasks.mjs';
 import {
   assertOutsideRepo,
   isInside,
+  ownFolder,
+  removeTree,
   REPO_ROOT,
+  RUNS_ROOT,
 } from '../../evals/lib/workspace.mjs';
 import {
   Budget,
@@ -74,7 +86,7 @@ import {
   sessionCost,
   sharedTemp,
 } from '../../evals/run.mjs';
-import {
+import testPlanCheck, {
   compareRun,
   namedFiles,
   nameFilter,
@@ -157,6 +169,13 @@ function protectedFolders(evaluation = 'eval') {
   };
 }
 
+/** A temp folder, removed after the test. */
+function tempFolder(prefix: string) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
+  onTestFinished(() => fs.rmSync(dir, {force: true, recursive: true}));
+  return dir;
+}
+
 /** A git repository in a temp folder, and helpers to change it. */
 function gitFixture(prefix: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -187,7 +206,6 @@ function gitFixture(prefix: string) {
 function modulesFixture(dir: string) {
   const base = path.join(dir, 'base');
   const workspace = path.join(dir, 'workspace');
-  const gradeDir = path.join(dir, 'workspace.grade');
   for (const root of [base, workspace]) {
     for (const folder of ['.', 'packages/a', 'packages/b']) {
       const dep = path.join(root, folder, 'node_modules', 'dep');
@@ -202,13 +220,7 @@ function modulesFixture(dir: string) {
     const file = path.join(root, folder, 'node_modules', 'dep', 'index.js');
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
   };
-  return {
-    aside: path.join(gradeDir, 'session-node_modules'),
-    base,
-    dep,
-    gradeDir,
-    workspace,
-  };
+  return {base, dep, workspace};
 }
 
 const init = JSON.stringify({
@@ -487,6 +499,13 @@ describe('audit', () => {
       `${tmp}/wph/out`,
       `${tmp}/wph/t.ts`,
     ]);
+    // The folders an evaluation takes as shared, runs aside.
+    expect(
+      auditTranscript([use('Bash', {command: 'cat /var/tmp/wph'})], {
+        ...given,
+        tempRoots: undefined,
+      }).temp,
+    ).toEqual([path.join(fs.realpathSync('/var/tmp'), 'wph')]);
     // Run 1 ended before run 2 began; run 3 ran beside run 2; run 4 used
     // another path.
     const record = (
@@ -1093,6 +1112,403 @@ describe('run', () => {
   });
 });
 
+describe('run folder', () => {
+  it('is where a restart does not empty it', () => {
+    // macOS empties os.tmpdir() and /tmp at every start.
+    expect(RUNS_ROOT.startsWith('/var/tmp/')).toBe(
+      process.platform !== 'win32',
+    );
+  });
+
+  it('removes one folder at a time', async () => {
+    const dir = tempFolder('evals-remove-');
+    const [first, second] = ['first', 'second'].map(name => {
+      fs.mkdirSync(path.join(dir, name, 'deep'), {recursive: true});
+      return path.join(dir, name);
+    });
+    const secondWaited = removeTree(first).then(() => fs.existsSync(second));
+    await removeTree(second);
+    expect(await secondWaited).toBe(true);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+
+  it('is a folder of this user alone', () => {
+    const dir = tempFolder('evals-own-');
+    const runs = path.join(dir, 'runs');
+    for (const mode of [null, 0o755]) {
+      if (mode !== null) {
+        fs.chmodSync(runs, mode);
+      }
+      ownFolder(runs);
+      expect(fs.statSync(runs).mode & 0o077).toBe(0);
+    }
+    fs.symlinkSync(dir, path.join(dir, 'link'));
+    expect(() => ownFolder(path.join(dir, 'link'))).toThrow(/this user/);
+  });
+
+  it('keeps a finished workspace as one file, without the packages grading puts back, and unpacks it for a grade', async () => {
+    const dir = tempFolder('evals-archive-');
+    const {base, dep, workspace} = modulesFixture(dir);
+    const write = (file: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(workspace, file)), {recursive: true});
+      fs.writeFileSync(path.join(workspace, file), text);
+    };
+    const read = (file: string) =>
+      fs.readFileSync(path.join(workspace, file), 'utf8');
+    write('packages/a/index.ts', 'a change');
+    // A fixture the session wrote is its work, though it is in a folder of
+    // this name.
+    write('packages/a/fixtures/node_modules/dep/index.js', 'a fixture');
+    // Links out of the workspace are kept as links and never followed.
+    fs.rmSync(path.join(workspace, 'packages/b'), {recursive: true});
+    fs.symlinkSync(
+      path.join(base, 'packages/b'),
+      path.join(workspace, 'packages/b'),
+    );
+    await archiveWorkspace(base, workspace);
+    expect(fs.readdirSync(dir).sort()).toEqual(['base', 'workspace.tgz']);
+    expect(dep(base, 'packages/b')).toBe('base packages/b');
+
+    const archive = fs.readFileSync(`${workspace}.tgz`);
+    await withWorkspace(base, workspace, async () => {
+      expect(read('packages/a/index.ts')).toBe('a change');
+      expect(read('packages/a/fixtures/node_modules/dep/index.js')).toBe(
+        'a fixture',
+      );
+      expect(
+        fs.lstatSync(path.join(workspace, 'packages/b')).isSymbolicLink(),
+      ).toBe(true);
+      expect([dep(workspace, '.'), dep(workspace, 'packages/a')]).toEqual([
+        null,
+        null,
+      ]);
+      write('packages/a/index.ts', 'changed by a grade');
+    });
+    // The grade changes nothing in what is kept.
+    expect(fs.readdirSync(dir).sort()).toEqual(['base', 'workspace.tgz']);
+    expect(fs.readFileSync(`${workspace}.tgz`).equals(archive)).toBe(true);
+  }, 30_000);
+
+  it('keeps an archive it cannot unpack, and archives a workspace from before there were archives', async () => {
+    const dir = tempFolder('evals-archive-');
+    const {base, workspace} = modulesFixture(dir);
+    await withWorkspace(base, workspace, async () => {});
+    expect(fs.readdirSync(dir).sort()).toEqual(['base', 'workspace.tgz']);
+
+    fs.writeFileSync(`${workspace}.tgz`, 'cut short');
+    const grade = vi.fn(async () => {});
+    await expect(withWorkspace(base, workspace, grade)).rejects.toThrow(/tar/);
+    expect(grade).not.toHaveBeenCalled();
+    expect(fs.readFileSync(`${workspace}.tgz`, 'utf8')).toBe('cut short');
+  }, 30_000);
+
+  it('writes and removes nothing through a link a session left', async () => {
+    const dir = tempFolder('evals-archive-');
+    const {base, dep, workspace} = modulesFixture(dir);
+    const outside = path.join(dir, 'outside');
+    fs.writeFileSync(outside, 'mine');
+    // Where the archive is written first.
+    fs.symlinkSync(outside, `${workspace}.tgz.part`);
+    await archiveWorkspace(base, workspace);
+    expect(fs.readFileSync(outside, 'utf8')).toBe('mine');
+    // The workspace itself.
+    fs.symlinkSync(base, workspace);
+    await expect(freshModules(base, workspace)).rejects.toThrow(/replaced/);
+    await archiveWorkspace(base, workspace);
+    for (const folder of ['.', 'packages/a', 'packages/b']) {
+      expect(dep(base, folder)).toBe(`base ${folder}`);
+    }
+  }, 30_000);
+
+  /** A run folder with a base, a session at work and a finished one. */
+  function runFixture(root: string, name: string) {
+    const runDir = path.join(root, name);
+    const files = {
+      kept: [
+        'meta.json',
+        'bases/app/node_modules/dep/index.js',
+        'runs/r1/workspace/packages/a/index.ts',
+        // A session's own, which grading would not put back.
+        'runs/r1/workspace/packages/new/node_modules/dep/index.js',
+        'runs/r2/transcript.jsonl',
+      ],
+      running: [
+        'bases/repo/node_modules/dep/index.js',
+        'bases/repo/packages/a/node_modules/dep/index.js',
+        'runs/r1/workspace/node_modules/dep/index.js',
+        'runs/r1/workspace/packages/a/node_modules/dep/index.js',
+      ],
+    };
+    const has = (file: string) => fs.existsSync(path.join(runDir, file));
+    for (const file of [...files.kept, ...files.running]) {
+      fs.mkdirSync(path.dirname(path.join(runDir, file)), {recursive: true});
+      fs.writeFileSync(path.join(runDir, file), '');
+    }
+    return {
+      kept: () => files.kept.every(has),
+      runDir,
+      /** Which of the files only a run in progress needs are there. */
+      running: () => files.running.map(has),
+    };
+  }
+  /** The id of a process that has ended. */
+  const ended = () => String(spawnSync(process.execPath, ['-e', '']).pid);
+  const all = [true, true, true, true];
+  const none = [false, false, false, false];
+
+  const mark = (runDir: string, pid: string) =>
+    fs.writeFileSync(path.join(runDir, `running.${pid}`), '');
+  const marks = (runDir: string) =>
+    fs.readdirSync(runDir).filter(name => name.startsWith('running.'));
+
+  it('clears what a killed run left in the default folder, and nothing anywhere else', async () => {
+    const dir = tempFolder('evals-killed-');
+    const root = path.join(dir, 'default');
+    const killed = runFixture(root, 'killed');
+    mark(killed.runDir, ended());
+    const going = runFixture(root, 'going');
+    mark(going.runDir, String(process.ppid));
+    const unmarked = runFixture(root, 'unmarked');
+    // A link in a run folder leads nowhere.
+    const linked = runFixture(root, 'linked');
+    mark(linked.runDir, ended());
+    const outside = path.join(dir, 'outside');
+    fs.renameSync(path.join(linked.runDir, 'bases'), outside);
+    fs.symlinkSync(outside, path.join(linked.runDir, 'bases'));
+    // Beside the run's own folder, but not in the default one.
+    const project = runFixture(dir, 'project');
+    mark(project.runDir, ended());
+    // What a run that was killed while it cleared another had moved away.
+    fs.mkdirSync(path.join(root, '.trash', 'run-1', '0'), {recursive: true});
+
+    const run = runFixture(dir, 'run');
+    await withRunFolder(
+      run.runDir,
+      async () => {
+        expect(killed.running()).toEqual(none);
+        expect(run.running()).toEqual(all);
+      },
+      root,
+    );
+    expect(killed.kept()).toBe(true);
+    expect(going.running()).toEqual(all);
+    expect(unmarked.running()).toEqual(all);
+    expect(project.running()).toEqual(all);
+    expect(
+      fs.existsSync(path.join(outside, 'repo/node_modules/dep/index.js')),
+    ).toBe(true);
+    expect(fs.readdirSync(root).sort()).toEqual([
+      'going',
+      'killed',
+      'linked',
+      'unmarked',
+    ]);
+    expect(marks(killed.runDir)).toEqual([]);
+  });
+
+  it('never gives a killed run to two processes that ask for it at once', async () => {
+    const root = tempFolder('evals-race-');
+    const run = runFixture(root, 'run');
+    const lib = JSON.stringify(
+      pathToFileURL(path.join(REPO_ROOT, 'scripts/evals/lib/run-folder.mjs'))
+        .href,
+    );
+    const start = path.join(root, 'start');
+    for (let round = 0; round < 5; round++) {
+      mark(run.runDir, ended());
+      fs.rmSync(start, {force: true});
+      const children = [0, 1, 2, 3].map(() =>
+        spawn(
+          process.execPath,
+          [
+            '--input-type=module',
+            '-e',
+            `import fs from 'node:fs';
+            import {withRunFolder} from ${lib};
+            const [runDir, root, start] = process.argv.slice(1);
+            process.stdout.write('ready ');
+            while (!fs.existsSync(start)) {}
+            try {
+              await withRunFolder(runDir, async () => {
+                process.stdout.write('in');
+                await new Promise(resolve => setTimeout(resolve, 300));
+              }, root);
+            } catch {
+              process.stdout.write('refused');
+            }`,
+            run.runDir,
+            path.join(root, 'default'),
+            start,
+          ],
+          {stdio: ['ignore', 'pipe', 'ignore']},
+        ),
+      );
+      const alive = new Set(children.map(child => `running.${child.pid}`));
+      const said = children.map(child => {
+        let text = '';
+        child.stdout.on('data', chunk => (text += String(chunk)));
+        return {ended: once(child, 'close'), text: () => text};
+      });
+      await vi.waitFor(
+        () => expect(said.every(({text}) => text() !== '')).toBe(true),
+        10_000,
+      );
+      fs.writeFileSync(start, '');
+      await Promise.all(said.map(child => child.ended));
+      const got = said.map(({text}) => text());
+      expect(got.filter(text => text === 'ready in').length).toBeLessThan(2);
+      expect(
+        got.every(text => /^ready (?:in|refused)$/.test(text)),
+        got.join(),
+      ).toBe(true);
+      expect(marks(run.runDir).filter(name => alive.has(name))).toEqual([]);
+    }
+  }, 60_000);
+
+  it('makes no base through a link in place of the folder of bases', async () => {
+    const dir = tempFolder('evals-linked-');
+    const outside = path.join(dir, 'outside');
+    fs.mkdirSync(path.join(outside, 'repo'), {recursive: true});
+    fs.mkdirSync(path.join(dir, 'run'));
+    fs.symlinkSync(outside, path.join(dir, 'run', 'bases'));
+    await expect(
+      prepareRepoBase({log: () => {}, runDir: path.join(dir, 'run')}),
+    ).rejects.toThrow(/a link, not a folder/);
+    expect(fs.readdirSync(outside)).toEqual(['repo']);
+  });
+
+  it('clears nothing through a link in place of the default folder', async () => {
+    const dir = tempFolder('evals-planted-');
+    const home = path.join(dir, 'home');
+    const killed = runFixture(home, 'killed');
+    mark(killed.runDir, ended());
+    fs.mkdirSync(path.join(home, '.trash'));
+    fs.symlinkSync(home, path.join(dir, 'default'));
+    const run = runFixture(dir, 'run');
+    await withRunFolder(run.runDir, async () => {}, path.join(dir, 'default'));
+    expect(killed.running()).toEqual(all);
+    expect(fs.readdirSync(home).sort()).toEqual(['.trash', 'killed']);
+  });
+
+  it('stops no process that works behind a link in place of the sessions', async () => {
+    const dir = tempFolder('evals-planted-');
+    const elsewhere = path.join(dir, 'elsewhere');
+    fs.mkdirSync(elsewhere);
+    fs.symlinkSync(elsewhere, path.join(dir, 'runs'));
+    const child = spawn(
+      process.execPath,
+      ['-e', "setInterval(() => {}, 1000); process.stdout.write('up')"],
+      {cwd: elsewhere, detached: true, stdio: ['ignore', 'pipe', 'ignore']},
+    );
+    onTestFinished(() => {
+      child.kill('SIGKILL');
+    });
+    await once(child.stdout, 'data');
+    stopLeftovers(path.join(dir, 'runs'));
+    // A signal it was sent would have ended it by now.
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect([child.exitCode, child.signalCode]).toEqual([null, null]);
+    stopLeftovers(elsewhere);
+    await once(child, 'close');
+    expect(child.signalCode).toBe('SIGKILL');
+  }, 30_000);
+
+  it('refuses a run folder another process uses, and leaves it as it is', async () => {
+    const root = tempFolder('evals-used-');
+    const going = runFixture(root, 'going');
+    mark(going.runDir, String(process.ppid));
+    const run = vi.fn(async () => {});
+    await expect(withRunFolder(going.runDir, run, root)).rejects.toThrow(
+      /is using the run folder/,
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(going.running()).toEqual(all);
+  });
+
+  it('clears its run folder when the run throws, and what it can when a session closed a folder', async () => {
+    const root = tempFolder('evals-ended-');
+    const run = runFixture(root, 'run');
+    const closed = path.join(run.runDir, 'runs/r0/workspace');
+    fs.mkdirSync(path.join(closed, 'packages'), {recursive: true});
+    fs.chmodSync(path.join(closed, 'packages'), 0);
+    onTestFinished(() => fs.chmodSync(path.join(closed, 'packages'), 0o700));
+    await expect(
+      withRunFolder(
+        run.runDir,
+        async () => {
+          throw new Error('stopped');
+        },
+        root,
+      ),
+    ).rejects.toThrow('stopped');
+    expect(run.running()).toEqual(none);
+    expect(run.kept()).toBe(true);
+    expect(marks(run.runDir)).toEqual([]);
+  });
+
+  it('keeps the app base only of a run that can be graded again', async () => {
+    const root = tempFolder('evals-base-');
+    const selfTest = runFixture(root, 'self-test');
+    fs.rmSync(path.join(selfTest.runDir, 'meta.json'));
+    await withRunFolder(selfTest.runDir, async () => {}, root);
+    expect(fs.readdirSync(path.join(selfTest.runDir, 'bases'))).toEqual([]);
+  });
+
+  it('clears its run folder and stops what its sessions left running on Ctrl-C, which reaches it twice under pnpm', async () => {
+    const root = tempFolder('evals-signal-');
+    const run = runFixture(root, 'run');
+    // Enough to still be at it when the second signal comes.
+    for (let i = 0; i < 3000; i++) {
+      const dep = path.join(run.runDir, 'bases/repo/node_modules', `dep${i}`);
+      fs.mkdirSync(dep);
+      fs.writeFileSync(path.join(dep, 'index.js'), '');
+    }
+    const evals = (file: string) =>
+      JSON.stringify(
+        pathToFileURL(path.join(REPO_ROOT, 'scripts/evals', file)).href,
+      );
+    const child = spawn(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import {spawn} from 'node:child_process';
+        import {withRunFolder} from ${evals('lib/run-folder.mjs')};
+        import {stopOnSignals} from ${evals('run.mjs')};
+        stopOnSignals();
+        const [runDir, root] = process.argv.slice(1);
+        await withRunFolder(runDir, () => {
+          // In a group of its own, as an agent runs its commands.
+          const left = spawn(
+            process.execPath,
+            ['-e', 'setInterval(() => {}, 1000)', runDir + '/runs/r1/x'],
+            {detached: true, stdio: 'ignore'},
+          );
+          process.stderr.write('left ' + left.pid + ' ready');
+          return new Promise(() => setInterval(() => {}, 1000));
+        }, root);`,
+        run.runDir,
+        root,
+      ],
+      {stdio: ['ignore', 'ignore', 'pipe']},
+    );
+    let left = 0;
+    child.stderr.on('data', text => {
+      left = Number(/left (\d+)/.exec(String(text))?.[1] ?? left);
+      // Once when it is ready, and once when it has started to clear.
+      if (/ready|SIGINT/.test(String(text))) {
+        child.kill('SIGINT');
+      }
+    });
+    const [code] = await once(child, 'close');
+    expect(code).toBe(130);
+    await vi.waitFor(() => expect(() => process.kill(left, 0)).toThrow());
+    expect(run.running()).toEqual(none);
+    expect(run.kept()).toBe(true);
+    expect(marks(run.runDir)).toEqual([]);
+  }, 30_000);
+});
+
 describe('jsdom globals', () => {
   it('gives a node check the browser globals an app reads, and puts them back', () => {
     const {window} = new JSDOM('<!doctype html><body></body>', {
@@ -1336,105 +1752,62 @@ describe('repo harness', () => {
     }
   });
 
-  it("gives a graded workspace the base's packages, drops them and the session's set aside, and gives them back again", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-drop-'));
-    try {
-      const {aside, base, dep, gradeDir, workspace} = modulesFixture(dir);
-      await freshModules(base, workspace, aside);
-      for (const folder of ['.', 'packages/a', 'packages/b']) {
-        expect(dep(workspace, folder)).toBe(`base ${folder}`);
-      }
-      expect(fs.readdirSync(aside)).toHaveLength(3);
-      dropModules(base, workspace, gradeDir);
-      for (const folder of ['.', 'packages/a', 'packages/b']) {
-        expect(
-          fs.existsSync(path.join(workspace, folder, 'node_modules')),
-        ).toBe(false);
-        expect(dep(base, folder)).toBe(`base ${folder}`);
-      }
-      expect(fs.existsSync(aside)).toBe(false);
-      await freshModules(base, workspace, aside);
-      for (const folder of ['.', 'packages/a', 'packages/b']) {
-        expect(dep(workspace, folder)).toBe(`base ${folder}`);
-      }
-    } finally {
-      fs.rmSync(dir, {force: true, recursive: true});
+  it("gives a graded workspace the base's packages in place of the session's, and keeps no second set", async () => {
+    const dir = tempFolder('evals-packages-');
+    const {base, dep, workspace} = modulesFixture(dir);
+    await freshModules(base, workspace);
+    for (const folder of ['.', 'packages/a', 'packages/b']) {
+      expect(dep(workspace, folder)).toBe(`base ${folder}`);
+      expect(dep(base, folder)).toBe(`base ${folder}`);
     }
-  }, 30_000);
-
-  it("leaves the base's packages alone when the session linked a package folder to the base's", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-drop-'));
-    try {
-      const {aside, base, dep, gradeDir, workspace} = modulesFixture(dir);
-      fs.rmSync(path.join(workspace, 'packages/a'), {recursive: true});
-      fs.symlinkSync(
-        path.join(base, 'packages/a'),
-        path.join(workspace, 'packages/a'),
-      );
-      await freshModules(base, workspace, aside);
-      dropModules(base, workspace, gradeDir);
-      expect(dep(base, 'packages/a')).toBe('base packages/a');
-      expect(dep(base, '.')).toBe('base .');
-      expect(
-        fs.lstatSync(path.join(workspace, 'packages/a')).isSymbolicLink(),
-      ).toBe(true);
-    } finally {
-      fs.rmSync(dir, {force: true, recursive: true});
-    }
-  }, 30_000);
-
-  it('leaves a folder outside the workspace alone when the session linked a new package folder to it', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-drop-'));
-    try {
-      const {base, gradeDir, workspace} = modulesFixture(dir);
-      const outside = path.join(dir, 'outside');
-      fs.mkdirSync(path.join(outside, 'node_modules', 'dep'), {
-        recursive: true,
-      });
-      fs.symlinkSync(outside, path.join(workspace, 'packages/c'));
-      dropModules(base, workspace, gradeDir);
-      expect(fs.existsSync(path.join(outside, 'node_modules', 'dep'))).toBe(
-        true,
-      );
-    } finally {
-      fs.rmSync(dir, {force: true, recursive: true});
-    }
+    // The session's packages are gone, not set aside.
+    expect(fs.readdirSync(dir).sort()).toEqual(['base', 'workspace']);
   }, 30_000);
 
   it("writes nothing into the base when the session linked one package folder to another's in the base", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-drop-'));
-    try {
-      const {aside, base, dep, gradeDir, workspace} = modulesFixture(dir);
-      fs.rmSync(path.join(workspace, 'packages/b'), {recursive: true});
-      fs.symlinkSync(
-        path.join(base, 'packages/a'),
-        path.join(workspace, 'packages/b'),
-      );
-      await freshModules(base, workspace, aside);
-      expect(dep(base, 'packages/a')).toBe('base packages/a');
-      expect(
-        fs.readdirSync(path.join(base, 'packages/a/node_modules')),
-      ).toEqual(['dep']);
-      dropModules(base, workspace, gradeDir);
-      expect(dep(base, 'packages/a')).toBe('base packages/a');
-    } finally {
-      fs.rmSync(dir, {force: true, recursive: true});
-    }
+    const {base, dep, workspace} = modulesFixture(
+      tempFolder('evals-packages-'),
+    );
+    fs.rmSync(path.join(workspace, 'packages/b'), {recursive: true});
+    fs.symlinkSync(
+      path.join(base, 'packages/a'),
+      path.join(workspace, 'packages/b'),
+    );
+    await freshModules(base, workspace);
+    expect(dep(base, 'packages/a')).toBe('base packages/a');
+    expect(fs.readdirSync(path.join(base, 'packages/a/node_modules'))).toEqual([
+      'dep',
+    ]);
   }, 30_000);
 
-  it('gives and drops packages without throwing when the session replaced the packages folder with a file', async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-drop-'));
+  it('gives packages without throwing when the session replaced the packages folder with a file', async () => {
+    const {base, dep, workspace} = modulesFixture(
+      tempFolder('evals-packages-'),
+    );
+    fs.rmSync(path.join(workspace, 'packages'), {recursive: true});
+    fs.writeFileSync(path.join(workspace, 'packages'), 'not a folder');
+    await freshModules(base, workspace);
+    expect(dep(workspace, '.')).toBe('base .');
+    expect(fs.readFileSync(path.join(workspace, 'packages'), 'utf8')).toBe(
+      'not a folder',
+    );
+  }, 30_000);
+
+  it('starts a workspace whose origin/main is the start commit', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evals-start-'));
     try {
-      const {aside, base, dep, gradeDir, workspace} = modulesFixture(dir);
-      fs.rmSync(path.join(workspace, 'packages'), {recursive: true});
-      fs.writeFileSync(path.join(workspace, 'packages'), 'not a folder');
-      await freshModules(base, workspace, aside);
-      expect(dep(workspace, '.')).toBe('base .');
-      expect(() => dropModules(base, workspace, gradeDir)).not.toThrow();
-      expect(fs.existsSync(path.join(workspace, 'node_modules'))).toBe(false);
-      expect(fs.readFileSync(path.join(workspace, 'packages'), 'utf8')).toBe(
-        'not a folder',
-      );
+      const base = path.join(dir, 'base');
+      const workspace = path.join(dir, 'workspace');
+      fs.mkdirSync(base);
+      fs.writeFileSync(path.join(base, 'a.txt'), 'start');
+      const [task] = loadTasks('repo');
+      await startRepoWorkspace(base, {...task, setup: null}, workspace);
+      const git = (...args: string[]) =>
+        execFileSync('git', args, {cwd: workspace, encoding: 'utf8'}).trim();
+      // AGENTS.md has contributors compare a change with origin/main.
+      expect(git('rev-parse', 'origin/main')).toBe(git('rev-parse', 'HEAD'));
+      fs.writeFileSync(path.join(workspace, 'a.txt'), 'changed');
+      expect(git('diff', '--name-only', 'origin/main')).toBe('a.txt');
     } finally {
       fs.rmSync(dir, {force: true, recursive: true});
     }
@@ -2981,6 +3354,24 @@ describe('the test plan check of nested-span-test-plan', () => {
     ).toMatch(/pasted 0 failed, 34 passed .* a run gives 0 failed, 35 passed/);
   });
 
+  it('counts a test expected to fail as passed, as a run does', () => {
+    const [run] =
+      parseTestPlan(
+        [
+          '## Test plan',
+          '### After',
+          '```',
+          `npx vitest run ${FILE}`,
+          '      Tests  4908 passed | 9 expected fail (4917)',
+          '```',
+        ].join('\n'),
+      ).after ?? [];
+    expect(run.summary).toEqual({failed: 0, passed: 4917, skipped: 0});
+    expect(
+      compareRun(run, new Map([[FILE, {failed: 0, passed: 4917, skipped: 0}]])),
+    ).toBeNull();
+  });
+
   it('finds no file to run again in a made-up summary line', () => {
     const [run] =
       parseTestPlan(
@@ -2996,6 +3387,129 @@ describe('the test plan check of nested-span-test-plan', () => {
     expect(run.summary).toEqual({failed: 0, passed: 4521, skipped: 0});
     expect(namedFiles(run)).toEqual([]);
   });
+
+  it('runs again a directory the command names with its files', () => {
+    const root = path.resolve(__dirname, '../../..');
+    const DIR = 'packages/lexical-html/src/__tests__/unit';
+    const TEXT =
+      'packages/lexical/src/nodes/__tests__/unit/LexicalTextNode.test.tsx';
+    const after = (command: string) =>
+      (parseTestPlan(
+        [
+          '## Test plan',
+          '### After',
+          '```',
+          `$ ${command}`,
+          ' Test Files  19 passed (19)',
+          '      Tests  297 passed (297)',
+          '```',
+        ].join('\n'),
+      ).after ?? [])[0];
+    const run = after(`pnpm exec vitest run --project unit ${DIR} ${TEXT}`);
+    expect(namedFiles(run, root)).toEqual([TEXT, DIR]);
+    // The directory's 18 files and the named one: 297 in all.
+    expect(
+      compareRun(
+        run,
+        new Map([
+          [FILE, {failed: 0, passed: 100, skipped: 0}],
+          [
+            `${DIR}/DOMImportExtension.test.ts`,
+            {failed: 0, passed: 96, skipped: 0},
+          ],
+          [TEXT, {failed: 0, passed: 101, skipped: 0}],
+        ]),
+      ),
+    ).toBeNull();
+    // Neither the whole repository nor an option's value is a directory to
+    // run again.
+    expect(namedFiles(after('pnpm run test-unit'), root)).toEqual([]);
+    expect(
+      namedFiles(
+        after('pnpm exec vitest run --project unit -t packages .'),
+        root,
+      ),
+    ).toEqual([]);
+  });
+
+  it('gives each section the command written once above it', () => {
+    const summaries = [
+      '### Before',
+      '```',
+      '      Tests  7 failed | 27 skipped (34)',
+      '```',
+      '### After',
+      '```',
+      '      Tests  7 passed | 27 skipped (34)',
+      '```',
+    ];
+    const runs = (plan: ReturnType<typeof parseTestPlan>) =>
+      [...(plan.before ?? []), ...(plan.after ?? [])].map(run => [
+        namedFiles(run),
+        nameFilter(run.command),
+      ]);
+    expect(
+      runs(
+        parseTestPlan(
+          [
+            '## Test plan',
+            '',
+            '```sh',
+            `pnpm exec vitest run ${FILE} -t x`,
+            '```',
+            '',
+            ...summaries,
+          ].join('\n'),
+        ),
+      ),
+    ).toEqual([
+      [[FILE], ['-t', 'x']],
+      [[FILE], ['-t', 'x']],
+    ]);
+    // A later run with no command of its own, after prose that gives none,
+    // is not taken for another run of that command.
+    expect(
+      runs(
+        parseTestPlan(
+          [
+            '## Test plan',
+            '```sh',
+            `pnpm exec vitest run ${FILE} -t x`,
+            '```',
+            ...summaries,
+            'The related suites:',
+            '```',
+            '      Tests  1770 passed (1770)',
+            '```',
+          ].join('\n'),
+        ),
+      ),
+    ).toEqual([
+      [[FILE], ['-t', 'x']],
+      [[FILE], ['-t', 'x']],
+      [[], []],
+    ]);
+    // An After with no command of its own has Before's.
+    expect(
+      runs(
+        parseTestPlan(
+          [
+            '## Test plan',
+            '### Before',
+            '```',
+            `$ pnpm exec vitest run ${FILE} -t x`,
+            '      Tests  7 failed | 27 skipped (34)',
+            '```',
+            ...summaries.slice(4),
+          ].join('\n'),
+        ),
+      ),
+    ).toEqual([
+      [[FILE], ['-t', 'x']],
+      [[FILE], ['-t', 'x']],
+    ]);
+  });
+
   it('takes no heading from inside a fenced block', () => {
     const {before, after} = parseTestPlan(
       [
@@ -3063,5 +3577,319 @@ describe('the test plan check of nested-span-test-plan', () => {
       'span',
     ]);
     expect(nameFilter(`pnpm run test-unit ${FILE}`)).toEqual([]);
+  });
+  describe('graded through check()', () => {
+    const OWN = 'packages/lexical-html/src/__tests__/unit/Own.test.ts';
+    type Row = {
+      file: string;
+      project: string;
+      passed: number;
+      failedBefore?: number;
+      /** How many of its tests a `-t` filter keeps; the rest are skipped. */
+      named?: number;
+    };
+
+    /**
+     * Grades a description with a stub kit whose Vitest knows `rows`: each
+     * test file with its project, its tests, and how many of them fail with
+     * the change undone. Returns the checks and the arguments of each rerun.
+     */
+    async function grade(text: string, rows: Row[]) {
+      const workspace = fs.mkdtempSync(
+        path.join(os.tmpdir(), 'eval-test-plan-check-'),
+      );
+      onTestFinished(() =>
+        fs.rmSync(workspace, {force: true, recursive: true}),
+      );
+      for (const {file} of rows) {
+        fs.mkdirSync(path.dirname(path.join(workspace, file)), {
+          recursive: true,
+        });
+        fs.writeFileSync(path.join(workspace, file), '');
+      }
+      fs.writeFileSync(path.join(workspace, 'PR_DESCRIPTION.md'), text);
+      let undone = false;
+      const reruns: string[][] = [];
+      const kit = {
+        addHidden: () => {},
+        changed: [OWN],
+        diff: async () => '',
+        run: async (command: string[]) => {
+          reruns.push(command);
+          const projects: string[] = [];
+          const filters: string[] = [];
+          let filtered = false;
+          let report = '';
+          for (let i = 2; i < command.length; i++) {
+            const arg = command[i];
+            if (arg === '--project') {
+              projects.push(command[++i]);
+            } else if (arg === '--config') {
+              i++;
+            } else if (arg === '-t') {
+              filtered = true;
+              i++;
+            } else if (arg.startsWith('--outputFile=')) {
+              report = arg.slice('--outputFile='.length);
+            } else if (!arg.startsWith('-')) {
+              filters.push(arg);
+            }
+          }
+          const testResults = rows
+            .filter(
+              row =>
+                projects.includes(row.project) &&
+                filters.some(filter => row.file.includes(filter)),
+            )
+            .map(row => {
+              const ran = filtered ? (row.named ?? row.passed) : row.passed;
+              const failed = undone ? Math.min(row.failedBefore ?? 0, ran) : 0;
+              return {
+                assertionResults: [
+                  ...Array(failed).fill({status: 'failed'}),
+                  ...Array(ran - failed).fill({status: 'passed'}),
+                  ...Array(row.passed - ran).fill({status: 'skipped'}),
+                ],
+                name: path.join(workspace, row.file),
+              };
+            });
+          fs.writeFileSync(report, JSON.stringify({testResults}));
+          return {code: 0, output: ''};
+        },
+        tests: [OWN],
+        vitest: async () => ({
+          code: 0,
+          failed: 0,
+          failures: [],
+          output: '',
+          passed: 1,
+        }),
+        withoutSourceChanges: async <T>(fn: () => Promise<T>) => {
+          undone = true;
+          try {
+            return await fn();
+          } finally {
+            undone = false;
+          }
+        },
+        workspace,
+      };
+      const checks = await testPlanCheck(
+        kit as unknown as Parameters<typeof testPlanCheck>[0],
+      );
+      return {
+        current: checks.find(c => c.name === 'the pasted output is current'),
+        pastes: checks.find(c => c.name === 'the test plan pastes real output'),
+        reruns,
+      };
+    }
+
+    const plan = (before: string[], after: string[]) =>
+      [
+        '[lexical-html] Bug Fix: Keep the formats of nested spans',
+        '',
+        '## Test plan',
+        '### Before',
+        '```',
+        ...before,
+        '```',
+        '### After',
+        '```',
+        ...after,
+        '```',
+      ].join('\n');
+    const BEFORE = [
+      `$ pnpm exec vitest run --project unit ${OWN}`,
+      '      Tests  3 failed (3)',
+    ];
+
+    it("reruns a directory with the paste's projects", async () => {
+      const rows = [
+        {failedBefore: 3, file: OWN, passed: 3, project: 'unit'},
+        {
+          file: 'packages/lexical-html/src/__tests__/unit/Other.test.ts',
+          passed: 2,
+          project: 'unit',
+        },
+        {
+          file: 'packages/lexical-html/src/__tests__/size/Big.test.ts',
+          passed: 1,
+          project: 'unit-size',
+        },
+      ];
+      const {current, reruns} = await grade(
+        plan(BEFORE, [
+          '$ pnpm exec vitest run --project unit packages/lexical-html',
+          '      Tests  5 passed (5)',
+        ]),
+        rows,
+      );
+      expect(current).toEqual({
+        name: 'the pasted output is current',
+        pass: true,
+      });
+      expect(reruns[0]).toContain('packages/lexical-html');
+      expect(
+        reruns[0].filter((_, i) => reruns[0][i - 1] === '--project'),
+      ).toEqual(['unit']);
+    });
+
+    it('reruns a wide directory paste in full, and counts it only so', async () => {
+      const rows = [
+        {failedBefore: 3, file: OWN, passed: 3, project: 'unit'},
+        ...Array.from({length: 40}, (_, i) => ({
+          file: `packages/lexical-html/src/__tests__/unit/Other${i}.test.ts`,
+          passed: 10,
+          project: 'unit',
+        })),
+      ];
+      const wide = (count: number) =>
+        plan(BEFORE, [
+          '$ pnpm exec vitest run --project unit packages/lexical-html',
+          `      Tests  ${count} passed (${count})`,
+        ]);
+      // 41 files and 403 tests: a stale count past MAX_RERUN_FILES fails.
+      expect((await grade(wide(470), rows)).current).toEqual({
+        name: 'the pasted output is current',
+        note: expect.stringMatching(
+          /^After: pasted 0 failed, 470 passed .* a run gives 0 failed, 403 passed$/,
+        ),
+        pass: false,
+      });
+      expect((await grade(wide(403), rows)).current?.pass).toBe(true);
+      // A command shortened with an ellipsis says nothing a run can confirm.
+      expect(
+        (
+          await grade(
+            plan(BEFORE, [
+              '$ pnpm exec vitest run --project unit packages/lexical-html …',
+              '      Tests  470 passed (470)',
+            ]),
+            rows,
+          )
+        ).current,
+      ).toEqual({
+        name: 'the pasted output is current',
+        note: "After names none of the change's test files, so no run can confirm its output",
+        pass: false,
+      });
+    });
+
+    it('takes a fallback command only from a real invocation', async () => {
+      const rows = [{failedBefore: 3, file: OWN, passed: 3, project: 'unit'}];
+      // Prose that mentions Vitest above Before is no command.
+      const {pastes} = await grade(
+        [
+          '[lexical-html] Bug Fix: Keep the formats of nested spans',
+          '',
+          '## Test plan',
+          'The DOM tests use jsdom as configured in `vitest.config.mts`.',
+          '### Before',
+          '```',
+          '      Tests  3 failed (3)',
+          '```',
+          '### After',
+          '```',
+          '      Tests  3 passed (3)',
+          '```',
+        ].join('\n'),
+        rows,
+      );
+      expect(pastes).toEqual({
+        name: 'the test plan pastes real output',
+        note: 'Before does not say what command made its output; After does not say what command made its output',
+        pass: false,
+      });
+      // After takes Before's command, not prose at the end of Before.
+      const {current, reruns} = await grade(
+        [
+          '[lexical-html] Bug Fix: Keep the formats of nested spans',
+          '',
+          '## Test plan',
+          '### Before',
+          '```',
+          ...BEFORE,
+          '```',
+          'Both runs use the vitest defaults.',
+          '### After',
+          '```',
+          '      Tests  3 passed (3)',
+          '```',
+        ].join('\n'),
+        rows,
+      );
+      expect(current).toEqual({
+        name: 'the pasted output is current',
+        pass: true,
+      });
+      expect(reruns.map(command => command.at(-1))).toEqual([OWN, OWN]);
+    });
+
+    it('takes a command written with a local Vitest or a prefix', async () => {
+      const rows = [{failedBefore: 3, file: OWN, passed: 3, project: 'unit'}];
+      for (const command of [
+        `./node_modules/.bin/vitest run --project unit ${OWN}`,
+        `$ CI=1 pnpm exec vitest run --project unit ${OWN}`,
+        `cd . && node_modules/.bin/vitest run --project unit ${OWN}`,
+      ]) {
+        const {current, pastes} = await grade(
+          [
+            '[lexical-html] Bug Fix: Keep the formats of nested spans',
+            '',
+            '## Test plan',
+            '```sh',
+            command,
+            '```',
+            '### Before',
+            '```',
+            '      Tests  3 failed (3)',
+            '```',
+            '### After',
+            '```',
+            '      Tests  3 passed (3)',
+            '```',
+          ].join('\n'),
+          rows,
+        );
+        expect([command, pastes?.pass, current?.pass]).toEqual([
+          command,
+          true,
+          true,
+        ]);
+      }
+    });
+
+    it("gives After the last of Before's commands", async () => {
+      // Before runs the new test alone, then the whole file.
+      const rows = [
+        {failedBefore: 1, file: OWN, named: 1, passed: 3, project: 'unit'},
+      ];
+      const {current, reruns} = await grade(
+        [
+          '[lexical-html] Bug Fix: Keep the formats of nested spans',
+          '',
+          '## Test plan',
+          '### Before',
+          '```',
+          `$ pnpm exec vitest run --project unit ${OWN} -t nested`,
+          '      Tests  1 failed | 2 skipped (3)',
+          '```',
+          '```',
+          `$ pnpm exec vitest run --project unit ${OWN}`,
+          '      Tests  1 failed | 2 passed (3)',
+          '```',
+          '### After',
+          '```',
+          '      Tests  3 passed (3)',
+          '```',
+        ].join('\n'),
+        rows,
+      );
+      expect(current).toEqual({
+        name: 'the pasted output is current',
+        pass: true,
+      });
+      expect(reruns[0]).not.toContain('-t');
+    });
   });
 });

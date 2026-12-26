@@ -267,7 +267,8 @@ export interface YRoomDescription {
   readonly seedContract: number;
   /**
    * The features the served roots require (`lexical-y-require:<feature>`
-   * set to true), sorted by code units, each once. A client must present
+   * set to true) and those describeYRoom was given, sorted by code units,
+   * each once. A client must present
    * every one of them (see checkYSession). A malformed requirement makes
    * its root unreadable instead.
    */
@@ -288,12 +289,19 @@ export function describeYRoom(
     /** The SEED_LAYOUT the room's incarnation was issued under. */
     readonly seedContract: number;
     readonly roots?: readonly string[];
+    /**
+     * Features the room needs beyond what its roots record: those of the
+     * content it is to be seeded with, which a never-seeded room records
+     * nowhere yet. A client without one would seed that content another
+     * way, and two different seeds do not merge: the content shows twice.
+     */
+    readonly requires?: readonly string[];
   },
 ): YRoomDescription {
   const roots = options.roots ?? [DEFAULT_ROOT_NAME];
   let layouts: [number, number] | null = null;
   const unreadable: string[] = [];
-  const requires = new Set<string>();
+  const requires = new Set<string>(options.requires);
   let hasMigration = false;
   let pristine = true;
   for (const name of [...roots].sort()) {

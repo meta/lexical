@@ -7,7 +7,7 @@
     "start": "pnpm -C ../.. run build && pnpm -C ../.. run build:doc-examples && cross-env IGNORE_PEER_DEPENDENCIES=react TYPEDOC_WATCH=true docusaurus start",
     "build": "pnpm run tsc && pnpm -C ../.. run build && pnpm -C ../.. run build:dev-examples && pnpm -C ../.. run build:doc-examples && cross-env IGNORE_PEER_DEPENDENCIES=react docusaurus build",
     "tsc": "tsc -p tsconfig.json",
-    "test-examples": "node --test scripts/example-source.test.mjs && node scripts/check-homepage-examples.mjs && node scripts/check-getting-started-examples.mjs",
+    "test-examples": "node --test scripts/example-source.test.mjs scripts/llms.test.mjs && node scripts/check-homepage-examples.mjs && node scripts/check-getting-started-examples.mjs",
     "swizzle": "cross-env IGNORE_PEER_DEPENDENCIES=react docusaurus swizzle",
     "deploy": "cross-env IGNORE_PEER_DEPENDENCIES=react docusaurus deploy",
     "clear": "cross-env IGNORE_PEER_DEPENDENCIES=react docusaurus clear",
@@ -53,7 +53,7 @@
     "prism-react-renderer": "^2.4.1",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
-    "typedoc-plugin-markdown": "^4.13.1",
+    "typedoc-plugin-markdown": "^4.14.1",
     "typedoc-plugin-no-inherit": "^1.6.1",
     "typedoc-plugin-rename-defaults": "^0.7.3",
     "unist-util-visit": "^5.1.0"

@@ -10,6 +10,8 @@ import invariant from '@lexical/internal/invariant';
 import {
   $applyNodeReplacement,
   $copyNode,
+  $create,
+  $createLineBreakNode,
   $createParagraphNode,
   $getDocument,
   $getEditor,
@@ -18,6 +20,7 @@ import {
   $getState,
   $insertNodeToNearestRootAtCaret,
   $isElementNode,
+  $isLineBreakNode,
   $isParagraphNode,
   $isRangeSelection,
   $isRootOrShadowRoot,
@@ -38,6 +41,7 @@ import {
   getStyleObjectFromCSS,
   INTERNAL_isNodeStructureEnforced,
   isHTMLElement,
+  type Klass,
   type LexicalEditor,
   type LexicalNode,
   type LexicalParseJSON,
@@ -50,6 +54,7 @@ import {
   type RangeSelection,
   removeClassNamesFromElement,
   type SerializedElementNode,
+  type SerializedLexicalNode,
   type SerializedPartial,
   setDOMStyleFromCSS,
   type Spread,
@@ -58,10 +63,19 @@ import {
 } from 'lexical';
 
 import {$createListNode, $isListNode, type ListType} from './';
+import {$isBlockListItemNode} from './blockListItem';
 import {$handleIndent, $handleOutdent, mergeLists} from './formatList';
 import {GENERATED_LISTITEM} from './LexicalListGeneratedJSON';
 import {ListNode} from './LexicalListNode';
-import {$getNewListStart, $isNestedListNode} from './utils';
+import {
+  $importBlockListItemChildren,
+  getListItemCheckedFromDOM,
+} from './listItemImport';
+import {
+  $getNewListStart,
+  $isNestedListNode,
+  $isOnlyNestedListNode,
+} from './utils';
 
 /**
  * Marks a task item of a bullet or number list, and whether it is checked.
@@ -110,6 +124,30 @@ function $pointsAround(
       }
     }
   };
+}
+
+const __DEV__ = process.env.NODE_ENV !== 'production';
+
+const warnedEditors = new WeakSet<LexicalEditor>();
+
+/**
+ * Warns, once per editor and in development, that the editor reads JSON of a
+ * list item that holds blocks (its children include a paragraph) without
+ * `ListItemBlocksExtension`: each paragraph becomes a line of the item's
+ * text, and other blocks stay in the item as they are.
+ */
+function $warnBlockItemJSON(): void {
+  const editor = $getEditor();
+  if (warnedEditors.has(editor)) {
+    return;
+  }
+  warnedEditors.add(editor);
+  console.warn(
+    'This document has list items that hold blocks. Register ' +
+      'ListItemBlocksExtension in every editor that reads it; without it ' +
+      "each paragraph of an item becomes a line of the item's text, and " +
+      'other blocks stay in the item as they are.',
+  );
 }
 
 export type SerializedListItemNode = Spread<
@@ -189,6 +227,24 @@ export interface ListItemNode {
   updateFromJSON(
     serializedNode: LexicalParseJSON<SerializedListItemNode>,
   ): this;
+}
+
+function $importListItemJSON(
+  klass: Klass<ListItemNode>,
+  serializedNode: SerializedPartial<SerializedLexicalNode>,
+): ListItemNode {
+  const node = $create(klass).updateFromJSON(
+    serializedNode as LexicalParseJSON<SerializedListItemNode>,
+  );
+  const {children} = serializedNode as {children?: {type?: string}[]};
+  if (
+    __DEV__ &&
+    Array.isArray(children) &&
+    children.some(child => child.type === 'paragraph')
+  ) {
+    $warnBlockItemJSON();
+  }
+  return node;
 }
 
 /** @noInheritDoc */
@@ -386,12 +442,38 @@ export class ListItemNode extends ElementNode {
     };
   }
 
+  /**
+   * As the derived `importJSON`, and warns in development where the JSON is
+   * that of an item that holds blocks (its children include a paragraph) and
+   * the editor reads it without `ListItemBlocksExtension`.
+   */
+  static importJSON(
+    serializedNode: SerializedPartial<SerializedLexicalNode>,
+  ): ListItemNode {
+    // Hand-written rather than `$importJSON` in `$config()`, whose type would
+    // then refer to the class it configures (TypeScript cannot infer it).
+    return $importListItemJSON(this, serializedNode);
+  }
+
   append(...nodes: LexicalNode[]): this {
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
 
       if ($isElementNode(node) && this.canMergeWith(node)) {
         const children = node.getChildren();
+        const last = this.getLastChild();
+        if (
+          $isParagraphNode(node) &&
+          children.length > 0 &&
+          last !== null &&
+          !$isLineBreakNode(last) &&
+          !($isElementNode(last) && !last.isInline())
+        ) {
+          // A paragraph after the item's text is a line of its own, rather
+          // than text joined to the line before (JSON of an item that holds
+          // blocks, read without ListItemBlocksExtension).
+          super.append($createLineBreakNode());
+        }
         this.append(...children);
         node.remove();
       } else {
@@ -519,8 +601,8 @@ export class ListItemNode extends ElementNode {
     if (
       prevSibling &&
       nextSibling &&
-      $isNestedListNode(prevSibling) &&
-      $isNestedListNode(nextSibling) &&
+      $isOnlyNestedListNode(prevSibling) &&
+      $isOnlyNestedListNode(nextSibling) &&
       // Only join the surrounding sublists when they are the same kind of
       // list, otherwise the second one loses its listType.
       prevSibling.getFirstChild().getListType() ===
@@ -842,19 +924,11 @@ function $convertListItemElement(domNode: HTMLElement): DOMConversionOutput {
     }
   }
 
-  const ariaCheckedAttr = domNode.getAttribute('aria-checked');
-  const checked =
-    ariaCheckedAttr === 'true'
-      ? true
-      : ariaCheckedAttr === 'false'
-        ? false
-        : undefined;
-
-  const node = $createListItemNode(checked);
+  const node = $createListItemNode(getListItemCheckedFromDOM(domNode));
   $setFormatFromDOM(node, domNode);
 
   return {
-    after: setFormatFromChildren.bind(null, node),
+    after: $setFormatFromChildren.bind(null, node),
     node: $setDirectionFromDOM(node, domNode),
   };
 }
@@ -866,13 +940,18 @@ function $convertCheckboxInput(domNode: Element): DOMConversionOutput {
   }
   const checked = domNode.hasAttribute('checked');
   const node = $createListItemNode(checked);
-  return {after: setFormatFromChildren.bind(null, node), node};
+  return {after: $setFormatFromChildren.bind(null, node), node};
 }
 
-function setFormatFromChildren(
+function $setFormatFromChildren(
   listItemNode: ListItemNode,
   children: LexicalNode[],
 ): LexicalNode[] {
+  if ($isBlockListItemNode(listItemNode)) {
+    // A list item that holds blocks keeps them, its text in its head (which
+    // gives the item its alignment, as below).
+    return $importBlockListItemChildren(listItemNode, children);
+  }
   const firstChild = children[0];
   // google doc sets the alignment of the <p> tag inside the <li>
   if (

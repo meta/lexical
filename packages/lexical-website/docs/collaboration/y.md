@@ -115,15 +115,16 @@ other clients cannot move to Yjs 14, or when you need the
 ```bash
 # @lexical/rich-text, @lexical/list and @y/websocket are for the example
 # below; use the extensions and the provider your app needs.
-npm i --save-exact @lexical/y@nightly @lexical/extension@nightly \
-  lexical@nightly @lexical/rich-text@nightly @lexical/list@nightly \
-  @y/y@14.0.0-rc.31 @y/websocket@4.0.0-rc.2
+npm i --save-exact @lexical/y @lexical/extension lexical \
+  @lexical/rich-text @lexical/list @y/websocket@4.0.0-rc.2 \
+  @y/y@$(npm view @lexical/y peerDependencies.@y/y)
 ```
 
 **`@lexical/y` supports exactly one Yjs version: install the `@y/y`
 version it names** (its exact peer dependency, also exported as
 `SUPPORTED_YJS_VERSION`), and only one copy of it. npm's `latest` tag points
-at an older release candidate, so name the version. The exact version is
+at an older release candidate, so name the version: the command above asks
+npm for it (`npm view`). The exact version is
 enforced by that peer dependency: `@y/y` exposes no version at run time, so
 `@lexical/y` cannot compare it there. What it checks at run time is the
 Yjs it writes through: `createYDoc`, `YBinding` (and so `YCollabExtension`)
@@ -166,13 +167,25 @@ also need TypeScript 5.2 or later with `moduleResolution` set to `bundler`,
 reads a stub instead, and every import fails with "Module '@lexical/y' has
 no exported member" rather than an error that names the setting.
 
-- **`@nightly` until a Lexical release includes `@lexical/y`.** Until then,
-  `npm install @lexical/y` does not install a working copy, so install every Lexical package of your app from the
-  same nightly, in one command so that they resolve to the same version.
-  Each nightly `@lexical/y` depends on the `lexical` of its own nightly, so
-  a `lexical` from another version puts
+- **Keep every Lexical package of your app on the same version.** Install
+  them in one command, as above. Each `@lexical/y` depends on the `lexical` of
+  its own version, so a `lexical` from another version puts
   [two copies of Lexical](/docs/concepts/one-lexical-per-app) in the app.
-  Once a release includes it, install that release (without `@nightly`).
+- **Use the nightly for what is not released yet.** This guide follows `main`,
+  so it can describe something the latest release does not have. To get it,
+  write `@nightly` after the name of every Lexical package in the command,
+  the one inside `npm view` included. An app already on the nightly stays on
+  it until the next release: the command above would take it back to the
+  latest release.
+  Not in 0.54.0: `binding.detachUndo()`, NodeState stored on the root,
+  [lists whose items hold blocks](#lists-whose-items-hold-blocks) and
+  [`compactYEmptyRuns`](./y-server.md#compacting-empty-format-runs).
+- **Known problem in 0.54.0.** With the `@y/y` it needs (14.0.0-rc.29), a
+  client's document can emit an update that cannot be decoded
+  ([yjs/yjs#825](https://github.com/yjs/yjs/issues/825)): every peer fails to
+  apply it, and that client can no longer sync or store its state. It is rare
+  (a long soak session hit it once). Reload such a client from the server's
+  state. The nightly has the fix (14.0.0-rc.31), and so will the next release.
 - **Name the version of the `@y/*` packages you install.** The `latest`
   tags of `@y/websocket` (4.0.0-0) and `@y/protocols` (1.0.6-0) are builds
   for the earlier `yjs@14.0.0-*` prereleases, not `@y/y`: npm installs that
@@ -816,6 +829,45 @@ older clients stop writing. The stored names are
 specified in the
 [package README](https://github.com/meta/lexical/tree/main/packages/lexical-y#wire-format-layout-1).
 
+### Lists whose items hold blocks
+
+With `ListItemBlocksExtension` (`@lexical/list`), every list item of the
+editor is a `BlockListItemNode`: its text in a head paragraph, then any
+blocks it holds (more paragraphs, a table, a code block, a quote),
+`li > paragraph block*`. A list item without extra blocks is stored as
+before, so a document needs no migration:
+
+- The item and its first paragraph are one line, whose marker carries the
+  item's fields (type, indent, checked, alignment, direction, block id).
+  Each block after it is a line or node of its own, stored right after the
+  item, that names the item it belongs to. `describeStorage` shows
+  `listitem: line` and `list: group`, as for items without blocks.
+- The first extra block written in a document records that it needs a reader
+  of such blocks. An older release, or an editor without the extension, then
+  opens the document read only and changes nothing. A document whose items
+  hold only text stays editable in all of them. Register the extension in
+  every client before any of them adds a block to an item.
+- The item owns its line's fields: alignment, direction and NodeState set on
+  the head move to the item, and every reader shows the head as a plain
+  paragraph with the item's text format and style.
+- Tab, Enter in the head, list type changes, removing the list and joining an
+  item into the one before it write markers alone: what collaborators type in
+  the item's blocks is kept.
+- A block whose item a collaborator deleted at the same time shows as a block
+  of its own. Undoing the delete puts it back in the item.
+- A list in a shadow-root quote (or in another container that declares inline
+  content), and a list of a class that `describeStorage` shows as `nested`, is
+  stored as a node of its own. Its items hold blocks the same way, and a block
+  whose item is gone shows there as a list item of its own. If someone edits
+  such a paragraph or heading, or adds, removes or moves an item or a block of
+  the list, before the delete is undone, it can stay an item of its own, as
+  plain text.
+- Do not use the extension with the nightlies from `0.54.1-nightly.20261223.0`
+  until the first one that includes the fix for the lists above. In those
+  lists, these builds show an item's blocks as items and lose words: an edit
+  beside an item that holds blocks can delete it for everyone. They do so to
+  the other clients of a room too, also where those run a later release.
+
 ## Wire format
 
 The Yjs content under the binding's root is private to the binding: the
@@ -1265,8 +1317,8 @@ with `createYDoc()` from `@lexical/y/server` (or set
 `doc.cleanupFormatting = false`, as that script does):
 
 ```bash
-npm i --save-exact @y/y@14.0.0-rc.31 @y/protocols@1.0.6-rc.1 \
-  lib0@1.0.0-rc.37 ws @lexical/y@nightly
+npm i --save-exact @lexical/y @y/protocols@1.0.6-rc.1 lib0@1.0.0-rc.37 ws \
+  @y/y@$(npm view @lexical/y peerDependencies.@y/y)
 ```
 
 To persist a room, load its stored state with `createYDoc(stored)` before
@@ -1293,7 +1345,8 @@ missing update arrives, and an edit it makes in that moment makes the
 spread permanent, on every client
 ([#9645](https://github.com/meta/lexical/issues/9645)).
 
-Causal order includes each client's own order. With Yjs 14.0.0-rc.31, a client
+Causal order includes each client's own order. With Yjs 14.0.0-rc.29 through
+rc.31, a client
 that receives an update past a gap in another client's clocks (a relay that
 reorders and batches updates) can show a character, and anything typed after
 it, that a plain `Y.applyUpdate` of that client's own `encodeStateAsUpdate`
@@ -1925,6 +1978,20 @@ not merge as a user might expect:
   such text when it is itself a pending insertion, and ordinary text typed
   in Editing mode is deleted when the deletion is accepted. There is no way
   yet to declare a key that does not extend over concurrent insertions.
+- **Concurrent edits of list items that hold blocks.** A paragraph added to an
+  item that a collaborator deletes at the same time shows outside the list
+  until the delete is undone. In a list stored as a node of its own (one in a
+  shadow-root quote, for example) it shows as an item of its own, and it can
+  stay one for good if someone edits it, or adds, removes or moves an item or a
+  block of the list, before the delete is undone. Merging two items into one
+  line while a collaborator adds a paragraph to the second can join their text
+  outside the list. A block moved to an earlier place is written again there:
+  what a collaborator types in it at the same time stays as a paragraph of its
+  own, and what they type in a table, or a quote that holds blocks, while it is
+  moved in either direction is lost. Two collaborators who move one item at
+  once leave two copies of it: when one copy is moved again, a block of the
+  other can go to it, for everyone alike. A list item cannot start with a table
+  or a heading: it gets an empty first paragraph.
 - **A shadow-root quote's paragraphs.** `$createQuoteNode({shadowRoot:
   true})` declares inline content, so it is stored as one line, its
   paragraphs as nodes inside that line. Enter in one of them writes the
@@ -2205,11 +2272,14 @@ not merge as a user might expect:
     without running transforms: a transform never rewrites what a client
     read. Seed and edit documents with the same extensions as the clients.
   - A list item that holds its nested list next to other content (text, a
-    second list) stays so until a local edit changes that item (its
-    children, or the item itself; typing in its text does not). Lexical's
-    commands, its paste and `NodeStructureExtension`, which every
-    `@lexical/y` editor runs, give a nested list an item of its own; only
-    writers without that normalization store this shape.
+    second list), or in one of its paragraphs, stays so until a local edit
+    changes that item (its children, or the item itself; typing in its text
+    does only where the list is in a paragraph). Lexical's commands, its
+    paste and `NodeStructureExtension`, which every `@lexical/y` editor runs,
+    give a nested list an item of its own (the item it is taken out of can
+    stay behind empty). Writers without that normalization store this shape,
+    and so do concurrent edits in a list stored as a node of its own (one
+    person nests an item while another types in it or deletes it).
   - A remote change read while the editor's DOM holds a text edit in one of
     its text nodes (a spellcheck or autocorrect replacement, an input
     method), made in the same task, is transformed in that editor: Lexical
@@ -2318,7 +2388,7 @@ not merge as a user might expect:
   document; with `writer: null`, each edit adds one (see
   [Writers](./y-server.md#writers)).
 - **Undo selections.** For a node selection, undo reselects the surviving
-  decorators, such as images and mentions. Text nodes can merge and
+  decorators, such as images and citation chips. Text nodes can merge and
   containers can gain children, so undo skips those nodes. A table selection
   keeps its direction and its cells. If a collaborator inserts a row between
   the endpoints, the selection is dropped. Edits inside an existing cell

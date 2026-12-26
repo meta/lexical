@@ -17,6 +17,7 @@ import {
 import invariant from '@lexical/internal/invariant';
 import {
   applyUpdate,
+  ContentAny,
   ContentFormat,
   ContentString,
   ContentType,
@@ -134,6 +135,9 @@ import {
   epochRecordIn,
   isGateKey,
   onYMigrationEpoch,
+  OWNED_LINES,
+  OWNED_LINES_KEY,
+  OWNED_LINES_TYPE_PREFIX,
   readRequirements,
   requirementsIn,
   type RootAttrs,
@@ -154,6 +158,8 @@ import {
 } from './Read';
 import {
   $isGroupNode,
+  $isHeadLine,
+  $isHeadOf,
   $isWrapper,
   $nodeAttrs,
   $rootStateAttrs,
@@ -164,7 +170,10 @@ import {
   canStoreAs,
   deriveStorageKind,
   getGroupSpec,
+  headOf,
   identityOf,
+  isGroupItemClass,
+  isHeadLineClass,
   isMergeableText,
   LAYOUT_PREFIX,
   LAYOUT_VERSION,
@@ -177,6 +186,7 @@ import {
   STATE_PREFIX,
   type StorageKind,
   storageKindOf,
+  TYPE_KEY,
   withPins,
   wrapperFieldsOf,
   wrappersFromAttrs,
@@ -212,7 +222,9 @@ import {
 } from './Slots';
 import {
   type CS,
+  HEAD_ID,
   isEndItem,
+  markerName,
   nameOf,
   Roles,
   State,
@@ -334,6 +346,7 @@ class BindingUndoManager extends UndoManager {
     admits: () => boolean,
     options: ConstructorParameters<typeof UndoManager>[1],
     captures: () => boolean = () => true,
+    itemTypes: () => readonly string[] = () => [],
   ) {
     super(scope, {
       ...options,
@@ -342,6 +355,7 @@ class BindingUndoManager extends UndoManager {
       captureTransaction: tr => !refusedHistory.has(tr) && captures(),
     });
     undoAdmits.set(this, admits);
+    undoItemTypes.set(this, itemTypes);
     undoSteps.set(this, {redo: () => super.redo(), undo: () => super.undo()});
   }
   undo(): ReturnType<UndoManager['undo']> {
@@ -400,6 +414,10 @@ function gatedStep(
       let threw = true;
       try {
         result = undo ? steps.undo() : steps.redo();
+        const itemTypes = result === null ? [] : undoItemTypes.get(um)!();
+        if (result !== null && itemTypes.length > 0) {
+          keepRestoredNames(um, tr, result, itemTypes);
+        }
         threw = false;
       } finally {
         // Development builds: a step that wrote (it popped an item, or threw
@@ -450,6 +468,69 @@ function gatedStep(
     um.currStackItem = currStackItem;
   }
   return result;
+}
+
+/**
+ * An item Yjs restores has a new marker, with a new id. A block a
+ * collaborator added to it names the old id (see markerName), and may arrive
+ * only later. So the restored marker keeps the old id as its name, in the
+ * same step. Only for the items that can hold blocks (`itemTypes`).
+ */
+function keepRestoredNames(
+  um: BindingUndoManager,
+  tr: Transaction,
+  step: UndoManager['undoStack'][number],
+  itemTypes: readonly string[],
+): void {
+  iterateStructsByIdSet(tr, step.deletes, old => {
+    if (
+      !(old instanceof Item) ||
+      old.redone === null ||
+      nameOf(old) !== MARKER
+    ) {
+      return;
+    }
+    const restored = um.doc.store.getItem(old.redone);
+    if (
+      !(restored instanceof Item) ||
+      restored.deleted ||
+      nameOf(restored) !== MARKER ||
+      !tr.insertSet.hasId(restored.id) ||
+      !itemTypes.includes(String(typeOf(restored).getAttr(TYPE_KEY))) ||
+      typeOf(restored).getAttr(HEAD_ID) !== undefined
+    ) {
+      return;
+    }
+    typeOf(restored).setAttr(HEAD_ID, markerName(old));
+  });
+  // An item's name is first written with its first block. Undoing that block
+  // takes the name away: harmless where it is the marker's own id, but a
+  // restored marker has another id, and other blocks may name the old one.
+  const names: [YNode, string][] = [];
+  iterateStructsByIdSet(tr, tr.deleteSet, gone => {
+    if (
+      gone instanceof Item &&
+      gone.parentSub === HEAD_ID &&
+      gone.content instanceof ContentAny
+    ) {
+      const marker = gone.parent as YNode;
+      const name: unknown = gone.content.arr[0];
+      const item = marker._item;
+      if (
+        typeof name === 'string' &&
+        item !== null &&
+        !item.deleted &&
+        name !== markerName(item)
+      ) {
+        names.push([marker, name]);
+      }
+    }
+  });
+  for (const [marker, name] of names) {
+    if (marker.getAttr(HEAD_ID) === undefined) {
+      marker.setAttr(HEAD_ID, name);
+    }
+  }
 }
 
 /**
@@ -515,6 +596,10 @@ function sameSchemaRecords(a: SchemaRecords, b: SchemaRecords): boolean {
  * against the records as they are (see Binding.admitsIn).
  */
 const undoAdmits = new WeakMap<BindingUndoManager, () => boolean>();
+const undoItemTypes = new WeakMap<
+  BindingUndoManager,
+  () => readonly string[]
+>();
 
 /** Codes of the warnings that can say why the binding is read only. */
 const READ_ONLY_CAUSE_CODES: ReadonlySet<string> = new Set([
@@ -623,6 +708,7 @@ type UndoOwner = {
   readonly origin: object;
   readonly admits: () => boolean;
   readonly keptByUndo: (item: Item) => boolean;
+  readonly itemTypes: () => readonly string[];
   readonly selection: (fromStep: boolean) => StepSelection | null;
 };
 
@@ -666,6 +752,7 @@ class UndoHistory {
       // with an origin or in a scope the app added to the UndoManager: that
       // would clear the redo stack the next owner goes on with.
       () => this.owner !== null,
+      () => (this.owner === null ? [] : this.owner.itemTypes()),
     );
     this.um = um;
     undoHistories.set(um, this);
@@ -2766,9 +2853,7 @@ export class YBinding {
         // binding's own afterTransaction listener (D141). The read takes it
         // again once the step's pending updates committed (readChange's
         // `before`, which also stamps the item the step pushed).
-        this.undoneSelection =
-          this.pendingCursor ??
-          this._editor.read('latest', () => this.$captureStepSelection());
+        this.undoneSelection = this.readStepSelection();
         if (this.undoHistory !== null) {
           this.undoHistory.startStep();
         }
@@ -2964,12 +3049,16 @@ export class YBinding {
       }
       history.attach({
         admits: () => this.writesEdits() && this.admitsIn(null),
+        itemTypes: () => this.blockItemTypes(),
         keptByUndo: item => this.isKeptByUndo(item),
         origin: this,
         selection: fromStep => {
-          const selection = fromStep
-            ? this.undoneSelection
-            : this.writeSelection;
+          // Only a local write has a committed post-edit caret here. The
+          // undo manager can run before or after the binding's read (D141).
+          if (fromStep) {
+            return this.undoneSelection;
+          }
+          const selection = this.writeSelection;
           if (selection !== null && 'kind' in selection) {
             const fallback = this._editor.read('latest', () =>
               $showsCaret() ? this.$cursorBeforeRead() : null,
@@ -4271,25 +4360,45 @@ export class YBinding {
   ): void {
     const nodeMap = editorState._nodeMap;
     const seen = new Set<string>();
-    const visit = (node: LexicalNode | undefined) => {
-      if (node === undefined || !$isElementNode(node) || $isRootNode(node)) {
-        return;
-      }
-      const type = node.getType();
+    const record = (type: string, pin: Pin) => {
       if (seen.has(type) || pins.has(type)) {
         return;
       }
       seen.add(type);
-      const klass = node.constructor as Klass<LexicalNode>;
-      const kind = storageKindOf(klass);
-      const pin: Pin =
-        kind === 'group' || kind === 'format'
-          ? {by: identityOf(klass), kind}
-          : {kind};
       pins.set(type, pin);
       root.setAttr(
         PIN_PREFIX + type,
-        pin.by === undefined ? kind : kind + '|' + pin.by.join(','),
+        pin.by === undefined ? pin.kind : pin.kind + '|' + pin.by.join(','),
+      );
+    };
+    const standIns: LexicalNode[] = [];
+    const visit = (node: LexicalNode | undefined, last = false) => {
+      if (node === undefined || !$isElementNode(node) || $isRootNode(node)) {
+        return;
+      }
+      const holder =
+        node.__parent === null ? undefined : nodeMap.get(node.__parent);
+      const head =
+        last || holder === undefined
+          ? null
+          : headOf(holder.constructor as Klass<LexicalNode>);
+      if (head !== null && (holder as ElementNode).__first === node.__key) {
+        // A head line's head: stored as the line's own content (D149). What
+        // stands in for one (a nested list) is recorded after every other
+        // node: a type recorded in another order makes another seed, and two
+        // seeds of one content show it twice.
+        if (!(node instanceof head.klass)) {
+          standIns.push(node);
+        }
+        return;
+      }
+      const klass = node.constructor as Klass<LexicalNode>;
+      const kind = storageKindOf(klass);
+      record(
+        node.getType(),
+        kind === 'group' || kind === 'format'
+          ? {by: identityOf(klass), kind}
+          : {kind},
       );
     };
     withPins(this._pins, () => {
@@ -4301,6 +4410,9 @@ export class YBinding {
         for (const key of keys) {
           visit(nodeMap.get(key));
         }
+      }
+      for (const node of standIns) {
+        visit(node, true);
       }
     });
   }
@@ -4358,8 +4470,13 @@ export class YBinding {
         {...malformed, reason: 'malformed', supported: LAYOUT_VERSION},
       );
       this.setStatus('readonly');
-    } else if (readRequirements(this._root).unknown.length > 0) {
-      const features = readRequirements(this._root).unknown;
+    } else if (
+      readRequirements(this._root).unknown.length > 0 ||
+      this.missingLineCodec()
+    ) {
+      const features = this.missingLineCodec()
+        ? [OWNED_LINES]
+        : readRequirements(this._root).unknown;
       this.warn(
         UNSUPPORTED_LAYOUT_WARNING,
         `the document requires ${features.join(', ')}, which this version does not support, so this editor is read only: upgrade the binding on every client of the document`,
@@ -4538,6 +4655,9 @@ export class YBinding {
    * the document is not read again.
    */
   private readsRecordedLayout(): boolean {
+    if (this.missingLineCodec()) {
+      return false;
+    }
     if (this._status !== 'active') {
       return false;
     }
@@ -4872,6 +4992,45 @@ export class YBinding {
     );
   }
 
+  /** See blockItemTypes: an editor's node classes do not change. */
+  private blockItems: readonly string[] | null = null;
+
+  /** The types of this editor's list items that can hold blocks. */
+  private blockItemTypes(): readonly string[] {
+    if (this.blockItems === null) {
+      const klasses = [...this._editor._nodes.values()].map(
+        info => info.replaceWithKlass ?? info.klass,
+      );
+      const specs = klasses.map(getGroupSpec);
+      this.blockItems = klasses
+        .filter(
+          klass =>
+            isHeadLineClass(klass) &&
+            specs.some(
+              spec => spec !== null && isGroupItemClass(spec.items, klass),
+            ),
+        )
+        .map(klass => klass.getType());
+    }
+    return this.blockItems;
+  }
+
+  /**
+   * Whether the document has items that hold blocks of a type whose items
+   * hold none in this editor (see OWNED_LINES_TYPE_PREFIX), or does not say
+   * of which types they are.
+   */
+  private missingLineCodec(): boolean {
+    if (this._root.getAttr(OWNED_LINES_KEY) !== true) {
+      return false;
+    }
+    const types = Object.keys(this._root.getAttrs())
+      .filter(key => key.startsWith(OWNED_LINES_TYPE_PREFIX))
+      .map(key => key.slice(OWNED_LINES_TYPE_PREFIX.length));
+    const own = this.blockItemTypes();
+    return types.length === 0 || !types.every(type => own.includes(type));
+  }
+
   /**
    * Whether the root's layout record, as it is now, is one this binding
    * writes: from the floor (MIN_LAYOUT) to LAYOUT_VERSION, well formed.
@@ -4883,6 +5042,9 @@ export class YBinding {
    * a write made then would be written to a document it does not admit.
    */
   private recordAdmits(): boolean {
+    if (this.missingLineCodec()) {
+      return false;
+    }
     const version = recordedLayout(this._root);
     return (
       version !== null &&
@@ -5941,7 +6103,8 @@ export class YBinding {
       this.noteChange(tr);
     }
     const committed = this._editor.getEditorState();
-    let selection: StepSelection | null = null;
+    let cursor: YCursor | null = null;
+    let items: SelectedItems | null = null;
     // An undo puts back the selection of its step (a range, after typing
     // over one); any other read keeps the user's caret a caret.
     const um = this._undoManager;
@@ -5960,7 +6123,8 @@ export class YBinding {
           state,
           childItems,
           attrKeys,
-          selection,
+          cursor,
+          items,
           !undoing,
           r => {
             rebuilt = r;
@@ -5999,20 +6163,30 @@ export class YBinding {
         // document they were made on.
         if (this._editor.getEditorState() !== committed) {
           this.pendingCursor = this.takeCursor();
+          if (undoing) {
+            // A pending update can replace selected items or clear them.
+            this.undoneSelection = this.readStepSelection();
+          }
         }
         // The read sees the document as it is: this change, and those
         // applied since, which are read after it (see Reader).
         this.startReading();
-        selection = this.pendingCursor;
+        cursor = this.pendingCursor;
         this.pendingCursor = null;
         if (undoing) {
-          this.undoneSelection = selection ?? this.undoneSelection;
           const history = this.undoHistory;
           if (history !== null) {
             history.stampStep(this.undoneSelection);
             if (step !== null) {
-              const saved = step.meta.get(history) as StepSelection | undefined;
-              selection = saved ?? selection;
+              const saved = step.meta.get(history) as
+                StepSelection | null | undefined;
+              // Keep mapping the current range in case a peer removed
+              // the step's selected items.
+              if (saved && 'kind' in saved) {
+                items = saved;
+              } else {
+                cursor = saved ?? cursor;
+              }
             }
           }
         }
@@ -6036,7 +6210,8 @@ export class YBinding {
     state: State,
     childItems: Map<YNode, Item[]>,
     attrKeys: Map<YNode, Set<string>>,
-    selection: StepSelection | null,
+    cursor: YCursor | null,
+    items: SelectedItems | null,
     keepCaret: boolean,
     setRebuilt: (rebuilt: ReadonlySet<CS>) => void,
     tr: Transaction,
@@ -6047,8 +6222,6 @@ export class YBinding {
     // Between undo and redo a peer can insert cells into the selection.
     // The endpoints alone would silently extend the next undo over them.
     const cells = keepCaret ? $currentTableCells() : null;
-    const cursor =
-      selection !== null && 'anchor' in selection ? selection : null;
     // The composition's node, text and caret before the read (see below).
     const composed = this.$composedCaret();
     const composing = this._editor._compositionKey;
@@ -6146,17 +6319,17 @@ export class YBinding {
         this.$restoreSelection(held, caret);
       }
     }
-    if (selection !== null && 'kind' in selection && !keepComposed) {
+    if (items !== null && !keepComposed) {
       try {
-        $restoreSelectionState(state, selection);
+        $restoreSelectionState(state, items);
       } catch (_e) {
         // As in $restoreSelection, a stale selection must not abort a read.
         // In particular, a concurrent change may leave a ragged table.
       }
       // If no target survived, avoid moving the next Delete to the first
       // block just because the previous step had selected some cells.
-      if ($getSelection() === null && selection.fallback !== undefined) {
-        this.$restoreSelection(selection.fallback, true);
+      if ($getSelection() === null && items.fallback !== undefined) {
+        this.$restoreSelection(items.fallback, true);
       }
     }
     $clampSelection(cells);
@@ -7132,9 +7305,14 @@ export class YBinding {
     if (node === null || !node.isAttached()) {
       return null;
     }
-    const owner = $isTextNode(node) ? $ownerOf(node) : null;
+    let owner = $isTextNode(node) ? $ownerOf(node) : null;
     if (owner === null) {
       return null;
+    }
+    // The head of a head line is its line's content (D149): the line is
+    // composed in.
+    if ($isHeadOf(owner)) {
+      owner = owner.getParent()!;
     }
     const ownerKey = owner.getKey();
     const unit = this.state.unitByKey.get(ownerKey);
@@ -9267,6 +9445,7 @@ export class YBinding {
   ): Set<CS> {
     const settling = new Set<CS>();
     const unsettled = $unsettledAfterWrite(
+      this.seer(),
       state,
       dirtyElements,
       dirtyLeaves,
@@ -10670,7 +10849,9 @@ export class YBinding {
     if (
       item.parent === this._root &&
       typeof item.parentSub === 'string' &&
-      (item.parentSub.startsWith(LAYOUT_PREFIX) ||
+      (item.parentSub === OWNED_LINES_KEY ||
+        item.parentSub.startsWith(OWNED_LINES_TYPE_PREFIX) ||
+        item.parentSub.startsWith(LAYOUT_PREFIX) ||
         item.parentSub.startsWith(SCHEMA_PREFIX))
     ) {
       return true;
@@ -11069,6 +11250,13 @@ export class YBinding {
     return out;
   }
 
+  private readStepSelection(): StepSelection | null {
+    return (
+      this.pendingCursor ??
+      this._editor.read('latest', () => this.$captureStepSelection())
+    );
+  }
+
   /** Undo can recreate a node under a new key. Keep its Yjs identity. */
   private $captureStepSelection(): StepSelection | null {
     try {
@@ -11103,7 +11291,22 @@ export class YBinding {
           ? {items, kind: 'table', table: selection.clone()}
           : null;
       }
-      return this.$captureCursor();
+      const cursor = this.$captureCursor();
+      if (cursor !== null) {
+        return cursor;
+      }
+      // Pasting into selected cells leaves a caret on the cell itself.
+      // Only history needs the position a read will give it in a line.
+      const block = this.$blockBesideCaret();
+      const point = block && $lineEndPoint(block.node, block.atEnd);
+      if (point === null) {
+        return null;
+      }
+      const at = this.$relativePosition(
+        $createPoint(point.key, point.offset, point.type),
+        true,
+      );
+      return at === null ? null : {anchor: at, focus: at};
     } catch (_e) {
       return null;
     }
@@ -11173,13 +11376,24 @@ export class YBinding {
    * users' text).
    */
   private $caretOnText(): void {
+    const block = this.$blockBesideCaret();
+    if (block !== null) {
+      if (block.atEnd) {
+        block.node.selectEnd();
+      } else {
+        block.node.selectStart();
+      }
+    }
+  }
+
+  private $blockBesideCaret(): {node: ElementNode; atEnd: boolean} | null {
     const selection = $getSelection();
     if (
       !$isRangeSelection(selection) ||
       !selection.isCollapsed() ||
       selection.anchor.type !== 'element'
     ) {
-      return;
+      return null;
     }
     const node = selection.anchor.getNode();
     if (
@@ -11187,20 +11401,19 @@ export class YBinding {
       node.isInline() ||
       (this.state.unitByKey.has(node.getKey()) && !node.isShadowRoot())
     ) {
-      return;
+      return null;
     }
     const cs = this.state.csByKey.get(node.getKey());
     if (cs !== undefined && cs.kind === 'i') {
-      return;
+      return null;
     }
     const offset = selection.anchor.offset;
     const before = offset > 0 ? node.getChildAtIndex(offset - 1) : null;
     const after = node.getChildAtIndex(offset);
     if ($isElementNode(before)) {
-      before.selectEnd();
-    } else if ($isElementNode(after)) {
-      after.selectStart();
+      return {atEnd: true, node: before};
     }
+    return $isElementNode(after) ? {atEnd: false, node: after} : null;
   }
 
   /**
@@ -11493,11 +11706,23 @@ export class YBinding {
     if ($isTextNode(node)) {
       offset = point.offset;
     } else if ($isElementNode(node)) {
-      const child = node.getChildAtIndex(point.offset);
+      let el: ElementNode = node;
+      let child = node.getChildAtIndex(point.offset);
+      if ($isHeadLine(el)) {
+        // On a head line, beside its head: the start or the end of it, which
+        // holds the line's content (D149). Between its blocks: no position,
+        // as between blocks of the document.
+        const beside = child ?? el.getLastChild();
+        if (!$isHeadOf(beside)) {
+          return null;
+        }
+        el = beside as ElementNode;
+        child = child === null ? null : el.getFirstChild();
+      }
       if (child === null) {
         // At the end of an element: the end of a line, or of the content of
         // a container or wrapper whose last child is the target.
-        const last = node.getLastChild();
+        const last = el.getLastChild();
         if (last === null) {
           // An empty line: at its marker, which is also where a point at the
           // end of a line with text can be stored, so a caret or a range's
@@ -11505,7 +11730,9 @@ export class YBinding {
           // emptyLinePositions). A range's start edge is not: moved before
           // what a collaborator types into the line, it would grow the range
           // over their text.
-          const unit = state.unitByKey.get(node.getKey());
+          // An empty head (D149) is an empty line.
+          const line = $isHeadOf(el) ? el.getParent()! : el;
+          const unit = state.unitByKey.get(line.getKey());
           if (unit === undefined || unit.end === null) {
             return null;
           }
@@ -11524,12 +11751,16 @@ export class YBinding {
       }
       preferLeft = false;
     }
-    const parent = $ownerOf(target);
+    let parent = $ownerOf(target);
     if (parent === null) {
       return null;
     }
+    // The head of a head line holds the line's own atoms (D149).
+    if ($isHeadOf(parent)) {
+      parent = parent.getParent()!;
+    }
     owner = parent;
-    offset += $atomsBefore(parent, target);
+    offset += $atomsBefore(parent, target, this.isShownRun);
     const unit = state.unitByKey.get(owner.getKey());
     // A line without a marker (see Unit) ends where its container does, or
     // at the block node after it.
@@ -11729,7 +11960,7 @@ export class YBinding {
       return false;
     }
     const parent = node.getParent();
-    return parent !== null && parent.isShadowRoot();
+    return parent !== null && parent.isShadowRoot() && !$isHeadLine(parent);
   };
 
   private $resolvePosition(
@@ -12071,18 +12302,28 @@ function $wrapperOffsets(owner: ElementNode): Map<NodeKey, number> {
       }
     }
   };
-  visit(owner);
+  visit($contentOf(owner));
   return out;
 }
 
-function $atomsBefore(owner: ElementNode, target: LexicalNode): number {
+/** The element that holds a line's stored content: a head line's head. */
+function $contentOf(line: ElementNode): ElementNode {
+  const head = $isHeadLine(line) ? line.getFirstChild() : null;
+  return $isHeadOf(head) ? (head as ElementNode) : line;
+}
+
+function $atomsBefore(
+  owner: ElementNode,
+  target: LexicalNode,
+  isShownRun: (node: LexicalNode) => boolean = () => false,
+): number {
   let n = 0;
   const visit = (el: ElementNode): boolean => {
     for (const c of el.getChildren()) {
       if (c.is(target)) {
         return true;
       }
-      if ($isWrapper(c)) {
+      if ($isWrapper(c) || isShownRun(c)) {
         if (visit(c as ElementNode)) {
           return true;
         }
@@ -12092,7 +12333,7 @@ function $atomsBefore(owner: ElementNode, target: LexicalNode): number {
     }
     return false;
   };
-  visit(owner);
+  visit($contentOf(owner));
   return n;
 }
 
@@ -12137,7 +12378,8 @@ function $pointAtAtom(
     }
     return null;
   };
-  const found = visit(owner);
+  const content = $contentOf(owner);
+  const found = visit(content);
   if (found !== null) {
     return found;
   }
@@ -12146,8 +12388,8 @@ function $pointAtAtom(
     return {key: t.getKey(), offset: $atomSize(t), type: 'text'};
   }
   return {
-    key: owner.getKey(),
-    offset: owner.getChildrenSize(),
+    key: content.getKey(),
+    offset: content.getChildrenSize(),
     type: 'element',
   };
 }
@@ -12647,11 +12889,12 @@ type SelectionState =
   | {kind: 'range'; format: number; style: string}
   | {kind: 'node'; keys: NodeKey[]; items: SelectedAnchor[]};
 
-type StepSelection = YCursor | (SelectedItems & {fallback?: YCursor});
+type StepSelection = YCursor | SelectedItems;
 
-type SelectedItems =
+type SelectedItems = (
   | {kind: 'node'; items: SelectedAnchor[]}
-  | {kind: 'table'; items: SelectedAnchor[]; table: BaseSelection};
+  | {kind: 'table'; items: SelectedAnchor[]; table: BaseSelection}
+) & {fallback?: YCursor};
 
 /** TableSelection supplies these without a dependency on @lexical/table. */
 function $isTableLike(selection: BaseSelection): selection is BaseSelection & {

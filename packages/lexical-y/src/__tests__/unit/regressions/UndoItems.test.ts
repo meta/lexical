@@ -257,3 +257,56 @@ test.each(['insertion', 'citation'])(
     expect(b.errors).toEqual([]);
   },
 );
+
+test('redo remembers the direction of a pending table selection', () => {
+  const {a} = editNote([catalogShape('table/list-in-cell')], () =>
+    $getRoot().getLastChildOrThrow().selectEnd(),
+  );
+  a.editor.update(() => $setSelection($backwardSelection()), {discrete: true});
+  const $forward = () => {
+    const s = $backwardSelection();
+    s.set(s.tableKey, s.focus.key, s.anchor.key);
+    return s;
+  };
+  a.editor.update(() => $setSelection($forward()));
+  a.binding.undo();
+  a.binding.redo();
+  a.editor.read(() => {
+    const s = $getSelection();
+    expect($isTableSelection(s) && s.is($forward())).toBe(true);
+  });
+  expect(a.errors).toEqual([]);
+});
+
+test.each(['new', 'one\ttwo\nthree\tfour'])(
+  'redo restores the caret in the first pasted cell (%j)',
+  text => {
+    const p = bindFresh(
+      seedShapes([catalogShape('table/list-in-cell')]),
+      DEFAULT_CONFIG,
+      'extension',
+    );
+    onTestFinished(() => p.dispose());
+    const {editor, binding} = p;
+    editor.update(() => $setSelection($backwardSelection()), {discrete: true});
+    editor.update(() => $getSelection()!.insertRawText(text), {discrete: true});
+    expect(binding.getCursor()).toBeNull();
+    binding.undo();
+    editor.read(() => {
+      const s = $getSelection();
+      expect($isTableSelection(s) && s.is($backwardSelection())).toBe(true);
+    });
+    binding.redo();
+    editor.read(() => {
+      const s = $getSelection();
+      expect(
+        $isRangeSelection(s) &&
+          s.isCollapsed() && [
+            s.anchor.getNode().getTextContent(),
+            s.anchor.offset,
+          ],
+      ).toEqual([text.split('\t')[0], 0]);
+    });
+    expect(p.errors).toEqual([]);
+  },
+);

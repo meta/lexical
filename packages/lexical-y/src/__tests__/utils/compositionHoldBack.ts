@@ -11,7 +11,11 @@
 
 import {$createCodeNode} from '@lexical/code';
 import {registerCodeHighlighting} from '@lexical/code-prism';
-import {$createListItemNode, $createListNode} from '@lexical/list';
+import {
+  $createListItemNode,
+  $createListNode,
+  $isBlockListItemNode,
+} from '@lexical/list';
 import {
   $addMarkID,
   $getNodeMarkIDs,
@@ -27,6 +31,7 @@ import {
 } from '@lexical/table';
 import {$findMatchingParent} from '@lexical/utils';
 import {
+  $createParagraphNode,
   $createTextNode,
   $getNodeByKey,
   $getRoot,
@@ -49,10 +54,12 @@ import {
   $p,
   $selectIn,
   expectConverged,
+  type NodeEntry,
   type Peer,
   type Setup,
   setup,
 } from './harness';
+import {BLOCK_ITEM_NODES} from './listItemBlocks';
 import {prepareMarkState} from './sizeOps';
 
 export type Shape = {
@@ -66,11 +73,85 @@ export type Shape = {
   highlight?: boolean;
   /** Whether the line is an item of a group (a list item). */
   item?: boolean;
+  /** The editors' nodes (the harness's NODES if absent). */
+  nodes?: readonly NodeEntry[];
+  /**
+   * Collaborators' changes and ends that do not apply to the line, each
+   * with the reason (`remote` names of REMOTE, `ends` of ENDS).
+   */
+  skip?: {remote?: readonly string[]; ends?: readonly string[]};
+  /** Cases known to fail (a remote change's name, an end), with the reason. */
+  fails?: readonly (readonly [string, string])[];
 };
+
+/** An item that holds blocks (A′): a head holding `text`, then `blocks`. */
+const $blockItem = (text: string, ...blocks: LexicalNode[]) =>
+  $createListItemNode().splice(0, 0, [$p(text), ...blocks]);
 
 const $text = (s: string) => $p(s).getFirstChildOrThrow() as TextNode;
 
 export const SHAPES: Record<string, Shape> = {
+  // A paragraph after the head of an item that holds blocks.
+  'block in a list item': {
+    init: () =>
+      $getRoot().append(
+        $createListNode('bullet').append(
+          $blockItem('pre'),
+          $blockItem('head', $p('alpha beta gamma'), $p('after')),
+          $blockItem('omega'),
+        ),
+      ),
+    nodes: BLOCK_ITEM_NODES,
+    path: [0, 1, 1],
+    // The harness's Backspace joins the block to the head: the composed line
+    // is then the item's.
+    skip: {ends: ['Backspace across lines']},
+  },
+
+  // A list item that holds blocks (BlockListItemNode, D149): the line is
+  // the item, its head's text the line's content.
+  'block list item': {
+    init: () =>
+      $getRoot().append(
+        $createListNode('bullet').append(
+          $blockItem('pre'),
+          $blockItem('alpha beta gamma'),
+          $blockItem('omega'),
+        ),
+      ),
+    item: true,
+    nodes: BLOCK_ITEM_NODES,
+    path: [0, 1],
+    // The harness's Backspace joins the composed line to the line before
+    // it, a sibling of the head that does not exist; Backspace at the start
+    // of a head joins or lifts the item instead (regressions/ListItemBlocks,
+    // section 8).
+    skip: {ends: ['Backspace across lines']},
+  },
+
+  // The same, with a block after the head.
+  'block list item with a block': {
+    init: () =>
+      $getRoot().append(
+        $createListNode('bullet').append(
+          $blockItem('pre', $p('pre body')),
+          // An empty block, so that the composition (at offset 16) is in
+          // the head and not at the start of the block's text.
+          $blockItem('alpha beta gamma', $createParagraphNode()),
+          $blockItem('omega'),
+        ),
+      ),
+
+    item: true,
+
+    nodes: BLOCK_ITEM_NODES,
+
+    path: [0, 1],
+    // A collaborator's change of its type is structural too (it moves the
+    // blocks out), so it is read at once, not held; Backspace as above.
+    skip: {ends: ['Backspace across lines'], remote: ['retype']},
+  },
+
   'code line': {
     highlight: true,
     init: () =>
@@ -81,6 +162,7 @@ export const SHAPES: Record<string, Shape> = {
       ),
     path: [1],
   },
+
   // A line whose text is three nodes: the composition is in the last one.
   'formatted run': {
     init: () =>
@@ -94,6 +176,7 @@ export const SHAPES: Record<string, Shape> = {
       ),
     path: [1],
   },
+
   // A line made by joining two (Backspace at the start of the second): its
   // stored range holds the deleted marker between them (#9492).
   joined: {
@@ -112,6 +195,7 @@ export const SHAPES: Record<string, Shape> = {
       await t.sync();
     },
   },
+
   'list item': {
     init: () =>
       $getRoot().append(
@@ -329,6 +413,15 @@ const STRUCTURAL: ReadonlySet<string> = new Set([
 function $lineShape(key: NodeKey): string {
   const line = $getNodeByKey(key) as ElementNode;
   const nodes: string[] = [`${line.getKey()}:${line.getType()}`];
+  if ($isBlockListItemNode(line)) {
+    // An item that holds blocks: its line's content is its head's (its
+    // blocks are lines of their own).
+    const head = line.getFirstChild();
+    if (head !== null) {
+      walkShape(head, nodes);
+    }
+    return nodes.join(' | ');
+  }
   const walk = (node: LexicalNode) => {
     nodes.push(
       `${node.getKey()}:${node.getType()}:${
@@ -341,6 +434,17 @@ function $lineShape(key: NodeKey): string {
   };
   line.getChildren().forEach(walk);
   return nodes.join(' | ');
+}
+
+function walkShape(node: LexicalNode, nodes: string[]): void {
+  nodes.push(
+    `${node.getKey()}:${node.getType()}:${
+      $isTextNode(node) ? `${node.getFormat()}:${node.getTextContent()}` : ''
+    }`,
+  );
+  if ($isElementNode(node)) {
+    node.getChildren().forEach(c => walkShape(c, nodes));
+  }
 }
 
 /** Whether a line (an element holding no block) satisfies `test`. */
@@ -365,6 +469,7 @@ export async function runCase(
 ) {
   const t = await setup(shape.init, {
     ids: remote.third === true ? [...ids, 3] : ids,
+    nodes: shape.nodes,
     prepare: editor => {
       prepareMarkState(editor);
       if (shape.highlight) {
@@ -581,10 +686,15 @@ export async function runCase(
       const text = $getRoot()
         .getAllTextNodes()
         .find(n => n.getTextContent().includes(word));
-      const line =
+      let line =
         text === undefined
           ? null
           : $findMatchingParent(text, n => $isElementNode(n) && !n.isInline());
+      // The head of an item that holds blocks: the item is the line.
+      const holder = line === null ? null : line.getParent();
+      if ($isBlockListItemNode(holder) && line!.is(holder.getFirstChild())) {
+        line = holder;
+      }
       return line !== null && test(line as ElementNode);
     });
   for (const [made_, test] of [

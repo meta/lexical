@@ -165,6 +165,9 @@ export function yjsMembers() {
     AbstractContent: {
       getContent: (c: AbstractContent) => isFunction(c.getContent),
     },
+    ContentAny: {
+      arr: (c: ContentAny) => Array.isArray(c.arr),
+    },
     ContentFormat: {
       key: (c: ContentFormat) => typeof c.key === 'string',
       value: (c: ContentFormat) => isSet(c.value),
@@ -936,7 +939,12 @@ function probeMembers(y: YjsExports, found: string[]): void {
         sample('YNode', it.content.type);
       }
     }
-    root._map.forEach(item => contents.push(item.content));
+    root._map.forEach(item => {
+      contents.push(item.content);
+      if (item.content instanceof y.ContentAny) {
+        sample('ContentAny', item.content);
+      }
+    });
     for (const content of contents) {
       const klass = (content as {constructor: {name: string}}).constructor;
       sample('AbstractContent', content, klass, klass.name || '?');

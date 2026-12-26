@@ -12,7 +12,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-import {copyTree, REPO_ROOT, run} from './workspace.mjs';
+import {
+  copyTree,
+  isFolder,
+  removeTree,
+  REPO_ROOT,
+  run,
+  subfolders,
+} from './workspace.mjs';
 
 /**
  * What the snapshot leaves out: the evaluation itself, whose tasks hold the
@@ -23,8 +30,8 @@ export const LEFT_OUT = [
   'scripts/__tests__/unit/evals.test.ts',
 ];
 
-/** The folders where pnpm installs the workspace's packages. */
-const MODULE_PARENTS = ['.', 'packages', 'dev-examples'];
+/** The folders whose folders pnpm installs packages in, besides the root. */
+const MODULE_PARENTS = ['packages', 'dev-examples'];
 
 /** The same identity for every commit the harness makes. */
 const GIT = [
@@ -36,21 +43,34 @@ const GIT = [
 ];
 
 /**
- * Makes the base every repo workspace is copied from: the files of HEAD with
- * no history, without the evaluation, and with the dependencies installed from
- * the lockfile.
- * @param {{runDir: string, log: (message: string) => void}} given
+ * The commit a revision names, or an error if this repository has none.
+ * @param {string} rev
+ */
+export function commitOf(rev) {
+  return git(['rev-parse', '--verify', `${rev}^{commit}`], REPO_ROOT);
+}
+
+/**
+ * Makes the base every repo workspace is copied from: the files of a commit
+ * (HEAD, or the one a run to grade again was made from) with no history,
+ * without the evaluation, and with the dependencies installed from the
+ * lockfile.
+ * @param {{runDir: string, log: (message: string) => void, rev?: string}} given
  * @returns {Promise<{base: string, snapshot: string}>} `snapshot` is the
  *   commit the base was copied from
  */
-export async function prepareRepoBase({runDir, log}) {
+export async function prepareRepoBase({runDir, log, rev = 'HEAD'}) {
   const base = path.join(runDir, 'bases', 'repo');
   const tarball = path.join(runDir, 'bases', 'repo.tar');
+  const commit = await commitOf(rev);
+  if (fs.existsSync(path.dirname(base)) && !isFolder(path.dirname(base))) {
+    throw new Error(`a link, not a folder: ${path.dirname(base)}`);
+  }
+  await removeTree(base);
   fs.mkdirSync(base, {recursive: true});
-  const commit = await git(['rev-parse', 'HEAD'], REPO_ROOT);
   log(`copying the repository at ${commit.slice(0, 9)}`);
   await must(
-    ['git', 'archive', '--format=tar', '-o', tarball, 'HEAD'],
+    ['git', 'archive', '--format=tar', '-o', tarball, commit],
     REPO_ROOT,
   );
   await must(['tar', '-xf', tarball, '-C', base], base);
@@ -103,6 +123,8 @@ export function scrubMentions(base) {
 /**
  * A workspace of a task: a copy of the base, the task's setup applied, and a
  * commit of that start, so the change a session leaves is what differs from it.
+ * `origin/main` names the same commit, for the commands of AGENTS.md that
+ * compare a change with it.
  * @param {string} base
  * @param {import('./tasks.mjs').Task} task
  * @param {string} workspace
@@ -117,6 +139,10 @@ export async function startRepoWorkspace(base, task, workspace) {
   await must(['git', 'add', '-A'], workspace);
   await must(
     [...GIT, 'commit', '-q', '--no-verify', '-m', 'Snapshot'],
+    workspace,
+  );
+  await must(
+    ['git', 'update-ref', 'refs/remotes/origin/main', 'HEAD'],
     workspace,
   );
 }
@@ -215,52 +241,37 @@ export function pnpmStore(base) {
 
 /**
  * Gives a graded workspace the base's installed packages, whatever the
- * session did to its own: each of its node_modules folders is moved into
- * `aside` and the base's is cloned in its place. Only the folders of
- * moduleTargets are touched, so nothing is written through a link the session
- * made.
+ * session did to its own: each of its node_modules folders is removed and the
+ * base's is cloned in its place. Only the folders of moduleTargets are
+ * touched, so nothing is written through a link the session made.
  * @param {string} base
  * @param {string} workspace
- * @param {string} aside
  */
-export async function freshModules(base, workspace, aside) {
-  let moved = 0;
+export async function freshModules(base, workspace) {
+  if (!isFolder(workspace)) {
+    throw new Error(`the session replaced its workspace: ${workspace}`);
+  }
   for (const folder of moduleTargets(base, workspace)) {
-    const modules = path.join(base, folder, 'node_modules');
     const target = path.join(workspace, folder, 'node_modules');
-    if (fs.lstatSync(target, {throwIfNoEntry: false}) !== undefined) {
-      fs.mkdirSync(aside, {recursive: true});
-      fs.renameSync(target, path.join(aside, String(moved++)));
-    }
-    await copyTree(modules, target);
+    await removeTree(target);
+    await copyTree(path.join(base, folder, 'node_modules'), target);
   }
   movePnpmState(base, workspace);
 }
 
 /**
- * Removes a graded repo workspace's installed packages, and the session's set
- * aside beside them, to free the disk where they are copies, not clones. Only
- * the folders of moduleTargets are touched, so nothing is removed through a
- * link the session made.
+ * Removes the packages of a workspace that `freshModules` gives it back.
  * @param {string} base
  * @param {string} workspace
- * @param {string} gradeDir where grading set the session's packages aside
  */
-export function dropModules(base, workspace, gradeDir) {
+export async function dropModules(base, workspace) {
   for (const folder of moduleTargets(base, workspace)) {
-    fs.rmSync(path.join(workspace, folder, 'node_modules'), {
-      force: true,
-      recursive: true,
-    });
+    await removeTree(path.join(workspace, folder, 'node_modules'));
   }
-  fs.rmSync(path.join(gradeDir, 'session-node_modules'), {
-    force: true,
-    recursive: true,
-  });
 }
 
 /**
- * The folders of a workspace whose node_modules grading replaces or removes:
+ * The folders of a workspace whose node_modules grading replaces:
  * the base's, which the harness made, each kept only where every folder on
  * its way in the workspace is a real folder. A folder the session made a link,
  * replaced with a file or removed is left alone, so a link into the base or
@@ -270,17 +281,11 @@ export function dropModules(base, workspace, gradeDir) {
  * @returns {string[]}
  */
 export function moduleTargets(base, workspace) {
-  return moduleFolders(base).filter(folder => {
-    let at = workspace;
-    for (const part of folder.split(path.sep).filter(name => name !== '.')) {
-      at = path.join(at, part);
-      const stat = fs.lstatSync(at, {throwIfNoEntry: false});
-      if (stat === undefined || !stat.isDirectory()) {
-        return false;
-      }
-    }
-    return true;
-  });
+  return moduleFolders(base).filter(folder =>
+    ['.', path.dirname(folder), folder].every(part =>
+      isFolder(path.join(workspace, part)),
+    ),
+  );
 }
 
 /**
@@ -289,18 +294,14 @@ export function moduleTargets(base, workspace) {
  * @returns {string[]}
  */
 function moduleFolders(base) {
-  return MODULE_PARENTS.flatMap(parent => {
-    const from = path.join(base, parent);
-    const folders =
-      parent === '.'
-        ? ['.']
-        : fs.existsSync(from)
-          ? fs.readdirSync(from).map(name => path.join(parent, name))
-          : [];
-    return folders.filter(folder =>
-      fs.existsSync(path.join(base, folder, 'node_modules')),
-    );
-  });
+  return [
+    '.',
+    ...MODULE_PARENTS.flatMap(parent =>
+      subfolders(path.join(base, parent)).map(folder =>
+        path.relative(base, folder),
+      ),
+    ),
+  ].filter(folder => fs.existsSync(path.join(base, folder, 'node_modules')));
 }
 
 /**

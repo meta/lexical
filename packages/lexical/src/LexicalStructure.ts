@@ -12,6 +12,7 @@ import type {
   LexicalNode,
   MergeAdjacentConfig,
   NodeChildrenConfig,
+  NodeHeadConfig,
   NodeKey,
 } from './LexicalNode';
 import type {PointType} from './LexicalSelection';
@@ -62,6 +63,7 @@ import {
 export interface DeclaredNodeStructure {
   readonly inline?: boolean;
   readonly children?: NodeChildrenConfig;
+  readonly head?: NodeHeadConfig;
   readonly mergeAdjacent?: MergeAdjacentConfig;
   /**
    * The schema fields and NodeState keys of the class declared `derived`:
@@ -73,6 +75,7 @@ export interface DeclaredNodeStructure {
   readonly declaredBy: {
     readonly inline?: Klass<LexicalNode>;
     readonly children?: Klass<LexicalNode>;
+    readonly head?: Klass<LexicalNode>;
     readonly mergeAdjacent?: Klass<LexicalNode>;
   };
 }
@@ -219,11 +222,13 @@ function cachedNodeStructure(klass: Klass<LexicalNode>): CachedNodeStructure {
     const out: {
       inline?: boolean;
       children?: NodeChildrenConfig;
+      head?: NodeHeadConfig;
       mergeAdjacent?: MergeAdjacentConfig;
     } = {};
     const by: {
       inline?: Klass<LexicalNode>;
       children?: Klass<LexicalNode>;
+      head?: Klass<LexicalNode>;
       mergeAdjacent?: Klass<LexicalNode>;
     } = {};
     let mergeSeen = false;
@@ -238,6 +243,10 @@ function cachedNodeStructure(klass: Klass<LexicalNode>): CachedNodeStructure {
       if (by.children === undefined && ownNodeConfig.children !== undefined) {
         out.children = ownNodeConfig.children;
         by.children = k;
+      }
+      if (by.head === undefined && ownNodeConfig.head !== undefined) {
+        out.head = ownNodeConfig.head;
+        by.head = k;
       }
       if (!mergeSeen && ownNodeConfig.mergeAdjacent !== undefined) {
         mergeSeen = true;
@@ -261,6 +270,15 @@ function cachedNodeStructure(klass: Klass<LexicalNode>): CachedNodeStructure {
     ) {
       delete out.inline;
       delete by.inline;
+    }
+    if (
+      by.head !== undefined &&
+      by.head !== klass &&
+      out.children !== 'block'
+    ) {
+      // A head is the first of the blocks a node holds.
+      delete out.head;
+      delete by.head;
     }
     if (
       by.mergeAdjacent !== undefined &&
@@ -738,7 +756,7 @@ function $detach(node: LexicalNode): void {
  * every named value equal (strict or JSON equality for schema fields, the
  * state's `isEqual` for NodeState).
  */
-function $canMergeAdjacent(a: LexicalNode, b: LexicalNode): boolean {
+export function $canMergeAdjacent(a: LexicalNode, b: LexicalNode): boolean {
   if (
     a.constructor !== b.constructor ||
     !$isElementNode(a) ||
@@ -1229,6 +1247,120 @@ function $applyClassRule(
 }
 
 /**
+ * Whether `node` lacks the head its class declares (see
+ * `StaticNodeConfigValue.head`): its first child is not a node of the head
+ * class, and it is not a node whose only child stands in for the head.
+ */
+function $lacksHead(node: ElementNode, head: NodeHeadConfig): boolean {
+  const first = node.getFirstChild();
+  if (first instanceof head.klass) {
+    return false;
+  }
+  const {unlessOnly} = head;
+  return !(
+    first !== null &&
+    unlessOnly !== undefined &&
+    first.getNextSibling() === null &&
+    unlessOnly.some(k => first instanceof k)
+  );
+}
+
+/**
+ * @internal
+ *
+ * The holder `node` is the head of (see `StaticNodeConfigValue.head`): its
+ * parent, when the parent's class declares a head and `node` is its first
+ * child and of the head class. Null for anything else.
+ */
+export function INTERNAL_$getHeadHolder(
+  node: LexicalNode | null,
+): ElementNode | null {
+  if (node === null || !$isElementNode(node)) {
+    return null;
+  }
+  const parent = node.getParent();
+  if (parent === null) {
+    return null;
+  }
+  const head = cachedNodeStructure(
+    parent.constructor as Klass<LexicalNode>,
+  ).head;
+  return head !== undefined &&
+    node instanceof head.klass &&
+    node.is(parent.getFirstChild())
+    ? parent
+    : null;
+}
+
+/**
+ * @internal
+ *
+ * Give `node` the head its class declares, if it lacks one (see
+ * `StaticNodeConfigValue.head`): an empty node of the head class, inserted
+ * as its first child. An element point at the start of `node` goes to the
+ * start of the head; any other element point on `node` keeps the child it
+ * was before. Returns the head inserted, or null.
+ */
+export function INTERNAL_$ensureHead(node: ElementNode): ElementNode | null {
+  const head = cachedNodeStructure(node.constructor as Klass<LexicalNode>).head;
+  if (head === undefined || !$lacksHead(node, head)) {
+    return null;
+  }
+  const created = $create(head.klass);
+  const selection = $getSelection();
+  const points = $isRangeSelection(selection)
+    ? [selection.anchor, selection.focus].filter(
+        p => p.type === 'element' && p.key === node.getKey(),
+      )
+    : [];
+  const offsets = points.map(p => p.offset);
+  node.splice(0, 0, [created]);
+  points.forEach((p, i) => {
+    if (offsets[i] === 0) {
+      // The start of the node is the start of its head.
+      p.set(created.getKey(), 0, 'element');
+    } else {
+      p.set(node.getKey(), offsets[i] + 1, 'element');
+    }
+  });
+  return created;
+}
+
+/**
+ * @internal
+ *
+ * Give `node` a new empty head of the class it declares, before its children
+ * (whatever they are). For a head that is about to go while the holder keeps
+ * its other blocks: the block that would be first stays a block rather than
+ * become the head (which a collaborative binding would store as a copy of its
+ * content in the holder's line). Returns the head, or null where `node`
+ * declares none.
+ */
+export function INTERNAL_$insertEmptyHead(
+  node: ElementNode,
+): ElementNode | null {
+  const head = cachedNodeStructure(node.constructor as Klass<LexicalNode>).head;
+  if (head === undefined) {
+    return null;
+  }
+  const created = $create(head.klass);
+  node.splice(0, 0, [created]);
+  return created;
+}
+
+/** {@link INTERNAL_$ensureHead} in a normalization. */
+function $ensureHeadIn(node: ElementNode, ctx: Normalization): boolean {
+  const head = INTERNAL_$ensureHead(node);
+  if (head === null) {
+    return false;
+  }
+  ctx.changed = true;
+  ctx.written.add(head.getKey());
+  ctx.written.add(node.getKey());
+  return true;
+}
+
+/**
  * A holder of blocks: each run of inline children is wrapped in the element
  * its first node creates as a parent (a paragraph), as core's shadow root
  * transform does.
@@ -1394,6 +1526,9 @@ function $normalizeElement(node: ElementNode, ctx: Normalization): boolean {
       $removeEmpty(node, ctx);
       return true;
     }
+    if (rule === 'block' && !$isRootNode(node) && $ensureHeadIn(node, ctx)) {
+      return false;
+    }
     if (!checksAll) {
       return false;
     }
@@ -1419,6 +1554,9 @@ function $normalizeElement(node: ElementNode, ctx: Normalization): boolean {
   }
   const holders =
     rule === undefined ? null : $applyRules(node, rule, checksAll, ctx);
+  if (rule === 'block' && !$isRootNode(node)) {
+    $ensureHeadIn(node, ctx);
+  }
   if (holders === null) {
     $mergeChildren(node, ctx);
   } else {
@@ -1995,6 +2133,13 @@ export function validateNodeStructure(klass: Klass<LexicalNode>): void {
       '%s: a merging class that lists child classes must list classes that hold inline content (%s does not)',
       name,
       item === null ? '' : item.name,
+    );
+  }
+  if (declared.head !== undefined && declared.declaredBy.head === klass) {
+    invariant(
+      declared.children === 'block',
+      "%s: $config head is declared by a class that does not hold blocks (children: 'block')",
+      name,
     );
   }
   if (declared.inline !== undefined && declared.declaredBy.inline === klass) {

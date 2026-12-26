@@ -158,7 +158,15 @@ export default defineConfig({
           // Reuse jsdom's implementation while keeping each file's window and
           // module graph isolated (platform mocks depend on that isolation).
           pool: unitPool,
-          setupFiles: ['./vitest.setup.mts', './vitest.setup.node.mts'],
+          setupFiles: [
+            './vitest.setup.mts',
+            './vitest.setup.node.mts',
+            // LEXICAL_LIST_ITEM_BLOCKS=1 runs the suites with list items that
+            // hold blocks (see the file).
+            ...(process.env.LEXICAL_LIST_ITEM_BLOCKS === '1'
+              ? ['./vitest.setup.list-item-blocks.mts']
+              : []),
+          ],
           typecheck: {
             tsconfig: './tsconfig.test.json',
           },

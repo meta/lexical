@@ -21,6 +21,10 @@ import {
   type CollabElementNode,
 } from './CollabElementNode';
 import {CollabV2Mapping} from './CollabV2Mapping';
+import {
+  registerListItemBlocksGate,
+  unregisterListItemBlocksGate,
+} from './HeadHolderGate';
 import {initializeNodeProperties, ROOT_NODE_NAME} from './Utils';
 
 export type ClientID = number;
@@ -165,11 +169,13 @@ export function createYjsBinding({
     excludedProperties,
   );
   editor._recordNodeMoves = true;
-  return {
+  const binding: Binding = {
     ...baseBinding,
     collabNodeMap: new Map(),
     root,
   };
+  registerListItemBlocksGate(binding);
+  return binding;
 }
 
 export function createBinding(
@@ -238,11 +244,47 @@ export function createBindingV2__EXPERIMENTAL(
     root.nodeName,
     ROOT_NODE_NAME,
   );
-  return {
+  const binding: BindingV2 = {
     ...createBaseBinding(editor, id, doc, docMap, excludedProperties),
     mapping: new CollabV2Mapping(),
     root,
   };
+  registerListItemBlocksGate(binding);
+  return binding;
+}
+
+/**
+ * Tear down what creating `binding` registered on its editor: the gate on
+ * blocks in list items (see `allowListItemBlocks__EXPERIMENTAL`), which
+ * otherwise keeps moving blocks added to list items out of them for as long
+ * as the editor lives. Call it when the binding is no longer synced; v1's
+ * `binding.root.destroy(binding)` calls it too. To use the binding again
+ * after this (a remount, as React's StrictMode does in development), call
+ * {@link registerBinding__EXPERIMENTAL} before the editor's next update:
+ * the sync functions register the binding again too, but only once an
+ * update has run, so that first update would not be gated.
+ *
+ * @experimental
+ */
+export function destroyBinding__EXPERIMENTAL(binding: BaseBinding): void {
+  if (isBindingV1(binding) || isBindingV2(binding)) {
+    unregisterListItemBlocksGate(binding);
+  }
+}
+
+/**
+ * Register again what creating `binding` registered on its editor (the
+ * gate on blocks in list items), after {@link destroyBinding__EXPERIMENTAL}:
+ * call it where the binding is set up again, such as an effect that a
+ * remount runs again. Creating a binding registers it, and registering a
+ * registered binding does nothing.
+ *
+ * @experimental
+ */
+export function registerBinding__EXPERIMENTAL(binding: BaseBinding): void {
+  if (isBindingV1(binding) || isBindingV2(binding)) {
+    registerListItemBlocksGate(binding);
+  }
 }
 
 export function isBindingV1(binding: BaseBinding): binding is Binding {

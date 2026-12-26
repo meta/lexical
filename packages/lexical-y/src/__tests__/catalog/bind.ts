@@ -16,7 +16,12 @@ import {
   buildEditorFromExtensions,
   getExtensionDependencyFromEditor,
 } from '@lexical/extension';
-import {$isListItemNode, $isListNode, ListExtension} from '@lexical/list';
+import {
+  $isListItemNode,
+  $isListNode,
+  ListExtension,
+  ListItemBlocksExtension,
+} from '@lexical/list';
 import {defineMarkExtension, MarkStateExtension} from '@lexical/mark';
 import {TableExtension} from '@lexical/table';
 import * as Y from '@y/y';
@@ -58,10 +63,11 @@ export const CatalogCommentMarks = defineMarkExtension({
  */
 export function catalogAppExtension(
   config: Pick<CatalogConfig, 'blockIds'> &
-    Partial<Pick<CatalogConfig, 'marks'>> = DEFAULT_CONFIG,
+    Partial<Pick<CatalogConfig, 'marks'>> &
+    CatalogListItems = DEFAULT_CONFIG,
 ): AnyLexicalExtensionArgument {
   const dependencies: AnyLexicalExtensionArgument[] = [
-    ListExtension,
+    config.listItems === 'blocks' ? ListItemBlocksExtension : ListExtension,
     // Table transforms (row padding, merge normalization), as apps with
     // tables register them; without a horizontal scroll wrapper, which
     // needs a theme class the catalog does not define.
@@ -82,15 +88,25 @@ export function catalogAppExtension(
   }
   return defineExtension({
     dependencies,
-    name: `catalog-app-${config.blockIds}-${config.marks || 'none'}`,
+    name: `catalog-app-${config.blockIds}-${config.marks || 'none'}-${
+      config.listItems || 'inline'
+    }`,
     nodes: () => [...CATALOG_NODES],
   });
 }
 
+/**
+ * Whether the catalog app's list items can hold blocks (`blocks`:
+ * ListItemBlocksExtension) or hold inline content (the default). Not a
+ * configuration dimension: an editor's list items are of one shape.
+ */
+export type CatalogListItems = {listItems?: 'inline' | 'blocks'};
+
 /** The headless config of the same app. */
 export function catalogHeadlessConfig(
   config: Pick<CatalogConfig, 'blockIds'> &
-    Partial<Pick<CatalogConfig, 'marks'>> = DEFAULT_CONFIG,
+    Partial<Pick<CatalogConfig, 'marks'>> &
+    CatalogListItems = DEFAULT_CONFIG,
   extra: Partial<HeadlessYConfig> = {},
 ): HeadlessYConfig {
   return {

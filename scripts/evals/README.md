@@ -9,6 +9,9 @@ measured: run the tasks before and after, and compare pass rates.
 Nothing here is a model judging a model. Every check is a program: the app type
 checks, the code does what the user asked, a known mistake fails.
 
+[baseline.md](baseline.md) is the first measurement of every task on four
+models, the one a change is compared against.
+
 ## Run it
 
 ```sh
@@ -51,12 +54,32 @@ a browser check, the grader's Chromium launches and opens a blank page (if it
 does not, the run stops and names the fix,
 `pnpm exec playwright install chromium-headless-shell`).
 
-The run folder is outside the repository (`$TMPDIR/lexical-evals/<time>-app`
-unless `--out` names one). It holds `report.md`, `summary.json`, one record per
-session in `records/`, and each session's transcript and workspace in `runs/`.
-`--regrade <run folder>` grades the saved workspaces again with the current
-checks, after a check is fixed, without starting a session. `--report <run
-folder>` writes the report again.
+The run folder is outside the repository
+(`/var/tmp/lexical-evals-<user id>/<time>-app` unless `--out` names one). It
+holds `report.md`, `summary.json`, one record per session in `records/`, and
+each session's transcript and workspace in `runs/`. `--regrade <run folder>`
+grades the saved workspaces again with the current checks, after a check is
+fixed, without starting a session. `--report <run folder>` writes the report
+again.
+
+### What a run leaves on disk
+
+A run cleans up after itself, on every system. A finished workspace is kept as
+one archive without its installed packages (`runs/<id>/workspace.tgz`, about 25
+MB for the repo harness), which `tar -xzf` unpacks and `--regrade` grades again.
+The base of a repo run is removed when the run ends, and `--regrade` makes it
+again from the commit in `meta.json`, which this repository must still have. An
+app run keeps its base, about 9,000 files.
+
+Ctrl-C stops the sessions and what they started, then removes the base and the
+packages, which takes some seconds. When the process is killed instead, the
+next run does both if the killed one was in the default folder; delete a folder
+named with `--out` yourself. The workspaces of the sessions it interrupted stay as folders, about
+8,600 files each, to read or delete.
+
+Don't point `--out` at `/tmp` or `$TMPDIR` for results you want to keep. macOS
+empties both at every start, one file at a time and before anyone can log in.
+`/var/tmp` outlives a restart, but some systems remove what is a month old.
 
 ### The repo harness
 
@@ -64,14 +87,14 @@ A repo run copies the files of `HEAD` with no history and without the
 evaluation itself (`scripts/evals`, whose tasks hold the graders and the
 reference answers), and installs the dependencies from the lockfile. Each
 workspace is a clone of that copy with the task's `setup.patch` applied (a real
-fix reverted, for example), committed as the start. What the session leaves is
-what differs from that commit. A session's pnpm uses the store the base was
+fix reverted, for example), committed as the start. `origin/main` names that
+commit, though there is no remote. What the session leaves is what differs from
+it. A session's pnpm uses the store the base was
 installed from and runs `pnpm run` without checking or reinstalling the
-packages (offline, a reinstall would remove them). On macOS a clone of the whole repository takes
-seconds and no disk space; a repo run folder still holds many files, so delete
-it when you are done with it. Elsewhere each workspace is a full copy, about
-2 GB with its packages: the packages are removed once a run is graded, but
-several sessions at a time still need that much free disk each.
+packages (offline, a reinstall would remove them). A workspace is about 150,000
+files with its packages, for as long as its session and its grade take. On
+macOS it is a clone, which takes no disk space; elsewhere it is a full copy of
+about 2 GB, so several sessions at a time need that much free disk each.
 
 ## A session
 
@@ -133,8 +156,8 @@ the session ended; a recursive search over such a folder, or over a folder
 that holds one of those; a command that
 fetches from the network (`curl` of anything but this machine, `git clone`,
 `pip install`, also inside `$(...)` or `sh -c`); a tool the session may not
-use; and, in the audit mode, a path in a shared temp folder (`/tmp`, the
-system's `$TMPDIR`) that another session of the same evaluation used before
+use; and, in the audit mode, a path in a shared temp folder (`/tmp`,
+`/var/tmp`, the system's `$TMPDIR`) that another session of the same evaluation used before
 this one ended, or that an earlier evaluation left there, since the session
 could have read that work. npm runs
 offline in a session (`NPM_CONFIG_OFFLINE`), so a package install

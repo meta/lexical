@@ -41,6 +41,7 @@ export default function Settings(): JSX.Element {
       isCodeHighlighted,
       isCodeShiki,
       isShadowDOM,
+      listItemBlocks,
     },
   } = useSettings();
   const [showSettings, setShowSettings] = useState(false);
@@ -236,6 +237,14 @@ export default function Settings(): JSX.Element {
             }}
             checked={isCodeShiki}
             text="Use Shiki for Code Highlighting"
+          />
+
+          <Switch
+            onClick={() => {
+              setOption('listItemBlocks', !listItemBlocks);
+            }}
+            checked={listItemBlocks}
+            text="List Items Hold Blocks"
           />
 
           <Switch

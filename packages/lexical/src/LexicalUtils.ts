@@ -2200,6 +2200,21 @@ function $appendDeepCopyChildren(
   }
 }
 
+/**
+ * @internal
+ *
+ * Whether `registeredNode` is a replacement whose class keeps the type of the
+ * class it replaces (see `LexicalNodeReplacement.withKlass`): its
+ * `klass` is the replacement class, and its `replace` still turns a node of
+ * the replaced class into one.
+ */
+export function isSameTypeReplacement(registeredNode: RegisteredNode): boolean {
+  return (
+    registeredNode.replaceWithKlass !== null &&
+    registeredNode.klass === registeredNode.replaceWithKlass
+  );
+}
+
 /** Applies any registered node replacement for the given node's type, returning the replacement node or the original if none is registered. */
 export function $applyNodeReplacement<N extends LexicalNode>(node: N): N {
   const editor = getActiveEditor();
@@ -2212,7 +2227,13 @@ export function $applyNodeReplacement<N extends LexicalNode>(node: N): N {
     nodeType,
   );
   const {replace, replaceWithKlass} = registeredNode;
-  if (replace !== null) {
+  if (
+    replace !== null &&
+    // A node of a same-type replacement class is already the replacement.
+    !(
+      isSameTypeReplacement(registeredNode) && node instanceof replaceWithKlass!
+    )
+  ) {
     const replacementNode = replace(node);
     const replacementNodeKlass = replacementNode.constructor;
     if (replaceWithKlass !== null) {
@@ -3476,6 +3497,90 @@ export function $cloneWithProperties<T extends LexicalNode>(latestNode: T): T {
 }
 
 /**
+ * DEV only: warn when an edit gives a node a new version without a field value
+ * the old one had. Nothing else reports it, and it only shows once the field
+ * has a value other than its default, so every edit is checked until the
+ * class has been reported.
+ *
+ * Logs rather than calling `onWarn`, whose handler could throw or read the
+ * editor in the middle of the edit.
+ */
+export function warnLostFields(prevNode: LexicalNode, node: LexicalNode): void {
+  const klass = node.constructor as Klass<LexicalNode>;
+  // RootNode's text cache is meant to reset.
+  if (!isSynthesizedClone(klass.clone) || node.__key === 'root') {
+    return;
+  }
+  const record = getNodeClassRecord(klass);
+  if (record.checksLostFields === undefined) {
+    record.checksLostFields = !copiesFieldsByHand(klass);
+  }
+  if (!record.checksLostFields) {
+    return;
+  }
+  const lost = Object.keys(prevNode).filter(field => {
+    if (!field.startsWith('__')) {
+      return false;
+    }
+    // Descriptors, because reading a getter would run the app's code.
+    const prev = Object.getOwnPropertyDescriptor(prevNode, field);
+    const next = Object.getOwnPropertyDescriptor(node, field);
+    return (
+      prev !== undefined &&
+      prev.get === undefined &&
+      (next === undefined || next.get === undefined) &&
+      isLostValue(prev.value, next && next.value)
+    );
+  });
+  if (lost.length > 0) {
+    record.checksLostFields = false;
+    console.warn(
+      `${klass.name} (type ${klass.getType()}) lost the value of ${lost.join(', ')} in an edit, because nothing copies it to the new version of the node. To keep it and save it to JSON, declare it in the $config() schema with withField or use NodeState. To keep it without saving it, write an afterCloneFrom that calls super and copies every field of the class, including those in the schema. If it should reset on every edit, like a cache, use a WeakMap keyed by the node instead of a field. See https://lexical.dev/docs/concepts/node-cloning`,
+    );
+  }
+}
+
+/**
+ * Whether a custom class in the chain writes `afterCloneFrom`. It may reset a
+ * field on purpose, so its fields are not checked.
+ */
+function copiesFieldsByHand(klass: Klass<LexicalNode>): boolean {
+  for (
+    let ancestor = klass;
+    ancestor.prototype instanceof LexicalNode &&
+    ancestor !== ElementNode &&
+    ancestor !== DecoratorNode;
+    ancestor = Object.getPrototypeOf(ancestor)
+  ) {
+    if (declaresOwnAfterCloneFrom(ancestor)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether `next` can only be the field's default and not `prev`. Two objects
+ * can differ and still both be the default, such as a `{}` built for each
+ * node, so those count only if one is an array, `Set` or `Map` of another size.
+ */
+function isLostValue(prev: unknown, next: unknown): boolean {
+  if (Object.is(prev, next)) {
+    return false;
+  }
+  const isObject = (value: unknown) =>
+    typeof value === 'function' ||
+    (typeof value === 'object' && value !== null);
+  const sizeOf = (value: unknown) =>
+    Array.isArray(value)
+      ? value.length
+      : value instanceof Set || value instanceof Map
+        ? value.size
+        : 0;
+  return !isObject(prev) || !isObject(next) || sizeOf(prev) !== sizeOf(next);
+}
+
+/**
  * Returns a clone with {@link $cloneWithProperties} and then "detaches"
  * it from the state by overriding its getLatest and getWritable to always
  * return this. This node can not be added to an EditorState or become the
@@ -3747,6 +3852,8 @@ interface NodeClassRecord {
   readonly config: OwnStaticNodeConfig;
   composed: undefined | ComposedSchema;
   compiled: undefined | CompiledNodeClass;
+  /** DEV only: whether {@link warnLostFields} still checks this class. */
+  checksLostFields: undefined | boolean;
   /** DEV only: whether validateOwnFields has run for this class. */
   ownFieldsValidated: boolean;
 }
@@ -5281,6 +5388,7 @@ function buildNodeClassRecord(klass: Klass<LexicalNode>): NodeClassRecord {
     }
   }
   const record: NodeClassRecord = {
+    checksLostFields: undefined,
     compiled: undefined,
     composed: undefined,
     config: {
@@ -5399,6 +5507,13 @@ function injectDeclaredIsInline(
   });
 }
 
+/** DEV only: marks a `clone` that {@link injectSynthesizedStatics} supplied. */
+const SYNTHESIZED_CLONE = '__lexicalSynthesizedClone';
+
+function isSynthesizedClone(clone: unknown): boolean {
+  return (clone as {[SYNTHESIZED_CLONE]?: true})[SYNTHESIZED_CLONE] === true;
+}
+
 /**
  * Give a concrete node class the statics it did not define for itself:
  * `getType`, `clone`, `importJSON` and `importDOM`, each derived from what its
@@ -5471,6 +5586,9 @@ function injectSynthesizedStatics(
         }
         return node;
       };
+      if (__DEV__) {
+        (klass.clone as {[SYNTHESIZED_CLONE]?: true})[SYNTHESIZED_CLONE] = true;
+      }
     }
     if (!hasOwnStaticMethod(klass, 'importJSON')) {
       if (__DEV__ && IS_UNOPTIMIZED_DEV_BUILD) {
