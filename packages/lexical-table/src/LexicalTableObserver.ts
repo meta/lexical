@@ -26,6 +26,7 @@ import {
   type NodeKey,
   removeClassNamesFromElement,
   SELECTION_CHANGE_COMMAND,
+  TEXT_TYPE_TO_FORMAT,
   type TextFormatType,
 } from 'lexical';
 
@@ -569,10 +570,9 @@ export class TableObserver {
 
     const cellNodes = selection.getNodes().filter($isTableCellNode);
     invariant(cellNodes.length > 0, 'No table cells present');
-    const paragraph = cellNodes[0].getFirstChild();
-    const alignFormatWith = $isParagraphNode(paragraph)
-      ? paragraph.getFormatFlags(type, null)
-      : null;
+    const alignFormatWith = selection.hasFormat(type)
+      ? 0
+      : TEXT_TYPE_TO_FORMAT[type];
 
     cellNodes.forEach((cellNode: TableCellNode) => {
       anchor.set(cellNode.getKey(), 0, 'element');
