@@ -31,6 +31,7 @@ import {
   insertUrlImage,
   IS_COLLAB_V2,
   IS_WINDOWS,
+  locate,
   SAMPLE_IMAGE_URL,
   SAMPLE_LANDSCAPE_IMAGE_URL,
   SAMPLE_SVG_URL,
@@ -59,9 +60,9 @@ test.describe('Images', () => {
         imageNode.height = 300;
         editor.setEditorState(editor.parseEditorState(state));
       });
-      const image = page.locator('.editor-image img');
+      const image = locate(page, '.editor-image img');
       await image.click();
-      const handle = page.locator('.image-resizer-se');
+      const handle = locate(page, '.image-resizer-se');
       const bounds = await handle.boundingBox();
       await page.mouse.move(bounds.x + 1, bounds.y + bounds.height / 2);
       await page.mouse.down();
