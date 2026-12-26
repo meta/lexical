@@ -363,6 +363,7 @@ function createMergeActionGetter(
           );
 
     let isUnchangedComposition = false;
+    let isTaggedMerge = false;
     const mergeAction = (() => {
       const isSameEditor =
         currentHistoryEntry === null || currentHistoryEntry.editor === editor;
@@ -387,6 +388,7 @@ function createMergeActionGetter(
       }
 
       if (shouldMergeHistory) {
+        isTaggedMerge = true;
         return HISTORY_MERGE;
       }
 
@@ -447,7 +449,10 @@ function createMergeActionGetter(
       compositionStartState = null;
       compositionDirtyKeys.clear();
     }
-    if (!isUnchangedComposition) {
+    // An update that asks to merge into the current entry (such as a
+    // decoration applied asynchronously) is not a change of its own, so it
+    // must not end the run of typing it lands in.
+    if (!isUnchangedComposition && !isTaggedMerge) {
       prevChangeTime = changeTime;
       prevChangeType = changeType;
     }
