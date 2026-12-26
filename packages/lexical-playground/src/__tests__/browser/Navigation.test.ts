@@ -568,9 +568,9 @@ describe.each([true, false])(
           focusPath: [0, 0, 0],
         });
       }
-      // 5 right
+      // 5 right. Only Chromium on Windows stops before the trailing spaces.
       await moveToNextWord();
-      if (!IS_WINDOWS || browserName === 'firefox') {
+      if (!IS_WINDOWS || browserName !== 'chromium') {
         await assertSelection(root, {
           anchorOffset: 20,
           anchorPath: [0, 0, 0],
@@ -675,38 +675,15 @@ describe.each([true, false])(
         });
         // 1 right
         await moveToNextWord();
-        if (IS_WINDOWS && browserName === 'chromium') {
-          await assertSelection(root, {
-            anchorOffset: 2,
-            anchorPath: [0, 0, 0],
-            focusOffset: 2,
-            focusPath: [0, 0, 0],
-          });
-        } else if (browserName === 'firefox' && IS_WINDOWS) {
-          await assertSelection(root, {
-            anchorOffset: 2,
-            anchorPath: [0, 0, 0],
-            focusOffset: 2,
-            focusPath: [0, 0, 0],
-          });
-        } else {
-          await assertSelection(root, {
-            anchorOffset: 5,
-            anchorPath: [0, 0, 0],
-            focusOffset: 5,
-            focusPath: [0, 0, 0],
-          });
-        }
+        await assertSelection(root, {
+          anchorOffset: IS_WINDOWS ? 2 : 5,
+          anchorPath: [0, 0, 0],
+          focusOffset: IS_WINDOWS ? 2 : 5,
+          focusPath: [0, 0, 0],
+        });
         // 2 right
         await moveToNextWord();
-        if (browserName === 'webkit') {
-          await assertSelection(root, {
-            anchorOffset: 1,
-            anchorPath: [0, 2, 0],
-            focusOffset: 1,
-            focusPath: [0, 2, 0],
-          });
-        } else if (browserName === 'firefox') {
+        if (browserName === 'firefox') {
           if (IS_WINDOWS) {
             await assertSelection(root, {
               anchorOffset: 0,
@@ -741,56 +718,15 @@ describe.each([true, false])(
         }
         // 3 right
         await moveToNextWord();
-        if (browserName === 'webkit') {
-          await assertSelection(root, {
-            anchorOffset: 5,
-            anchorPath: [0, 2, 0],
-            focusOffset: 5,
-            focusPath: [0, 2, 0],
-          });
-        } else if (browserName === 'firefox') {
-          if (IS_WINDOWS) {
-            await assertSelection(root, {
-              anchorOffset: 2,
-              anchorPath: [0, 2, 0],
-              focusOffset: 2,
-              focusPath: [0, 2, 0],
-            });
-          } else {
-            await assertSelection(root, {
-              anchorOffset: 5,
-              anchorPath: [0, 2, 0],
-              focusOffset: 5,
-              focusPath: [0, 2, 0],
-            });
-          }
-        } else {
-          if (IS_WINDOWS) {
-            await assertSelection(root, {
-              anchorOffset: 2,
-              anchorPath: [0, 2, 0],
-              focusOffset: 2,
-              focusPath: [0, 2, 0],
-            });
-          } else {
-            await assertSelection(root, {
-              anchorOffset: 5,
-              anchorPath: [0, 2, 0],
-              focusOffset: 5,
-              focusPath: [0, 2, 0],
-            });
-          }
-        }
+        await assertSelection(root, {
+          anchorOffset: IS_WINDOWS ? 2 : 5,
+          anchorPath: [0, 2, 0],
+          focusOffset: IS_WINDOWS ? 2 : 5,
+          focusPath: [0, 2, 0],
+        });
         // 4 right
         await moveToNextWord();
-        if (browserName === 'webkit') {
-          await assertSelection(root, {
-            anchorOffset: 1,
-            anchorPath: [0, 4, 0],
-            focusOffset: 1,
-            focusPath: [0, 4, 0],
-          });
-        } else if (browserName === 'firefox') {
+        if (browserName === 'firefox') {
           if (IS_WINDOWS) {
             await assertSelection(root, {
               anchorOffset: 0,
@@ -1049,12 +985,13 @@ describe.each([true, false])(
       }
       // 1 right
       await moveToNextWord();
-      if (browserName === 'webkit') {
+      if (browserName === 'webkit' && IS_WINDOWS) {
+        // WebKit on Windows lands after the emoji, at the next word's start.
         await assertSelection(root, {
-          anchorOffset: 3,
-          anchorPath: [0, 0, 0],
-          focusOffset: 3,
-          focusPath: [0, 0, 0],
+          anchorOffset: 2,
+          anchorPath: [0, 1, 0, 0],
+          focusOffset: 2,
+          focusPath: [0, 1, 0, 0],
         });
       } else if (browserName === 'firefox') {
         await assertSelection(root, {
@@ -1074,10 +1011,11 @@ describe.each([true, false])(
       // 2 right
       await moveToNextWord();
       if (browserName === 'webkit') {
+        const offset = IS_WINDOWS ? 4 : 3;
         await assertSelection(root, {
-          anchorOffset: 3,
+          anchorOffset: offset,
           anchorPath: [0, 2, 0],
-          focusOffset: 3,
+          focusOffset: offset,
           focusPath: [0, 2, 0],
         });
       } else if (browserName === 'firefox') {
@@ -1107,11 +1045,13 @@ describe.each([true, false])(
       // 3 right
       await moveToNextWord();
       if (browserName === 'webkit') {
+        const path = IS_WINDOWS ? [0, 4, 0, 0] : [0, 2, 0];
+        const offset = IS_WINDOWS ? 2 : 7;
         await assertSelection(root, {
-          anchorOffset: 7,
-          anchorPath: [0, 2, 0],
-          focusOffset: 7,
-          focusPath: [0, 2, 0],
+          anchorOffset: offset,
+          anchorPath: path,
+          focusOffset: offset,
+          focusPath: path,
         });
       } else if (browserName === 'firefox') {
         await assertSelection(root, {
