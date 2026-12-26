@@ -29,6 +29,7 @@ import {
   type LexicalEditor,
   type LexicalNode,
   mergeRegister,
+  RootNode,
 } from 'lexical';
 import {useEffect} from 'react';
 
@@ -63,20 +64,23 @@ export function useCharacterLimit(
     let text = editor.read('latest', $rootTextContent);
     let lastComputedTextLength: null | number = null;
 
-    // Not `$`-prefixed: this runs outside an update/read context (from the
-    // effect body and from listener callbacks) and opens its own
-    // editor.update() for the OverflowNode wrapping.
-    function updateCharacterLimit(): void {
-      const textLength = strlen(text);
-      const textLengthAboveThreshold =
-        textLength > maxCharacters ||
-        (lastComputedTextLength !== null &&
-          lastComputedTextLength > maxCharacters);
-      const diff = maxCharacters - textLength;
+    function needsWrapping(length: number): boolean {
+      return (
+        lastComputedTextLength === null ||
+        length > maxCharacters ||
+        lastComputedTextLength > maxCharacters
+      );
+    }
 
-      remainingCharacters(diff);
+    function updateCharacterLimit(
+      transformedLength: number | null = null,
+    ): void {
+      const textLength = transformedLength ?? strlen(text);
+      remainingCharacters(maxCharacters - textLength);
 
-      if (lastComputedTextLength === null || textLengthAboveThreshold) {
+      // Initial content and updates that skip transforms (including Yjs
+      // updates from a client without this plugin) still need wrapping.
+      if (transformedLength === null && needsWrapping(textLength)) {
         const offset = findOffset(text, maxCharacters, strlen);
         editor.update(
           () => {
@@ -97,11 +101,30 @@ export function useCharacterLimit(
     // their initial values until the next edit.
     updateCharacterLimit();
 
+    let transformedText: string | null = null;
     return mergeRegister(
+      // Wrap in the same update as the edit so collaborators never receive
+      // the text and its overflow node as two separate insertions.
+      editor.registerNodeTransform(RootNode, root => {
+        if (editor.isComposing()) {
+          return;
+        }
+        const currentText = root.getTextContent();
+        const length = strlen(currentText);
+        if (needsWrapping(length)) {
+          $wrapOverflowedNodes(findOffset(currentText, maxCharacters, strlen));
+        }
+        // More than one edit can run before the update listener fires.
+        lastComputedTextLength = length;
+        transformedText = currentText;
+      }),
       editor.registerTextContentListener((currentText: string) => {
         text = currentText;
       }),
       editor.registerUpdateListener(({dirtyLeaves, dirtyElements}) => {
+        const transformedLength =
+          text === transformedText ? lastComputedTextLength : null;
+        transformedText = null;
         const isComposing = editor.isComposing();
         const hasContentChanges =
           dirtyLeaves.size > 0 || dirtyElements.size > 0;
@@ -110,7 +133,7 @@ export function useCharacterLimit(
           return;
         }
 
-        updateCharacterLimit();
+        updateCharacterLimit(transformedLength);
       }),
       editor.registerCommand(
         DELETE_CHARACTER_COMMAND,

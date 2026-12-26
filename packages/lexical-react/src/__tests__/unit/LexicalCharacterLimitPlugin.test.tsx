@@ -16,12 +16,15 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $nodesOfType,
   type LexicalEditor,
 } from 'lexical';
 import * as React from 'react';
 import {act, createRef} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+
+import {createTestConnection, stopClients, waitForReact} from '../utils';
 
 const MAX_LENGTH = 5;
 
@@ -110,6 +113,22 @@ describe('CharacterLimitPlugin', () => {
     expect(overflowNodeCount()).toBe(0);
   });
 
+  it('unwraps text when two edits cross the limit before commit', async () => {
+    await mountWithText('Hello');
+    await act(async () => {
+      editor.update(() => {
+        $getRoot().getAllTextNodes()[0].spliceText(5, 0, '!');
+      });
+      editor.update(() => {
+        $getRoot().getAllTextNodes()[0].spliceText(4, 1, '');
+      });
+    });
+
+    expect(editor.read(() => $getRoot().getTextContent())).toBe('Hell!');
+    expect(remainingCharacters()).toBe('0');
+    expect(overflowNodeCount()).toBe(0);
+  });
+
   it('counts in the charset it was given', async () => {
     // Three 3-byte characters: 3 UTF-16 code units, 9 UTF-8 bytes.
     await mountWithText('一二三', 'UTF-8');
@@ -117,3 +136,90 @@ describe('CharacterLimitPlugin', () => {
     expect(remainingCharacters()).toBe('-4');
   });
 });
+
+it.each([
+  {useCollabV2: false, writerHasPlugin: true},
+  {useCollabV2: true, writerHasPlugin: true},
+  {useCollabV2: false, writerHasPlugin: false},
+  {useCollabV2: true, writerHasPlugin: false},
+])(
+  'wraps overflow once (useCollabV2: $useCollabV2, writerHasPlugin: $writerHasPlugin)',
+  async ({useCollabV2, writerHasPlugin}) => {
+    const connection = createTestConnection(useCollabV2);
+    const writer = connection.createClient('1');
+    const peer = connection.createClient('2');
+    const clients = [writer, peer];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    for (const client of clients) {
+      client.start(container, undefined, {
+        nodes: [OverflowNode],
+        plugins:
+          client === peer || writerHasPlugin ? (
+            <CharacterLimitPlugin charset="UTF-16" maxLength={MAX_LENGTH} />
+          ) : null,
+      });
+    }
+
+    try {
+      await waitForReact(() => {
+        writer.update(() => {
+          $getRoot()
+            .clear()
+            .append($createParagraphNode().append($createTextNode('Hello')));
+        });
+      });
+      // Deliver each Yjs update in a separate turn, like WebSocket messages.
+      const messages: Uint8Array[] = [];
+      const queue = vi
+        .spyOn(writer, '_broadcastUpdate')
+        .mockImplementation(update => {
+          messages.push(update);
+        });
+      try {
+        await waitForReact(() => {
+          writer.update(() => {
+            $getRoot().getAllTextNodes()[0].selectEnd().insertText('!');
+          });
+        });
+      } finally {
+        queue.mockRestore();
+      }
+      for (const message of messages) {
+        await waitForReact(() => writer._broadcastUpdate(message));
+      }
+
+      function expectEditors(text: string, overflow: string[]) {
+        for (const client of clients) {
+          expect(
+            client.getEditor().read('latest', () => ({
+              overflow: $nodesOfType(OverflowNode).map(node =>
+                node.getTextContent(),
+              ),
+              text: $getRoot().getTextContent(),
+            })),
+          ).toEqual({overflow, text});
+          if (client === peer || writerHasPlugin) {
+            expect(
+              client.getContainer().querySelector('.characters-limit')
+                ?.textContent,
+            ).toBe(String(MAX_LENGTH - text.length));
+          }
+        }
+      }
+      expectEditors('Hello!', ['!']);
+      expect(messages).toHaveLength(1);
+
+      // A local edit on the receiving client must still unwrap the overflow.
+      await waitForReact(() => {
+        peer.update(() => {
+          $getRoot().getAllTextNodes()[0].spliceText(4, 1, '');
+        });
+      });
+      expectEditors('Hell!', []);
+    } finally {
+      stopClients(clients);
+      container.remove();
+    }
+  },
+);
