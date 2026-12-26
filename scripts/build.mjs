@@ -122,6 +122,20 @@ const wwwMappings = {
   'prismjs/components/prism-sql': 'prism-sql',
   'prismjs/components/prism-swift': 'prism-swift',
   'prismjs/components/prism-typescript': 'prism-typescript',
+  // @lexical/code-prism reads the Prism core through this specifier as
+  // well as the bare 'prismjs' import (see FacadePrism.ts): both must stay
+  // external in the npm build so they resolve to the same module, and the
+  // two imports must stay separate in every build — the bare import first,
+  // the namespace import after the component imports — so loaders that
+  // defer named requires until first use (Metro `inlineRequires`, Babel
+  // `lazy`) evaluate the core before the components (#9877). In www this
+  // entry is skipped in strictWWWMappings and rewritten to 'prismjs' by
+  // the CJS `paths` option only after Rollup has kept the two imports
+  // separate. Without this entry Rollup inlines prism.js into the bundle,
+  // and the inlined copy overwrites the global Prism (with the component
+  // grammars attached) when the module body runs, which brings back the
+  // #9877 crash layout.
+  'prismjs/prism.js': 'prismjs',
   'react-dom': 'ReactDOM',
   'react-dom/client': 'ReactDOM',
   // The react entrypoint in fb includes the jsx runtime
@@ -217,6 +231,17 @@ const strictWWWMappings = {};
 
 // Add quotes around mappings to make them more strict.
 Object.entries(wwwMappings).forEach(([mapping, target]) => {
+  // 'prismjs/prism.js' stays out of strictWWWMappings: @rollup/plugin-replace
+  // applies these while each module is transformed, so it would rewrite the
+  // namespace import in FacadePrism.ts back to 'prismjs' before Rollup
+  // resolves imports, merging the two imports into one and bringing back the
+  // #9877 crash layout in the www build. The entry stays in wwwMappings so
+  // the specifier is still external in both builds; the CJS `paths` rewrite
+  // below maps it to 'prismjs' in the output text only, after Rollup has
+  // kept the two imports separate.
+  if (mapping === 'prismjs/prism.js') {
+    return;
+  }
   strictWWWMappings[`'${mapping}'`] = `'${target}'`;
 });
 
@@ -446,7 +471,16 @@ async function build(
     // npm's flat structure didn't. Inline them to avoid code-splitting.
     inlineDynamicImports: true,
     interop: format === 'esm' ? 'esModule' : undefined,
-    paths: format === 'esm' ? resolveExternalEsm : undefined,
+    // The www CommonJS build reads this. For ESM the external specifiers
+    // are rewritten by resolveExternalEsm; for CJS the 'prismjs/prism.js'
+    // specifier is rewritten to 'prismjs' in the output text only, after
+    // Rollup has kept it separate from the bare 'prismjs' import (see the
+    // strictWWWMappings comment above). Every other id passes through
+    // unchanged.
+    paths:
+      format === 'esm'
+        ? resolveExternalEsm
+        : id => (id === 'prismjs/prism.js' ? 'prismjs' : id),
   };
   const result = await rollup(inputOptions);
   const {output} = await result.write(outputOptions);
