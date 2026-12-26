@@ -266,7 +266,18 @@ function LazyImage({
     };
   };
 
-  const imageStyle = calculateDimensions();
+  const dimensions = calculateDimensions();
+  const imageStyle = {
+    ...dimensions,
+    ...(typeof dimensions.width === 'number' &&
+    typeof dimensions.height === 'number'
+      ? {
+          aspectRatio: `${dimensions.width} / ${dimensions.height}`,
+          height: 'auto',
+        }
+      : {}),
+    maxWidth: `min(100%, ${maxWidth}px)`,
+  };
 
   return (
     <img
@@ -518,6 +529,9 @@ export default function ImageComponent({
     nextWidth: 'inherit' | number,
     nextHeight: 'inherit' | number,
   ) => {
+    if (imageRef.current !== null) {
+      imageRef.current.style.height = 'auto';
+    }
     // Delay hiding the resize bars for click case
     setTimeout(() => {
       setIsResizing(false);

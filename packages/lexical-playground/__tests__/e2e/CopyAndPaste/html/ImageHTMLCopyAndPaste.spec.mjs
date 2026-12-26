@@ -72,7 +72,7 @@ test.describe('HTML Image CopyAndPaste', () => {
                   alt="sample image alt"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
               <div class="image-caption-container">
                 <div
@@ -158,7 +158,7 @@ test.describe('HTML Image CopyAndPaste', () => {
                 alt="file"
                 draggable="false"
                 src="${LEXICAL_IMAGE_BASE64}"
-                style="height: inherit; max-width: 500px; width: inherit" />
+                style="height: inherit; max-width: min(100%, 500px); width: inherit" />
             </div>
           </span>
           <span data-lexical-text="true">inline image</span>
@@ -193,7 +193,7 @@ test.describe('HTML Image CopyAndPaste', () => {
                   alt="file"
                   draggable="false"
                   src="${LEXICAL_IMAGE_BASE64}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
             </span>
             <span
@@ -205,7 +205,7 @@ test.describe('HTML Image CopyAndPaste', () => {
                   alt="file"
                   draggable="false"
                   src="${LEXICAL_IMAGE_BASE64}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />

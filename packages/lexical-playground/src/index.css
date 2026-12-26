@@ -1300,6 +1300,7 @@ i.paragraph,
 .editor-shell span.editor-image {
   cursor: default;
   display: inline-block;
+  max-width: 100%;
   position: relative;
   overflow: hidden;
 }
