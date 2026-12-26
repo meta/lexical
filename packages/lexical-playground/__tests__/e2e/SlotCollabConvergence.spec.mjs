@@ -102,6 +102,34 @@ function pullquoteCount(frame) {
   );
 }
 
+async function expectCaretIn(right, selector) {
+  await expect
+    .poll(() =>
+      right.evaluate(target => {
+        const block = document.querySelector(target)?.getBoundingClientRect();
+        return (
+          !!block &&
+          Array.from(document.querySelectorAll('body > div > span'))
+            .filter(
+              span =>
+                span.style.pointerEvents === 'none' && span.firstElementChild,
+            )
+            .some(span => {
+              const caret = span.getBoundingClientRect();
+              return (
+                caret.height > 0 &&
+                caret.top >= block.top - 2 &&
+                caret.top < block.bottom &&
+                caret.left >= block.left - 1 &&
+                caret.left <= block.right + 1
+              );
+            })
+        );
+      }, selector),
+    )
+    .toBe(true);
+}
+
 test.describe('Named slot collaborative convergence', () => {
   test.skip(
     ({isCollab, isPlainText}) => !isCollab || isPlainText,
@@ -124,6 +152,63 @@ test.describe('Named slot collaborative convergence', () => {
     await expect.poll(() => slotCount(right, 'title')).toBe(1);
     await expect.poll(() => slotText(right, 'title')).toBe('Title');
     await expect.poll(() => cardBodyText(right)).toBe('Body');
+  });
+
+  test('a remote caret moves from the card body into its title slot', async ({
+    page,
+  }) => {
+    await focusEditor(page);
+    await insertCard(page);
+    const right = otherFrame(page);
+    await expect.poll(() => cardBodyText(right)).toBe('Body');
+
+    await expectCaretIn(right, '.lexical-card-node > p');
+    await click(page, '[data-lexical-slot="title"] p');
+    await page.keyboard.press('End');
+    await expectCaretIn(right, '[data-lexical-slot="title"] p');
+  });
+
+  test('a remote caret is visible in a PullQuote slot', async ({page}) => {
+    await focusEditor(page);
+    await insertPullQuote(page);
+    const right = otherFrame(page);
+    await expect
+      .poll(() => slotText(right, 'quote'))
+      .toContain('discover the limits');
+    await click(page, '[data-lexical-slot="quote"] p');
+    await moveToLineEnd(page);
+    await expectCaretIn(right, '[data-lexical-slot="quote"] p');
+    await page.frame('left').getByRole('button', {name: 'Export DOM'}).focus();
+    await expect(
+      right
+        .locator('body > div > span')
+        .filter({
+          has: right.locator('span'),
+        })
+        .and(right.locator('[style*="pointer-events: none"]')),
+    ).toHaveCount(0);
+
+    await click(page, '[data-lexical-slot="quote"] p');
+    await expectCaretIn(right, '[data-lexical-slot="quote"] p');
+  });
+
+  test('a remote caret is visible in Review body and author fields', async ({
+    page,
+  }) => {
+    await focusEditor(page);
+    await page.keyboard.type('/review');
+    await waitForSelector(page, '.typeahead-popover');
+    await page.keyboard.press('Enter');
+    const right = otherFrame(page);
+    const body = '.lexical-review-children p';
+    const author = '[data-lexical-slot="author"] p';
+    await right.locator(body).waitFor();
+    await click(page, body);
+    await page.keyboard.type('Body');
+    await expectCaretIn(right, body);
+    await click(page, author);
+    await page.keyboard.type('Author');
+    await expectCaretIn(right, author);
   });
 
   test('editing slot text on one client converges to the other', async ({

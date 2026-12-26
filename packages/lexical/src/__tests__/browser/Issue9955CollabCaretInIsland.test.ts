@@ -17,12 +17,15 @@ import {
   $getRoot,
   $markSlotEditable,
   $setSlot,
+  BLUR_COMMAND,
   COLLABORATION_TAG,
+  COMMAND_PRIORITY_CRITICAL,
   configExtension,
   DecoratorNode,
   type EditorConfig,
   type ElementDOMSlot,
   ElementNode,
+  FOCUS_COMMAND,
   getDOMSelection,
   type LexicalEditor,
   type LexicalNode,
@@ -267,3 +270,45 @@ describe('the DOM caret after a collaboration update (#9955)', () => {
     expect(document.activeElement).toBe(button);
   });
 });
+
+test.each([
+  ['a named slot', $inSlot],
+  ['a custom editable island', $inIsland],
+])(
+  'dispatches focus commands at the editor boundary through %s',
+  async (_where, $build) => {
+    const {editor, root} = await setUp($build);
+    const island = root.querySelector<HTMLElement>('[contenteditable="true"]')!;
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    outside.focus();
+    onTestFinished(() => outside.remove());
+
+    const events: [string, EventTarget | null][] = [];
+    for (const [name, command] of [
+      ['focus', FOCUS_COMMAND],
+      ['blur', BLUR_COMMAND],
+    ] as const) {
+      onTestFinished(
+        editor.registerCommand(
+          command,
+          event => {
+            events.push([name, event.target]);
+            return false;
+          },
+          COMMAND_PRIORITY_CRITICAL,
+        ),
+      );
+    }
+
+    island.focus();
+    root.focus();
+    island.focus();
+    outside.focus();
+
+    expect(events).toEqual([
+      ['focus', island],
+      ['blur', island],
+    ]);
+  },
+);
