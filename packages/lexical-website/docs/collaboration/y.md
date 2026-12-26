@@ -451,8 +451,7 @@ where code of your own reads `binding.status`): call `binding.start()` to connec
 state (an update made after it, on a document that has content, is an
 edit), `binding.initialize()` after the first sync, and `binding.undo()` /
 `binding.redo()` for undo. An undo puts back the selection from before the
-step it undoes (as `HistoryExtension` does), and a redo the one from when it
-was undone. Called while the editor
+step it undoes, and a redo the one from when it was undone. Called while the editor
 is updating (from a command handler, an update or its `$onUpdate`), it runs
 right after that update commits, in an update of its own.
 
@@ -2388,6 +2387,12 @@ not merge as a user might expect:
   `editYState` a writer from `createYWriter`, which keeps one client id per
   document; with `writer: null`, each edit adds one (see
   [Writers](./y-server.md#writers)).
+- **Undo selections.** For a node selection, undo reselects the surviving
+  decorators, such as images and citation chips. Text nodes can merge and
+  containers can gain children, so undo skips those nodes. A table selection
+  keeps its direction and its cells. If a collaborator inserts a row between
+  the endpoints, the selection is dropped. Edits inside an existing cell
+  stay part of that cell and are selected with it.
 - **Undo** keeps a container whole once another client has put content in
   it. Undoing a removal restores the text as new content: a block a
   collaborator moved out of the removed range at the same time shows twice

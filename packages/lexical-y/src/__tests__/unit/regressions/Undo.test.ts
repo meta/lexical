@@ -8,11 +8,8 @@
 
 // @vitest-environment node
 
-// ProdUndoNodeSelection (a production repro): undo puts back the range
-// selection from before the step, but a step that started from a node
-// selection (a selected image or chip) or a table selection comes back as a
-// caret. HistoryExtension does the same (its snapshot holds the selection of
-// the last content change). Open (#9572).
+// #9572: when typing over a selected chip, undo used to return only a
+// caret. The reference below covers HistoryExtension in a headless editor.
 
 import {
   buildEditorFromExtensions,
@@ -31,13 +28,16 @@ import {
   $getSelection,
   $isNodeSelection,
   $isRangeSelection,
+  $nodesOfType,
   $setSelection,
+  createEditor,
   DecoratorNode,
   defineExtension,
   type LexicalEditor,
+  REDO_COMMAND,
   UNDO_COMMAND,
 } from 'lexical';
-import {describe, expect, test} from 'vitest';
+import {describe, expect, onTestFinished, test} from 'vitest';
 
 import {createYDoc, YBinding, YCollabExtension} from '../../..';
 
@@ -95,9 +95,9 @@ function seed(): Uint8Array {
   return Y.encodeStateAsUpdate(doc);
 }
 
-function openY(state: Uint8Array): LexicalEditor {
+function openY(state: Uint8Array, clientID = 1): LexicalEditor {
   const doc = createYDoc();
-  doc.clientID = 1;
+  doc.clientID = clientID;
   Y.applyUpdate(doc, state, 'load');
   const editor = buildEditorFromExtensions(
     defineExtension({
@@ -121,7 +121,23 @@ function openY(state: Uint8Array): LexicalEditor {
     editor,
     YCollabExtension,
   ).output.binding.initialize();
+  onTestFinished(() => editor.dispose());
   return editor;
+}
+
+function adoptHistory(binding: YBinding) {
+  const handle = binding.detachUndo()!;
+  binding.dispose();
+
+  const editor = createEditor({nodes: NODES});
+  const next = new YBinding(editor, binding.doc, {
+    onStatus: null,
+    schemaVersion: 1,
+    undo: {adopt: handle},
+  });
+  onTestFinished(next.start());
+  next.initialize();
+  return next;
 }
 
 function openHistory(): LexicalEditor {
@@ -144,15 +160,7 @@ function openHistory(): LexicalEditor {
 
 /** Select the chip as a node, then type over it (the fuzzer's step). */
 function selectChipAndType(editor: LexicalEditor): void {
-  editor.update(
-    () => {
-      const chip = $getRoot().getAllTextNodes()[0].getNextSibling() as ChipNode;
-      const s = $createNodeSelection();
-      s.add(chip.getKey());
-      $setSelection(s);
-    },
-    {discrete: true},
-  );
+  editor.update(() => $selectChip(0), {discrete: true});
   editor.update(
     () => {
       // What typing on a selected chip does: the chip is replaced by the
@@ -192,21 +200,163 @@ describe('ProdUndoNodeSelection: undo of a step that started from a node selecti
     expect(shape(editor).selection).toMatch(/^range:/);
   });
 
-  test.fails(
-    'ProdUndoNodeSelection @lexical/y restores the node selection',
-    () => {
-      const editor = openY(seed());
-      selectChipAndType(editor);
-      const typed = shape(editor);
-      editor.dispatchCommand(UNDO_COMMAND, undefined);
-      // The chip is back, but the selection is a caret.
-      expect({
-        typed: typed.text.includes('fuzz'),
-        undone: shape(editor),
-      }).toEqual({
-        typed: true,
-        undone: {selection: 'node:prod-chip', text: expect.any(String)},
-      });
-    },
-  );
+  test('ProdUndoNodeSelection @lexical/y restores the node selection', () => {
+    const editor = openY(seed());
+    selectChipAndType(editor);
+    const typed = shape(editor);
+    expect(typed.text).toContain('fuzz');
+    editor.dispatchCommand(UNDO_COMMAND, undefined);
+    expect(shape(editor).selection).toBe('node:prod-chip');
+    editor.dispatchCommand(REDO_COMMAND, undefined);
+    expect(shape(editor)).toEqual(typed);
+    editor.dispatchCommand(UNDO_COMMAND, undefined);
+    expect(shape(editor).selection).toBe('node:prod-chip');
+  });
+
+  test('a new editor adopting the history restores the selection on each undo', () => {
+    const first = openY(seed());
+    selectChipAndType(first);
+    const {binding} = getExtensionDependencyFromEditor(
+      first,
+      YCollabExtension,
+    ).output;
+    const next = adoptHistory(binding);
+    const editor = next.editor;
+    editor.update(
+      () => {
+        $getRoot().getAllTextNodes()[0].select(3, 3);
+      },
+      {discrete: true},
+    );
+    const typed = shape(editor);
+    next.undo();
+    expect(shape(editor).selection).toBe('node:prod-chip');
+    next.redo();
+    expect(shape(editor)).toEqual(typed);
+    next.undo();
+    expect(shape(editor).selection).toBe('node:prod-chip');
+  });
 });
+
+function $selectChip(i: number) {
+  const selection = $createNodeSelection();
+  selection.add($nodesOfType(ChipNode)[i].getKey());
+  $setSelection(selection);
+}
+
+function editBesideChips(start: 'chip' | 'caret', adopt = false) {
+  const editor = openY(seed());
+  const {binding} = getExtensionDependencyFromEditor(
+    editor,
+    YCollabExtension,
+  ).output;
+  editor.update(
+    () => {
+      const [before, after] = $getRoot().getAllTextNodes();
+      after.insertAfter($create(ChipNode));
+      if (start === 'chip') {
+        $selectChip(0);
+      } else {
+        before.select(2, 2);
+      }
+    },
+    {discrete: true},
+  );
+  const state = Y.encodeStateAsUpdate(binding.doc);
+  const removeChip = (i: number) => {
+    const peer = openY(state, 2);
+    const {doc} = getExtensionDependencyFromEditor(peer, YCollabExtension)
+      .output.binding;
+    peer.update(() => $nodesOfType(ChipNode)[i].remove(), {discrete: true});
+    Y.applyUpdate(binding.doc, Y.encodeStateAsUpdate(doc), 'peer');
+  };
+  binding.undoManager!.stopCapturing();
+  editor.update(
+    () => {
+      const t = $getRoot().getAllTextNodes()[0];
+      t.spliceText(1, 0, 'XXX');
+      t.select(4, 4);
+    },
+    {discrete: true},
+  );
+  const next = adopt ? adoptHistory(binding) : binding;
+  return {binding: next, editor: next.editor, removeChip};
+}
+
+test.each([false, true])(
+  'redo remembers a pending node selection (adopted: %s)',
+  adopted => {
+    const {editor, binding} = editBesideChips('caret', adopted);
+    editor.update(() => $selectChip(0), {discrete: true});
+    editor.update(() => $selectChip(1));
+    binding.undo();
+    binding.redo();
+    editor.read(() => {
+      const selection = $getSelection();
+      expect(
+        $isNodeSelection(selection) &&
+          selection.has($nodesOfType(ChipNode)[1].getKey()),
+      ).toBe(true);
+    });
+  },
+);
+
+test('redo does not revive an object after a pending selection clear', () => {
+  const {editor, binding} = editBesideChips('caret');
+  editor.update(() => $selectChip(0), {discrete: true});
+  editor.update(() => $setSelection(null));
+  binding.undo();
+  binding.redo();
+  expect(editor.read(() => $isNodeSelection($getSelection()))).toBe(false);
+});
+
+test.each([
+  [5, 7],
+  [7, 5],
+  [5, 5],
+])(
+  'undo maps the current range %i to %i if a peer removed the saved chip',
+  (anchor, focus) => {
+    const {editor, binding, removeChip} = editBesideChips('chip');
+    removeChip(0);
+    editor.update(() => $getRoot().getAllTextNodes()[0].select(anchor, focus), {
+      discrete: true,
+    });
+    binding.undo();
+    expect(shape(editor)).toEqual({
+      selection: `range:${anchor - 3}-${focus - 3}`,
+      text: 'before  after',
+    });
+    expect(editor.read(() => $getSelection()!.getTextContent())).toBe(
+      anchor === focus ? '' : 'fo',
+    );
+  },
+);
+
+test.each(['direct', 'commands', 'adopted'])(
+  'redo after a peer removes the selected chip (%s)',
+  mode => {
+    const {editor, binding, removeChip} = editBesideChips(
+      'caret',
+      mode === 'adopted',
+    );
+    editor.update(() => $selectChip(1), {discrete: true});
+    if (mode === 'commands') {
+      editor.dispatchCommand(UNDO_COMMAND, undefined);
+    } else {
+      binding.undo();
+    }
+    expect(shape(editor).selection).toBe('range:2-2');
+    removeChip(1);
+    editor.update(() => $selectChip(0), {discrete: true});
+    if (mode === 'commands') {
+      editor.dispatchCommand(REDO_COMMAND, undefined);
+    } else {
+      binding.redo();
+    }
+    expect(shape(editor)).toEqual({
+      selection: 'null',
+      text: 'bXXXefore  after',
+    });
+  },
+);
