@@ -46,6 +46,51 @@ test.describe('Images', () => {
   test.beforeEach(({isCollab, page}) => initialize({isCollab, page}));
   test.describe(() => {
     test.skip(({isPlainText}) => isPlainText);
+    test('keeps a resized image inside a narrower editor without changing its saved size', async ({
+      page,
+    }) => {
+      await focusEditor(page);
+      await insertSampleImage(page);
+      await evaluate(page, () => {
+        const editor = window.lexicalEditor;
+        const state = editor.getEditorState().toJSON();
+        const imageNode = state.root.children[0].children[0];
+        imageNode.width = 400;
+        imageNode.height = 300;
+        editor.setEditorState(editor.parseEditorState(state));
+      });
+      const image = page.locator('.editor-image img');
+      await image.click();
+      const handle = page.locator('.image-resizer-se');
+      const bounds = await handle.boundingBox();
+      await page.mouse.move(bounds.x + 1, bounds.y + bounds.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x - 100, bounds.y - 50, {steps: 5});
+      await page.mouse.up();
+      const original = await image.boundingBox();
+      expect(original.width).not.toBe(400);
+      expect(original.width).toBeGreaterThan(100);
+      const savedStyle = await image.getAttribute('style');
+      const paragraph = image.locator('xpath=ancestor::p');
+      await paragraph.evaluate(element => {
+        element.style.width = '100px';
+      });
+      await expect
+        .poll(async () => (await image.boundingBox()).width)
+        .toBeLessThanOrEqual(100);
+      const narrow = await image.boundingBox();
+      expect(narrow.width / narrow.height).toBeCloseTo(
+        original.width / original.height,
+        1,
+      );
+      expect(await image.getAttribute('style')).toBe(savedStyle);
+      await paragraph.evaluate(element => {
+        element.style.width = '';
+      });
+      await expect
+        .poll(async () => (await image.boundingBox()).width)
+        .toBeCloseTo(original.width, 0);
+    });
     test(`Can create a decorator and move selection around it`, async ({
       page,
       isCollab,
@@ -69,7 +114,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit;" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -140,7 +185,7 @@ test.describe('Images', () => {
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
-                    style="height: inherit; max-width: 500px; width: inherit;" />
+                    style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
                 </div>
                 <div>
                   <button class="image-caption-button">Add Caption</button>
@@ -193,7 +238,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit;" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -252,7 +297,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit;" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
               </div>
             </span>
             <span
@@ -264,7 +309,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit;" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -292,7 +337,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit;" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -343,7 +388,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit;" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
               </div>
             </span>
             <span
@@ -355,7 +400,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit;" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -383,7 +428,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit;" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -428,7 +473,7 @@ test.describe('Images', () => {
                   alt="lexical logo"
                   draggable="false"
                   src="${SAMPLE_SVG_URL}"
-                  style="height: 112px; max-width: 500px; width: 500px" />
+                  style="height: auto; max-width: min(100%, 500px); width: 500px; aspect-ratio: 500 / 112;" />
               </div>
             </span>
             <span
@@ -440,7 +485,7 @@ test.describe('Images', () => {
                   alt="a pretty yellow flower :)"
                   draggable="false"
                   src="data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAASABIAAD/4QCMRXhpZgAATU0AKgAAAAgABQESAAMAAAABAAEAAAEaAAUAAAABAAAASgEbAAUAAAABAAAAUgEoAAMAAAABAAIAAIdpAAQAAAABAAAAWgAAAAAAAABIAAAAAQAAAEgAAAABAAOgAQADAAAAAQABAACgAgAEAAAAAQAAAAagAwAEAAAAAQAAAAcAAAAA/8IAEQgABwAGAwEiAAIRAQMRAf/EAB8AAAEFAQEBAQEBAAAAAAAAAAMCBAEFAAYHCAkKC//EAMMQAAEDAwIEAwQGBAcGBAgGcwECAAMRBBIhBTETIhAGQVEyFGFxIweBIJFCFaFSM7EkYjAWwXLRQ5I0ggjhU0AlYxc18JNzolBEsoPxJlQ2ZJR0wmDShKMYcOInRTdls1V1pJXDhfLTRnaA40dWZrQJChkaKCkqODk6SElKV1hZWmdoaWp3eHl6hoeIiYqQlpeYmZqgpaanqKmqsLW2t7i5usDExcbHyMnK0NTV1tfY2drg5OXm5+jp6vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAQIAAwQFBgcICQoL/8QAwxEAAgIBAwMDAgMFAgUCBASHAQACEQMQEiEEIDFBEwUwIjJRFEAGMyNhQhVxUjSBUCSRoUOxFgdiNVPw0SVgwUThcvEXgmM2cCZFVJInotIICQoYGRooKSo3ODk6RkdISUpVVldYWVpkZWZnaGlqc3R1dnd4eXqAg4SFhoeIiYqQk5SVlpeYmZqgo6SlpqeoqaqwsrO0tba3uLm6wMLDxMXGx8jJytDT1NXW19jZ2uDi4+Tl5ufo6ery8/T19vf4+fr/2wBDAAIDAwMEAwQFBQQGBgYGBggIBwcICA0JCgkKCQ0TDA4MDA4MExEUEQ8RFBEeGBUVGB4jHRwdIyolJSo1MjVFRVz/2wBDAQIDAwMEAwQFBQQGBgYGBggIBwcICA0JCgkKCQ0TDA4MDA4MExEUEQ8RFBEeGBUVGB4jHRwdIyolJSo1MjVFRVz/2gAMAwEAAhEDEQAAAfBeXfV/i9n/2gAIAQEAAQUCmlT7p//aAAgBAxEBPwGWbIKo/wBmP+0f/9oACAECEQE/AYYoHddn7pf7V//aAAgBAQAGPwKFaUpWtZJJVUl//8QAMxABAAMAAgICAgIDAQEAAAILAREAITFBUWFxgZGhscHw0RDh8SAwQFBgcICQoLDA0OD/2gAIAQEAAT8hFyPFTveHPBl//9oADAMBAAIRAxEAABCL/8QAMxEBAQEAAwABAgUFAQEAAQEJAQARITEQQVFhIHHwkYGhsdHB4fEwQFBgcICQoLDA0OD/2gAIAQMRAT8QYOAdB9nP5t//2gAIAQIRAT8QEWh51X58fxf/2gAIAQEAAT8QJfU4BLBcKyeUzf/Z"
-                  style="height: inherit; max-width: 500px; width: inherit;" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -505,7 +550,7 @@ test.describe('Images', () => {
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
-                    style="height: inherit; max-width: 500px; width: inherit" />
+                    style="height: inherit; max-width: min(100%, 500px); width: inherit" />
                 </div>
               </span>
               <br data-lexical-managed-linebreak="true" />
@@ -539,7 +584,7 @@ test.describe('Images', () => {
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
-                    style="height: inherit; max-width: 500px; width: inherit" />
+                    style="height: inherit; max-width: min(100%, 500px); width: inherit" />
                 </div>
               </span>
               <span data-lexical-text="true">World</span>
@@ -583,7 +628,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -658,7 +703,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -676,7 +721,7 @@ test.describe('Images', () => {
                   alt="Daylight fir trees forest glacier green high ice landscape"
                   draggable="false"
                   src="${SAMPLE_LANDSCAPE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -723,7 +768,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
             </span>
             <span data-lexical-text="true">&lt;- it works!</span>
@@ -768,7 +813,7 @@ test.describe('Images', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />
@@ -808,7 +853,7 @@ test.describe('Images', () => {
                   alt="lexical logo"
                   draggable="false"
                   src="${SAMPLE_SVG_URL}"
-                  style="height: 112px; max-width: 500px; width: 500px" />
+                  style="height: auto; max-width: min(100%, 500px); width: 500px; aspect-ratio: 500 / 112;" />
               </div>
             </span>
             <span
@@ -820,7 +865,7 @@ test.describe('Images', () => {
                   alt="sample image"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit;" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
               </div>
             </span>
             <br data-lexical-managed-linebreak="true" />

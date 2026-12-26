@@ -437,7 +437,7 @@ test.describe('Selection', () => {
         'text/html': `
           <span class="editor-image" data-lexical-decorator="true" contenteditable="false">
             <div draggable="false">
-              <img src="${SAMPLE_IMAGE_URL}" alt="Yellow flower in tilt shift lens" draggable="false" style="height: inherit; max-width: 500px; width: inherit;">
+              <img src="${SAMPLE_IMAGE_URL}" alt="Yellow flower in tilt shift lens" draggable="false" style="height: inherit; max-width: min(100%, 500px); width: inherit;">
             </div>
           </span>
         `,
@@ -490,7 +490,7 @@ test.describe('Selection', () => {
           alt="Yellow flower in tilt shift lens"
           draggable="false"
           src="${SAMPLE_IMAGE_URL}"
-          style="height: inherit; max-width: 500px; width: inherit;" />
+          style="height: inherit; max-width: min(100%, 500px); width: inherit;" />
       `;
       const imageHtml = html`
         <span
