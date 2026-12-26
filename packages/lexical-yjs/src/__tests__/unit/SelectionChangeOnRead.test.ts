@@ -6,17 +6,21 @@
  *
  */
 
-// SELECTION_CHANGE_COMMAND where a binding reads the whole document
-// (syncYjsStateToLexicalV2__EXPERIMENTAL). See CollaborationSelectionChange in
+// Selection when a binding reads the whole document. See CollaborationSelectionChange in
 // @lexical/react for the changes of a collaborator.
 
 import {
   createBindingV2__EXPERIMENTAL,
+  createYjsBinding,
   type Provider,
+  syncYjsStateToLexical,
   syncYjsStateToLexicalV2__EXPERIMENTAL,
 } from '@lexical/yjs';
 import {
+  $createParagraphNode,
+  $createTextNode,
   $getRoot,
+  $getSelection,
   $setSelection,
   COMMAND_PRIORITY_LOW,
   createEditor,
@@ -40,6 +44,32 @@ const provider = {
   off: () => {},
   on: () => {},
 } as unknown as Provider;
+
+test('reading an empty v1 document preserves the local content and selection', () => {
+  const editor = createEditor();
+  const doc = new Doc();
+  onTestFinished(() => doc.destroy());
+  editor.update(
+    () => {
+      const text = $createTextNode('Local draft');
+      $getRoot().append($createParagraphNode().append(text));
+      text.select(2, 5);
+    },
+    {discrete: true},
+  );
+  const binding = createYjsBinding({
+    doc,
+    docMap: new Map([['main', doc]]),
+    editor,
+    id: 'main',
+  });
+  onTestFinished(() => binding.root.destroy(binding));
+  syncYjsStateToLexical(binding, provider);
+  editor.getEditorState().read(() => {
+    expect($getRoot().getTextContent()).toBe('Local draft');
+    expect($getSelection()?.getTextContent()).toBe('cal');
+  });
+});
 
 test.each([
   ['a caret in it is announced once', 'text', true, 1],

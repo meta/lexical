@@ -160,6 +160,7 @@ export {
   type SyncCursorPositionsFn,
 } from './SyncCursors';
 export {
+  hasYjsRootContent,
   syncLexicalUpdateToYjs,
   syncLexicalUpdateToYjsV2__EXPERIMENTAL,
   syncYjsChangesToLexical,

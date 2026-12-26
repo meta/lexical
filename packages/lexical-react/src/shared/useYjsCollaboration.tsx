@@ -19,6 +19,7 @@ import {
   destroyBinding__EXPERIMENTAL,
   DIFF_VERSIONS_COMMAND__EXPERIMENTAL,
   type ExcludedProperties,
+  hasYjsRootContent,
   initLocalState,
   type Provider,
   registerBinding__EXPERIMENTAL,
@@ -65,12 +66,10 @@ import {
 import {createPortal} from 'react-dom';
 import {
   type Doc,
-  Map as YMap,
   type Snapshot,
   type Transaction,
   UndoManager,
   type XmlElement,
-  type XmlText,
   type YEvent,
 } from 'yjs';
 
@@ -92,15 +91,6 @@ type OnYjsTreeChanges = (
   events: YEvent<any>[],
   transaction: Transaction,
 ) => void;
-
-// Named slots live in an attribute rather than in the root's child list.
-function hasSharedContent(root: XmlText | XmlElement): boolean {
-  if (root.length > 0) {
-    return true;
-  }
-  const slots: unknown = root.getAttribute('__slots');
-  return slots instanceof YMap && slots.size > 0;
-}
 
 export function useYjsCollaboration(
   editor: LexicalEditor,
@@ -125,7 +115,7 @@ export function useYjsCollaboration(
     if (
       shouldBootstrap &&
       root.isEmpty() &&
-      !hasSharedContent(root.getSharedType())
+      !hasYjsRootContent(root.getSharedType())
     ) {
       bootstrapEditor(binding, editor, initialEditorState);
     }
@@ -177,9 +167,7 @@ export function useYjsCollaboration(
 
     // observeDeep only reports future changes. Read an already-synced
     // document once, before the provider can deliver another update.
-    if (hasSharedContent(sharedRoot)) {
-      syncYjsStateToLexical(binding, provider, syncCursorPositionsFn);
-    }
+    syncYjsStateToLexical(binding, provider, syncCursorPositionsFn);
 
     return () => {
       sharedRoot.unobserveDeep(onYjsTreeChanges);
@@ -285,7 +273,7 @@ export function useYjsCollaborationV2__EXPERIMENTAL(
 
   const onBootstrap = useCallback(() => {
     const {root} = binding;
-    if (shouldBootstrap && !hasSharedContent(root)) {
+    if (shouldBootstrap && !hasYjsRootContent(root)) {
       bootstrapEditor(binding, editor);
     }
   }, [binding, editor, shouldBootstrap]);
@@ -371,7 +359,7 @@ export function useYjsCollaborationV2__EXPERIMENTAL(
     );
 
     // Do not replay existing content when the same binding resubscribes.
-    if (!binding.mapping.has(root) && hasSharedContent(root)) {
+    if (!binding.mapping.has(root) && hasYjsRootContent(root)) {
       syncYjsStateToLexicalV2__EXPERIMENTAL(binding, provider);
     }
 

@@ -120,7 +120,11 @@ function Editor() {
 
 **Initial editor content:**
 
-Both collaboration plugins read existing content when they mount, even if the provider has already synced. Leave `editorState: null` so the shared document supplies the initial content. If you wire up a v1 binding without React, call `syncYjsStateToLexical(binding, provider)` from `@lexical/yjs` once for a prefilled document, after registering the listeners and before connecting the provider. Use `syncYjsChangesToLexical` for subsequent changes.
+Both collaboration plugins read existing content when they mount, even if the provider has already synced. Leave `editorState: null` so the shared document supplies the initial content.
+
+If you wire up a v1 binding without React, call `syncYjsStateToLexical(binding, provider)` from `@lexical/yjs` once, right after registering the `observeDeep` listener, whether or not the provider has connected yet. An empty shared root leaves the editor untouched. Use `syncYjsChangesToLexical` for subsequent changes.
+
+To check whether a shared root has content before bootstrapping it, use `hasYjsRootContent(root)` from `@lexical/yjs`. It counts named slots as content even when the root has no ordinary children.
 
 In a production environment, you should bootstrap the editor's initial content on the server. If bootstrapping was left to the client and two clients connected at the same time, they could both try to initialize the content resulting in document corruption.
 

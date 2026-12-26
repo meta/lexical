@@ -237,8 +237,18 @@ function $skipTransformsOnSelectionChange(editor: LexicalEditor): void {
   }
 }
 
+/** Whether the shared root contains ordinary children or named slots. */
+export function hasYjsRootContent(root: XmlText | XmlElement): boolean {
+  if (root.length > 0) {
+    return true;
+  }
+  const slots: unknown = root.getAttribute(SLOTS_ATTR_KEY);
+  return slots instanceof YMap && slots.size > 0;
+}
+
 /**
  * Initialize a fresh v1 binding from an already populated shared root.
+ * An empty shared root leaves the editor and its selection untouched.
  * Unlike incremental updates, the full delta can only be applied once.
  */
 export function syncYjsStateToLexical(
@@ -247,7 +257,12 @@ export function syncYjsStateToLexical(
   syncCursorPositionsFn: SyncCursorPositionsFn = syncCursorPositions,
 ): void {
   const {editor, root} = binding;
-  if (!root.isEmpty() || binding.collabNodeMap.size !== 0) {
+  const sharedRoot = root.getSharedType();
+  if (
+    !root.isEmpty() ||
+    binding.collabNodeMap.size !== 0 ||
+    !hasYjsRootContent(sharedRoot)
+  ) {
     return;
   }
   registerListItemBlocksGate(binding);
@@ -255,7 +270,7 @@ export function syncYjsStateToLexical(
     () => {
       $getRoot().clear();
       root.syncPropertiesFromYjs(binding, null);
-      root.applyChildrenYjsDelta(binding, root.getSharedType().toDelta());
+      root.applyChildrenYjsDelta(binding, sharedRoot.toDelta());
       root.syncChildrenFromYjs(binding);
       $skipTransformsOnSelectionChange(editor);
     },
