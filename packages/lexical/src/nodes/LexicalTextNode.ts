@@ -1006,6 +1006,20 @@ export class TextNode extends LexicalNode implements InlineFormattableNode {
       element.style.textTransform = 'capitalize';
     }
 
+    // createDOM renders only one of code, highlight, subscript and
+    // superscript as the outer tag (getElementOuterTag), so wrap the
+    // element in the tags of the others or they are lost on export.
+    const outerTag = getElementOuterTag(this, this.getFormat());
+    if (this.hasFormat('highlight') && outerTag !== 'mark') {
+      element = $wrapElementWith(element, 'mark');
+    }
+    if (this.hasFormat('subscript') && outerTag !== 'sub') {
+      element = $wrapElementWith(element, 'sub');
+    }
+    if (this.hasFormat('superscript') && outerTag !== 'sup') {
+      element = $wrapElementWith(element, 'sup');
+    }
+
     // This is the only way to properly add support for most clients,
     // even if it's semantically incorrect to have to resort to using
     // <b>, <u>, <s>, <i> elements.
