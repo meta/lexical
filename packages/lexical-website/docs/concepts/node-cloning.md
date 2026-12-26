@@ -64,18 +64,33 @@ function $duplicateNode(node: MyCustomNode) {
 and copies over whatever the constructor did not. The base implementation
 carries the node's links to its parent and siblings and its
 [NodeState](./node-state.md), and `ElementNode` and `TextNode` carry their own
-built-in properties such as format, style, and indent. A property that is
-copied neither by the constructor nor by some `afterCloneFrom` reverts to its
+built-in properties such as format, style, and indent.
+
+When Lexical writes the class's `clone`, as it does for a class that uses
+`$config()`, a plain value (a string, a number and so on) is also kept in any
+other field that a new node has and whose name starts with `__`. That is only in
+memory: a field that is not in the node's schema is not in its JSON, so saving
+the node, copying and pasting it, or `$deepCopy` loses it. In development,
+Lexical logs a warning when it exports a node of a class for which an edit has
+kept such a value, once per class.
+
+An array or another object in such a field does reset on the node's next write.
+Two versions of the node would hold the same one, and changing it in place would
+also change the version that undo goes back to. A field that a new node doesn't
+have resets too: one added later, or one declared without a value where the
+compiler leaves it out. In development, Lexical logs a warning when it sees this
+happen to a class for the first time. It can't tell when an object is replaced by
+another one of the same size.
+
+So give each field a default, and declare it in the schema or use NodeState, as
+[shown below](#when-you-dont-need-it). If a plain value describes an array or
+object, such as its length, declare both, and replace an array or object instead
+of changing it in place. A field that a getter computes is not kept.
+
+A class that writes its own `clone`, or that writes or inherits an
+`afterCloneFrom` from a custom node or `CodeNode`, is left to copy its own
+fields: one that is copied neither there nor by the constructor reverts to its
 default on the node's next write.
-
-In development, Lexical logs a warning the first time this happens to a class
-that uses `$config()`. To keep the value, declare it in the node's schema or use
-NodeState. Both carry it across edits and save it to JSON, as
-[shown below](#when-you-dont-need-it).
-
-The warning only covers fields whose names start with `__`. It skips a class that
-writes its own `clone`, and one that writes or inherits an `afterCloneFrom` from a
-custom node or `CodeNode`, since that code may reset a field on purpose.
 
 For a cache that should reset when the node changes, use a `WeakMap` keyed by the
 node instead of a field. An edit makes a new version of the node, which has no
@@ -132,11 +147,11 @@ class CalloutNode extends ElementNode {
 
 ### When you still need it
 
-Override `afterCloneFrom` for a property that neither of those covers: a
-field that isn't in the node's schema, one declared only through accessor
-methods (see
+Override `afterCloneFrom` for a value that neither of those covers: an array or
+object in a field that isn't in the node's schema, a property declared only
+through accessor methods (see
 [Carrying properties across a clone](../serialization/serialization.md#carrying-properties-across-a-clone)),
-or any property of a node written without a schema. Always call
+or a property of a node whose own `clone` doesn't pass it on. Always call
 `super.afterCloneFrom(prevNode)` first so the inherited properties and
 NodeState are still carried. Your method replaces the copying that the schema
 does, so copy every property of the class, including the ones in its schema:

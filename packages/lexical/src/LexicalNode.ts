@@ -1173,16 +1173,29 @@ export class LexicalNode {
   }
 
   /**
-   * Override this to implement the new static node configuration protocol,
-   * this method is called directly on the prototype and must not depend
+   * Override this to declare the node's type, and the schema of its fields.
+   * The schema is what saves a field to JSON and gives it back, so a class that
+   * has one needs no `clone`, `importJSON` or `exportJSON`. A field that is not
+   * in it is lost when the node is saved, or copied and pasted.
+   *
+   * This method is called directly on the prototype and must not depend
    * on anything initialized in the constructor. Generally it should be
    * a trivial implementation.
    *
    * @example
    * ```ts
-   * class MyNode extends TextNode {
+   * const bannerSchema = nodeSchema<BannerNode>()({
+   *   color: withField(stringValue(), {field: '__color'}),
+   * });
+   * class BannerNode extends ElementNode {
+   *   __color: string = '';
    *   $config() {
-   *     return this.config('my-node', {extends: TextNode});
+   *     return this.config('banner', {extends: ElementNode, json: bannerSchema});
+   *   }
+   *   setColor(color: string): this {
+   *     const self = this.getWritable();
+   *     self.__color = color;
+   *     return self;
    *   }
    * }
    * ```
