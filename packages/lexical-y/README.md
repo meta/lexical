@@ -569,8 +569,10 @@ Layout 4 is layout 3 with one mechanism for every name the binding writes
 on text, and is frozen the same way. It is the only layout this release
 writes: `MIN_LAYOUT`, `LAYOUT_VERSION` and `SEED_LAYOUT` are 4. A new
 document records only `lexical-y:4`, before its first content; a migrated
-document keeps its earlier records and adds `lexical-y:4`. Nothing records
-`lexical-y:2` any more (layout 4 includes member entries).
+document keeps its earlier records and adds the record of each step it runs
+(`lexical-y:2`, `lexical-y:3` and `lexical-y:4` for a layout 1 document).
+The binding no longer records `lexical-y:2` itself (layout 4 includes member
+entries).
 
 - **Covered names.** Layout 3's, and flat NodeState: `t`, `k`,
   `f:<format>`, `p:<field>`, `w:<type>` and every `s:` name, a flat value
