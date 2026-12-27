@@ -366,6 +366,26 @@ for (const version of [1, 2] as const) {
         ).toBe(false);
       });
 
+      if (version === 1) {
+        test('a remote edit keeps the text key of a flat list item head', () => {
+          const {b, c, net} = markedRoom();
+          b.update(() =>
+            $addBlock('two', $createQuoteNode().append($createTextNode('q'))),
+          );
+          net.sync();
+          const key = c.editor.read('latest', () => $text('two').getKey());
+
+          b.update(() => $typeAt('two', 3, '!'));
+          net.sync();
+          expect(c.describe()).toContain(
+            'listitem(paragraph("two!") quote("q"))',
+          );
+          expect(c.editor.read('latest', () => $text('two!').getKey())).toBe(
+            key,
+          );
+        });
+      }
+
       for (const order of ['b first', 'c first'] as const) {
         test(`concurrent typing in a head and in its item's block is kept (client ids: ${order})`, () => {
           const {b, c, net} = markedRoom();
