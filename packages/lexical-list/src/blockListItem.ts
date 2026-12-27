@@ -26,7 +26,7 @@ import {
   type RangeSelection,
 } from 'lexical';
 
-import {$handleOutdent} from './formatList';
+import {$copyListItemElementState, $handleOutdent} from './formatList';
 import {
   $getTaskListItemChecked,
   $isListItemNode,
@@ -311,6 +311,9 @@ export function $collapseBlockListItemAtStart(
       newList.append(...previousSiblings);
       list.insertBefore(newList);
     }
+    if ($isParagraphNode(head)) {
+      $copyListItemElementState(item, head);
+    }
     list.insertBefore(head);
     // A new empty head: the block that is now first stays a block (made the
     // head, its text would move into the item's line, a copy for a
@@ -320,6 +323,10 @@ export function $collapseBlockListItemAtStart(
     return true;
   }
   const blocks = children;
+  const head = blocks[0];
+  if ($isParagraphNode(head)) {
+    $copyListItemElementState(item, head);
+  }
   const nextSiblings = item.getNextSiblings();
   if (nextSiblings.length > 0) {
     const newList = $copyNode(list as ListNode);
@@ -340,7 +347,6 @@ export function $collapseBlockListItemAtStart(
   if (list.getChildrenSize() === 0) {
     list.remove();
   }
-  const head = blocks[0];
   if ($isElementNode(head)) {
     head.selectStart();
   }
