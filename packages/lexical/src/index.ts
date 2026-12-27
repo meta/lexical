@@ -186,6 +186,7 @@ export {
   createEditor,
   DEFAULT_EDITOR_DOM_CONFIG,
   getTransformSetFromKlass,
+  INTERNAL_registerTextProvenance,
 } from './LexicalEditor';
 export type {
   CompactSerializedEditorState,

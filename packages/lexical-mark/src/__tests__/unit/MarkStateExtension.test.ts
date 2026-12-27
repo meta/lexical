@@ -963,6 +963,34 @@ describe('MarkStateExtension', () => {
       }
     });
 
+    test('#9742: a hashtag inserted at the edge of a marked run is not marked when another hashtag in the same paragraph stops matching in the same update', () => {
+      const editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            RichTextExtension,
+            HashtagExtension,
+            MarkExtension,
+            MarkStateExtension,
+          ],
+          name: '[root]',
+        }),
+      );
+      update(editor, () => $init('before #old see more'));
+      mark(editor, 12, 15, 'c1');
+      expect(tree(editor)).toBe(
+        'paragraph("before " "#old" " " "see"[c1] " more")',
+      );
+      update(editor, () => {
+        const texts = $paragraph().getAllTextNodes();
+        // Demote #old and insert " #new" at the end of "see"[c1] in the same update
+        texts[1].setTextContent('old');
+        texts[3].select(3, 3).insertText(' #new');
+      });
+      expect(tree(editor)).toBe(
+        'paragraph("before old " "see"[c1] " " "#new" " more")',
+      );
+    });
+
     test('pasted Lexical data keeps its ids after a marked hashtag', () => {
       // Pasted or inserted content with the same ids as the hashtag is not
       // taken for text split off it: its ids are a value of its own, not

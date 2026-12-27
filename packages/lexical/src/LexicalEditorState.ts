@@ -199,6 +199,28 @@ export type TextEditRecord =
   | readonly ['delete', NodeKey];
 
 /**
+ * A text-only entry of EditorState#_textProvenanceEdits, recorded while at
+ * least one consumer registered with `INTERNAL_registerTextProvenance` is
+ * active (such as `registerLexicalTextEntity`):
+ * - `splice`: node key, offset, deleted length, inserted length;
+ * - `split`: source key, part keys, part start offsets, source length before;
+ * - `merge`: kept key, merged sibling key, whether sibling was before, kept
+ *   length before, sibling length before;
+ * - `set`: node key, text before, text after;
+ * - `move`: source key, target key, moved count, source length before, target
+ *   length before;
+ * - `retype`: replaced node key, replacement node key.
+ * @internal
+ */
+export type TextProvenanceRecord =
+  | readonly ['splice', NodeKey, number, number, number]
+  | readonly ['split', NodeKey, readonly NodeKey[], readonly number[], number]
+  | readonly ['merge', NodeKey, NodeKey, boolean, number, number]
+  | readonly ['set', NodeKey, string, string]
+  | readonly ['move', NodeKey, NodeKey, number, number, number]
+  | readonly ['retype', NodeKey, NodeKey];
+
+/**
  * Type guard that returns true if the argument is an EditorState
  */
 export function $isEditorState(x: unknown): x is EditorState {
@@ -246,6 +268,15 @@ export class EditorState {
    * @internal
    */
   _textEdits: null | WeakMap<NodeMap, TextEditRecord[]>;
+  /**
+   * Text-only edit log (`splice`, `set`, `split`, `merge`, `move`, `retype`)
+   * recorded while `editor._textProvenanceCount > 0` (see
+   * `INTERNAL_registerTextProvenance`). Separate from `_textEdits` so
+   * consumers like `registerLexicalTextEntity` do not trigger `attach`/`detach`
+   * logging or interfere with `_recordTextEdits`.
+   * @internal
+   */
+  _textProvenanceEdits: null | WeakMap<NodeMap, TextProvenanceRecord[]>;
   _selection: null | BaseSelection;
   _flushSync: boolean;
   _readOnly: boolean;
@@ -268,6 +299,7 @@ export class EditorState {
     this._movedNodes = null;
     this._splitNodes = null;
     this._textEdits = null;
+    this._textProvenanceEdits = null;
     this._selection = selection || null;
     this._flushSync = false;
     this._readOnly = false;
