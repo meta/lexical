@@ -28,7 +28,7 @@ import {
   expectHtmlToBeEqual,
   html,
 } from 'lexical/src/__tests__/utils';
-import {afterEach, beforeEach, describe, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import * as Y from 'yjs';
 
 import {type Client, createTestConnection, waitForReact} from '../utils';
@@ -458,6 +458,42 @@ describe('CollaborationSnapshot', () => {
   });
 
   describe('CLEAR_DIFF_VERSIONS_COMMAND', () => {
+    it('does not replay a pre-synced document when leaving diff mode', async () => {
+      client2.stop();
+      client2.connect();
+      const snapshot = Y.snapshot(client2.getDoc());
+      await waitForReact(() => {
+        client1.update(() => {
+          $getRoot()
+            .clear()
+            .append($createParagraphNode().append($createTextNode('Live')));
+        });
+      });
+      await waitForReact(() => {
+        client2.start(container!, undefined, {shouldBootstrapEditor: false});
+      });
+      const editor = client2.getEditor();
+      expect(client2.getContainer().textContent).toBe('Live');
+      await waitForReact(() =>
+        editor.dispatchCommand(DIFF_VERSIONS_COMMAND__EXPERIMENTAL, {snapshot}),
+      );
+      expect(client2.getContainer().textContent).toBe('');
+
+      // Clearing the diff restores the live nodes. Resubscribing to Yjs
+      // must not replace them with another copy of the same content.
+      let restoredKeys: string[] = [];
+      await waitForReact(() => {
+        editor.dispatchCommand(CLEAR_DIFF_VERSIONS_COMMAND__EXPERIMENTAL);
+        restoredKeys = editor.read('pending', () =>
+          $getRoot().getChildrenKeys(),
+        );
+      });
+      expect(client2.getContainer().textContent).toBe('Live');
+      expect(editor.read('latest', () => $getRoot().getChildrenKeys())).toEqual(
+        restoredKeys,
+      );
+    });
+
     it('recover editor state after clear diff versions command', async () => {
       await waitForReact(() => {
         editor1.update(() => {

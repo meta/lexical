@@ -237,7 +237,10 @@ function $skipTransformsOnSelectionChange(editor: LexicalEditor): void {
   }
 }
 
-/** Whether the shared root contains ordinary children or named slots. */
+/**
+ * Whether the shared root contains ordinary children or named slots.
+ * @param root - `binding.root.getSharedType()` for v1 or `binding.root` for v2.
+ */
 export function hasYjsRootContent(root: XmlText | XmlElement): boolean {
   if (root.length > 0) {
     return true;
