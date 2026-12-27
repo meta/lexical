@@ -48,11 +48,19 @@ import {
 import {agentSettings, sandboxUnavailable} from './lib/confine.mjs';
 import {gradeApp} from './lib/grade-app.mjs';
 import {gradeRepo} from './lib/grade-repo.mjs';
+import {stopLeftovers} from './lib/leftovers.mjs';
 import {writeReport} from './lib/report.mjs';
+import {
+  archiveWorkspace,
+  clearNow,
+  removeQuietly,
+  withRunFolder,
+  withWorkspace,
+} from './lib/run-folder.mjs';
 import {packLexical, prepareAppBase} from './lib/stage-app.mjs';
 import {
   applyPatch,
-  dropModules,
+  commitOf,
   pnpmStore,
   prepareRepoBase,
   repoChanges,
@@ -64,10 +72,9 @@ import {
   changedFiles,
   copyTree,
   givenAndRealPaths,
-  isInside,
   log,
+  ownFolder,
   REPO_ROOT,
-  run,
   RUNS_ROOT,
   snapshot,
   stopChildren,
@@ -456,6 +463,9 @@ function overlay(from, workspace) {
  * @param {string} label
  */
 function freshRunDir(out, label) {
+  if (out === null) {
+    ownFolder(RUNS_ROOT);
+  }
   const dir = assertOutsideRepo(
     out ??
       path.join(
@@ -482,9 +492,8 @@ function freshRunDir(out, label) {
  * @property {(workspace: string, started: Map<string, string> | null) => Promise<string[]>} written
  *   every file a session added or changed
  * @property {(given: {base: string, task: import('./lib/tasks.mjs').Task, workspace: string, written: string[], gradeDir: string}) => Promise<import('./lib/grade-app.mjs').Grade>} grade
- * @property {(base: string, workspace: string, gradeDir: string) => void} drop drops a
- *   graded workspace's installed packages, which grading puts back; it never
- *   throws, so it can run after any try
+ * @property {(runDir: string, meta: Record<string, any>) => Promise<string>} restage
+ *   the base of a run that has ended, to grade it again
  * @property {(base: string) => Record<string, string>} sessionEnv variables a
  *   session of the harness needs besides agentEnv's
  */
@@ -493,17 +502,8 @@ function freshRunDir(out, label) {
 const HARNESSES = {
   app: {
     answer: async (task, part, workspace) => overlay(task[part], workspace),
-    drop: (_base, workspace) => {
-      try {
-        fs.rmSync(path.join(workspace, 'node_modules'), {
-          force: true,
-          recursive: true,
-        });
-      } catch (error) {
-        log(`could not drop the packages of ${workspace}: ${String(error)}`);
-      }
-    },
     grade: given => gradeApp(given),
+    restage: async runDir => path.join(runDir, 'bases', 'app'),
     sessionEnv: () => ({}),
     stage: async (runDir, build, tasks) => {
       const tarballs = await packLexical({
@@ -531,23 +531,9 @@ const HARNESSES = {
   repo: {
     answer: (task, part, workspace) =>
       applyPatch(task[part], workspace, `${part}.patch`),
-    // On macOS a repo workspace keeps its packages: dropping 100,000 cloned
-    // files takes longer than the clone did, and they cost no disk space.
-    // Elsewhere they are full copies (two per run, the session's and the
-    // base's), so they go; a regrade copies the base's back in. A workspace
-    // the session left in a shape cleanup cannot handle keeps its packages,
-    // and the grade stands.
-    drop: (base, workspace, gradeDir) => {
-      if (process.platform === 'darwin') {
-        return;
-      }
-      try {
-        dropModules(base, workspace, gradeDir);
-      } catch (error) {
-        log(`could not drop the packages of ${workspace}: ${String(error)}`);
-      }
-    },
     grade: given => gradeRepo(given),
+    restage: async (runDir, meta) =>
+      (await prepareRepoBase({log, rev: meta.snapshot, runDir})).base,
     // pnpm uses the store the base was installed from, and does not check the
     // installed packages before `pnpm run`, which would reinstall them.
     sessionEnv: base => {
@@ -580,6 +566,21 @@ const HARNESSES = {
 };
 
 /**
+ * Grades a workspace, and removes the home and temp folder the tools used.
+ * @param {Harness} harness
+ * @param {Parameters<Harness['grade']>[0]} given
+ */
+async function gradeWorkspace(harness, given) {
+  try {
+    return await harness.grade(given);
+  } finally {
+    for (const used of ['home', 'tmp']) {
+      await removeQuietly(path.join(given.gradeDir, used));
+    }
+  }
+}
+
+/**
  * Grades the start (must fail), the reference answer (must pass) and the
  * recorded mistake (must fail on the check the task names) of every task.
  * @param {ReturnType<typeof parseOptions>} options
@@ -587,6 +588,15 @@ const HARNESSES = {
 async function selfTest(options) {
   const tasks = selectTasks(loadTasks(options.harness), options.tasks);
   const runDir = freshRunDir(options.out, `${options.harness}-self-test`);
+  await withRunFolder(runDir, () => testGraders(options, runDir, tasks));
+}
+
+/**
+ * @param {ReturnType<typeof parseOptions>} options
+ * @param {string} runDir
+ * @param {import('./lib/tasks.mjs').Task[]} tasks
+ */
+async function testGraders(options, runDir, tasks) {
   const harness = HARNESSES[options.harness];
   const {base} = await harness.stage(runDir, options.build, tasks);
   /** @type {{task: string, case: string, problem: string}[]} */
@@ -602,18 +612,14 @@ async function selfTest(options) {
       if (layer !== null) {
         await harness.answer(task, layer, workspace);
       }
-      const grade = await harness.grade({
+      const grade = await gradeWorkspace(harness, {
         base,
         gradeDir: path.join(runDir, 'self-test', task.id, `${label}.grade`),
         task,
         workspace,
         written: await harness.written(workspace, started),
       });
-      harness.drop(
-        base,
-        workspace,
-        path.join(runDir, 'self-test', task.id, `${label}.grade`),
-      );
+      await archiveWorkspace(base, workspace);
       writeJson(
         path.join(runDir, 'self-test', task.id, `${label}.json`),
         grade,
@@ -660,7 +666,14 @@ async function selfTest(options) {
  * @param {string} runDir
  */
 function sensitiveRoots(runDir) {
-  return givenAndRealPaths([runDir, RUNS_ROOT, REPO_ROOT, os.homedir()]);
+  return givenAndRealPaths([
+    runDir,
+    RUNS_ROOT,
+    // Where runs were before: some may still be there.
+    path.join(os.tmpdir(), 'lexical-evals'),
+    REPO_ROOT,
+    os.homedir(),
+  ]);
 }
 
 /**
@@ -746,98 +759,6 @@ function passedVariables(names) {
 }
 
 /**
- * Stops whatever a session started that outlived it (a daemon such as a Flow
- * server, or a command backgrounded in a process group of its own): every
- * process whose command line names the session's run folder, or whose working
- * folder is inside it, with its whole process group.
- * @param {string} runRoot
- */
-async function stopLeftovers(runRoot) {
-  const root = fs.realpathSync(runRoot);
-  /** @type {Set<number>} */
-  const pids = new Set();
-  const escaped = `${root}/`.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const named = await run(['/usr/bin/pgrep', '-f', escaped], {
-    cwd: os.tmpdir(),
-    timeoutMs: 30_000,
-  });
-  for (const line of named.output.split('\n')) {
-    if (/^\d+$/.test(line.trim())) {
-      pids.add(Number(line.trim()));
-    }
-  }
-  const cwds = await run(['lsof', '-a', '-d', 'cwd', '-Fpn'], {
-    cwd: os.tmpdir(),
-    env: {PATH: `${process.env.PATH ?? ''}:/usr/sbin:/usr/bin`},
-    timeoutMs: 60_000,
-  });
-  if (cwds.code === null) {
-    log(
-      `could not run lsof, so processes left working in ${runRoot} were not looked for`,
-    );
-  }
-  let pid = 0;
-  for (const line of cwds.output.split('\n')) {
-    if (line.startsWith('p')) {
-      pid = Number(line.slice(1));
-    } else if (line.startsWith('n') && isInside(line.slice(1), root)) {
-      pids.add(pid);
-    }
-  }
-  pids.delete(process.pid);
-  const own = groupOf(process.pid);
-  for (const target of pids) {
-    // A process with a terminal is a person's (a shell that went into the run
-    // folder to read it): left alone.
-    if (hasTerminal(target)) {
-      continue;
-    }
-    const group = groupOf(target);
-    try {
-      if (group !== null && group !== own) {
-        process.kill(-group, 'SIGKILL');
-      } else {
-        process.kill(target, 'SIGKILL');
-      }
-    } catch {
-      // It ended on its own.
-    }
-  }
-}
-
-/**
- * Whether a process has a controlling terminal.
- * @param {number} pid
- */
-function hasTerminal(pid) {
-  try {
-    const tty = execFileSync('/bin/ps', ['-o', 'tty=', '-p', String(pid)], {
-      encoding: 'utf8',
-    }).trim();
-    return tty !== '' && tty !== '??' && tty !== '?';
-  } catch {
-    return false;
-  }
-}
-
-/**
- * A process's group, or null when it is gone.
- * @param {number} pid
- */
-function groupOf(pid) {
-  try {
-    const group = Number(
-      execFileSync('/bin/ps', ['-o', 'pgid=', '-p', String(pid)], {
-        encoding: 'utf8',
-      }).trim(),
-    );
-    return Number.isFinite(group) && group > 0 ? group : null;
-  } catch {
-    return null;
-  }
-}
-
-/**
  * The programs an app installed (its node_modules/.bin, which holds links),
  * which `npx` runs without fetching anything.
  * @param {string} base
@@ -885,7 +806,7 @@ async function judge({
   });
   const gradeDir = path.join(runRoot, 'grade');
   fs.rmSync(gradeDir, {force: true, recursive: true});
-  record.grade = await harness.grade({
+  record.grade = await gradeWorkspace(harness, {
     base,
     gradeDir,
     task,
@@ -916,9 +837,18 @@ async function evaluate(options) {
   }
   const passed = passedVariables(options.passEnv);
   const tasks = selectTasks(loadTasks(options.harness), options.tasks);
+  const runDir = freshRunDir(options.out, options.harness);
+  await withRunFolder(runDir, () =>
+    runSessions({options, passed, runDir, tasks}),
+  );
+}
+
+/**
+ * @param {{options: ReturnType<typeof parseOptions>, passed: Record<string, string>, runDir: string, tasks: import('./lib/tasks.mjs').Task[]}} given
+ */
+async function runSessions({options, passed, runDir, tasks}) {
   const models = /** @type {string[]} */ (options.models);
   const budgetUsd = /** @type {number} */ (options.budgetUsd);
-  const runDir = freshRunDir(options.out, options.harness);
   /** @type {{claude?: {bin: string, version: string}, codex?: {bin: string, version: string, features: string[], tools: Record<string, string[]>}}} */
   const agents = {};
   if (models.some(model => !isCodexModel(model))) {
@@ -1124,7 +1054,7 @@ async function evaluate(options) {
           };
         }
         const session = await runSession(launch);
-        await stopLeftovers(runRoot);
+        stopLeftovers(runRoot);
         /** @type {string | null} why the session cannot be graded */
         let problem = null;
         if (codex) {
@@ -1206,15 +1136,17 @@ async function evaluate(options) {
           task,
           workspace,
         });
+        // Now, not once the workspace is archived: an interrupt meanwhile
+        // must not lose a session that was paid for.
+        writeJson(path.join(runDir, 'records', `${name}.json`), record);
         log(
           `${name}: ${record.passed ? 'pass' : `fail (${record.failure})`}, $${record.costUsd === null ? '?' : record.costUsd.toFixed(2)}, ${record.seconds}s; spent $${(budget.spentUsd + (cost ?? options.runBudgetUsd)).toFixed(2)}`,
         );
         return;
       } finally {
-        // Every try drops its packages, graded or not: one that did not
-        // start, or whose grading threw, is kept for a person to read, but
-        // not its copies of the packages.
-        harness.drop(base, workspace, path.join(runRoot, 'grade'));
+        // Every try is archived, graded or not: one that did not start, or
+        // whose grading threw, is kept for a person to read.
+        await archiveWorkspace(base, workspace);
         fs.rmSync(path.join(runRoot, 'tmp'), {force: true, recursive: true});
         fs.rmSync(path.join(runRoot, 'home'), {force: true, recursive: true});
         budget.settle(cost);
@@ -1303,9 +1235,25 @@ async function regrade(dir) {
   const meta = JSON.parse(
     fs.readFileSync(path.join(runDir, 'meta.json'), 'utf8'),
   );
+  // Before the folder is touched: that it is a run's, and that its base can be
+  // made again.
+  if (!Object.hasOwn(HARNESSES, meta.harness)) {
+    throw new Error(`not a run folder: ${runDir}`);
+  }
+  if (meta.harness === 'repo') {
+    await commitOf(meta.snapshot);
+  }
+  await withRunFolder(runDir, () => gradeAgain(runDir, meta));
+}
+
+/**
+ * @param {string} runDir
+ * @param {Record<string, any> & {confine: string, startedAt: string}} meta
+ */
+async function gradeAgain(runDir, meta) {
   const tasks = loadTasks(meta.harness);
   const harness = HARNESSES[/** @type {'app' | 'repo'} */ (meta.harness)];
-  const base = path.join(runDir, 'bases', meta.harness);
+  const base = await harness.restage(runDir, meta);
   for (const file of fs
     .readdirSync(path.join(runDir, 'records'))
     .filter(name => name.endsWith('.json'))
@@ -1341,23 +1289,24 @@ async function regrade(dir) {
           'the record has no list of the files its session wrote',
         );
       }
-      await judge({
-        base,
-        harness,
-        lines,
-        record,
-        runDir,
-        runRoot,
-        task,
-        workspace,
-      });
+      await withWorkspace(base, workspace, () =>
+        judge({
+          base,
+          harness,
+          lines,
+          record,
+          runDir,
+          runRoot,
+          task,
+          workspace,
+        }),
+      );
     } catch (error) {
       // One run that cannot be graded does not stop the others.
       record.state = 'harness-error';
       record.why =
         error instanceof Error ? error.message.slice(0, 1000) : String(error);
     }
-    harness.drop(base, workspace, path.join(runRoot, 'grade'));
     record.regradedAt = new Date().toISOString();
     writeJson(recordFile, record);
     log(
@@ -1377,16 +1326,30 @@ async function regrade(dir) {
 // Whatever ends this process, nothing it started outlives it.
 process.on('exit', stopChildren);
 
-async function main() {
-  // An interrupt stops every session and grading step this process started,
-  // in every mode.
+/**
+ * Makes an interrupt stop every session and grading step this process started,
+ * and clear its run folder, before it ends. The handlers stay: a second signal
+ * would otherwise end the process at once, and pnpm sends one with every
+ * Ctrl-C.
+ */
+export function stopOnSignals() {
   for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) {
-    process.once(signal, () => {
-      log(`${signal}: stopping everything this run started`);
+    process.on(signal, () => {
+      log(
+        `${signal}: stopping everything this run started and removing its packages`,
+      );
       stopChildren();
-      process.exit(130);
+      try {
+        clearNow();
+      } finally {
+        process.exit(130);
+      }
     });
   }
+}
+
+async function main() {
+  stopOnSignals();
   const options = parseOptions(process.argv.slice(2));
   if (options.help) {
     process.stdout.write(`${USAGE}\n`);

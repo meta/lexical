@@ -113,6 +113,7 @@ async function initializePlayground({
   shouldAllowHighlightingWithBrackets,
   selectionAlwaysOnDisplay,
   isShadowDOM,
+  listItemBlocks,
 }) {
   const appSettings = {};
   appSettings.isRichText = IS_RICH_TEXT;
@@ -149,6 +150,9 @@ async function initializePlayground({
     !!shouldAllowHighlightingWithBrackets;
 
   appSettings.selectionAlwaysOnDisplay = !!selectionAlwaysOnDisplay;
+  if (listItemBlocks) {
+    appSettings.listItemBlocks = true;
+  }
   // The playground app defaults `selectBlock` to true (see appSettings.ts),
   // but the e2e harness pins it to false unless a spec opts in (e.g.
   // SelectBlock.spec.mjs), so the rest of the suite keeps the legacy

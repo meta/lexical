@@ -245,9 +245,11 @@ a release.
 
 ### pnpm run ci-check
 
-Check flow, TypeScript, prettier and eslint for issues. A good command to run
-after committing (which will auto-fix most prettier issues) and before pushing
-a PR.
+Run Flow, TypeScript, Prettier and ESLint, validate changeset files, and check
+for removed or mismatched public exports. That last check compares with
+`upstream/main`, or `origin/main` if you have no `upstream` remote, so fetch it
+first.
+The [Changesets workflow](#changesets) checks coverage separately.
 
 ### pnpm run flow
 
@@ -657,24 +659,21 @@ from main in step 4).
 
 ### Changesets
 
-The Changesets workflow (`.github/workflows/changesets.yml`) reports a pull
-request that changes a published package's code without a changeset. It runs
-the checker from the pull request's base revision, so a pull request cannot
-loosen the rules it is checked by. Its `CHANGESET_COVERAGE` setting decides
-what happens:
+The Changesets workflow (`.github/workflows/changesets.yml`) runs the checker
+from the pull request's base revision. With `CHANGESET_COVERAGE: error`, the
+check fails if a pull request changes published code without a changeset
+naming each affected package. The job summary and annotation link to a
+prefilled changeset on the pull request's branch.
 
-- `warn` (the current setting): the missing changeset is written to the job
-  summary and as an annotation naming the file to add, with a link that opens
-  it prefilled on the pull request's branch; the check passes.
-- `error`: the check fails until a changeset is added or a maintainer adds
-  the `skip-changeset` label.
+If the change has no effect on users, a maintainer can add the
+`skip-changeset` label. Adding or removing the label reruns the check. The
+label skips only coverage: malformed files still fail `pnpm run ci-check`.
+The workflow skips release pull requests from this repository's
+`<version>__release` branches because they consume changesets. A branch in a
+fork with the same suffix is not exempt.
 
-It stays at `warn` until the `skip-changeset` label exists: contributors
-cannot skip the check themselves, so failing before then would block a
-drive-by contribution on a step only a maintainer can take. Once the label
-exists, flip it to `error`. Do not make the check required in branch
-protection until it has run cleanly for about a month. Malformed changeset
-files always fail `pnpm run ci-check`, whatever the setting.
+Do not make the check required in branch protection until it has run cleanly
+for about a month.
 
 When reviewing, add a `Verify:` paragraph to a fix's changeset if the fix
 changes observable output or behavior, so it is listed under "Behavior

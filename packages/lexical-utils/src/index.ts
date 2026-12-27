@@ -63,6 +63,7 @@ import {
   type CaretDirection,
   type EditorState,
   type ElementNode,
+  INTERNAL_$getHeadHolder,
   type Klass,
   type LexicalEditor,
   type LexicalNode,
@@ -898,7 +899,9 @@ export function $filter<T>(
 }
 
 /**
- * Applies the provided callback to each indentable block element in the Selection
+ * Applies the provided callback to each indentable block element in the Selection.
+ * For a head (the first child its holder declares, such as a list item's
+ * head paragraph) the callback is given the holder.
  *
  * @param indentOrOutdent callback for performing the indent or outdent action
  * on a given block element.
@@ -919,14 +922,17 @@ export function $handleIndentAndOutdent(
     if (alreadyHandled.has(key)) {
       continue;
     }
-    const parentBlock = $findMatchingParent(
+    const nearestBlock = $findMatchingParent(
       node,
       (parentNode): parentNode is ElementNode =>
         $isElementNode(parentNode) && !parentNode.isInline(),
     );
-    if (parentBlock === null) {
+    if (nearestBlock === null) {
       continue;
     }
+    // A head (a list item's head paragraph) stands for its holder: the item
+    // is indented.
+    const parentBlock = INTERNAL_$getHeadHolder(nearestBlock) || nearestBlock;
     const parentKey = parentBlock.getKey();
     if (parentBlock.canIndent() && !alreadyHandled.has(parentKey)) {
       alreadyHandled.add(parentKey);

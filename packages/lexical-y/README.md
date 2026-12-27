@@ -78,13 +78,14 @@ collab.markSynced();
 ## Install
 
 ```sh
-npm i --save-exact @lexical/y@nightly @lexical/extension@nightly \
-  @lexical/rich-text@nightly lexical@nightly @y/y@14.0.0-rc.31
+npm i --save-exact @lexical/y @lexical/extension @lexical/rich-text lexical \
+  @y/y@$(npm view @lexical/y peerDependencies.@y/y)
 ```
 
 `@y/y` is a peer dependency pinned to the one release candidate this package
-supports: install exactly that version, once. The peer dependency enforces
-the version (`@y/y` exposes none at run time); at run time `createYDoc`,
+supports: install exactly that version, once (the command above asks npm which
+one it is). The peer dependency enforces the version (`@y/y` exposes none at
+run time); at run time `createYDoc`,
 `YBinding` and the headless helpers throw a `YUnsupportedYjsError`
 (`data.supported` names the version) when the `@y/y` the app loaded lacks
 what the binding uses, or the document comes from a second copy. A release
@@ -94,10 +95,11 @@ declarations do not
 type-check on their own (an upstream issue): projects that run `tsc` need
 `skipLibCheck: true`.
 
-Until a Lexical release includes `@lexical/y`, npm's `latest` for it is a
-placeholder: install every Lexical package from the same nightly, in one
-command, as above; once a release includes it, install that release instead.
-Name the version of the `@y/*` packages you add too: the `latest` tags of
+Keep every Lexical package of your app on the same version: install them in
+one command, as above. For something that is not released yet, write
+`@nightly` after the name of every Lexical package in the command, the one
+inside `npm view` included. Name the version of the `@y/*` packages you add
+too: the `latest` tags of
 `@y/websocket` and `@y/protocols` are builds for the earlier `yjs@14.0.0-*`
 prereleases, so npm installs a second copy of Yjs next to `@y/y`. Use the
 release candidates that peer on `@y/y` (`@y/websocket@4.0.0-rc.2`,
@@ -187,8 +189,10 @@ change, never a range:
    version, and re-check each changed one in the code that uses it.
 3. Run the equivalence test (`Cursor.test.ts`, the binding's cursor against
    `Y.Node#applyDelta`), the catalog matrix (`src/__tests__/unit/matrix`)
-   and the long fuzz above, then update the version in the install
-   commands here and in the docs (`docs/collaboration/y.md`).
+   and the long fuzz above, then update the versions the text of
+   `docs/collaboration/y.md` names. The install commands here and there ask
+   npm for the `@y/y` version, so they need no change; `lib0` in the relay's
+   command moves when the release that needs it ships.
 
 ## Storage
 
@@ -204,6 +208,17 @@ class's data to be fully in its schema and NodeState, and no declared
 type records its kind on the root (`k:<type>`); a later client whose class
 derives another kind uses the recorded one when it can, and opens read only
 otherwise.
+
+A block that always holds blocks as a shadow root and declares a `head`
+(`$config`'s `head`, a line class such as `ParagraphNode`) is a `line` too:
+a head line, such as `BlockListItemNode`. Its head's inline content is the
+line's, and each block after the head is a line (or a `b:<type>` node) of the
+same sequence, right after it, that names its item: `owner` on the block is
+the item's name, `headId` on the item's marker, else that marker's Yjs id
+(`<client>:<clock>`). The first such block records
+`lexical-y-require:owned-lines-v1` and `lexical-y-owned-lines:<item type>` on
+the root. How a reader finds a block's
+item is part of the format (DECISIONS.md D149, D150).
 
 ## Wire format
 
@@ -229,7 +244,7 @@ only until its migration (see [layout 4](#wire-format-layout-4)).
 
 Layout 1 is frozen: these names are stored in documents and do not change.
 A change to any of them is a new layout version, which older clients open
-read only. Move records (#9449) need a later layout.
+read only.
 
 - **Root:** the top-level type `lexical-y` (or the `root` option). Root
   attributes: `lexical-y:<n>` = `true` for each layout version `n` the

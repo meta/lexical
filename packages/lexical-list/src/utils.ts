@@ -147,6 +147,20 @@ export function $isNestedListNode(
 }
 
 /**
+ * Whether `node` is a list item that holds a nested list and nothing else.
+ * One that holds something after that list ({@link $isNestedListNode} is true
+ * for it too) can't be joined with another or removed as an empty wrapper.
+ */
+export function $isOnlyNestedListNode(
+  node: LexicalNode | null | undefined,
+): node is Spread<
+  {getFirstChild(): ListNode; [NestedListNodeBrand]: never},
+  ListItemNode
+> {
+  return $isNestedListNode(node) && node.getChildrenSize() === 1;
+}
+
+/**
  * Traverses up the tree and returns the first ListItemNode found.
  * @param node - Node to start the search.
  * @returns The first ListItemNode found, or null if none exist.

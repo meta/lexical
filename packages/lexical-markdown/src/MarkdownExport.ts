@@ -7,6 +7,7 @@
  */
 
 import {$isAutoLinkNode, $isLinkNode} from '@lexical/link';
+import {$isListItemHead} from '@lexical/list';
 import {$sliceSelectedTextNodeContent} from '@lexical/selection';
 import {
   $getRoot,
@@ -145,6 +146,10 @@ function $exportBlocks(
   isNewlineDelimited: boolean,
 ): string {
   const output = [];
+  if (children.length > 0 && $isListItemHead(children[0])) {
+    // A list item's head is its line, which the list's transformer writes.
+    children = children.slice(1);
+  }
   for (let i = 0; i < children.length; i++) {
     const child = children[i];
     const result = $exportTopLevelElements(
@@ -190,6 +195,10 @@ function $exportBlocksForSelection(
   let previousExported: LexicalNode | null = null;
 
   for (const child of children) {
+    if ($isListItemHead(child)) {
+      // A list item's head is its line, which the list's transformer writes.
+      continue;
+    }
     const {shouldInclude, markdown} = $processNodeForSelection(
       child,
       selection,

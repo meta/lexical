@@ -98,7 +98,7 @@
     "lint:fix": "eslint ./ --fix",
     "prettier": "prettier --list-different .",
     "eval": "node scripts/evals/run.mjs",
-    "ci-check": "npm-run-all --parallel tsc tsc-test tsc-scripts tsc-extension tsc-website flow prettier lint check-changesets",
+    "ci-check": "npm-run-all --parallel tsc tsc-test tsc-scripts tsc-extension tsc-website flow prettier lint check-changesets check-public-exports",
     "prettier:fix": "prettier --write .",
     "prepare-ci": "pnpm run build-playground-dev",
     "prepare-ci-prod": "pnpm run build-playground-prod",
@@ -109,6 +109,7 @@
     "changelog:range": "node ./scripts/changesets/range.mjs",
     "changeset:new": "node ./scripts/changesets/new.mjs",
     "check-changesets": "node ./scripts/changesets/check.mjs",
+    "check-public-exports": "node ./scripts/changesets/check-public-exports.mjs",
     "increment-version": "node ./scripts/npm/increment-version.mjs",
     "update-changelog": "node ./scripts/changesets/release.mjs",
     "release-notes": "node ./scripts/changesets/release-notes.mjs",
@@ -219,7 +220,7 @@
     "y-websocket": "^2.1.0"
   },
   "dependencies": {
-    "semver": "^7.7.4",
+    "semver": "^7.8.6",
     "yjs": "^13.6.31"
   },
   "browserslist": [

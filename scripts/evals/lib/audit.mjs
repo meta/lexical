@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import {givenAndRealPaths, isInside} from './workspace.mjs';
+import {givenAndRealPaths, isInside, TEMP_ROOTS} from './workspace.mjs';
 
 /**
  * A path with its links resolved, through its nearest folder that exists:
@@ -1120,7 +1120,7 @@ export function auditTranscript(lines, given) {
     home,
     tmp = path.join(home, '..', 'tmp'),
     localBins = new Set(),
-    tempRoots = givenAndRealPaths([os.tmpdir(), '/tmp']),
+    tempRoots = givenAndRealPaths(TEMP_ROOTS),
     privateRoots = [],
     privateVariables = [],
     exists = pathExists,

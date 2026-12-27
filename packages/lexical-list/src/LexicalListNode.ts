@@ -11,6 +11,7 @@ import {
   $getDocument,
   $getEditor,
   $isElementNode,
+  $isParagraphNode,
   $setDirectionFromDOM,
   addClassNamesToElement,
   aliasedValue,
@@ -41,6 +42,7 @@ import {
 } from 'lexical';
 
 import {$createListItemNode, $isListItemNode} from '.';
+import {$isBlockListItemNode} from './blockListItem';
 import {
   mergeNestedListsAtSeam,
   mergeNextSiblingListIfSameType,
@@ -48,6 +50,10 @@ import {
 } from './formatList';
 import {GENERATED_LIST} from './LexicalListGeneratedJSON';
 import {$adoptTaskListItem, ListItemNode} from './LexicalListItemNode';
+import {
+  $normalizeImportedListItems,
+  getListItemCheckedFromDOM,
+} from './listItemImport';
 import {$getListDepth} from './utils';
 
 function $structureMerges(list: ListNode): boolean {
@@ -264,9 +270,7 @@ export class ListNode extends ElementNode {
    * (`NodeStructureExtension`), which `lexical` implements and so cannot
    * import list code, on this list once it has merged the next one into it
    * (`last` was this list's last item, `first` the other's first): joins
-   * nested lists at the seam, as mergeLists does, but only items whose only
-   * child is the nested list, so that nothing else in them is removed or
-   * moved.
+   * nested lists at the seam, as mergeLists does.
    */
   INTERNAL_$afterStructureMerge(
     last: LexicalNode | null,
@@ -315,7 +319,18 @@ export class ListNode extends ElementNode {
           listItemNodesToInsert = [...nodesToInsert];
         }
         const listItem = this.createListItemNode();
-        if ($isElementNode(node) && !($isListNode(node) || node.isInline())) {
+        if (
+          $isBlockListItemNode(listItem) &&
+          $isParagraphNode(node) &&
+          !node.isShadowRoot()
+        ) {
+          // An item that holds blocks takes a paragraph as its head, keeping
+          // its key.
+          listItem.append(node);
+        } else if (
+          $isElementNode(node) &&
+          !($isListNode(node) || node.isInline())
+        ) {
           // A block can't stay a block inside a list item, so it is unwrapped
           // into its own children — the same conversion $createListOrMerge and
           // ListItemNode.append already perform. Stringifying it with
@@ -406,37 +421,6 @@ function $setListThemeClassNames(
   }
 }
 
-/*
- * This function normalizes the children of a ListNode after the conversion from HTML,
- * ensuring that they are all ListItemNodes and contain either a single nested ListNode
- * or some other inline content.
- */
-function $normalizeChildren(
-  nodes: LexicalNode[],
-  listNode: ListNode,
-): ListItemNode[] {
-  const $createWrapperItem = listNode.createListItemNode.bind(listNode);
-
-  const normalizedListItems: ListItemNode[] = [];
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    if ($isListItemNode(node)) {
-      normalizedListItems.push(node);
-      const children = node.getChildren();
-      if (children.length > 1) {
-        children.forEach(child => {
-          if ($isListNode(child)) {
-            normalizedListItems.push($createWrapperItem().append(child));
-          }
-        });
-      }
-    } else {
-      normalizedListItems.push($createWrapperItem().append(node));
-    }
-  }
-  return normalizedListItems;
-}
-
 function isDomChecklist(domNode: HTMLElement) {
   if (
     domNode.getAttribute('__lexicallisttype') === 'check' ||
@@ -449,7 +433,10 @@ function isDomChecklist(domNode: HTMLElement) {
   }
   // if children are checklist items, the node is a checklist ul. Applicable for googledoc checklist pasting.
   for (const child of domNode.childNodes) {
-    if (isHTMLElement(child) && child.hasAttribute('aria-checked')) {
+    if (
+      isHTMLElement(child) &&
+      getListItemCheckedFromDOM(child) !== undefined
+    ) {
       return true;
     }
   }
@@ -474,7 +461,7 @@ function $convertListNode(
   }
   $setDirectionFromDOM(node, domNode);
   return {
-    after: children => $normalizeChildren(children, node),
+    after: children => $normalizeImportedListItems(children, node),
     node,
   };
 }

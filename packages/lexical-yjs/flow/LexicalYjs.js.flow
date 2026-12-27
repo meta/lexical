@@ -167,6 +167,8 @@ declare class CollabV2Mapping {
   delete(sharedType: SharedType): void;
   deleteNode(nodeKey: NodeKey): void;
   has(sharedType: SharedType): boolean;
+  setFlat(key: NodeKey, flat: boolean): void;
+  isFlat(key: NodeKey): boolean;
   clear(): void;
 }
 
@@ -451,6 +453,22 @@ declare export function createBindingV2__EXPERIMENTAL(
   docMap: Map<string, Doc>,
   options?: CreateBindingV2Options__EXPERIMENTAL,
 ): BindingV2;
+
+declare export function allowListItemBlocks__EXPERIMENTAL(
+  root: XmlText | XmlElement,
+): void;
+
+declare export function areListItemBlocksAllowed__EXPERIMENTAL(
+  root: XmlText | XmlElement,
+): boolean;
+
+declare export function destroyBinding__EXPERIMENTAL(
+  binding: BaseBinding,
+): void;
+
+declare export function registerBinding__EXPERIMENTAL(
+  binding: BaseBinding,
+): void;
 
 declare export function createUndoManager(
   binding: BaseBinding,

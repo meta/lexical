@@ -31,6 +31,17 @@ It can also be used for initializing editor's state from markdown string. Here's
 </LexicalComposer>
 ```
 
+### List items that hold blocks
+
+In an editor with `ListItemBlocksExtension` (`@lexical/list`), where a list
+item holds its text in a head paragraph and blocks after it, export writes an
+item's blocks under it, indented to where its content starts, as CommonMark
+nests blocks in a list item: a code block right under the item's line, any
+other block after a blank line. Import reads a line indented under an item
+back into it (a paragraph right under the item's text continues it, after a
+blank line it is a paragraph of its own). A block under an item after its
+sublist goes in an item after the sublist, and is written back there.
+
 ## Shortcuts
 Can use `<MarkdownShortcutPlugin>` if using React
 ```jsx

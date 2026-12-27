@@ -21,6 +21,7 @@ import {$createLinkNode} from '@lexical/link';
 import {
   $createListItemNode,
   $createListNode,
+  $isListItemNode,
   type ListItemNode,
   type ListNode,
 } from '@lexical/list';
@@ -30,6 +31,7 @@ import {
   $createTableNode,
   $createTableRowNode,
 } from '@lexical/table';
+import {$findMatchingParent} from '@lexical/utils';
 import {
   $create,
   $createParagraphNode,
@@ -54,6 +56,7 @@ import {
 import {describe, expect, onTestFinished, test} from 'vitest';
 
 import {freshReader, NODES, type Peer, setup} from '../../utils/harness';
+import {BLOCK_ITEM_NODES} from '../../utils/listItemBlocks';
 
 class Box extends ElementNode {
   $config() {
@@ -126,6 +129,24 @@ type Fixture =
 
 const $hook = () => $create(Hook).setTextContent('abc');
 
+/**
+ * Whether the editors' list items hold blocks (BlockListItemNode, D149): the
+ * list fixtures run with both (see the matrix below).
+ */
+let blocks = false;
+
+/** A list item holding `content`: inline, or (blocks) in its head. */
+const $li = (...content: LexicalNode[]) =>
+  blocks
+    ? $createListItemNode().splice(0, 0, [
+        $createParagraphNode().append(...content),
+      ])
+    : $createListItemNode().append(...content);
+
+/** The line of item `item`: the item, or (blocks) its head. */
+const $lineOf = (item: ElementNode): ElementNode =>
+  blocks ? (item.getFirstChildOrThrow() as ElementNode) : item;
+
 const FIXTURES: Record<Fixture, () => void> = {
   'box-between': () =>
     $getRoot().append(
@@ -144,22 +165,18 @@ const FIXTURES: Record<Fixture, () => void> = {
   'list-box': () =>
     $getRoot().append(
       $createListNode('number').append(
-        $createListItemNode().append($create(Box).append($hook())),
-        $createListItemNode().append($createTextNode('tail')),
+        $li($create(Box).append($hook())),
+        $li($createTextNode('tail')),
       ),
       $createParagraphNode().append($createTextNode('after')),
-      $createListNode('number', 7).append(
-        $createListItemNode().append($createTextNode('other')),
-      ),
+      $createListNode('number', 7).append($li($createTextNode('other'))),
     ),
   'nested-list-box': () =>
     $getRoot().append(
       $createListNode('number').append(
-        $createListItemNode().append($createTextNode('top')),
+        $li($createTextNode('top')),
         $createListItemNode().append(
-          $createListNode('number').append(
-            $createListItemNode().append($create(Box).append($hook())),
-          ),
+          $createListNode('number').append($li($create(Box).append($hook()))),
         ),
       ),
       $createParagraphNode().append($createTextNode('after')),
@@ -200,7 +217,7 @@ const $composed = (): Hook =>
 
 const $firstList = () => $getRoot().getFirstChildOrThrow() as ListNode;
 const $item = () =>
-  $composed().getParentOrThrow().getParentOrThrow() as ListItemNode;
+  $findMatchingParent($composed(), $isListItemNode) as ListItemNode;
 const $host = () => $getRoot().getFirstChildOrThrow() as Host;
 const $table = () => $getRoot().getFirstChildOrThrow() as ElementNode;
 const $row1 = () => $table().getFirstChildOrThrow() as ElementNode;
@@ -329,7 +346,7 @@ const OPS: [string, Fixture, () => void, Outcome][] = [
     'list-box',
     () => {
       const box = $composed().getParentOrThrow();
-      $item().insertAfter($createListItemNode().append(box));
+      $item().insertAfter($li(box));
     },
     'written',
   ],
@@ -338,7 +355,7 @@ const OPS: [string, Fixture, () => void, Outcome][] = [
     'list-box',
     () => {
       const box = $composed().getParentOrThrow();
-      ($item().getNextSibling() as ListItemNode).append(box);
+      $lineOf($item().getNextSibling() as ListItemNode).append(box);
     },
     'refused',
   ],
@@ -376,9 +393,7 @@ const OPS: [string, Fixture, () => void, Outcome][] = [
       const text = $composed().getTextContent();
       $item().remove();
       ($getRoot().getLastChildOrThrow() as ListNode).append(
-        $createListItemNode().append(
-          $create(Box).append($createTextNode(text)),
-        ),
+        $li($create(Box).append($createTextNode(text))),
       );
     },
     'refused',
@@ -522,105 +537,113 @@ const allText = (p: Peer) =>
 
 describe('structural operations under a composer hold', () => {
   for (const [name, fixture, $op, outcome] of OPS) {
-    for (const mode of ['local', 'read-edit'] as const) {
-      if (mode === 'read-edit' && LOCAL_ONLY.has(name)) {
-        continue;
-      }
-      for (const gc of [false, true]) {
-        for (const ids of [
-          [1, 2, 3],
-          [3, 2, 1],
-        ]) {
-          test(`${name}: ${outcome} (${mode}, gc ${gc ? 'on' : 'off'}, ids ${ids})`, async () => {
-            const t = await setup(FIXTURES[fixture], {
-              gc,
-              ids,
-              nodes: [...NODES, Box, Chip, Host, Hook],
-            });
-            const {a, b, c} = t;
-            const dom = document.createElement('div');
-            dom.contentEditable = 'true';
-            document.body.append(dom);
-            a.editor.setRootElement(dom);
-            dom.focus();
-            onTestFinished(() => {
-              a.editor.setRootElement(null);
-              dom.remove();
-              t.peers.forEach(p => p.stop());
-            });
-            a.warnings.length = 0;
-            a.update(() => {
-              const n = $composed();
-              n.select(1, 1);
-              $setCompositionKey(n.getKey());
-            });
-            await t.sync();
-            b.update(() => {
-              $composed().spliceText(1, 0, 'R');
-              $setSelection(null);
-            });
-            await t.sync();
-            expect(allText(a)).not.toContain('R');
-            // A's local updates that write content (derived element fields
-            // aside).
-            let content = 0;
-            const count = (
-              _u: Uint8Array,
-              _o: unknown,
-              _d: unknown,
-              tr: {local: boolean; changed: Map<unknown, Set<string | null>>},
-            ) => {
-              if (!tr.local) {
-                return;
-              }
-              const keys = [...tr.changed.values()].flatMap(set => [...set]);
-              if (
-                keys.length === 0 ||
-                !keys.every(k => k === 'p:textFormat' || k === 'p:textStyle')
-              ) {
-                content++;
-              }
-            };
-            a.doc.on('update', count);
-            if (mode === 'local') {
-              a.update($op);
-            } else {
-              reactions.set(a.editor, $op);
-              c.update(() => {
-                const after = $getRoot()
-                  .getAllTextNodes()
-                  .find(n => n.getTextContent() === 'after')!;
-                after.spliceText(5, 0, '!');
+    for (const withBlocks of fixture.includes('list') ? [false, true] : [false])
+      for (const mode of ['local', 'read-edit'] as const) {
+        if (mode === 'read-edit' && LOCAL_ONLY.has(name)) {
+          continue;
+        }
+        for (const gc of [false, true]) {
+          for (const ids of [
+            [1, 2, 3],
+            [3, 2, 1],
+          ]) {
+            test(`${name}: ${outcome} (${mode}, gc ${gc ? 'on' : 'off'}, ids ${ids})${withBlocks ? ', items that hold blocks' : ''}`, async () => {
+              blocks = withBlocks;
+              const t = await setup(FIXTURES[fixture], {
+                gc,
+                ids,
+                nodes: [
+                  ...(blocks ? BLOCK_ITEM_NODES : NODES),
+                  Box,
+                  Chip,
+                  Host,
+                  Hook,
+                ],
+              });
+              const {a, b, c} = t;
+              const dom = document.createElement('div');
+              dom.contentEditable = 'true';
+              document.body.append(dom);
+              a.editor.setRootElement(dom);
+              dom.focus();
+              onTestFinished(() => {
+                a.editor.setRootElement(null);
+                dom.remove();
+                t.peers.forEach(p => p.stop());
+              });
+              a.warnings.length = 0;
+              a.update(() => {
+                const n = $composed();
+                n.select(1, 1);
+                $setCompositionKey(n.getKey());
+              });
+              await t.sync();
+              b.update(() => {
+                $composed().spliceText(1, 0, 'R');
                 $setSelection(null);
               });
-            }
-            await t.sync();
-            a.doc.off('update', count);
-            if (outcome === 'refused') {
-              expect(a.warnings).toHaveLength(1);
-              expect(a.warnings[0]).toMatch(
-                /would delete or leave behind text a collaborator wrote/,
-              );
-              expect(content).toBe(0);
-              a.warnings.length = 0;
-            } else {
+              await t.sync();
+              expect(allText(a)).not.toContain('R');
+              // A's local updates that write content (derived element fields
+              // aside).
+              let content = 0;
+              const count = (
+                _u: Uint8Array,
+                _o: unknown,
+                _d: unknown,
+                tr: {local: boolean; changed: Map<unknown, Set<string | null>>},
+              ) => {
+                if (!tr.local) {
+                  return;
+                }
+                const keys = [...tr.changed.values()].flatMap(set => [...set]);
+                if (
+                  keys.length === 0 ||
+                  !keys.every(k => k === 'p:textFormat' || k === 'p:textStyle')
+                ) {
+                  content++;
+                }
+              };
+              a.doc.on('update', count);
+              if (mode === 'local') {
+                a.update($op);
+              } else {
+                reactions.set(a.editor, $op);
+                c.update(() => {
+                  const after = $getRoot()
+                    .getAllTextNodes()
+                    .find(n => n.getTextContent() === 'after')!;
+                  after.spliceText(5, 0, '!');
+                  $setSelection(null);
+                });
+              }
+              await t.sync();
+              a.doc.off('update', count);
+              if (outcome === 'refused') {
+                expect(a.warnings).toHaveLength(1);
+                expect(a.warnings[0]).toMatch(
+                  /would delete or leave behind text a collaborator wrote/,
+                );
+                expect(content).toBe(0);
+                a.warnings.length = 0;
+              } else {
+                expect(a.warnings).toEqual([]);
+              }
+              a.update(() => $setCompositionKey(null));
+              await t.sync();
+              const fresh = await freshReader(a);
+              onTestFinished(() => fresh.stop());
+              const text = allText(fresh);
+              expect(text.split('R')).toHaveLength(2);
+              for (const p of t.peers) {
+                expect(allText(p)).toBe(text);
+                expect(shape(p)).toBe(shape(fresh));
+              }
               expect(a.warnings).toEqual([]);
-            }
-            a.update(() => $setCompositionKey(null));
-            await t.sync();
-            const fresh = await freshReader(a);
-            onTestFinished(() => fresh.stop());
-            const text = allText(fresh);
-            expect(text.split('R')).toHaveLength(2);
-            for (const p of t.peers) {
-              expect(allText(p)).toBe(text);
-              expect(shape(p)).toBe(shape(fresh));
-            }
-            expect(a.warnings).toEqual([]);
-          });
+            });
+          }
         }
       }
-    }
   }
 });
 

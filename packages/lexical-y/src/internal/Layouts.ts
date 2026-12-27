@@ -190,8 +190,19 @@ export interface YRequirements {
   }[];
 }
 
-/** The features this release supports (none yet). */
-export const SUPPORTED_FEATURES: ReadonlySet<string> = new Set();
+/** An incompatible line projection, not a change to the app's schema. */
+export const OWNED_LINES = 'owned-lines-v1';
+/** REQUIRE_PREFIX + OWNED_LINES, whole: bundlers keep an unused concatenation. */
+export const OWNED_LINES_KEY = 'lexical-y-require:owned-lines-v1';
+export const SUPPORTED_FEATURES: ReadonlySet<string> = /* @__PURE__ */ new Set([
+  OWNED_LINES,
+]);
+/**
+ * `lexical-y-owned-lines:<type>` = true: items of `<type>` hold blocks that
+ * name them. Beside OWNED_LINES_KEY, since a release that supports the
+ * feature can still have an editor whose items of that type hold none.
+ */
+export const OWNED_LINES_TYPE_PREFIX = 'lexical-y-owned-lines:';
 
 /**
  * The feature requirements `root` records (`lexical-y-require:<feature> =
@@ -240,7 +251,8 @@ export function isGateKey(key: string): boolean {
   return (
     key.startsWith(LAYOUT_PREFIX) ||
     key === EPOCH_KEY ||
-    key.startsWith(REQUIRE_PREFIX)
+    key.startsWith(REQUIRE_PREFIX) ||
+    key.startsWith(OWNED_LINES_TYPE_PREFIX)
   );
 }
 

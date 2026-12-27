@@ -6,10 +6,15 @@
  *
  */
 
-import type {Provider} from '@lexical/yjs';
-
+import {
+  allowListItemBlocks__EXPERIMENTAL,
+  areListItemBlocksAllowed__EXPERIMENTAL,
+  type Provider,
+} from '@lexical/yjs';
 import {WebsocketProvider} from 'y-websocket';
-import {Doc} from 'yjs';
+import {Doc, XmlElement, XmlText} from 'yjs';
+
+import {INITIAL_SETTINGS} from './appSettings';
 
 const url = new URL(window.location.href);
 const params = new URLSearchParams(url.search);
@@ -57,8 +62,7 @@ export function createWebsocketProvider(
 }
 
 export function createWebsocketProviderWithDoc(id: string, doc: Doc): Provider {
-  // @ts-expect-error
-  return new WebsocketProvider(
+  const provider = new WebsocketProvider(
     WEBSOCKET_ENDPOINT,
     WEBSOCKET_SLUG + '/' + WEBSOCKET_ID + '/' + id,
     doc,
@@ -66,4 +70,40 @@ export function createWebsocketProviderWithDoc(id: string, doc: Doc): Provider {
       connect: false,
     },
   );
+  if (INITIAL_SETTINGS.listItemBlocks) {
+    // Every playground client that opens this document with the
+    // `listItemBlocks` setting registers ListItemBlocksExtension: mark the
+    // document so that their list items store their blocks (see
+    // allowListItemBlocks__EXPERIMENTAL), for collab v1 and v2 alike.
+    // An empty document is marked once it has content, after the client that
+    // bootstraps it wrote its first paragraph, so the mark is no write a
+    // binding reads as the document's first content.
+    provider.on('sync', (isSynced: boolean) => {
+      if (!isSynced) {
+        return;
+      }
+      const root = INITIAL_SETTINGS.useCollabV2
+        ? doc.get('root-v2', XmlElement)
+        : doc.get('root', XmlText);
+      const mark = () => {
+        if (root.length === 0) {
+          return false;
+        }
+        if (!areListItemBlocksAllowed__EXPERIMENTAL(root)) {
+          allowListItemBlocks__EXPERIMENTAL(root);
+        }
+        return true;
+      };
+      if (!mark()) {
+        const onChange = () => {
+          if (mark()) {
+            root.unobserve(onChange);
+          }
+        };
+        root.observe(onChange);
+      }
+    });
+  }
+  // @ts-expect-error
+  return provider;
 }

@@ -38,6 +38,7 @@ import {
   $createListNode,
   CheckListExtension,
   ListExtension,
+  ListItemBlocksExtension,
 } from '@lexical/list';
 import {PlainTextExtension} from '@lexical/plain-text';
 import {LexicalCollaboration} from '@lexical/react/LexicalCollaborationContext';
@@ -65,7 +66,7 @@ import {
 import {type JSX, type ReactNode, Suspense, use, useMemo} from 'react';
 import {Doc} from 'yjs';
 
-import {isDevPlayground} from './appSettings';
+import {INITIAL_SETTINGS, isDevPlayground} from './appSettings';
 import {
   createWebsocketProvider,
   createWebsocketProviderWithDoc,
@@ -328,6 +329,8 @@ interface DynamicSettings {
   isCollab: boolean;
   emptyEditor: boolean;
   isRichText: boolean;
+  /** List items that hold blocks (`ListItemBlocksExtension`). */
+  listItemBlocks?: boolean;
   /**
    * Collab Y (`@lexical/y`): its YCollabExtension (added by
    * `collaborationY.tsx`) provides undo, so HistoryExtension is left out.
@@ -336,7 +339,13 @@ interface DynamicSettings {
 }
 
 function buildExtensionFromSettings(settings: DynamicSettings) {
-  const {isCollab, emptyEditor, isRichText, isCollabY = false} = settings;
+  const {
+    isCollab,
+    emptyEditor,
+    isRichText,
+    isCollabY = false,
+    listItemBlocks = false,
+  } = settings;
   return defineExtension({
     // Collab v1/v2 bootstrap an empty document from the plugin. Collab Y's
     // binding writes the editor's initial state (an empty paragraph) into an
@@ -354,6 +363,7 @@ function buildExtensionFromSettings(settings: DynamicSettings) {
         ? []
         : [configExtension(HistoryExtension, {disabled: isCollab})]),
       isRichText ? PlaygroundRichTextExtension : PlainTextExtension,
+      ...(isRichText && listItemBlocks ? [ListItemBlocksExtension] : []),
     ],
     name: '@lexical/playground/dynamic-config',
     // Apply INITIAL_SETTINGS to the extension config signals synchronously as
@@ -373,6 +383,7 @@ function App(): JSX.Element {
       emptyEditor,
       isRichText,
       isShadowDOM,
+      listItemBlocks,
       measureTypingPerf,
     },
   } = useSettings();
@@ -383,8 +394,14 @@ function App(): JSX.Element {
   // reactively in Editor.tsx via useSyncExtensionSignal, so they must NOT
   // appear here or they would rebuild the whole editor on every change.
   const app = useMemo(
-    () => buildExtensionFromSettings({emptyEditor, isCollab, isRichText}),
-    [emptyEditor, isCollab, isRichText],
+    () =>
+      buildExtensionFromSettings({
+        emptyEditor,
+        isCollab,
+        isRichText,
+        listItemBlocks,
+      }),
+    [emptyEditor, isCollab, isRichText, listItemBlocks],
   );
 
   const shell = (
@@ -471,6 +488,7 @@ function CollabY({
         isCollab: true,
         isCollabY: true,
         isRichText: true,
+        listItemBlocks: INITIAL_SETTINGS.listItemBlocks,
       }),
     prepared,
   );

@@ -7,7 +7,6 @@
  */
 
 import type {Binding} from '.';
-import type {AbstractType, Map as YMap, XmlElement, XmlText} from 'yjs';
 
 import invariant from '@lexical/internal/invariant';
 import {
@@ -16,16 +15,36 @@ import {
   $getNodeByKeyOrThrow,
   $isDecoratorNode,
   $isElementNode,
+  $isLineBreakNode,
   $isTextNode,
   $removeFromParent,
   type ElementNode,
   type NodeKey,
   type NodeMap,
+  TextNode,
 } from 'lexical';
+import {
+  type AbstractType,
+  Map as YMap,
+  type XmlElement,
+  type XmlText,
+} from 'yjs';
 
 import {CollabDecoratorNode} from './CollabDecoratorNode';
 import {CollabLineBreakNode} from './CollabLineBreakNode';
 import {CollabTextNode} from './CollabTextNode';
+import {
+  $isHeadTypeNode,
+  $isPlainLine,
+  $mirrorHolderTextFormat,
+  areListItemBlocksAllowed__EXPERIMENTAL,
+  getHeadRule,
+  getSharedChildType,
+  type HeadRule,
+  isInlineType,
+  isUnlessOnlyType,
+} from './HeadHolder';
+import {unregisterListItemBlocksGate} from './HeadHolderGate';
 import {
   $createCollabNodeFromLexicalNode,
   $destroySlotsShared,
@@ -41,6 +60,55 @@ import {
 } from './Utils';
 
 type IntentionallyMarkedAsDirtyElement = boolean;
+
+/**
+ * The origin of the transaction that gives dangling text in a head holder a
+ * text node (see syncFlatChildrenFromYjs): not a binding, so that no undo
+ * manager captures it.
+ */
+const DANGLING_TEXT_ORIGIN = {name: '@lexical/yjs/dangling-text'};
+
+type AnyCollabNode =
+  | CollabElementNode
+  | CollabTextNode
+  | CollabDecoratorNode
+  | CollabLineBreakNode;
+
+/**
+ * Write a collab node's content at `offset` of `xmlText`: an embed for an
+ * element, decorator or line break, an embed and its text for a text node,
+ * and the children's content for a flat line (see `HeadHolder.ts`).
+ */
+function insertCollabContent(
+  xmlText: XmlText,
+  offset: number,
+  collabNode: AnyCollabNode,
+): void {
+  if (collabNode instanceof CollabElementNode) {
+    if (collabNode._flat) {
+      collabNode._flatPending = false;
+      let childOffset = offset;
+      for (const child of collabNode._children) {
+        insertCollabContent(xmlText, childOffset, child);
+        childOffset += child.getSize();
+      }
+    } else {
+      xmlText.insertEmbed(offset, collabNode._xmlText);
+    }
+  } else if (collabNode instanceof CollabTextNode) {
+    const map = collabNode._map;
+
+    if (map.parent === null) {
+      xmlText.insertEmbed(offset, map);
+    }
+
+    xmlText.insert(offset + 1, collabNode._text);
+  } else if (collabNode instanceof CollabLineBreakNode) {
+    xmlText.insertEmbed(offset, collabNode._map);
+  } else if (collabNode instanceof CollabDecoratorNode) {
+    xmlText.insertEmbed(offset, collabNode._xmlElem);
+  }
+}
 
 // Keep all siblings that were not detached during this update, then maximize
 // the number of other keys that retain their relative order. Final child lists
@@ -132,6 +200,21 @@ export class CollabElementNode {
   // Normally an element's parent is another element, but a slot-value element
   // hosted by a decorator has that decorator as its parent.
   _parent: null | CollabElementNode | CollabDecoratorNode;
+  /**
+   * A flat line (see `HeadHolder.ts`): a paragraph of a head holder whose
+   * content is stored in the holder's `_xmlText` (its own `_xmlText`), from
+   * its offset there, with no shared type of its own.
+   */
+  _flat: boolean;
+  /** A flat line built but not yet written into its holder. */
+  _flatPending: boolean;
+  /**
+   * The children keys the next syncChildrenFromLexical diffs against, when
+   * the collab children were already updated to match the editor (a line
+   * joined in place, see $joinLinesInPlace), instead of the previous
+   * editor state's.
+   */
+  _prevChildrenOverride: null | NodeKey[];
 
   constructor(
     xmlText: XmlText,
@@ -143,6 +226,9 @@ export class CollabElementNode {
     this._xmlText = xmlText;
     this._type = type;
     this._parent = parent;
+    this._flat = false;
+    this._flatPending = false;
+    this._prevChildrenOverride = null;
   }
 
   getPrevNode(nodeMap: null | NodeMap): null | ElementNode {
@@ -176,7 +262,34 @@ export class CollabElementNode {
   }
 
   getSize(): number {
+    if (this._flat) {
+      let size = 0;
+      for (const child of this._children) {
+        size += child.getSize();
+      }
+      return size;
+    }
     return 1;
+  }
+
+  /** The head this element's class declares, if it is a head holder. */
+  getHeadRule(binding: Binding): HeadRule | null {
+    return this._flat ? null : getHeadRule(binding, this._type);
+  }
+
+  /** The offset in `_xmlText` where this element's own content starts. */
+  getContentOffset(): number {
+    return this._flat ? this.getOffset() : 0;
+  }
+
+  /** The offset in `_xmlText` of this element's `index`-th child. */
+  getChildIndexOffset(index: number): number {
+    let offset = this.getContentOffset();
+    const children = this._children;
+    for (let i = 0; i < index && i < children.length; i++) {
+      offset += children[i].getSize();
+    }
+    return offset;
   }
 
   getOffset(): number {
@@ -196,12 +309,26 @@ export class CollabElementNode {
     binding: Binding,
     keysChanged: null | Set<string>,
   ): void {
+    if (this._flat) {
+      // A flat line stores no fields: its shared type is its holder's.
+      return;
+    }
     const lexicalNode = this.getNode();
     if (lexicalNode === null) {
       // Concurrently removed from Lexical; nothing to sync.
       return;
     }
     $syncPropertiesFromYjs(binding, this._xmlText, lexicalNode, keysChanged);
+    const first = this._children[0];
+    if (
+      this.getHeadRule(binding) !== null &&
+      first instanceof CollabElementNode &&
+      first._flat
+    ) {
+      // A flat head takes its holder's text format and style, which are
+      // stored on the holder only (a remote change runs no transform).
+      $mirrorHolderTextFormat(lexicalNode, first.getNode());
+    }
   }
 
   applyChildrenYjsDelta(
@@ -215,6 +342,10 @@ export class CollabElementNode {
       };
     }[],
   ): void {
+    if (this.getHeadRule(binding) !== null) {
+      this.syncFlatChildrenFromYjs(binding);
+      return;
+    }
     const children = this._children;
     let currIndex = 0;
     let pendingSplitText = null;
@@ -350,6 +481,120 @@ export class CollabElementNode {
     }
   }
 
+  /**
+   * Rebuild the children of a head holder from its `_xmlText` (see
+   * `HeadHolder.ts`): its blocks, and a flat line for its head and for each
+   * run of inline content after a block. Collab nodes are kept through the
+   * shared types they are cached on, and flat lines in order, so the Lexical
+   * nodes they map to are kept too.
+   */
+  syncFlatChildrenFromYjs(binding: Binding): void {
+    const rule = this.getHeadRule(binding);
+    invariant(rule !== null, 'syncFlatChildrenFromYjs: expected a head holder');
+    const xmlText = this._xmlText;
+    const delta = xmlText.toDelta() as {
+      insert?: string | XmlText | YMap<unknown> | XmlElement;
+    }[];
+    const entries: {inline: boolean; node: AnyCollabNode; type: string}[] = [];
+    const dangling: [number, number][] = [];
+    let offset = 0;
+    for (const op of delta) {
+      const insert = op.insert;
+      if (typeof insert === 'string') {
+        const last = entries[entries.length - 1];
+        if (last !== undefined && last.node instanceof CollabTextNode) {
+          last.node._text += insert;
+        } else {
+          // Text without a text node before it, as applyChildrenYjsDelta
+          // finds after a merge removed that node: removed, as it is there.
+          dangling.push([offset, insert.length]);
+        }
+        offset += insert.length;
+      } else if (insert != null) {
+        offset += 1;
+        const type = getSharedChildType(insert);
+        if (type === undefined) {
+          continue;
+        }
+        const node = $getOrInitCollabNodeFromSharedType(binding, insert, this);
+        if (node instanceof CollabTextNode) {
+          node._text = '';
+        }
+        entries.push({inline: isInlineType(binding, type), node, type});
+      }
+    }
+    if (dangling.length > 0 && xmlText.doc !== null) {
+      // Text with no text node before it: in a head holder, text typed at
+      // the end of a line that a peer's new block was ordered before
+      // concurrently. It is kept: a text node is inserted before it (it then
+      // reads as a line after the block), in a transaction no undo manager
+      // tracks. Every reader may do it; a second text node left empty is
+      // removed by the normalization of empty text nodes.
+      xmlText.doc.transact(() => {
+        for (let i = dangling.length - 1; i >= 0; i--) {
+          const map = new YMap();
+          map.set('__type', TextNode.getType());
+          xmlText.insertEmbed(dangling[i][0], map);
+        }
+      }, DANGLING_TEXT_ORIGIN);
+      this.syncFlatChildrenFromYjs(binding);
+      return;
+    }
+
+    const prevFlats = this._children.filter(
+      (child): child is CollabElementNode =>
+        child instanceof CollabElementNode && child._flat,
+    );
+    let usedFlats = 0;
+    const takeFlat = (): CollabElementNode => {
+      const flat =
+        usedFlats < prevFlats.length
+          ? prevFlats[usedFlats]
+          : $createFlatCollabElementNode(this, rule.headType);
+      usedFlats++;
+      flat._children = [];
+      flat._parent = this;
+      return flat;
+    };
+    const children: AnyCollabNode[] = [];
+    let i = 0;
+    const takeRun = () => {
+      const flat = takeFlat();
+      while (i < entries.length && entries[i].inline) {
+        const node = entries[i++].node;
+        node._parent = flat;
+        flat._children.push(node);
+      }
+      children.push(flat);
+    };
+    const first = entries[0];
+    const hasHead =
+      first !== undefined &&
+      !first.inline &&
+      (first.type === rule.headType ||
+        (entries.length === 1 && isUnlessOnlyType(binding, rule, first.type)));
+    if (!hasHead) {
+      // The inline content before the first block (possibly none) is the
+      // head.
+      takeRun();
+    }
+    while (i < entries.length) {
+      if (entries[i].inline) {
+        takeRun();
+      } else {
+        const node = entries[i++].node;
+        node._parent = this;
+        children.push(node);
+      }
+    }
+    for (let f = usedFlats; f < prevFlats.length; f++) {
+      // A dropped line's children went to other lines: destroying it later
+      // (when its paragraph is removed) must not destroy them.
+      prevFlats[f]._children = [];
+    }
+    this._children = children;
+  }
+
   syncChildrenFromYjs(binding: Binding): void {
     // Now diff the children of the collab node with that of our existing Lexical node.
     const lexicalNode = this.getNode();
@@ -406,6 +651,15 @@ export class CollabElementNode {
               'syncChildrenFromYjs: expected text, element, decorator, or linebreak collab node',
             );
           }
+        }
+
+        if (
+          childCollabNode instanceof CollabElementNode &&
+          childCollabNode._flat
+        ) {
+          // A flat line's content changes with its holder's `_xmlText`, and
+          // no event targets the line itself.
+          childCollabNode.syncChildrenFromYjs(binding);
         }
 
         nextLexicalChildrenKeys[i] = lexicalChildKey;
@@ -501,6 +755,9 @@ export class CollabElementNode {
   // removed, and a name present on both is left untouched (its own
   // text/children edits flow through the slot's CollabElementNode YTextEvent).
   syncSlotsFromYjs(binding: Binding, lexicalNode: ElementNode): void {
+    if (this._flat) {
+      return;
+    }
     $syncSlotsFromYjsShared(binding, this._xmlText, lexicalNode, this);
   }
 
@@ -509,6 +766,10 @@ export class CollabElementNode {
     nextLexicalNode: ElementNode,
     prevNodeMap: null | NodeMap,
   ): void {
+    if (this._flat) {
+      // A flat line stores no fields (see HeadHolder.ts).
+      return;
+    }
     syncPropertiesFromLexical(
       binding,
       this._xmlText,
@@ -597,6 +858,9 @@ export class CollabElementNode {
     dirtyElements: null | Map<NodeKey, IntentionallyMarkedAsDirtyElement>,
     dirtyLeaves: null | Set<NodeKey>,
   ): void {
+    if (this._flat) {
+      return;
+    }
     $syncSlotsFromLexicalShared(
       binding,
       this._xmlText,
@@ -616,14 +880,39 @@ export class CollabElementNode {
     dirtyLeaves: null | Set<NodeKey>,
   ): void {
     const prevLexicalNode = this.getPrevNode(prevNodeMap);
-    const prevChildren =
-      prevLexicalNode === null
-        ? []
-        : $createChildrenArray(prevLexicalNode, prevNodeMap);
+    let prevChildren =
+      this._prevChildrenOverride !== null
+        ? this._prevChildrenOverride
+        : prevLexicalNode === null
+          ? []
+          : $createChildrenArray(prevLexicalNode, prevNodeMap);
+    this._prevChildrenOverride = null;
     const nextChildren = $createChildrenArray(nextLexicalNode, null);
+    prevChildren = this.$joinLinesInPlace(
+      binding,
+      prevChildren,
+      nextChildren,
+      prevNodeMap,
+    );
     const prevEndIndex = prevChildren.length - 1;
     const nextEndIndex = nextChildren.length - 1;
     const collabNodeMap = binding.collabNodeMap;
+    const flatKeys = this.getFlatChildKeys(binding, nextChildren);
+    // Children stored as a flat line that must now be stored as a paragraph
+    // of their own, or the reverse: re-created.
+    const restoredKeys = new Set<NodeKey>();
+    if (this.getHeadRule(binding) !== null) {
+      const nextKeys = new Set(nextChildren);
+      for (const child of this._children) {
+        if (
+          child instanceof CollabElementNode &&
+          child._flat !== flatKeys.has(child._key) &&
+          nextKeys.has(child._key)
+        ) {
+          restoredKeys.add(child._key);
+        }
+      }
+    }
     let stableKeys: Set<NodeKey> | undefined;
     let prevIndex = 0;
     let nextIndex = 0;
@@ -633,7 +922,7 @@ export class CollabElementNode {
       const nextKey = nextChildren[nextIndex];
 
       if (stableKeys === undefined) {
-        if (prevKey === nextKey) {
+        if (prevKey === nextKey && !restoredKeys.has(nextKey)) {
           this._syncChildFromLexical(
             binding,
             nextIndex,
@@ -654,9 +943,42 @@ export class CollabElementNode {
           nextIndex,
           binding._movedNodeKeys,
         );
+        for (const key of restoredKeys) {
+          stableKeys.delete(key);
+        }
       }
 
       if (!stableKeys.has(prevKey)) {
+        if (
+          this._flat &&
+          !stableKeys.has(nextKey) &&
+          !prevChildren.includes(nextKey)
+        ) {
+          // In a flat line, a text node that replaces another in place (as
+          // a split that moves the text before the caret to a new item
+          // does) takes over its shared content, so that typing a peer did
+          // in it concurrently is kept.
+          const child = this._children[nextIndex];
+          const nextChildNode = $getNodeByKeyOrThrow(nextKey);
+          const prevChildNode =
+            prevNodeMap === null ? undefined : prevNodeMap.get(prevKey);
+          if (
+            child instanceof CollabTextNode &&
+            $isTextNode(nextChildNode) &&
+            $isTextNode(prevChildNode) &&
+            child._key === prevKey &&
+            child._type === nextChildNode.__type
+          ) {
+            if (collabNodeMap.get(prevKey) === child) {
+              collabNodeMap.delete(prevKey);
+            }
+            child.retarget(binding, nextChildNode, prevChildNode);
+            collabNodeMap.set(nextKey, child);
+            prevIndex++;
+            nextIndex++;
+            continue;
+          }
+        }
         // Removed, or moved elsewhere (re-created at its new position)
         this.splice(binding, nextIndex, 1);
         prevIndex++;
@@ -668,6 +990,7 @@ export class CollabElementNode {
           binding,
           nextChildNode,
           this,
+          flatKeys.has(nextKey),
         );
         collabNodeMap.set(nextKey, collabNode);
         this.splice(binding, nextIndex, 0, collabNode);
@@ -699,6 +1022,7 @@ export class CollabElementNode {
           binding,
           nextChildNode,
           this,
+          flatKeys.has(key),
         );
         this.append(collabNode);
         collabNodeMap.set(key, collabNode);
@@ -710,6 +1034,163 @@ export class CollabElementNode {
     }
   }
 
+  /**
+   * In a head holder of a document not marked for blocks in items, a block
+   * between two flat lines that the gate removed, joining the line after it
+   * to the line before it after a new line break (HeadHolderGate.ts), is
+   * replaced in the holder's shared type by that line break, in place: the
+   * joined line's text is not copied, so a peer's concurrent typing in it is
+   * kept where it was typed, and two clients that both join it keep it once.
+   * Returns `prevChildren` without the keys of the block and line it removed;
+   * the line before takes the line break and the joined line's children (its
+   * next diff runs against them).
+   */
+  $joinLinesInPlace(
+    binding: Binding,
+    prevChildren: NodeKey[],
+    nextChildren: NodeKey[],
+    prevNodeMap: null | NodeMap,
+  ): NodeKey[] {
+    if (
+      prevNodeMap === null ||
+      this.getHeadRule(binding) === null ||
+      this._children.length < 3 ||
+      areListItemBlocksAllowed__EXPERIMENTAL(binding.root.getSharedType())
+    ) {
+      return prevChildren;
+    }
+    const nextKeys = new Set(nextChildren);
+    let result = prevChildren;
+    for (let i = 0; i + 2 < this._children.length; i++) {
+      const line = this._children[i];
+      const block = this._children[i + 1];
+      const joined = this._children[i + 2];
+      if (
+        !(line instanceof CollabElementNode && line._flat) ||
+        !(joined instanceof CollabElementNode && joined._flat) ||
+        (block instanceof CollabElementNode && block._flat) ||
+        block instanceof CollabTextNode ||
+        block instanceof CollabLineBreakNode ||
+        !nextKeys.has(line._key) ||
+        nextKeys.has(block._key) ||
+        nextKeys.has(joined._key)
+      ) {
+        continue;
+      }
+      const at = result.indexOf(line._key);
+      if (
+        at === -1 ||
+        result[at + 1] !== block._key ||
+        result[at + 2] !== joined._key
+      ) {
+        continue;
+      }
+      const lineNode = $getNodeByKey(line._key);
+      const prevLine = prevNodeMap.get(line._key);
+      const prevJoined = prevNodeMap.get(joined._key);
+      if (
+        !$isElementNode(lineNode) ||
+        !$isElementNode(prevLine) ||
+        !$isElementNode(prevJoined)
+      ) {
+        continue;
+      }
+      const linePrev = $createChildrenArray(prevLine, prevNodeMap);
+      const joinedPrev = $createChildrenArray(prevJoined, prevNodeMap);
+      const lineNext = $createChildrenArray(lineNode, null);
+      const breakKey = lineNext[linePrev.length];
+      const breakNode = breakKey === undefined ? null : $getNodeByKey(breakKey);
+      if (
+        lineNext.length !== linePrev.length + 1 + joinedPrev.length ||
+        !linePrev.every((key, k) => lineNext[k] === key) ||
+        !joinedPrev.every(
+          (key, k) => lineNext[linePrev.length + 1 + k] === key,
+        ) ||
+        !$isLineBreakNode(breakNode) ||
+        prevNodeMap.has(breakKey) ||
+        !line._children.every((child, k) => child._key === linePrev[k]) ||
+        line._children.length !== linePrev.length ||
+        !joined._children.every((child, k) => child._key === joinedPrev[k]) ||
+        joined._children.length !== joinedPrev.length
+      ) {
+        continue;
+      }
+      // The block's embed becomes the line break, at the same offset.
+      const offset = block.getOffset();
+      block.destroy(binding);
+      this._xmlText.delete(offset, block.getSize());
+      const lineBreak = $createCollabNodeFromLexicalNode(
+        binding,
+        breakNode,
+        line,
+      );
+      invariant(
+        lineBreak instanceof CollabLineBreakNode,
+        '$joinLinesInPlace: expected a line break collab node',
+      );
+      this._xmlText.insertEmbed(offset, lineBreak._map);
+      binding.collabNodeMap.set(breakKey, lineBreak);
+      for (const child of joined._children) {
+        child._parent = line;
+      }
+      line._children.push(lineBreak, ...joined._children);
+      joined._children = [];
+      if (binding.collabNodeMap.get(joined._key) === joined) {
+        binding.collabNodeMap.delete(joined._key);
+      }
+      this._children.splice(i + 1, 2);
+      line._prevChildrenOverride = lineNext;
+      result = result.filter(key => key !== block._key && key !== joined._key);
+    }
+    return result;
+  }
+
+  /**
+   * The children of a head holder (keys of `nextChildren`, its next
+   * children) to store as flat lines (see `HeadHolder.ts`): the head, unless
+   * it is stored as a paragraph of its own, and a flat line read from the
+   * document that a stored block still precedes.
+   */
+  getFlatChildKeys(binding: Binding, nextChildren: NodeKey[]): Set<NodeKey> {
+    const flatKeys = new Set<NodeKey>();
+    const rule = this.getHeadRule(binding);
+    if (rule === null) {
+      return flatKeys;
+    }
+    let prevFlat = false;
+    for (let i = 0; i < nextChildren.length; i++) {
+      const key = nextChildren[i];
+      const node = $getNodeByKeyOrThrow(key);
+      const stored = binding.collabNodeMap.get(key);
+      const storedHere =
+        stored instanceof CollabElementNode &&
+        stored._parent === this &&
+        this._children.includes(stored);
+      let flat = false;
+      if ($isHeadTypeNode(node, rule)) {
+        if (i === 0) {
+          // An empty flat head adds nothing to the shared type: before a
+          // paragraph of the head's type, that paragraph would read back as
+          // the head. Such a head is stored as a paragraph of its own.
+          flat =
+            !(storedHere && !stored._flat) &&
+            !(
+              node.getChildrenSize() === 0 &&
+              i + 1 < nextChildren.length &&
+              $isHeadTypeNode($getNodeByKeyOrThrow(nextChildren[i + 1]), rule)
+            );
+        } else {
+          flat = !prevFlat && storedHere && stored._flat && $isPlainLine(node);
+        }
+      }
+      if (flat) {
+        flatKeys.add(key);
+      }
+      prevFlat = flat;
+    }
+    return flatKeys;
+  }
+
   append(
     collabNode:
       | CollabElementNode
@@ -719,25 +1200,18 @@ export class CollabElementNode {
   ): void {
     const xmlText = this._xmlText;
     const children = this._children;
+    if (this._flatPending) {
+      // Written with the line, once its holder places it.
+      children.push(collabNode);
+      return;
+    }
     const lastChild = children[children.length - 1];
     const offset =
-      lastChild !== undefined ? lastChild.getOffset() + lastChild.getSize() : 0;
+      lastChild !== undefined
+        ? lastChild.getOffset() + lastChild.getSize()
+        : this.getContentOffset();
 
-    if (collabNode instanceof CollabElementNode) {
-      xmlText.insertEmbed(offset, collabNode._xmlText);
-    } else if (collabNode instanceof CollabTextNode) {
-      const map = collabNode._map;
-
-      if (map.parent === null) {
-        xmlText.insertEmbed(offset, map);
-      }
-
-      xmlText.insert(offset + 1, collabNode._text);
-    } else if (collabNode instanceof CollabLineBreakNode) {
-      xmlText.insertEmbed(offset, collabNode._map);
-    } else if (collabNode instanceof CollabDecoratorNode) {
-      xmlText.insertEmbed(offset, collabNode._xmlElem);
-    }
+    insertCollabContent(xmlText, offset, collabNode);
 
     this._children.push(collabNode);
   }
@@ -780,23 +1254,14 @@ export class CollabElementNode {
 
       // What if we delete many nodes, don't we need to get all their
       // sizes?
-      xmlText.delete(offset, child.getSize());
+      const size = child.getSize();
+      if (size > 0) {
+        xmlText.delete(offset, size);
+      }
     }
 
-    if (collabNode instanceof CollabElementNode) {
-      xmlText.insertEmbed(offset, collabNode._xmlText);
-    } else if (collabNode instanceof CollabTextNode) {
-      const map = collabNode._map;
-
-      if (map.parent === null) {
-        xmlText.insertEmbed(offset, map);
-      }
-
-      xmlText.insert(offset + 1, collabNode._text);
-    } else if (collabNode instanceof CollabLineBreakNode) {
-      xmlText.insertEmbed(offset, collabNode._map);
-    } else if (collabNode instanceof CollabDecoratorNode) {
-      xmlText.insertEmbed(offset, collabNode._xmlElem);
+    if (collabNode !== undefined) {
+      insertCollabContent(xmlText, offset, collabNode);
     }
 
     if (collabNode !== undefined) {
@@ -813,20 +1278,9 @@ export class CollabElementNode {
       | CollabDecoratorNode
       | CollabLineBreakNode,
   ): number {
-    let offset = 0;
     const children = this._children;
-
-    for (let i = 0; i < children.length; i++) {
-      const child = children[i];
-
-      if (child === collabNode) {
-        return offset;
-      }
-
-      offset += child.getSize();
-    }
-
-    return -1;
+    const index = children.indexOf(collabNode);
+    return index === -1 ? -1 : this.getChildIndexOffset(index);
   }
 
   destroy(binding: Binding): void {
@@ -842,12 +1296,32 @@ export class CollabElementNode {
     // otherwise it dangles in binding.collabNodeMap after the host is removed.
     // The host's `_xmlText` must still be attached here for SLOTS_ATTR_KEY to read
     // back (its caller — splice — destroys before detaching the embed).
-    $destroySlotsShared(binding, this._xmlText);
+    if (!this._flat) {
+      $destroySlotsShared(binding, this._xmlText);
+    }
+
+    if (binding.root === this) {
+      // Destroying the root tears the binding down.
+      unregisterListItemBlocksGate(binding);
+    }
 
     if (collabNodeMap.get(this._key) === this) {
       collabNodeMap.delete(this._key);
     }
   }
+}
+
+/**
+ * A flat line of `holder` (see `HeadHolder.ts`): its content is stored in
+ * the holder's `_xmlText`, so it claims no shared type.
+ */
+export function $createFlatCollabElementNode(
+  holder: CollabElementNode,
+  type: string,
+): CollabElementNode {
+  const collabNode = new CollabElementNode(holder._xmlText, holder, type);
+  collabNode._flat = true;
+  return collabNode;
 }
 
 export function $createCollabElementNode(

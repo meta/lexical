@@ -193,20 +193,48 @@ Any entry other than `breaking` that has a `Verify:` paragraph is listed under
 Every user-facing change needs one. Tests, the website, the playground,
 examples and tooling need none.
 
-CI checks this: when a pull request changes a published package's `src/`
-(tests, benchmarks and mocks excluded), its Flow types, or the
-consumer-facing fields of its `package.json`, and no changeset in the pull
-request names that package, the Changesets workflow reports the file to add.
-Deleting a published package needs a `[breaking]` changeset that names it.
-For now the workflow only reports (in the job summary and as an annotation)
-and does not fail; a malformed changeset always fails `pnpm run ci-check`.
+The Changesets workflow fails if a pull request changes a published
+package's `src/` (tests, benchmarks and mocks excluded), its Flow types or
+consumer-facing fields of its `package.json` without adding or updating a
+changeset that names that package. Deleting a published package needs a
+`[breaking]` changeset that names it.
 
 When a change has no effect on people who use Lexical, a maintainer can add
-the `skip-changeset` label to the pull request instead. Maintainers can also
-add the changeset on behalf of a contributor.
+the `skip-changeset` label to the pull request instead. The label skips only
+coverage. Malformed changesets still fail `pnpm run ci-check`. Maintainers
+can also add the changeset on behalf of a contributor.
 
 `pnpm run check-changesets` validates the pending changesets locally, and
 `pnpm run changelog` previews the CHANGELOG.md block they would produce.
+
+## Removing public exports
+
+Prefer adding a name and keeping the old one as a deprecated alias. If an
+export or import path must go, add or update a `[breaking]` entry in the PR
+that lists each affected package, with `Migration:` and `Detect:`
+[as above](#breaking-changes). Put each removed name or import path alone in
+backticks at least once, like `oldName` or `@lexical/react/OldEntry`. A patch
+entry or an unchanged pending entry doesn't count.
+
+`pnpm run ci-check` runs this check, or run `pnpm run check-public-exports` on
+its own. It compares your working tree, uncommitted files included, with where
+your branch left `upstream/main`, or `origin/main` if you have no `upstream`.
+Fetch first if that may be old, and pass `--base` for another branch. CI compares
+the base branch with the result of merging the PR.
+
+The check covers exported names, including types and defaults, at each
+`package.json` source entry, including subpaths and `.js` aliases. It excludes
+private packages, `@lexical/internal` and `INTERNAL_` names, and can't see names
+forwarded with `export *` from a package outside this repository. The
+`skip-changeset` label doesn't bypass it.
+
+The same command fails if the change leaves a name exported in only one of
+TypeScript and the package's `flow/*.js.flow` files. Differences that were
+already there don't count.
+
+This is a name check, not a compatibility proof. Review changes to signatures,
+members, type versus value exports, runtime behavior and build conditions
+separately. The Changesets workflow handles deletion of an entire package.
 
 ## Reading the changelog
 

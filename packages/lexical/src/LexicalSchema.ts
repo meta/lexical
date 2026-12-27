@@ -733,15 +733,13 @@ type FieldsOf<N> = Extract<Extract<keyof N, `__${string}`>, string>;
  * reached its `$config`. None of the three is a member a declaration may
  * name, so skipping them costs nothing.
  *
- * By name, not by cause, and so not complete: a *fourth* member typed from
- * `$config` — an unannotated `helper() { return this.$config(); }`, or one
- * annotated `toJSON(): LexicalExportJSON<this>` — reopens the cycle for its
- * class alone, with no diagnostic. A second, keys-only name layer would
- * survive that cycle, but beside this check it made the ordinary case too
- * large for TypeScript to represent and the annotated one a hard error even
- * when its schema was right; so the rule is stated instead: a node whose
- * schema is checked keeps its members' types independent of its own
- * `$config`.
+ * By name, not by cause: another member typed from `$config` can reintroduce
+ * the cycle. For example, with `helper() { return this.$config(); }` or
+ * `toJSON(): LexicalExportJSON<this>`, TypeScript can miss a misspelled name
+ * in a module-scope schema or report a circular reference for an inline one.
+ * A second, keys-only name layer would survive that cycle, but beside this
+ * check it made the ordinary case too large for TypeScript to represent
+ * and the annotated one a hard error even when its schema was right.
  */
 type ScannableKeys<N> = Exclude<
   keyof N,
@@ -2552,9 +2550,8 @@ export interface NodeSerializationSchema<N = unknown, In = unknown> {
  * A node's serialization schema, checked against the node it is for.
  *
  * The same shape {@link objectValue} takes, with one type argument naming the
- * node — which is what lets every `field`, accessor `method` and `when`
- * predicate be verified to exist. A name the node does not have is a compile
- * error at the property that declares it, with the correction suggested:
+ * node. TypeScript checks `field`, accessor `method` and `when` names against
+ * that node. For example, it can suggest a correction for a misspelled field:
  *
  * ```ts
  * const codeNodeSchema = nodeSchema<CodeNode>()({
@@ -2562,25 +2559,23 @@ export interface NodeSerializationSchema<N = unknown, In = unknown> {
  *     field: '__langauge',
  *   }),
  * });
- * //          ~~~~~~~~~~~~
- * // Type '"field:__langauge"' is not assignable to type '... | TaggedNamesOf<CodeNode> | ObligationsOf<CodeNode>'.
- * //   Did you mean '"field:__language"'?
+ * // Type '"field:__langauge"' is not assignable to type 'MemberOf<CodeNode>'.
+ * // Did you mean '"field:__language"'?
  * ```
  *
- * Where the schema is written does not change what is checked: a module-scope
- * `const` above the class — a class's *type* is in scope before its
- * definition, and this is what every built-in node does — or inline in
- * `$config()`, as `TabNode` spells it. Checking a declaration means resolving
- * the class's members, and an unannotated `$config()` has a return type
- * inferred from this very schema; the members whose types come from it are
- * skipped (`ScannableKeys`), and what a setter returns is compared against
- * the brand every node carries rather than all of `LexicalNode`
- * (`SetterReturn`), so that neither position asks the check for its own
- * answer.
+ * Prefer a module-scope `const` above the class, as `TabNode` does. The
+ * class is already in scope as a type, and `$config()` can reuse the schema.
+ * TypeScript also checks field names in a schema written inline in `$config()`.
+ *
+ * Keep helper return types independent of the inferred type of `$config()`.
+ * For example, `helper() { return this.$config(); }` creates a cycle: checking
+ * the schema requires the type of `helper`, which depends on the schema.
+ * TypeScript can then miss a misspelled field or accessor even at module
+ * scope, or report a circular reference inline. Giving this helper an
+ * independent return type such as `BaseStaticNodeConfig` breaks the cycle.
  *
  * The result reports no outstanding names, which is what `$config`'s `json`
- * requires — so a schema that names anything has to come through here, and the
- * check cannot be skipped by declaring the properties some other way.
+ * requires.
  *
  * @__NO_SIDE_EFFECTS__
  */

@@ -12,6 +12,7 @@ import fs from 'fs-extra';
 import * as tsMorph from 'ts-morph';
 import ts from 'typescript';
 
+import {isMain} from './changesets/repo.mjs';
 import {packagesManager} from './shared/packagesManager.mjs';
 
 /** @typedef {import('./shared/PackageMetadata.mjs').PackageMetadata} PackageMetadata */
@@ -66,12 +67,19 @@ function lintFlowTypes() {
  * re-export a package this one does not own.
  *
  * @param {any} flowAst the untyped flow-parser AST of a .flow file
- * @param {(specifier: string) => string | null} resolve the .js.flow path a
- *   specifier names, or null where there is none to read
+ * @param {(specifier: string, from: string) => string | null} resolve the
+ *   .js.flow path a specifier in file `from` names, or null where there is none
+ *   to read
  * @param {Set<string>} [seen] the files already walked, for the cycle guard
+ * @param {(file: string) => string} [read] reads a resolved .js.flow file
  * @returns {Map<string, FlowIdentifier>}
  */
-function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
+export function collectFlowExports(
+  flowAst,
+  resolve = () => null,
+  seen = new Set(),
+  read = file => fs.readFileSync(file, 'utf-8'),
+) {
   /** @type {Map<string, FlowIdentifier>} */
   const exportNames = new Map();
   /** @param {any} node an untyped flow-estree AST node */
@@ -94,21 +102,46 @@ function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
      * @param {any} parent the untyped parent AST node, if any
      */
     enter: (node, parent) => {
-      if (node.type === 'ExportAllDeclaration' && node.source) {
-        const from = resolve(node.source.value);
+      if (
+        (node.type === 'ExportAllDeclaration' ||
+          node.type === 'DeclareExportAllDeclaration') &&
+        node.source
+      ) {
+        if (node.exported) {
+          // `export * as name`
+          exportId(node.exported);
+          return;
+        }
+        const from = resolve(node.source.value, node.loc.source);
         if (from !== null && !seen.has(from)) {
           seen.add(from);
-          const ast = flowParser.parse(fs.readFileSync(from, 'utf-8'), {
+          const ast = flowParser.parse(read(from), {
             enableExperimentalComponentSyntax: true,
             flow: 'all',
             sourceFilename: from,
             sourceType: 'module',
           });
-          for (const [name, id] of collectFlowExports(ast, resolve, seen)) {
-            exportNames.set(name, id);
+          for (const [name, id] of collectFlowExports(
+            ast,
+            resolve,
+            seen,
+            read,
+          )) {
+            // Only an explicit re-export can forward a default.
+            if (name !== 'default') {
+              exportNames.set(name, id);
+            }
           }
         }
         return;
+      }
+      if (
+        node.type === 'ExportDefaultDeclaration' ||
+        (node.type === 'DeclareExportDeclaration' && node.default)
+      ) {
+        exportNames.set('default', {loc: node.loc, name: 'default'});
+        // The local name or type annotation is not a named export.
+        throw flowParser.SimpleTraverser.Skip;
       }
       if (
         parent &&
@@ -126,7 +159,10 @@ function collectFlowExports(flowAst, resolve = () => null, seen = new Set()) {
               // debugger;
             }
           }
-        } else if (node.type === 'ExportSpecifier') {
+        } else if (
+          node.type === 'ExportSpecifier' ||
+          node.type === 'ExportNamespaceSpecifier'
+        ) {
           if (!exportId(node.exported)) {
             // debugger;
           }
@@ -260,4 +296,6 @@ function lintFlowTypesForPackage(
   return false;
 }
 
-lintFlowTypes();
+if (isMain(import.meta.url)) {
+  lintFlowTypes();
+}

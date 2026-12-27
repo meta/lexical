@@ -159,6 +159,7 @@ declare export function describeYRoom(
     readonly inherited: boolean,
     readonly seedContract: number,
     readonly roots?: ReadonlyArray<string>,
+    readonly requires?: ReadonlyArray<string>,
     ...
   },
 ): YRoomDescription;

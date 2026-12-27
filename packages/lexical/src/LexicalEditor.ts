@@ -91,6 +91,7 @@ import {
   getRegisteredNode,
   getStaticNodeConfig,
   hasOwnStaticMethod,
+  isSameTypeReplacement,
   iterStaticNodeConfigChain,
   markNodesWithTypesAsDirty,
   setNodeKeyOnDOMNode,
@@ -227,6 +228,12 @@ export interface EditorThemeClasses {
     listitem?: EditorThemeClassName;
     listitemChecked?: EditorThemeClassName;
     listitemUnchecked?: EditorThemeClassName;
+    /**
+     * The checkbox control of an item of a check list (or a task item) that
+     * holds blocks (`BlockListItemNode`), a `<span role="checkbox">` before
+     * the item's content.
+     */
+    listitemCheckbox?: EditorThemeClassName;
     nested?: {
       list?: EditorThemeClassName;
       listitem?: EditorThemeClassName;
@@ -409,6 +416,15 @@ export type LexicalNodeReplacement = {
    * {@link LexicalEditor.registerMutationListener} subscriptions registered
    * against `replace` also fire for the replacement. Will be required in a
    * future version.
+   *
+   * It usually declares a type of its own, and its nodes serialize with it.
+   * It may instead keep the type of `replace` (`$config()` with the same
+   * type name, `extends: replace`): it then takes the place of `replace`
+   * under that type, and need not be listed in `nodes` on its own. The
+   * editor constructs it, reads JSON of that type with it, and runs its
+   * `$config()` declarations and transforms, while its nodes serialize as
+   * nodes of `replace` do, so another editor that does not register the
+   * replacement still reads them.
    */
   withKlass?: Klass<LexicalNode>;
 };
@@ -1115,17 +1131,41 @@ export function createEditor(editorConfig?: CreateEditorArgs): LexicalEditor {
           }
         }
       }
-      if (__DEV__) {
-        validateNodeStructure(klass);
-      }
       const type = klass.getType();
-      const transforms = getTransformSetFromKlass(klass);
+      const existing = registeredNodes.get(type);
+      if (
+        replace === null &&
+        existing !== undefined &&
+        isSameTypeReplacement(existing) &&
+        (existing.klass === klass || existing.klass.prototype instanceof klass)
+      ) {
+        // A same-type replacement (see LexicalNodeReplacement.withKlass)
+        // already registered this type: the replaced class, and the
+        // replacement class itself, listed again keep it.
+        continue;
+      }
+      // A replacement class with the replaced class's own type takes its
+      // place under that type: it is the class the editor constructs, reads
+      // JSON with, and runs transforms and declarations of.
+      const registeredKlass =
+        replaceWithKlass !== null && replaceWithKlass.getType() === type
+          ? replaceWithKlass
+          : klass;
+      if (__DEV__) {
+        validateNodeStructure(registeredKlass);
+      }
+      const transforms = getTransformSetFromKlass(registeredKlass);
       registeredNodes.set(type, {
-        exportDOM: html && html.export ? html.export.get(klass) : undefined,
-        klass,
+        exportDOM:
+          html && html.export
+            ? html.export.get(registeredKlass) || html.export.get(klass)
+            : undefined,
+        klass: registeredKlass,
         replace,
         replaceWithKlass,
-        sharedNodeState: createSharedNodeState(nodes[i]),
+        sharedNodeState: createSharedNodeState(
+          registeredKlass === klass ? nodes[i] : registeredKlass,
+        ),
         transforms,
       });
     }
@@ -1592,7 +1632,10 @@ export class LexicalEditor {
   resolveRegisteredNodeAfterReplacements(
     registeredNode: RegisteredNode,
   ): RegisteredNode {
-    while (registeredNode.replaceWithKlass) {
+    while (
+      registeredNode.replaceWithKlass &&
+      !isSameTypeReplacement(registeredNode)
+    ) {
       registeredNode = this.getRegisteredNode(registeredNode.replaceWithKlass);
     }
     return registeredNode;

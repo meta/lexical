@@ -23,6 +23,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import {TEMP_ROOTS} from './workspace.mjs';
+
 /** The systems the sandbox mode is offered on. */
 export const SANDBOX_SYSTEMS = ['darwin'];
 
@@ -118,7 +120,7 @@ export function sandboxUnavailable(
 export function closedPlaces(repoRoot) {
   const home = os.homedir();
   const homes = path.dirname(home) === '/' ? home : path.dirname(home);
-  const places = [homes, repoRoot, os.tmpdir(), '/tmp']
+  const places = [homes, repoRoot, ...TEMP_ROOTS]
     .filter(place => fs.existsSync(place))
     .map(place => fs.realpathSync(place));
   // A place inside another closed place is closed already.
