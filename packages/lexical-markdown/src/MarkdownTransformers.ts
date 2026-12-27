@@ -831,6 +831,16 @@ const listReplace = (listType: ListType): ElementTransformer['replace'] => {
     if (indent) {
       listItem.setIndent(indent);
       $retypeNestedList(listItem, listType, match);
+      // A nested list that `setIndent` creates copies the start of the list
+      // the item leaves, so the number of its first item sets it here.
+      const nestedList = listItem.getParent();
+      if (
+        listType === 'number' &&
+        $isListNode(nestedList) &&
+        listItem.getPreviousSibling() === null
+      ) {
+        nestedList.setStart(Number(match[2]));
+      }
     }
     // The marker belongs to the list the item actually ends up in, which is
     // only known once it has been indented and retyped.
