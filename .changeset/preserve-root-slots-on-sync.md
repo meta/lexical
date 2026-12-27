@@ -2,6 +2,6 @@
 '@lexical/yjs': patch
 ---
 
-[fix] Keep collaborative editors from inserting an empty paragraph when the document root contains only named slots
+[fix] Avoid writing a paragraph back to Yjs when receiving only named root slots
 
-Verify: With two editors connected, remove the last regular paragraph while keeping a named slot on the root. Neither editor should add a paragraph until the last slot is removed.
+Verify: Run `pnpm run test-unit RootSlotSync.test.ts` in the Lexical repository. Receiving a slot on a root without a body should not add a paragraph. If local or concurrent deletions remove the last body paragraph, both editors should still have an editable body and keep the slot.
