@@ -432,8 +432,9 @@ function $handleNormalizationMergeConflicts(
 // we need to re-add a paragraph. To ensure this insertion properly syncs with other clients,
 // it must be placed outside of the update block above that has tags 'collaboration' or 'historic'.
 function $ensureEditorNotEmpty() {
-  if ($getRoot().getChildrenSize() === 0) {
-    $getRoot().append($createParagraphNode());
+  const root = $getRoot();
+  if (root.isEmpty()) {
+    root.append($createParagraphNode());
   }
 }
 
@@ -507,10 +508,7 @@ export function syncLexicalUpdateToYjs(
         // Only trigger when the previous state had content (prevNodeMap.size > 1 means
         // there were nodes beyond root), so we don't fire on initial empty-editor updates
         // (e.g. a focus update before the editor has been bootstrapped).
-        if (
-          nextLexicalRoot.getChildrenSize() === 0 &&
-          prevEditorState._nodeMap.size > 1
-        ) {
+        if (nextLexicalRoot.isEmpty() && prevEditorState._nodeMap.size > 1) {
           binding.editor.update(() => $ensureEditorNotEmpty());
         }
       }
@@ -712,7 +710,7 @@ export function syncLexicalUpdateToYjsV2__EXPERIMENTAL(
         // there were nodes beyond root), so we don't fire on initial empty-editor updates.
         if (
           !isFromYjs &&
-          nextLexicalRoot.getChildrenSize() === 0 &&
+          nextLexicalRoot.isEmpty() &&
           prevEditorState._nodeMap.size > 1
         ) {
           binding.editor.update(() => $ensureEditorNotEmpty());
