@@ -10,6 +10,7 @@ import {buildEditorFromExtensions, defineExtension} from '@lexical/extension';
 import {
   $createListItemNode,
   $createListNode,
+  $removeList,
   ListExtension,
   ListItemBlocksExtension,
   type ListItemNode,
@@ -258,9 +259,12 @@ test('Backspace at the start of an item with more blocks: its head and the item 
   });
 });
 
-test('Backspace at the start of an item without a style keeps the style of its head', () => {
+test.each([
+  ['Backspace at its start', false],
+  ['$removeList', true],
+])('%s keeps a style set on the head of an item', (_, removesList) => {
   using editor = build(true);
-  backspaceAtStart(editor, () => {
+  const $setup = () => {
     const item = $createListItemNode().append(
       $createParagraphNode()
         .setStyle('color: blue;')
@@ -268,7 +272,13 @@ test('Backspace at the start of an item without a style keeps the style of its h
     );
     $getRoot().clear().append($createListNode('bullet').append(item));
     return item;
-  });
+  };
+  if (removesList) {
+    editor.update(() => void $setup().selectStart(), {discrete: true});
+    editor.update($removeList, {discrete: true});
+  } else {
+    backspaceAtStart(editor, $setup);
+  }
   expect(caretBlockState(editor)).toEqual({
     ...UNSET,
     indent: 0,
