@@ -543,7 +543,8 @@ function handleBadNeighbors(
         const match = findFirstMatch(combinedText, matchers);
         if (match !== null && match.text === combinedText) {
           previousSibling.append(textNode);
-          // Reports the new url to the change handlers
+          // Reports the result to the change handlers: the new url, or null if
+          // it unwraps the link
           handleLinkEdit(previousSibling, matchers, onChange, separatorRegex);
         }
       }

@@ -442,5 +442,41 @@ describe('LexicalAutoLinkExtension tests', () => {
       });
       expect(changes).toEqual([['https://a.co.uk', 'https://a.co']]);
     });
+
+    test('a link unwrapped while extending it by a TLD is reported as removed once', () => {
+      const changes: [string | null, string | null][] = [];
+      using editor = buildEditorFromExtensions({
+        $initialEditorState() {
+          $getRoot().append(
+            $createParagraphNode().append($createTextNode('https://a.co')),
+          );
+        },
+        dependencies: [
+          TestLexicalAutoLinkExtension,
+          configExtension(AutoLinkExtension, {
+            changeHandlers: [
+              (url, prevUrl) => {
+                changes.push([url, prevUrl]);
+              },
+            ],
+            matchers: [autoLinkUrlMatcher],
+          }),
+        ],
+        name: '[test change handler]',
+      });
+      changes.length = 0;
+      // The bold x right after the link makes it invalid
+      editor.update(
+        () => {
+          $getAutoLink().insertAfter($createTextNode('x').toggleFormat('bold'));
+          $getAutoLink().insertAfter($createTextNode('.uk'));
+        },
+        {discrete: true},
+      );
+
+      expect(changes.filter(([url]) => url === null)).toEqual([
+        [null, 'https://a.co'],
+      ]);
+    });
   });
 });
