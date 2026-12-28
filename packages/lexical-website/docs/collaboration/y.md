@@ -785,6 +785,15 @@ They belong to the document, not to one person's view:
   holds, unset included, and is not written. In a new document it is part of
   the initial content, and everyone gets it. Set after it, it is a change for
   everyone, written once, and only where it differs.
+- **A code block follows it too.** With the root right to left, `const a = 1;`
+  shows its semicolon on the left: give the code block a direction of its own,
+  `codeNode.setDirection('ltr')`.
+- **JSON saved before Lexical 0.35.0 has one that nobody chose.** The editor
+  then wrote the direction of the document's text on the root. Loaded into a
+  new document it reaches everyone, and a block without a direction of its own
+  (a line that was empty, one pasted later) follows it instead of its text.
+  Clear `root.direction` in that JSON first, or call
+  `$getRoot().setDirection(null)` after loading it, unless you want it.
 - **Never keep it at one value from an update listener** (`if (direction !==
   mine) editor.update(…)`). Two open clients that each want another value
   answer each other for as long as both are open, one update per network trip,
@@ -2412,6 +2421,14 @@ not merge as a user might expect:
   and indent behave as root NodeState here. For nested or reused rooms on a
   transport that can deliver updates before the provider's sync completes,
   initialize after that sync completes, or have one client initialize.
+- **The root's direction, alignment and indent.** Two limits
+  ([more](#the-roots-direction-alignment-and-indent)). A client of a release
+  that does not store them (0.54.0, and the nightlies up to
+  `0.54.1-nightly.20261228.0`) that gets a new document's before its content,
+  from a relay that splits updates by client, and then initializes, writes its
+  own initial content too, and the content shows twice: initialize after the
+  provider's sync, or on one client. And two open clients whose update
+  listeners each force another value overwrite each other without end.
 - **Client ids add up.** A document keeps every client id that ever wrote
   to it, in its state vector (which every sync sends) and in the
   bookkeeping Yjs does each time it loads the document. A browser tab writes
