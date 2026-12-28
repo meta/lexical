@@ -818,6 +818,29 @@ function $splitLinkAtSelection(
 }
 
 /**
+ * Splits the inline elements between `link` and `node` (a MarkNode, for
+ * example) so that `node` is alone in them, and the content next to it can
+ * stay in the link.
+ */
+function $isolateInLink(link: LinkNode, node: LexicalNode): void {
+  let child = node;
+  for (const parent of node.getParents()) {
+    if (parent.is(link) || !parent.isInline()) {
+      return;
+    }
+    const previous = child.getPreviousSiblings();
+    if (previous.length > 0) {
+      parent.insertBefore($copyNode(parent).append(...previous));
+    }
+    const next = child.getNextSiblings();
+    if (next.length > 0) {
+      parent.insertAfter($copyNode(parent).append(...next));
+    }
+    child = parent;
+  }
+}
+
+/**
  * The autolinks `$toggleLink` made links, by key, for the editor state each
  * update that did so commits (see takeMadeLink): AutoLinkAnnounceExtension
  * leaves them out, as the text is still a link. Bound to that state, the
@@ -935,11 +958,9 @@ export function $toggleLink(
           (parent): parent is LinkNode =>
             !$isAutoLinkNode(parent) && $isLinkNode(parent),
         );
-        if (linkParent) {
-          linkParent.insertBefore(node);
-          if (linkParent.getChildren().length === 0) {
-            linkParent.remove();
-          }
+        if (linkParent && !linkParent.is(node)) {
+          $isolateInLink(linkParent, node);
+          $splitLinkAtSelection(linkParent, [node]);
         }
       } else {
         // Add/Update link

@@ -17,7 +17,7 @@ import {
   type LinkNode,
   type SerializedLinkNode,
 } from '@lexical/link';
-import {$createMarkNode, $isMarkNode} from '@lexical/mark';
+import {$createMarkNode, $isMarkNode, MarkNode} from '@lexical/mark';
 import {
   $createHeadingNode,
   $isHeadingNode,
@@ -33,18 +33,25 @@ import {
   $getNodeByKey,
   $getRoot,
   $getSelection,
+  $isElementNode,
   $isLineBreakNode,
   $isParagraphNode,
   $isRangeSelection,
   $isTextNode,
   $selectAll,
   $setSelection,
+  type LexicalNode,
   type ParagraphNode,
   type RangeSelection,
   type SerializedParagraphNode,
   type TextNode,
 } from 'lexical';
-import {$assertNodeType, initializeUnitTest} from 'lexical/src/__tests__/utils';
+import {
+  $assertNodeType,
+  $createTestDecoratorNode,
+  initializeUnitTest,
+  TestDecoratorNode,
+} from 'lexical/src/__tests__/utils';
 import {assert, describe, expect, it, test} from 'vitest';
 
 const editorConfig = Object.freeze({
@@ -1762,6 +1769,148 @@ describe('$toggleLink with a NodeSelection', () => {
       expect(link.getURL()).toBe('https://lexical.dev/docs');
       expect(link.getTitle()).toBe('Kept');
     });
+  });
+});
+
+describe('$toggleLink(null) with a NodeSelection inside a link', () => {
+  const extension = defineExtension({
+    $initialEditorState: null,
+    dependencies: [LinkExtension, RichTextExtension],
+    name: '[root-node-selection-unlink]',
+    nodes: [MarkNode, TestDecoratorNode],
+  });
+
+  type Shape = string | {[type: string]: Shape[]};
+
+  function $getShape(node: LexicalNode): Shape {
+    if ($isLinkNode(node)) {
+      expect(node.getURL()).toBe('https://lexical.dev/');
+      expect(node.getTitle()).toBe('Lexical');
+    } else if ($isMarkNode(node)) {
+      expect(node.getIDs()).toEqual(['comment']);
+    }
+    if ($isElementNode(node)) {
+      return {[node.getType()]: node.getChildren().map($getShape)};
+    }
+    return $isTextNode(node) ? node.getTextContent() : node.getType();
+  }
+
+  function unlinkSelected(
+    $createContent: (
+      link: LinkNode,
+      $select: (node: LexicalNode) => LexicalNode,
+    ) => LexicalNode,
+  ) {
+    using editor = buildEditorFromExtensions(extension);
+    editor.update(
+      () => {
+        const selection = $createNodeSelection();
+        const link = $createLinkNode('https://lexical.dev/', {
+          title: 'Lexical',
+        });
+        const content = $createContent(link, node => {
+          selection.add(node.getKey());
+          return node;
+        });
+        $getRoot().clear().append($createParagraphNode().append(content));
+        $setSelection(selection);
+      },
+      {discrete: true},
+    );
+    editor.update(() => $toggleLink(null), {discrete: true});
+    return editor.read(() => {
+      const paragraph = $getRoot().getFirstChild();
+      assert($isParagraphNode(paragraph), 'Expected a ParagraphNode');
+      return paragraph.getChildren().map($getShape);
+    });
+  }
+
+  // Each child of the link: a string is a TextNode and null is a selected
+  // decorator.
+  function unlinkSelectedChildren(linkChildren: (null | string)[]) {
+    return unlinkSelected((link, $select) =>
+      link.append(
+        ...linkChildren.map(text =>
+          text === null
+            ? $select($createTestDecoratorNode())
+            : $createTextNode(text),
+        ),
+      ),
+    );
+  }
+
+  it('unlinks a node in the middle of the link in place', () => {
+    expect(unlinkSelectedChildren(['before', null, 'after'])).toEqual([
+      {link: ['before']},
+      'test_decorator',
+      {link: ['after']},
+    ]);
+  });
+
+  it('unlinks a node at the end of the link in place', () => {
+    expect(unlinkSelectedChildren(['before', null])).toEqual([
+      {link: ['before']},
+      'test_decorator',
+    ]);
+  });
+
+  it('unlinks each selected node in place', () => {
+    expect(unlinkSelectedChildren([null, 'middle', null])).toEqual([
+      'test_decorator',
+      {link: ['middle']},
+      'test_decorator',
+    ]);
+  });
+
+  it('removes the link when all of its nodes are selected', () => {
+    expect(unlinkSelectedChildren([null, null])).toEqual([
+      'test_decorator',
+      'test_decorator',
+    ]);
+  });
+
+  it('splits a mark around the node, so that its text keeps the link', () => {
+    expect(
+      unlinkSelected((link, $select) =>
+        link.append(
+          $createMarkNode(['comment']).append(
+            $createTextNode('before'),
+            $select($createTestDecoratorNode()),
+            $createTextNode('after'),
+          ),
+          $createTextNode('end'),
+        ),
+      ),
+    ).toEqual([
+      {link: [{mark: ['before']}]},
+      {mark: ['test_decorator']},
+      {link: [{mark: ['after']}, 'end']},
+    ]);
+  });
+
+  it('does not split a mark around the link', () => {
+    expect(
+      unlinkSelected((link, $select) =>
+        $createMarkNode(['comment']).append(
+          $createTextNode('start'),
+          link.append(
+            $createTextNode('before'),
+            $select($createTestDecoratorNode()),
+          ),
+        ),
+      ),
+    ).toEqual([{mark: ['start', {link: ['before']}, 'test_decorator']}]);
+  });
+
+  it('leaves a link that is itself selected as it is', () => {
+    expect(
+      unlinkSelected((link, $select) =>
+        $createMarkNode(['comment']).append(
+          $createTextNode('start'),
+          $select(link.append($createTextNode('text'))),
+        ),
+      ),
+    ).toEqual([{mark: ['start', {link: ['text']}]}]);
   });
 });
 
