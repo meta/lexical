@@ -1902,6 +1902,47 @@ describe('$toggleLink(null) with a NodeSelection inside a link', () => {
     ).toEqual([{mark: ['start', {link: ['before']}, 'test_decorator']}]);
   });
 
+  it.for(['mark first', 'image first'])(
+    'unlinks a selected mark whole when a node in it is selected too, %s',
+    order => {
+      expect(
+        unlinkSelected((link, $select) => {
+          const image = $createTestDecoratorNode();
+          const mark = $createMarkNode(['comment']);
+          (order === 'mark first' ? [mark, image] : [image, mark]).forEach(
+            $select,
+          );
+          return link.append(
+            mark.append(
+              $createTextNode('before'),
+              image,
+              $createTextNode('after'),
+            ),
+            $createTextNode('end'),
+          );
+        }),
+      ).toEqual([
+        {mark: ['before', 'test_decorator', 'after']},
+        {link: ['end']},
+      ]);
+    },
+  );
+
+  it('unlinks a node when a mark around the link is selected too', () => {
+    expect(
+      unlinkSelected((link, $select) =>
+        $select(
+          $createMarkNode(['comment']).append(
+            link.append(
+              $createTextNode('before'),
+              $select($createTestDecoratorNode()),
+            ),
+          ),
+        ),
+      ),
+    ).toEqual([{mark: [{link: ['before']}, 'test_decorator']}]);
+  });
+
   it('leaves a link that is itself selected as it is', () => {
     expect(
       unlinkSelected((link, $select) =>

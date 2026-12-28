@@ -8,6 +8,7 @@
 
 import invariant from '@lexical/internal/invariant';
 import {
+  $appendAll,
   $applyNodeReplacement,
   $caretFromPoint,
   $copyNode,
@@ -830,11 +831,15 @@ function $isolateInLink(link: LinkNode, node: LexicalNode): void {
     }
     const previous = child.getPreviousSiblings();
     if (previous.length > 0) {
-      parent.insertBefore($copyNode(parent).append(...previous));
+      const before = $copyNode(parent);
+      $appendAll(before, previous);
+      parent.insertBefore(before);
     }
     const next = child.getNextSiblings();
     if (next.length > 0) {
-      parent.insertAfter($copyNode(parent).append(...next));
+      const after = $copyNode(parent);
+      $appendAll(after, next);
+      parent.insertAfter(after);
     }
     child = parent;
   }
@@ -916,7 +921,9 @@ function $replaceAutoLink(
 
 /**
  * Generates or updates a LinkNode. It can also delete a LinkNode if the URL is null,
- * but saves any children and brings them up to the parent node.
+ * but saves any children and brings them up to the parent node. If the URL is null, the nodes
+ * that a NodeSelection holds in a LinkNode are unlinked, and selecting the LinkNode itself has
+ * no effect.
  * @param urlOrAttributes - The URL the link directs to, or an attributes object with an url property
  * @param attributes - Optional HTML a tag attributes. \\{ target, rel, title \\}
  */
@@ -958,7 +965,17 @@ export function $toggleLink(
           (parent): parent is LinkNode =>
             !$isAutoLinkNode(parent) && $isLinkNode(parent),
         );
-        if (linkParent && !linkParent.is(node)) {
+        if (
+          linkParent &&
+          !linkParent.is(node) &&
+          // A selected element in the link takes its content along
+          !node
+            .getParents()
+            .some(
+              parent =>
+                linkParent.isParentOf(parent) && selection.has(parent.getKey()),
+            )
+        ) {
           $isolateInLink(linkParent, node);
           $splitLinkAtSelection(linkParent, [node]);
         }
