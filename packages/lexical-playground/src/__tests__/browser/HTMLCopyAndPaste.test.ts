@@ -6,7 +6,8 @@
  *
  */
 
-import {IS_APPLE} from 'lexical';
+import {$createHeadingNode} from '@lexical/rich-text';
+import {$createTextNode, $getRoot, IS_APPLE} from 'lexical';
 import {test} from 'vitest';
 import {userEvent} from 'vitest/browser';
 
@@ -16,6 +17,12 @@ import {
   setupPasteEditor,
 } from './htmlPasteUtils';
 import {assertSelection, html, press, typeText} from './utils';
+
+function $replaceWithSelectedHeading(): void {
+  const text = $createTextNode('Heading text');
+  $getRoot().clear().append($createHeadingNode('h1').append(text));
+  text.select(0, text.getTextContentSize());
+}
 
 test('Copy + paste blocks after two line breaks', async () => {
   const {root} = setupPasteEditor();
@@ -261,6 +268,50 @@ test('Paste top level element in the middle of paragraph', async () => {
         data-lexical-decorator="true" />
       <p class="PlaygroundEditorTheme__paragraph" dir="auto">
         <span data-lexical-text="true">world</span>
+      </p>
+    `,
+  );
+});
+
+test('Pasting inline HTML over selected heading text keeps the heading', async () => {
+  const {editor, root} = setupPasteEditor();
+  editor.update($replaceWithSelectedHeading, {discrete: true});
+
+  await pasteFromClipboard(root, {
+    'text/html': '<span>Lexical is an extensible text editor framework</span>',
+  });
+
+  await assertHTML(
+    root,
+    html`
+      <h1 class="PlaygroundEditorTheme__h1" dir="auto">
+        <span data-lexical-text="true">
+          Lexical is an extensible text editor framework
+        </span>
+      </h1>
+    `,
+  );
+  await assertSelection(root, {
+    anchorOffset: 46,
+    anchorPath: [0, 0, 0],
+    focusOffset: 46,
+    focusPath: [0, 0, 0],
+  });
+});
+
+test('Pasting a block element over selected heading text replaces the heading', async () => {
+  const {editor, root} = setupPasteEditor();
+  editor.update($replaceWithSelectedHeading, {discrete: true});
+
+  await pasteFromClipboard(root, {
+    'text/html': '<p>Paragraph</p>',
+  });
+
+  await assertHTML(
+    root,
+    html`
+      <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+        <span data-lexical-text="true">Paragraph</span>
       </p>
     `,
   );

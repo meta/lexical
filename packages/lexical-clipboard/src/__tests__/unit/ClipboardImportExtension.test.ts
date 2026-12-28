@@ -9,6 +9,7 @@
 import {
   $insertDataTransferForRichText,
   $insertGeneratedNodes,
+  ClipboardDOMImportExtension,
   ClipboardImportExtension,
 } from '@lexical/clipboard';
 import {
@@ -21,8 +22,16 @@ import {
   $generateNodesFromDOMViaExtension,
   contextValue,
   CoreImportExtension,
+  defineImportRule,
+  DOMImportExtension,
   ImportSource,
+  sel,
 } from '@lexical/html';
+import {
+  $createHeadingNode,
+  $isHeadingNode,
+  RichTextExtension,
+} from '@lexical/rich-text';
 import {
   $createParagraphNode,
   $createRangeSelection,
@@ -451,5 +460,129 @@ describe('$insertDataTransferForRichText selection argument (#6278)', () => {
       {discrete: true},
     );
     expect(paragraphTexts(editor)).toEqual(['first', 'second!']);
+  });
+});
+
+describe('ClipboardDOMImportExtension inline HTML fragments', () => {
+  function $initialHeadingState(): void {
+    const text = $createTextNode('Heading text');
+    $getRoot().clear().append($createHeadingNode('h1').append(text));
+    text.select(0, text.getTextContentSize());
+  }
+
+  function headingEditor(usePipeline: boolean) {
+    return buildEditorFromExtensions(
+      defineExtension({
+        $initialEditorState: $initialHeadingState,
+        dependencies: usePipeline
+          ? [RichTextExtension, ClipboardDOMImportExtension]
+          : [RichTextExtension],
+        name: 'host',
+      }),
+    );
+  }
+
+  test('pasting inline HTML over selected heading text keeps the heading', () => {
+    using editor = headingEditor(true);
+    $pasteHtml(
+      editor,
+      '<span>Lexical is an extensible text editor framework</span>',
+    );
+    editor.read(() => {
+      const children = $getRoot().getChildren();
+      expect(children).toHaveLength(1);
+      const heading = children[0];
+      assert($isHeadingNode(heading), 'expected HeadingNode');
+      expect(heading.getTag()).toBe('h1');
+      expect(heading.getTextContent()).toBe(
+        'Lexical is an extensible text editor framework',
+      );
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'expected RangeSelection');
+      expect(selection.anchor.offset).toBe(46);
+    });
+  });
+
+  test('inline HTML keeps its formatting and several top-level nodes', () => {
+    using editor = headingEditor(true);
+    $pasteHtml(editor, '<span>a</span><b>bold</b>');
+    editor.read(() => {
+      const heading = $getRoot().getFirstChild();
+      assert($isHeadingNode(heading), 'expected HeadingNode');
+      expect(
+        heading
+          .getAllTextNodes()
+          .map(text => [text.getTextContent(), text.hasFormat('bold')]),
+      ).toEqual([
+        ['a', false],
+        ['bold', true],
+      ]);
+    });
+  });
+
+  test('inline HTML still runs DOMImportExtension rules', () => {
+    const CustomSpanRule = defineImportRule({
+      $import: () => [$createTextNode('custom')],
+      match: sel.tag('span').attr('data-custom', true),
+      name: 'test/custom-span',
+    });
+    using editor = buildEditorFromExtensions(
+      defineExtension({
+        $initialEditorState: $initialHeadingState,
+        dependencies: [
+          RichTextExtension,
+          ClipboardDOMImportExtension,
+          configExtension(DOMImportExtension, {rules: [CustomSpanRule]}),
+        ],
+        name: 'host',
+      }),
+    );
+    $pasteHtml(editor, '<span data-custom="true">source</span>');
+    editor.read(() => {
+      const heading = $getRoot().getFirstChild();
+      assert($isHeadingNode(heading), 'expected HeadingNode');
+      expect(heading.getTextContent()).toBe('custom');
+    });
+  });
+
+  test('the legacy default importer keeps the heading too', () => {
+    using editor = headingEditor(false);
+    $pasteHtml(
+      editor,
+      '<span>Lexical is an extensible text editor framework</span>',
+    );
+    editor.read(() => {
+      const heading = $getRoot().getFirstChild();
+      assert($isHeadingNode(heading), 'expected HeadingNode');
+      expect(heading.getTag()).toBe('h1');
+      expect(heading.getTextContent()).toBe(
+        'Lexical is an extensible text editor framework',
+      );
+    });
+  });
+
+  test('a block fragment still replaces the heading', () => {
+    using editor = headingEditor(true);
+    $pasteHtml(editor, '<p>Paragraph</p>');
+    editor.read(() => {
+      const children = $getRoot().getChildren();
+      expect(children).toHaveLength(1);
+      const paragraph = children[0];
+      assert($isParagraphNode(paragraph), 'expected ParagraphNode');
+      expect(paragraph.getTextContent()).toBe('Paragraph');
+    });
+  });
+
+  test('a block fragment with a trailing line break keeps its empty paragraph', () => {
+    using editor = headingEditor(true);
+    $pasteHtml(editor, '<p>AA</p><br>');
+    editor.read(() => {
+      const children = $getRoot().getChildren();
+      expect(children).toHaveLength(2);
+      assert($isParagraphNode(children[0]), 'expected ParagraphNode');
+      assert($isParagraphNode(children[1]), 'expected ParagraphNode');
+      expect(children[0].getTextContent()).toBe('AA');
+      expect(children[1].getTextContent()).toBe('');
+    });
   });
 });
