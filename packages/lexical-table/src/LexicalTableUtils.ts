@@ -174,8 +174,10 @@ export function $removeTableRowAtIndex(
     throw new Error('Expected table cell to be inside of table row.');
   }
 
-  const targetRowNode = tableRows[indexToDelete];
-  targetRowNode.remove();
+  // $removeTableRows assumes a rectangular grid; repair a ragged one first.
+  $padTableRows(tableNode);
+  const [gridMap] = $computeTableMapSkipCellCheck(tableNode, null, null);
+  $removeTableRows(tableNode, gridMap, indexToDelete, indexToDelete);
   return tableNode;
 }
 
@@ -660,14 +662,37 @@ export function $deleteTableRowAtSelection(): void {
     grid.remove();
     return;
   }
-  const columnCount = gridMap[0].length;
+  $removeTableRows(grid, gridMap, anchorStartRow, focusEndRow);
   const nextRow = gridMap[focusEndRow + 1];
-  const nextRowNode = grid.getChildAtIndex(focusEndRow + 1);
+  if (nextRow !== undefined) {
+    const {cell} = nextRow[0];
+    $moveSelectionToCell(cell);
+  } else {
+    const previousRow = gridMap[anchorStartRow - 1];
+    const {cell} = previousRow[0];
+    $moveSelectionToCell(cell);
+  }
+}
+
+/**
+ * Removes rows startRow..endRow (inclusive) of grid. A cell that spans into
+ * the removed rows from outside them is shortened, and a cell that starts in
+ * them and spans past endRow moves to the next row.
+ */
+function $removeTableRows(
+  grid: TableNode,
+  gridMap: TableMapType,
+  startRow: number,
+  endRow: number,
+): void {
+  const columnCount = gridMap[0].length;
+  const nextRow = gridMap[endRow + 1];
+  const nextRowNode = grid.getChildAtIndex(endRow + 1);
   // A cell spanning several deleted rows appears in each of them; trim it once.
   // setRowSpan mutates in place when the cell is already writable in this
   // update, so the span is read once, before it changes.
   const visitedCells = new Set<TableCellNode>();
-  for (let row = focusEndRow; row >= anchorStartRow; row--) {
+  for (let row = endRow; row >= startRow; row--) {
     for (let column = columnCount - 1; column >= 0; column--) {
       const {
         cell,
@@ -681,15 +706,9 @@ export function $deleteTableRowAtSelection(): void {
       visitedCells.add(cell);
       const rowSpan = cell.__rowSpan;
       // Rows overflowing top or bottom have to be trimmed
-      if (
-        cellStartRow < anchorStartRow ||
-        cellStartRow + rowSpan - 1 > focusEndRow
-      ) {
-        const intersectionStart = Math.max(cellStartRow, anchorStartRow);
-        const intersectionEnd = Math.min(
-          rowSpan + cellStartRow - 1,
-          focusEndRow,
-        );
+      if (cellStartRow < startRow || cellStartRow + rowSpan - 1 > endRow) {
+        const intersectionStart = Math.max(cellStartRow, startRow);
+        const intersectionEnd = Math.min(rowSpan + cellStartRow - 1, endRow);
 
         const overflowRowsCount =
           intersectionStart <= intersectionEnd
@@ -699,12 +718,13 @@ export function $deleteTableRowAtSelection(): void {
       }
       // Rows overflowing bottom have to be moved to the next row
       if (
-        cellStartRow >= anchorStartRow &&
-        cellStartRow + rowSpan - 1 > focusEndRow &&
+        cellStartRow >= startRow &&
+        cellStartRow + rowSpan - 1 > endRow &&
         // Handle overflow only once
-        row === focusEndRow
+        row === endRow &&
+        // A span past the last row has nowhere to go; it leaves with its row
+        $isTableRowNode(nextRowNode)
       ) {
-        invariant($isTableRowNode(nextRowNode), 'Expected a TableRowNode');
         let insertAfterCell: null | TableCellNode = null;
         for (let columnIndex = 0; columnIndex < column; columnIndex++) {
           const currentCellMap = nextRow[columnIndex];
@@ -731,14 +751,6 @@ export function $deleteTableRowAtSelection(): void {
       String(row),
     );
     rowNode.remove();
-  }
-  if (nextRow !== undefined) {
-    const {cell} = nextRow[0];
-    $moveSelectionToCell(cell);
-  } else {
-    const previousRow = gridMap[anchorStartRow - 1];
-    const {cell} = previousRow[0];
-    $moveSelectionToCell(cell);
   }
 }
 
@@ -1180,10 +1192,11 @@ export function $computeTableMapSkipCellCheck(
  * added.
  *
  * The table commands ($insertTableRowAtNode, $insertTableColumnAtNode,
- * $deleteTableRowAtSelection, $deleteTableColumnAtSelection, $mergeCells,
- * $unmergeCellNode and pasting a table into a table) call this before reading
- * the table map, because they assume a rectangular grid. A table can be ragged
- * when the transform did not run on the update that made it so, e.g. when
+ * $deleteTableRowAtSelection, $removeTableRowAtIndex,
+ * $deleteTableColumnAtSelection, $mergeCells, $unmergeCellNode and pasting a
+ * table into a table) call this before reading the table map, because they
+ * assume a rectangular grid. A table can be ragged when the transform did not
+ * run on the update that made it so, e.g. when
  * concurrent collaborative edits (one peer inserts a row while another inserts
  * a column) are merged, since remote updates are applied with transforms
  * skipped.
