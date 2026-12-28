@@ -35,6 +35,7 @@ import {
   $isTextNode,
   $parseSerializedNode,
   $setSelection,
+  type ElementFormatType,
   ElementNode,
   type Klass,
   type LexicalNode,
@@ -46,6 +47,7 @@ import {
 
 import {$appendAll, pushAll, spliceAll} from './Arrays';
 import {$innerBlockIdsOf, BlockIdSettler, NO_IDS} from './BlockIds';
+import {isRootValue} from './constants';
 import {type Formats} from './Cursor';
 import {$ownContentOf, groupKeySig, groupSig} from './Groups';
 import {Hidden} from './Hidden';
@@ -118,6 +120,7 @@ import {
   ownedFieldsOf,
   ownsMarkerAttr,
   ownsNodeAttr,
+  rootFieldName,
   rootStateEntries,
   rootStateFromAttrs,
   sameItemClass,
@@ -581,14 +584,17 @@ export class Reader {
   }
 
   /**
-   * Give the root node `root` the NodeState the root type stores (its `s:`
-   * attributes, see rootStateFromAttrs), as a remote read gives a stored
+   * Give the root node `root` the fields (see $readRootFields) and the
+   * NodeState the root type stores (its `s:` attributes, see
+   * rootStateFromAttrs), as a remote read gives a stored
    * node its attributes: a key this editor does not know stays unknown
    * NodeState, written back as it is (D10). Nothing changes where the root
    * already shows what is stored (D142).
    */
   private $readRootState(root: RootNode): void {
-    const stored = rootStateEntries(attrsOfIn(this.view, this.state.root));
+    const attrs = attrsOfIn(this.view, this.state.root);
+    this.$readRootFields(root, attrs);
+    const stored = rootStateEntries(attrs);
     const shown = $rootStateAttrs(root, false);
     const keys = new Set([...Object.keys(stored), ...Object.keys(shown)]);
     let same = true;
@@ -602,6 +608,35 @@ export class Reader {
       return;
     }
     this.$updateStored(root, () => $applyRootState(root, stored));
+  }
+
+  /**
+   * Give the root node `root` its fields as `attrs`, the root type's
+   * attributes, store them (D155): a value of another type shows as the
+   * default, as on any node, and stays as stored (D10).
+   */
+  private $readRootFields(root: RootNode, attrs: Attrs): void {
+    const direction = attrs[rootFieldName('direction')];
+    const format = attrs[rootFieldName('format')];
+    const indent = attrs[rootFieldName('indent')];
+    const dir = direction === 'ltr' || direction === 'rtl' ? direction : null;
+    if (root.getDirection() !== dir) {
+      root.setDirection(dir);
+    }
+    const align =
+      typeof format === 'string' && ALIGNMENTS.has(format)
+        ? (format as ElementFormatType)
+        : '';
+    if (root.getFormatType() !== align) {
+      root.setFormat(align);
+    }
+    const level =
+      typeof indent === 'number' && Number.isInteger(indent) && indent > 0
+        ? indent
+        : 0;
+    if (root.getIndent() !== level) {
+      root.setIndent(level);
+    }
   }
 
   /**
@@ -743,8 +778,8 @@ export class Reader {
     for (const [y, keys] of attrKeys) {
       if (y === state.root) {
         // Its records are the binding's (see YBinding#readChange); its
-        // NodeState entries are the root node's (D142).
-        if ([...keys].some(k => k.startsWith(STATE_PREFIX))) {
+        // NodeState entries and fields are the root node's (D142, D155).
+        if ([...keys].some(isRootValue)) {
           this.$readRootState($getRoot());
         }
         continue;
@@ -4130,6 +4165,16 @@ export class Reader {
     }
   }
 }
+
+/** The alignments an element can have (Lexical's ElementFormatType). */
+const ALIGNMENTS: ReadonlySet<string> = new Set([
+  'left',
+  'start',
+  'center',
+  'right',
+  'end',
+  'justify',
+]);
 
 type GroupItemInfo = {
   gkey: Attrs;

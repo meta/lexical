@@ -11,6 +11,7 @@ import type {Doc, Node as YNode, Transaction} from '@y/y';
 import {
   DEFAULT_ROOT_NAME,
   EPOCH_KEY,
+  isRootValue,
   LAYOUT_PREFIX,
   REQUIRE_PREFIX,
 } from './constants';
@@ -60,8 +61,8 @@ export type LayoutRecord =
 
 /**
  * Whether `root` holds content: live items, or a live attribute that is not
- * the root's NodeState (`s:` names, D142). A root that holds only root
- * NodeState (a seed's, which a relay that splits updates by client can
+ * the root node's (`s:` and `p:` names, D142 and D155). A root that holds
+ * only those (a seed's, which a relay that splits updates by client can
  * deliver before the seed) holds none, as the binding's seed counts it.
  */
 export function rootHoldsContent(root: YNode): boolean {
@@ -69,7 +70,7 @@ export function rootHoldsContent(root: YNode): boolean {
     return true;
   }
   for (const name of Object.keys(root.getAttrs())) {
-    if (!name.startsWith('s:')) {
+    if (!isRootValue(name)) {
       return true;
     }
   }

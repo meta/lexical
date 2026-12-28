@@ -308,7 +308,7 @@ export function describeYRoom(
     const root = existingRoot(doc, name);
     // Live content only, as the runner reads a root: a root whose items and
     // attributes were all deleted holds nothing to serve, nor does one that
-    // holds only root NodeState (D142).
+    // holds only root NodeState or fields (D142, D155).
     if (root === null || !rootHoldsContent(root)) {
       continue;
     }

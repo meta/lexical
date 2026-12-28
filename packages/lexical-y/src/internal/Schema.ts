@@ -1968,6 +1968,70 @@ function nodeStateValues(node: LexicalNode): Attrs {
 }
 
 /**
+ * The root's own fields the root type stores, each under the name a node
+ * stored as its own Y.Node gives it (D155). Its text format and style are
+ * not: nothing shows, exports or types with them.
+ */
+export const ROOT_FIELDS = ['direction', 'format', 'indent'] as const;
+export type RootField = (typeof ROOT_FIELDS)[number];
+
+/** The attribute name of root field `field`. */
+export const rootFieldName = (field: RootField): string => FIELD_PREFIX + field;
+
+/** `root`'s fields (this version's), those at their default left out. */
+export function $rootFieldAttrs(root: LexicalNode): Attrs {
+  const attrs: Attrs = {};
+  if ($isElementNode(root)) {
+    const json = $schemaJSON(root);
+    for (const field of ROOT_FIELDS) {
+      $putValue(attrs, rootFieldName(field), json[field], `root.${field}`);
+    }
+  }
+  return attrs;
+}
+
+/**
+ * Which of the root's `fields` the root type (its attributes `stored`) does
+ * not store as the editor holds it, or null (the self-check of a write).
+ */
+export function $rootFieldDifference(
+  root: LexicalNode,
+  stored: Attrs,
+  fields: ReadonlySet<RootField>,
+): string | null {
+  const shown = $rootFieldAttrs(root);
+  for (const field of fields) {
+    const name = rootFieldName(field);
+    if (!equalValue(stored[name], shown[name])) {
+      return `root ${field}`;
+    }
+  }
+  return null;
+}
+
+/** The root's fields that differ between two versions of the root node. */
+export function rootFieldChanges(
+  prev: LexicalNode | undefined,
+  now: LexicalNode,
+): Set<RootField> {
+  const changed = new Set<RootField>();
+  if (!$isElementNode(now)) {
+    return changed;
+  }
+  const was = $isElementNode(prev) ? prev : null;
+  if (now.__dir !== (was === null ? null : was.__dir)) {
+    changed.add('direction');
+  }
+  if (now.__format !== (was === null ? 0 : was.__format)) {
+    changed.add('format');
+  }
+  if (now.__indent !== (was === null ? 0 : was.__indent)) {
+    changed.add('indent');
+  }
+  return changed;
+}
+
+/**
  * The root's NodeState attributes among the root type's attributes `attrs`:
  * its `s:` entries. Every other root attribute (`lexical-y*` records, `k:`
  * pins, the epoch) belongs to the binding.

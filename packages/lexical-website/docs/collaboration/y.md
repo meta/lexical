@@ -177,7 +177,8 @@ no exported member" rather than an error that names the setting.
   the one inside `npm view` included. An app already on the nightly stays on
   it until the next release: the command above would take it back to the
   latest release.
-  Not in 0.54.0: `binding.detachUndo()`, NodeState stored on the root,
+  Not in 0.54.0: `binding.detachUndo()`, NodeState stored on the root, the
+  [root's direction, alignment and indent](#the-roots-direction-alignment-and-indent),
   [lists whose items hold blocks](#lists-whose-items-hold-blocks) and
   [`compactYEmptyRuns`](./y-server.md#compacting-empty-format-runs).
 - **Known problem in 0.54.0.** With the `@y/y` it needs (14.0.0-rc.29), a
@@ -764,6 +765,34 @@ of options, say), use a set-valued state or one key per entry. Keep values
 that belong to one client (its own view settings, say) out of root
 NodeState: every collaborator gets them.
 
+#### The root's direction, alignment and indent
+
+`$getRoot().setDirection()`, `setFormat()` and `setIndent()` are stored too,
+one root attribute per field, and reach every client, a fresh load and a
+headless read. Two collaborators who set different fields at once both keep
+theirs, and when they set the same field, one value wins on every client. The
+root's `textFormat`, `textStyle` and `style` are not stored: Lexical shows
+nothing for them on the root, and its JSON leaves them out.
+
+They belong to the document, not to one person's view:
+
+- **For one person's direction** (their own language, say), leave the root's
+  unset: each block then takes its own from its text (`dir="auto"`). To lay
+  out every such block from right to left for that person, use CSS on an
+  element around the editor, `.my-rtl [dir="auto"] { direction: rtl }`;
+  setting `dir` on that element moves no block.
+- **What you set before the content arrives is replaced** by what the document
+  holds, unset included, and is not written. In a new document it is part of
+  the initial content, and everyone gets it. Set after it, it is a change for
+  everyone, written once, and only where it differs.
+- **Never keep it at one value from an update listener** (`if (direction !==
+  mine) editor.update(…)`). Two open clients that each want another value
+  answer each other for as long as both are open, one update per network trip,
+  and the document grows. The same listener on any block does the same. A
+  RootNode transform that sets it does not answer a collaborator's change, but
+  sets it again with each of its own edits, so the direction changes back and
+  forth as people type.
+
 ```mermaid
 block-beta
   columns 5
@@ -920,7 +949,8 @@ records the layout versions the document needs
 (`lexical-y:1`, a record that only grows) and, per type, the storage kind its
 first write chose (`k:<type>`). The root node's own NodeState is a root
 attribute `s:<key>` per key (a set-valued state, `s:<key>\u001f<member>` per
-member), next to these records.
+member), next to these records, and its direction, alignment and indent are
+`p:direction`, `p:format` and `p:indent`.
 
 ```mermaid
 block-beta
@@ -1947,9 +1977,10 @@ and a capture that has no editor JSON returns an error that names `migrate`.
   seen twice rather than never. A store of your own whose `claimCapture` does not set `claimedAt`
   has every unresolved claim count as old; one that ignores `retake` never
   takes a claim again.
-- **Root NodeState is not in the report or the replay.**
+- **Root NodeState and the root's fields are not in the report or the replay.**
   `describeUnsyncedEdits` and the replay compare top-level blocks, so a
-  change of NodeState on the root (`$setState($getRoot(), …)`) in edits
+  change of NodeState on the root (`$setState($getRoot(), …)`), or of its
+  direction, alignment or indent, in edits
   that did not sync is neither reported nor replayed. An app that needs to
   recover such a value keeps it itself.
 - **The offline entry imports `@lexical/y/headless`**, so a page that uses
@@ -2377,7 +2408,8 @@ not merge as a user might expect:
   also writes its own initial root NodeState, which can win over the first
   client's later change (the title the first client set after initializing
   is lost). Root NodeState that arrives whole, or only as values set for
-  the first time, does not change the id. For nested or reused rooms on a
+  the first time, does not change the id. The root's direction, alignment
+  and indent behave as root NodeState here. For nested or reused rooms on a
   transport that can deliver updates before the provider's sync completes,
   initialize after that sync completes, or have one client initialize.
 - **Client ids add up.** A document keeps every client id that ever wrote

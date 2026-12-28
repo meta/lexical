@@ -563,6 +563,24 @@ set-valued state or one key per entry.
   the seed arrives. This release counts such a root as empty: its seed,
   the server's room description (`describeYRoom`) and the migration runner.
 
+- **The root's fields.** The root's direction, alignment and indent are
+  stored beside its NodeState, one attribute per field, under the names and
+  values a node stored as its own `Y.Node` has: `p:direction` (`'ltr'` or
+  `'rtl'`), `p:format` (the alignment's name) and `p:indent` (a whole number
+  above 0). A field at its default has no attribute. Everything above holds
+  for them as for a NodeState key: a local update writes only the fields it
+  changed, in its own transaction; a seed writes them beside its content, in
+  the same update as root NodeState but under a client id of their own (so
+  that root NodeState's items do not depend on them); and a root that holds only `s:` and `p:`
+  attributes is empty. A value a reader cannot show (another type, a field of
+  a later release: any other `p:` name) shows as the default and stays as
+  stored. The root's `textFormat`, `textStyle` and `style` are not stored.
+  Older releases ignore and keep them (measured on 0.54.0 and the nightlies
+  of 12-16, 12-17 and 12-28), so they need no layout version and no
+  `lexical-y-require` feature. The case above that differs also applies to
+  the nightlies that store root NodeState and not these fields: one that gets
+  the fields before the seed, and initializes, writes its content again.
+
 ### Wire format: layout 4
 
 Layout 4 is layout 3 with one mechanism for every name the binding writes

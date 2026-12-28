@@ -226,9 +226,10 @@ function requireInitialized(opened: OpenedHeadlessYEditor): void {
  * what makes identical seeds merge. To credit a seed in your attribution,
  * use the client ids in its state vector
  * (`decodeStateVector(encodeStateVectorFromUpdate(seed))` from `@y/y`): one
- * id for the content, a second one (derived from those values) where the
- * root holds NodeState (written with the content, not part of its bytes,
- * so seeds of the same content merge whatever their root NodeState), and
+ * id for the content, one more (derived from those values) where the root
+ * holds NodeState and one more where it holds a direction, an alignment or an
+ * indent (written with the content, not part of its bytes, so seeds of the
+ * same content merge whatever their root holds), and
  * the temporary document's own id where a listener of the config's
  * extensions writes once the content is read (a value it sets on open).
  */
