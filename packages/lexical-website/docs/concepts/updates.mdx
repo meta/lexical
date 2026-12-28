@@ -59,6 +59,33 @@ To make an update commit before `editor.update()` returns, pass
 `{discrete: true}`; see
 [Synchronous reconciliation with discrete updates](./editor-state.md#synchronous-reconciliation-with-discrete-updates).
 
+## Non-interactive initialization
+
+By default, an update may read the browser selection before running its
+callback. Even an empty native selection can force style and layout after
+mounting a large document. For initialization that must preserve the current
+model selection instead, pass `skipDOMSelectionRead: true`:
+
+```ts
+editor.update(
+  () => {
+    // Register transforms or perform other non-interactive initialization.
+  },
+  {skipDOMSelectionRead: true, tag: SKIP_DOM_SELECTION_TAG},
+);
+```
+
+The option clones the current model selection, including `null`, rather than
+importing a native selection when starting this update. It does not change
+later updates. For nested updates, set it on the outer update: the selection
+has already been initialized before a nested callback runs.
+
+This option alone does not suppress DOM selection reconciliation.
+`SKIP_DOM_SELECTION_TAG` separately skips writing the selection back to the
+browser. Neither option prevents plugins or callbacks from reading the DOM.
+Do not opt out for user input or updates that need to import a native
+selection; an unreported browser caret move would otherwise be ignored.
+
 ## Changes from outside Lexical {#outside-changes}
 
 The editor state, not the DOM, is the source of truth. For some plain typing,

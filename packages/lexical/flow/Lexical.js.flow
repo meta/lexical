@@ -339,6 +339,7 @@ export type EditorUpdateOptions = {
   onUpdate?: () => void,
   tag?: string | string[],
   skipTransforms?: true,
+  skipDOMSelectionRead?: true,
   discrete?: true,
 };
 type EditorFocusOptions = {
