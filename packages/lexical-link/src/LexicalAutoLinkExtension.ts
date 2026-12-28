@@ -543,8 +543,8 @@ function handleBadNeighbors(
         const match = findFirstMatch(combinedText, matchers);
         if (match !== null && match.text === combinedText) {
           previousSibling.append(textNode);
+          // Reports the new url to the change handlers
           handleLinkEdit(previousSibling, matchers, onChange, separatorRegex);
-          onChange(null, previousSibling.getURL());
         }
       }
       // If starts with separator but not valid TLD, do nothing (link stays valid)
