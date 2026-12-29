@@ -539,10 +539,12 @@ export function $getReconciledDirection(
 
 function $setElementDirection(dom: HTMLElement, node: ElementNode): void {
   const direction = $getReconciledDirection(node);
-  if (direction !== null) {
-    dom.dir = direction;
-  } else {
-    dom.removeAttribute('dir');
+  if (dom.getAttribute('dir') !== direction) {
+    if (direction !== null) {
+      dom.dir = direction;
+    } else {
+      dom.removeAttribute('dir');
+    }
   }
 }
 
