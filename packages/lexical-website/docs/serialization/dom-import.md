@@ -964,6 +964,13 @@ configExtension(ClipboardImportExtension, {
 })
 ```
 
+When a built-in handler fails to insert what it read, it logs the error and
+the next MIME type is tried, usually `text/plain`. If none is left, the error
+is thrown. The whole update is then discarded, so the selected text stays, and
+the editor's `onError` gets the error. Data that can't be read is only logged.
+A handler that throws, as the one of `ClipboardDOMImportExtension` does when it
+fails, ends the paste at once in the same way, without trying another type.
+
 ### Routing pastes through `DOMImportExtension`
 
 The easy on-switch is `ClipboardDOMImportExtension` from
