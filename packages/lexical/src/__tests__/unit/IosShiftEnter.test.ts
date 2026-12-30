@@ -202,6 +202,17 @@ describe('iOS line breaks and auto-capitalization', () => {
     ]);
   });
 
+  test('keeps line-break intent after a shifted navigation key', () => {
+    using editor = editorWithText();
+    dispatchKey(editor, 'keydown', 'Shift', true);
+    dispatchKey(editor, 'keydown', 'ArrowLeft', true);
+    dispatchKey(editor, 'keyup', 'ArrowLeft', true);
+    pressEnter(editor, true);
+    expect(paragraphs(editor)).toEqual([
+      {text: 'Some words\n', type: 'paragraph'},
+    ]);
+  });
+
   test.each([
     ['keyup', 'Shift', false],
     ['keyup', 'A', false],

@@ -2096,11 +2096,15 @@ function onKeyDown(event: KeyboardEvent, editor: LexicalEditor): void {
     // automatic capitalization. Other key events may clear this state, never
     // set it, since their shiftKey flag also reflects automatic capitalization.
     // Opening the #+= symbols plane sends the same Shift keydown and keeps
-    // shiftKey set through the symbols until after the next Return, so Shift
-    // only counts for an Enter pressed right after it: any other key clears it.
+    // shiftKey set through the symbols until after the next Return.
+    const isSymbolKey =
+      event.key.length === 1 && !/[\p{L}\p{N}]/u.test(event.key);
     inputState.isShiftKeyDown =
       event.key === 'Shift' ||
-      (inputState.isShiftKeyDown && event.shiftKey && event.key === 'Enter');
+      (inputState.isShiftKeyDown &&
+        event.shiftKey &&
+        event.key !== 'CapsLock' &&
+        (event.key === 'Enter' || !isSymbolKey));
   }
   inputState.lastKeyDownTimeStamp = event.timeStamp;
   inputState.lastKeyCode = event.key;
