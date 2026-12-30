@@ -89,5 +89,12 @@ export const REQUIRE_PREFIX = 'lexical-y-require:';
  * `schemaVersion` is lower opens the document read only.
  */
 export const SCHEMA_PREFIX = 'lexical-y-schema:';
+/**
+ * Whether root attribute `name` holds a value of the root node, its
+ * NodeState (`s:`, D142) or a field of it (`p:`, D155; one a later release
+ * adds included): not a record of the binding's, and not content.
+ */
+export const isRootValue = (name: string): boolean =>
+  name.startsWith('s:') || name.startsWith('p:');
 /** The roots of the Yjs 13 bindings' layouts. */
 export const LEGACY_ROOTS: readonly string[] = ['root', 'root-v2'];

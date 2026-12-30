@@ -106,6 +106,7 @@ import {
   DEFAULT_ROOT_NAME,
   EPOCH_KEY,
   IDENTITY_LAYOUT_VERSION,
+  isRootValue,
   LEGACY_ROOTS,
   MIN_LAYOUT,
   SCHEMA_PREFIX,
@@ -160,6 +161,8 @@ import {
   $isHeadOf,
   $isWrapper,
   $nodeAttrs,
+  $rootFieldAttrs,
+  $rootFieldDifference,
   $rootStateAttrs,
   $rootStateDifference,
   $setTextFields,
@@ -178,10 +181,11 @@ import {
   MARKER,
   type Pin,
   PIN_PREFIX,
+  ROOT_FIELDS,
+  rootFieldChanges,
   rootStateEntries,
   rootStateFromAttrs,
   RUN_END,
-  STATE_PREFIX,
   type StorageKind,
   storageKindOf,
   TYPE_KEY,
@@ -3666,8 +3670,7 @@ export class YBinding {
             // write is built again on the document as it is now.
             const atAdmission =
               this.rootStateSnapshot() === seed.rootStateAt &&
-              (seed.rootStateId === null ||
-                !this._doc.store.clients.has(seed.rootStateId))
+              !seed.rootStateIds.some(id => this._doc.store.clients.has(id))
                 ? rootState
                 : bytesOf(seed.rebuildRootState());
             applyUpdate(this._doc, seed.bytes, this.initOrigin);
@@ -3778,6 +3781,7 @@ export class YBinding {
         // Where no seed is written (see seedUpdate): the root's NodeState
         // with the content, after it (D142).
         writer.$writeRootState('all');
+        writer.$writeRootFields(new Set(ROOT_FIELDS));
       }
     });
     // The seed's runs still open at their container's end (see
@@ -3786,9 +3790,53 @@ export class YBinding {
   }
 
   /**
-   * The root's NodeState in the initial content, as an update of its own on
-   * `base` (the document the seed is written on, see seedUpdate: none for a
-   * pristine root), or null where there is nothing to write (D142): each
+   * The root's NodeState and its fields (D155) in the initial content, as one
+   * update of two parts (see rootStateUpdate), each under a client id of its
+   * own, or null where there is nothing to write. Of its own, so that the
+   * items of the NodeState are the same whatever the fields: two clients that
+   * seed one title and different directions write the title once, and a later
+   * change of it wins on both.
+   */
+  private rootSeedUpdate(
+    editorState: EditorState,
+    base: Uint8Array | null,
+    rootName: string | null,
+    rootItem: Item | null,
+    seedClients: ReadonlySet<number>,
+  ): {bytes: Uint8Array; clientIDs: number[]} | null {
+    const taken = new Set(seedClients);
+    const parts = [$rootStateAttrs, $rootFieldAttrs].flatMap($attrs => {
+      const part = this.rootStateUpdate(
+        this._editor.read(editorState, () => $attrs($getRoot())),
+        base,
+        rootName,
+        rootItem,
+        taken,
+      );
+      if (part === null) {
+        return [];
+      }
+      taken.add(part.clientID);
+      return [part];
+    });
+    return parts.length === 0
+      ? null
+      : {
+          bytes:
+            parts.length === 1
+              ? parts[0].bytes
+              : mergeUpdates(
+                  parts.map(x => x.bytes as Uint8Array<ArrayBuffer>),
+                ),
+          clientIDs: parts.map(x => x.clientID),
+        };
+  }
+
+  /**
+   * The root's NodeState in the initial content (`desired`: its attributes,
+   * or those of the root's fields, D155, of which all said here holds too), as
+   * an update of its own on `base` (the document the seed is written on, see
+   * seedUpdate: none for a pristine root), or null where there is nothing to write (D142): each
    * root attribute (see $rootStateAttrs) whose value `base` does not
    * already store, in name order, each value in canonical form (see
    * canonicalJSON). It is written into a copy of `base` under a fixed client
@@ -3803,21 +3851,18 @@ export class YBinding {
    * admitted once; the seed's bytes do not depend on it.
    */
   private rootStateUpdate(
-    editorState: EditorState,
+    desired: Attrs,
     base: Uint8Array | null,
     rootName: string | null,
     rootItem: Item | null,
     seedClients: ReadonlySet<number>,
   ): {bytes: Uint8Array; clientID: number} | null {
-    const desired = this._editor.read(editorState, () =>
-      $rootStateAttrs($getRoot()),
-    );
     // A name the root already holds a value under (another client's root
     // NodeState, arrived before its seed, or on a root that held content)
     // is kept: the initial content does not change what the document
     // already says (as a seed writes no content into a root that holds
     // some).
-    const current = rootStateEntries(this._root.getAttrs() as Attrs);
+    const current = this._root.getAttrs() as Attrs;
     const names = Object.keys(desired)
       .filter(k => !Object.prototype.hasOwnProperty.call(current, k))
       .sort();
@@ -3908,8 +3953,8 @@ export class YBinding {
     items: SelectedAnchor[];
     rootState: Uint8Array | null;
     rootStateAt: string;
-    rootStateId: number | null;
-    rebuildRootState: () => {bytes: Uint8Array; clientID: number} | null;
+    rootStateIds: number[];
+    rebuildRootState: () => {bytes: Uint8Array; clientIDs: number[]} | null;
   } | null {
     const rootItem = this._root._item;
     for (let t: YNode | null = this._root; t !== null; t = t.parent) {
@@ -3938,7 +3983,7 @@ export class YBinding {
     const pristine =
       rootItem === null &&
       this._root._start === null &&
-      [...this._root._map.keys()].every(k => k.startsWith(STATE_PREFIX));
+      [...this._root._map.keys()].every(isRootValue);
     // The document as it is, which the write of any other root goes on.
     const base = pristine ? null : encodeStateAsUpdate(this._doc);
     // Its state vector, for the seed's id, without the root's NodeState
@@ -4002,7 +4047,7 @@ export class YBinding {
       // then (its tombstones and client ids included), where the root's
       // NodeState or the id the write took changed since.
       const rebuildRootState = () =>
-        this.rootStateUpdate(
+        this.rootSeedUpdate(
           editorState,
           encodeStateAsUpdate(this._doc),
           rootName,
@@ -4010,7 +4055,7 @@ export class YBinding {
           seedClients,
         );
       const rootStateAt = this.rootStateSnapshot();
-      const rootState = this.rootStateUpdate(
+      const rootState = this.rootSeedUpdate(
         editorState,
         base,
         rootName,
@@ -4024,10 +4069,10 @@ export class YBinding {
         rebuildRootState,
         rootState: rootState === null ? null : rootState.bytes,
         rootStateAt,
-        // The client id the write is under, as it was chosen (the update
-        // alone may not tell it: applied to an empty document, an item
+        // The client ids the write is under, as they were chosen (the update
+        // alone may not tell them: applied to an empty document, an item
         // whose parent or origin is elsewhere stays pending).
-        rootStateId: rootState === null ? null : rootState.clientID,
+        rootStateIds: rootState === null ? [] : rootState.clientIDs,
       };
     };
     const first = scratchFor(1, true);
@@ -4072,7 +4117,8 @@ export class YBinding {
   }
 
   /**
-   * The document's state vector as it would be without the root's NodeState
+   * The document's state vector as it would be without the root's own values
+   * (see isRootValue): its fields (D155) and its NodeState
    * items (`s:` attributes of the root type, D142, a deleted one included),
    * or null where the root holds none (the document's own then). Built as
    * Yjs builds a state vector (a client's clock is the end of its last
@@ -4084,7 +4130,7 @@ export class YBinding {
     const root = this._root;
     let holds = false;
     for (const key of root._map.keys()) {
-      if (key.startsWith(STATE_PREFIX)) {
+      if (isRootValue(key)) {
         holds = true;
         break;
       }
@@ -4106,7 +4152,7 @@ export class YBinding {
           (struct instanceof Item &&
             struct.parent === root &&
             typeof struct.parentSub === 'string' &&
-            struct.parentSub.startsWith(STATE_PREFIX));
+            isRootValue(struct.parentSub));
         if (gap) {
           if (gapAt === null) {
             gapAt = struct.id.clock;
@@ -4152,7 +4198,7 @@ export class YBinding {
         const ofRoot =
           struct instanceof Item &&
           typeof struct.parentSub === 'string' &&
-          struct.parentSub.startsWith(STATE_PREFIX) &&
+          isRootValue(struct.parentSub) &&
           (rootItem === null
             ? parent === rootName
             : parent !== null &&
@@ -4209,7 +4255,7 @@ export class YBinding {
   private rootStateSnapshot(): string {
     const out: string[] = [];
     for (const [key, item] of this._root._map) {
-      if (key.startsWith(STATE_PREFIX)) {
+      if (isRootValue(key)) {
         out.push(
           `${key}\u0000${item.id.client}:${item.id.clock}:${item.deleted}`,
         );
@@ -4227,7 +4273,7 @@ export class YBinding {
   private rootStateItemIds(): Map<number, [number, number][]> | null {
     const out = new Map<number, [number, number][]>();
     for (const [key, last] of this._root._map) {
-      if (!key.startsWith(STATE_PREFIX)) {
+      if (!isRootValue(key)) {
         continue;
       }
       for (let item: Item | null = last; item !== null; item = item.left) {
@@ -6053,10 +6099,8 @@ export class YBinding {
         if ([...keys].some(k => k.startsWith(PIN_PREFIX))) {
           this.loadPins();
         }
-        // The root's NodeState (D142), read as the root's attributes.
-        const stateKeys = new Set(
-          [...keys].filter(k => k.startsWith(STATE_PREFIX)),
-        );
+        // The root's NodeState and fields (D142, D155), read as its attributes.
+        const stateKeys = new Set([...keys].filter(isRootValue));
         if (stateKeys.size > 0) {
           attrKeys.set(type, stateKeys);
         }
@@ -7150,7 +7194,8 @@ export class YBinding {
     return (
       readRoot !== undefined &&
       nowRoot !== undefined &&
-      rootStateChanges(readRoot, nowRoot).size > 0
+      (rootStateChanges(readRoot, nowRoot).size > 0 ||
+        rootFieldChanges(readRoot, nowRoot).size > 0)
     );
   }
 
@@ -8398,7 +8443,8 @@ export class YBinding {
       plan.inline.size === 0 &&
       plan.lines.size === 0 &&
       plan.attrs.size === 0 &&
-      plan.rootState === undefined
+      plan.rootState === undefined &&
+      plan.rootFields === undefined
     ) {
       if (commit.followUp) {
         this.$checkFollowUp(
@@ -9094,6 +9140,7 @@ export class YBinding {
                     lines: new Set(state.unitByKey.keys()),
                     merged: plan.merged,
                     removedText: plan.removedText,
+                    rootFields: plan.rootFields,
                     rootState: plan.rootState,
                     structural: new Set(),
                   };
@@ -9264,6 +9311,7 @@ export class YBinding {
               lines: new Set(state.unitByKey.keys()),
               merged: plan.merged,
               removedText: plan.removedText,
+              rootFields: plan.rootFields,
               rootState: plan.rootState,
               structural: new Set(),
             };
@@ -9492,6 +9540,20 @@ export class YBinding {
           $getRoot(),
           rootStateEntries(this._root.getAttrs() as Attrs),
           keys,
+        ),
+      );
+      if (difference !== null) {
+        problems.push(difference);
+      }
+    }
+    if (plan.rootFields !== undefined) {
+      // The root's fields the write changed (D155).
+      const fields = plan.rootFields;
+      const difference = this._editor.read(editorState, () =>
+        $rootFieldDifference(
+          $getRoot(),
+          this._root.getAttrs() as Attrs,
+          fields,
         ),
       );
       if (difference !== null) {
@@ -12421,14 +12483,13 @@ const isRootHole = (key: string): boolean => key.startsWith(ROOT_HOLE);
 /**
  * The client id root NodeState in the initial content is first written
  * under, whose bytes are hashed into the id it is stored under (see
- * YBinding#rootStateUpdate).
+ * YBinding#rootSeedUpdate).
  */
 const ROOT_STATE_PASS_ID = 1;
 
 /** The bytes of a root NodeState write, or null where there is none. */
-const bytesOf = (
-  write: {bytes: Uint8Array; clientID: number} | null,
-): Uint8Array | null => (write === null ? null : write.bytes);
+const bytesOf = (write: {bytes: Uint8Array} | null): Uint8Array | null =>
+  write === null ? null : write.bytes;
 
 /** `n` as an unsigned LEB128 varint (lib0's writeVarUint), into `out`. */
 function pushVarUint(out: number[], n: number): void {
@@ -12467,7 +12528,8 @@ function deletesOnlyV1(
 
 /**
  * `doc` (a scratch copy of the document, only hashed) as it would be
- * without the root NodeState items of `root` (`s:` attributes, D142): each
+ * without the root NodeState items of `root` (`s:` attributes, D142, and its
+ * fields', D155): each
  * client's last such items (and the gaps before them) are removed, and one
  * followed by other structs becomes a skipped range, as a struct of that
  * client not delivered is (store.skips); each is unlinked from its key's
@@ -12487,7 +12549,7 @@ function scrubRootState(
     struct instanceof Item &&
     struct.parent === root &&
     typeof struct.parentSub === 'string' &&
-    struct.parentSub.startsWith(STATE_PREFIX);
+    isRootValue(struct.parentSub);
   const unlink = (item: Item) => {
     const key = item.parentSub!;
     if (item.right !== null) {

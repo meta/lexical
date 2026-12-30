@@ -69,6 +69,7 @@ import {
   $lineAttrs,
   $nestedGroupOf,
   $nodeAttrs,
+  $rootFieldAttrs,
   $rootStateAttrs,
   $stateAttrs,
   $textAttrs,
@@ -104,6 +105,9 @@ import {
   ownsMarkerAttr,
   ownsMember,
   ownsNodeAttr,
+  type RootField,
+  rootFieldChanges,
+  rootFieldName,
   rootStateEntries,
   rootStateKeyOf,
   RUN_END,
@@ -448,6 +452,8 @@ export type WritePlan = {
    * root type's `s:` attributes (see Writer#$writeRootState).
    */
   rootState?: ReadonlySet<string> | 'all';
+  /** The root's fields this update changed (see rootFieldChanges, D155). */
+  rootFields?: ReadonlySet<RootField>;
 };
 
 /**
@@ -842,6 +848,10 @@ export class Writer {
         if (changed.size > 0) {
           plan.rootState = changed;
         }
+        const fields = rootFieldChanges(prevMap.get(key), node.getLatest());
+        if (fields.size > 0) {
+          plan.rootFields = fields;
+        }
         continue;
       }
       // A paragraph a read made around text in a quote that holds
@@ -1158,6 +1168,9 @@ export class Writer {
     if (plan.rootState !== undefined) {
       this.$writeRootState(plan.rootState);
     }
+    if (plan.rootFields !== undefined) {
+      this.$writeRootFields(plan.rootFields);
+    }
     this.unmapDeleted();
     this.checkHeldKept();
   }
@@ -1217,6 +1230,27 @@ export class Writer {
     for (const k of Object.keys(current)) {
       if (!hasOwn(desired, k) && changed(k)) {
         deleteAttrIn(this.view, root, k, this.tr);
+      }
+    }
+  }
+
+  /**
+   * Write the root's fields `fields` on the root type (D155), as a stored
+   * node's are written: a field the update did not change keeps what is
+   * stored, one at its default has no attribute.
+   */
+  $writeRootFields(fields: ReadonlySet<RootField>): void {
+    const root = this.state.root;
+    const desired = $rootFieldAttrs($getRoot());
+    const current = attrsOfIn(this.view, root) as Attrs;
+    for (const field of fields) {
+      const name = rootFieldName(field);
+      if (!hasOwn(desired, name)) {
+        if (hasOwn(current, name)) {
+          deleteAttrIn(this.view, root, name, this.tr);
+        }
+      } else if (!equalValue(current[name], desired[name])) {
+        setAttrIn(this.view, root, name, desired[name], this.tr);
       }
     }
   }
