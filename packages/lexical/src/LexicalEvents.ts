@@ -2104,7 +2104,9 @@ function onKeyDown(event: KeyboardEvent, editor: LexicalEditor): void {
       (inputState.isShiftKeyDown &&
         event.shiftKey &&
         event.key !== 'CapsLock' &&
-        (event.key === 'Enter' || !isSymbolKey));
+        event.key !== 'Backspace' &&
+        event.key !== 'Delete' &&
+        !isSymbolKey);
   }
   inputState.lastKeyDownTimeStamp = event.timeStamp;
   inputState.lastKeyCode = event.key;

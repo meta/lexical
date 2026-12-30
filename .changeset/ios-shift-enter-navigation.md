@@ -2,6 +2,6 @@
 'lexical': patch
 ---
 
-[fix] Keep iOS Shift+Enter line breaks after shifted navigation keys.
+[fix] Keep iOS Shift+Enter line breaks after shifted letters and navigation keys.
 
-Verify: Press Shift, a navigation key, then Enter while Shift stays pressed.
+Shift remains active for letters and navigation keys. Symbols and spaces still start paragraphs. Backspace and Delete clear retained Shift state.

@@ -18,6 +18,8 @@ import {
   $createTextNode,
   $getRoot,
   COMMAND_PRIORITY_HIGH,
+  KEY_BACKSPACE_COMMAND,
+  KEY_DELETE_COMMAND,
   KEY_ENTER_COMMAND,
   type LexicalEditor,
 } from 'lexical';
@@ -202,14 +204,34 @@ describe('iOS line breaks and auto-capitalization', () => {
     ]);
   });
 
-  test('keeps line-break intent after a shifted navigation key', () => {
+  test.each(['ArrowLeft', 'Home', 'A'])(
+    'keeps line-break intent after a shifted %s key',
+    key => {
+      using editor = editorWithText();
+      dispatchKey(editor, 'keydown', 'Shift', true);
+      dispatchKey(editor, 'keydown', key, true);
+      dispatchKey(editor, 'keyup', key, true);
+      pressEnter(editor, true);
+      expect(paragraphs(editor)).toEqual([
+        {text: 'Some words\n', type: 'paragraph'},
+      ]);
+    },
+  );
+
+  test.each(['Backspace', 'Delete'])('clears Shift after %s', key => {
     using editor = editorWithText();
+    editor.registerCommand(
+      key === 'Backspace' ? KEY_BACKSPACE_COMMAND : KEY_DELETE_COMMAND,
+      () => true,
+      COMMAND_PRIORITY_HIGH,
+    );
     dispatchKey(editor, 'keydown', 'Shift', true);
-    dispatchKey(editor, 'keydown', 'ArrowLeft', true);
-    dispatchKey(editor, 'keyup', 'ArrowLeft', true);
+    dispatchKey(editor, 'keydown', key, true);
+    expect(editor._inputState.isShiftKeyDown).toBe(false);
     pressEnter(editor, true);
     expect(paragraphs(editor)).toEqual([
-      {text: 'Some words\n', type: 'paragraph'},
+      {text: 'Some words', type: 'paragraph'},
+      {text: '', type: 'paragraph'},
     ]);
   });
 
