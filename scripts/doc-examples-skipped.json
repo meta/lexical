@@ -1,0 +1,547 @@
+[
+  {
+    "file": "packages/lexical-compiler/README.md",
+    "id": "38ac97e00c6d",
+    "starts": "export const MarkExtension = defineExtension({name: '@lexica"
+  },
+  {
+    "file": "packages/lexical-eslint-plugin/README.md",
+    "id": "316813082c55",
+    "starts": "class CustomNode extends ElementNode {"
+  },
+  {
+    "file": "packages/lexical-history/README.md",
+    "id": "89ed6801a30a",
+    "starts": "function registerHistory("
+  },
+  {
+    "file": "packages/lexical-html/README.md",
+    "id": "56f115e3da26",
+    "starts": "// In a headless mode, you need to initialize a headless bro"
+  },
+  {
+    "file": "packages/lexical-html/README.md",
+    "id": "f96185d490e9",
+    "starts": "// In the browser you can use the native DOMParser API to pa"
+  },
+  {
+    "file": "packages/lexical-html/README.md",
+    "id": "9636caa29c58",
+    "starts": "const nodes = $generateNodesFromDOM(editor, dom);"
+  },
+  {
+    "file": "packages/lexical-list/README.md",
+    "id": "b7890a852b3c",
+    "starts": "// MyListPlugin.ts"
+  },
+  {
+    "file": "packages/lexical-list/README.md",
+    "id": "5c3ae9f76d11",
+    "starts": "{"
+  },
+  {
+    "file": "packages/lexical-markdown/README.md",
+    "id": "11c3251d8601",
+    "starts": "import {"
+  },
+  {
+    "file": "packages/lexical-markdown/README.md",
+    "id": "c078e0bae461",
+    "starts": "<LexicalComposer initialConfig={{"
+  },
+  {
+    "file": "packages/lexical-markdown/README.md",
+    "id": "df76897d2f33",
+    "starts": "import { TRANSFORMERS } from '@lexical/markdown';"
+  },
+  {
+    "file": "packages/lexical-markdown/README.md",
+    "id": "2f39a2ebaca5",
+    "starts": "import {"
+  },
+  {
+    "file": "packages/lexical-mdast/src/MdastHtmlExtension.ts",
+    "id": "89724451390f",
+    "starts": "const $exportCollapsible: MdastExportHandler = (node, ctx) ="
+  },
+  {
+    "file": "packages/lexical-react/README.md",
+    "id": "0252c0a91411",
+    "starts": "import {$getRoot, $getSelection} from 'lexical';"
+  },
+  {
+    "file": "packages/lexical-react/src/LexicalNestedComposer.tsx",
+    "id": "34961c52e1c4",
+    "starts": "// This is normally in the implementation of a LexicalNode t"
+  },
+  {
+    "file": "packages/lexical-react/src/useExtensionSignalValue.ts",
+    "id": "dadc14f1488f",
+    "starts": "const signal = new Signal(0);"
+  },
+  {
+    "file": "packages/lexical-rich-text/src/LexicalRichTextExtension.ts",
+    "id": "82f2e63485a3",
+    "starts": "{"
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/react.md",
+    "id": "d2512fc70f63",
+    "starts": "import { useCallback } from 'react';"
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/react.md",
+    "id": "6082c4960f2c",
+    "starts": "// Dev-testing only, do not use in real-world cases."
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/react.md",
+    "id": "2e518311cdb2",
+    "starts": "// ✅ Correct — property is guaranteed to be an own property"
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/y.md",
+    "id": "354c19c5a6d4",
+    "starts": "const loaded = await loadYOffline({epoch: serverEpoch, key, "
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/y.md",
+    "id": "8d873745bf4d",
+    "starts": "import {createYBinding, createYDoc} from '@lexical/y';"
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/y.md",
+    "id": "4d611fb97110",
+    "starts": "autoReplay: {maxBaseAge: 3 * 24 * 3600 * 1000}, // merge cop"
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/y.md",
+    "id": "f333c6fd1f70",
+    "starts": "leftovers: {"
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/y.md",
+    "id": "cad8ca75388b",
+    "starts": "import {readYState, seedYState} from '@lexical/y/headless';"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/commands.md",
+    "id": "c0787a2f87a7",
+    "starts": "const HELLO_WORLD_COMMAND: LexicalCommand<string> = createCo"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/commands.md",
+    "id": "11104b4e2bd9",
+    "starts": "editor.dispatchCommand(KEY_ARROW_LEFT_COMMAND, event);"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/commands.md",
+    "id": "f888dcbf17d4",
+    "starts": "const removeListener = editor.registerCommand("
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/commands.md",
+    "id": "b794848cb870",
+    "starts": "editor.registerCommand("
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/decorators.mdx",
+    "id": "bca05eda49c6",
+    "starts": "class VideoNode extends DecoratorNode<ReactNode> {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/dom-events.md",
+    "id": "355a58761e64",
+    "starts": "const registeredElements: WeakSet<HTMLElement> = new WeakSet"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/dom-events.md",
+    "id": "11debac9282a",
+    "starts": "<LexicalExtensionComposer extension={appExtension}>"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/history.md",
+    "id": "693a03330e0f",
+    "starts": "import {configExtension, defineExtension} from 'lexical';"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/history.md",
+    "id": "442e03345b5b",
+    "starts": "configExtension(HistoryExtension, {delay: 500, maxDepth: 100"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/key-management.md",
+    "id": "ca1628c7e172",
+    "starts": "class MyCustomNode extends ElementNode {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/key-management.md",
+    "id": "df653cc263d5",
+    "starts": "class MyCustomNode extends ElementNode {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/key-management.md",
+    "id": "e206eb370a7d",
+    "starts": "// Internal node structure (not for direct usage)"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/key-management.md",
+    "id": "626cd5890763",
+    "starts": "// ❌ Never do this - missing key in constructor"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/key-management.md",
+    "id": "6576ab893cc2",
+    "starts": "// ❌ Never re-use the key when changing the node class"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/node-cloning.md",
+    "id": "bd858d143ee0",
+    "starts": "class MyCustomNode extends ElementNode {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/node-cloning.md",
+    "id": "01c1efa2c6ad",
+    "starts": "// Example of a node method implementation"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/node-cloning.md",
+    "id": "6bcf0871029b",
+    "starts": "// ✅ Correct: Implementation of a node method"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/node-cloning.md",
+    "id": "477000e90a00",
+    "starts": "class MyCustomNode extends ElementNode {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/node-state.md",
+    "id": "0190225690ed",
+    "starts": "$config() {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/node-state.md",
+    "id": "4360f0442a5a",
+    "starts": "$setState(node, tagsState, (prev) => [...prev, 'c']);"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
+    "id": "8ee4f0aa4ff0",
+    "starts": "import {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
+    "id": "e9c9e92e33a6",
+    "starts": "export function $createCustomParagraphNode(): CustomParagrap"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
+    "id": "f74e8cf8a76f",
+    "starts": "import {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
+    "id": "091032cac843",
+    "starts": "import {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
+    "id": "949360f9dee8",
+    "starts": "export function $createCustomParagraphNode(): CustomParagrap"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
+    "id": "868323477b91",
+    "starts": "export class VideoNode extends DecoratorNode<ReactNode> {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/selection.md",
+    "id": "4d329cb5fb31",
+    "starts": "import {$getSelection, SELECTION_CHANGE_COMMAND} from 'lexic"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/selection.md",
+    "id": "3e2beffda75a",
+    "starts": "import {$setSelection, $createRangeSelection, $createNodeSel"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/selection.md",
+    "id": "4e880cd6f330",
+    "starts": "// NOTE: If you are already in a command listener or editor."
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/shadow-dom.md",
+    "id": "36e4980a9945",
+    "starts": "const target = getComposedEventTarget(event);"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/shadow-dom.md",
+    "id": "85d5ed343a2d",
+    "starts": "if (getActiveElement(rootElement) === rootElement) { ... }"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/transforms.md",
+    "id": "c0e506cdadab",
+    "starts": "editor.registerNodeTransform<T extends LexicalNode>(klass: K"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/transforms.md",
+    "id": "b18858f6b612",
+    "starts": "// Won't trigger"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/transforms.md",
+    "id": "22dc70972eba",
+    "starts": "editor.registerNodeTransform(ParagraphNode, paragraph => {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/transforms.md",
+    "id": "b2315eeff1b6",
+    "starts": "registerLexicalTextEntity<T extends TextNode>("
+  },
+  {
+    "file": "packages/lexical-website/docs/extensions/defining-extensions.md",
+    "id": "5d960dd34c3e",
+    "starts": "export const ExampleExtension = defineExtension({"
+  },
+  {
+    "file": "packages/lexical-website/docs/faq.md",
+    "id": "37305043c405",
+    "starts": "// Mid 2020 API"
+  },
+  {
+    "file": "packages/lexical-website/docs/faq.md",
+    "id": "1d09af404349",
+    "starts": "editor.update(() => ...);"
+  },
+  {
+    "file": "packages/lexical-website/docs/faq.md",
+    "id": "98ade8dedd43",
+    "starts": "import {KEY_ENTER_COMMAND, COMMAND_PRIORITY_LOW} from 'lexic"
+  },
+  {
+    "file": "packages/lexical-website/docs/faq.md",
+    "id": "5d695f2866bb",
+    "starts": "import {KEY_DOWN_COMMAND, COMMAND_PRIORITY_LOW} from 'lexica"
+  },
+  {
+    "file": "packages/lexical-website/docs/react/create_plugin.md",
+    "id": "34ae3bdd3d9b",
+    "starts": "//MyLexicalPlugin.js"
+  },
+  {
+    "file": "packages/lexical-website/docs/react/create_plugin.md",
+    "id": "c076b1928d1c",
+    "starts": "export const INSERT_TWEET_COMMAND: LexicalCommand<string> = "
+  },
+  {
+    "file": "packages/lexical-website/docs/react/plugins.md",
+    "id": "c5a4d02864f0",
+    "starts": "const initialConfig = {"
+  },
+  {
+    "file": "packages/lexical-website/docs/react/plugins.md",
+    "id": "bcdcdb5f5a97",
+    "starts": "const URL_MATCHER ="
+  },
+  {
+    "file": "packages/lexical-website/docs/react/plugins.md",
+    "id": "5fe13c4d36a1",
+    "starts": "import {LexicalAutoEmbedPlugin, AutoEmbedOption} from '@lexi"
+  },
+  {
+    "file": "packages/lexical-website/docs/react/plugins.md",
+    "id": "e07a23f44e0b",
+    "starts": "<LexicalAutoEmbedPlugin"
+  },
+  {
+    "file": "packages/lexical-website/docs/react/plugins.md",
+    "id": "903898b1465d",
+    "starts": "import {LexicalCollaboration} from '@lexical/react/LexicalCo"
+  },
+  {
+    "file": "packages/lexical-website/docs/react/plugins.md",
+    "id": "e1c516de9357",
+    "starts": "import {DraggableBlockPlugin_EXPERIMENTAL} from '@lexical/re"
+  },
+  {
+    "file": "packages/lexical-website/docs/react/plugins.md",
+    "id": "3a59a601cd6b",
+    "starts": "import {LexicalNodeMenuPlugin, MenuOption} from '@lexical/re"
+  },
+  {
+    "file": "packages/lexical-website/docs/react/plugins.md",
+    "id": "9f8a3c4f5059",
+    "starts": "import {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/dom-import.md",
+    "id": "59fa3cffa4f0",
+    "starts": "interface ChildSchema {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/dom-import.md",
+    "id": "ba4b6cc06e33",
+    "starts": "import {createImportState} from '@lexical/html';"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/dom-import.md",
+    "id": "a5be9f8fd3c0",
+    "starts": "const allOverlays = defineOverlayRules(["
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/dom-import.md",
+    "id": "f76c30ef9efc",
+    "starts": "import {ImportSourceDataTransfer} from '@lexical/html';"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/dom-render.md",
+    "id": "557835231fc8",
+    "starts": "// Apply to all nodes"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/dom-render.md",
+    "id": "e515fcc76a61",
+    "starts": "domOverride(nodes, config, {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "8f4485e20840",
+    "starts": "exportDOM(editor: LexicalEditor): DOMExportOutput"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "1980bcf2233d",
+    "starts": "export interface DOMExportOutput {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "f02b3cac7690",
+    "starts": "static importDOM(): DOMConversionMap | null;"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "8dfd5656b577",
+    "starts": "class CodeNode extends ElementNode {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "34f2238e7236",
+    "starts": "export type SerializedLexicalNode = {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "791459217ee0",
+    "starts": "export type SerializedHeadingNode = Spread<"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "b0f9fd49e90f",
+    "starts": "export type SerializedLexicalNode = {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "dfffbe9531f2",
+    "starts": "static importJSON(serializedNode: SerializedHeadingNode): He"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "e68c315d9f58",
+    "starts": "const serializedNode: SerializedTextNode = { /* ... */ };"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "a5e62724f589",
+    "starts": "class TextNode {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "e5fc69dfcde7",
+    "starts": "class TextNode {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/serialization.md",
+    "id": "63c6131f0619",
+    "starts": "textFormat: withAccessors(numberValue(), {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/serialization.md",
+    "id": "a42d8694fd18",
+    "starts": "const calloutSchema = nodeSchema<CalloutNode>()({"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/serialization.md",
+    "id": "366da053f4e6",
+    "starts": "import {configExtension, defineExtension} from '@lexical/ext"
+  },
+  {
+    "file": "packages/lexical-y/src/internal/OfflineLeftovers.ts",
+    "id": "757aa282b43a",
+    "starts": "recoverYOfflineEdits({"
+  },
+  {
+    "file": "packages/lexical/src/LexicalEditor.ts",
+    "id": "8ac77956bd78",
+    "starts": "const MY_COMMAND = createCommand<SomeType>();"
+  },
+  {
+    "file": "packages/lexical/src/LexicalNode.ts",
+    "id": "6efbae539ffb",
+    "starts": "class CustomText extends TextNode {"
+  },
+  {
+    "file": "packages/lexical/src/LexicalNode.ts",
+    "id": "78a70e6697fd",
+    "starts": "class MyTextNode extends TextNode {"
+  },
+  {
+    "file": "packages/lexical/src/LexicalNodeState.ts",
+    "id": "38a3cd0ccd73",
+    "starts": "const fooState = createState(\"foo\", { parse: ... });"
+  },
+  {
+    "file": "packages/lexical/src/LexicalNodeState.ts",
+    "id": "a740843921c1",
+    "starts": "const isoDateState = createState('isoDate', {"
+  },
+  {
+    "file": "packages/lexical/src/LexicalSchema.ts",
+    "id": "91ed11113f44",
+    "starts": "const codeNodeSchema = nodeSchema<CodeNode>()({"
+  },
+  {
+    "file": "packages/lexical/src/LexicalSchema.ts",
+    "id": "6d2c88e411ae",
+    "starts": "nodeSchema<TextNode>()({"
+  },
+  {
+    "file": "packages/lexical/src/LexicalSerializedExport.ts",
+    "id": "4d68828120c9",
+    "starts": "getSerializedThumbnail(): string | undefined {"
+  },
+  {
+    "file": "packages/lexical/src/LexicalWarning.ts",
+    "id": "40f039b43a34",
+    "starts": "onWarn(error) {"
+  },
+  {
+    "file": "packages/lexical/src/caret/LexicalCaretTree.ts",
+    "id": "c28878f9199b",
+    "starts": "expect($getAdjacentNodes($getChildCaret(parent, 'next'))).to"
+  },
+  {
+    "file": "packages/lexical/src/extension-core/defineExtension.ts",
+    "id": "e383d4ffdcc5",
+    "starts": "export const ReactDecoratorExtension = defineExtension({"
+  },
+  {
+    "file": "packages/lexical/src/extension-core/types.ts",
+    "id": "428a8367b11a",
+    "starts": "const extension = defineExtension({"
+  },
+  {
+    "file": "packages/lexical/src/utils/mergeRegister.ts",
+    "id": "1b0f12eba62f",
+    "starts": "useEffect(() => {"
+  }
+]
