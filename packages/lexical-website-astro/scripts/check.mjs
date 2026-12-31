@@ -37,6 +37,16 @@ const guides = globSync('**/*.mdx', {
 });
 
 const {close, origin} = await startServer();
+const decode = text =>
+  text
+    .replace(/&#(x?)([\da-f]+);/gi, (_, hex, digits) =>
+      String.fromCodePoint(parseInt(digits, hex ? 16 : 10)),
+    )
+    .replaceAll('&quot;', '"')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&amp;', '&');
+
 let failures = 0;
 function report(name, problems, detail = '') {
   console.log(`${problems.length ? 'FAIL' : 'ok  '} ${name} ${detail}`);
@@ -132,15 +142,68 @@ for (const url of [...guides, ...api.entries.map(entry => entry.url)]) {
 }
 report('the Markdown copies are plain Markdown', leftovers);
 
-const decode = text =>
-  text
-    .replace(/&#(x?)([\da-f]+);/gi, (_, hex, digits) =>
-      String.fromCodePoint(parseInt(digits, hex ? 16 : 10)),
+// The Markdown copies are made apart from the pages, so each shows what the
+// other lost.
+const letters = text => text.replace(/[^\p{L}\p{N}]+/gu, '');
+const lostText = [];
+for (const url of [...guides, ...api.entries.map(entry => entry.url)]) {
+  const text = await (await fetch(`${origin}/llms${url}.md`)).text();
+  const shown = letters(
+    decode(
+      pages
+        .get(url)
+        .replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '')
+        .replace(/<img\b[^>]*\balt="([^"]*)"[^>]*>/g, '$1')
+        .replace(/<[^>]*>/g, ''),
+    ),
+  );
+  const lines = text
+    .replace(/^URL: .*$/m, '')
+    .replace(/^An? \w+ of `[^`]+`\.$/m, '')
+    // A diagram is drawn in the browser.
+    .replace(/^[ \t]*```mermaid[\s\S]*?^[ \t]*```/gm, '')
+    .split('\n')
+    .filter(line => !/^\[[^\]]+\]: |^[ \t]*(?:```|<)/.test(line))
+    .map(line =>
+      letters(
+        line
+          .replace(/^[ \t]*(?:\d+\.|-) /, '')
+          // What only the copy says: a label, or a name in a table's cell.
+          .replace(/^(?:`[^`]*`|\*\*\w+\*\*|\*\*\w+(?=: )|Returns): /, '')
+          // The address of a link, but not of one that is an example.
+          .split(/(`+[^`]*`+)/)
+          .map((part, n) =>
+            n % 2 ? part : decode(part.replace(/\]\([^)\s]*\)/g, ']')),
+          )
+          .join(''),
+      ),
     )
-    .replaceAll('&quot;', '"')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&amp;', '&');
+    .filter(line => line.length > 30);
+  const gone = lines.filter(line => !shown.includes(line));
+  if (gone.length > 0) {
+    lostText.push(`${url}: ${gone.length} of ${lines.length}, ${gone[0]}`);
+  }
+}
+report('the pages have the text of their Markdown copies', lostText);
+
+const isStable = [];
+for (const {members = [], signatures = [], tags, url} of api.entries) {
+  const labels = [...members.flatMap(({signatures: own}) => own), ...signatures]
+    .flatMap(({tags: own}) => own)
+    .concat(tags)
+    .filter(({tag}) => tag === 'experimental').length;
+  const html = pages.get(url);
+  if (html.split('<strong>Experimental</strong>').length - 1 !== labels) {
+    isStable.push(url);
+  }
+}
+report(
+  'what is experimental says so',
+  api.entries.some(({tags}) => tags.some(({tag}) => tag === 'experimental'))
+    ? isStable
+    : ['no export has the label'],
+);
+
 const idsOf = html =>
   new Set(Array.from(html.matchAll(/\sid="([^"]*)"/g), ([, id]) => decode(id)));
 const ids = new Map(Array.from(pages, ([url, html]) => [url, idsOf(html)]));
@@ -233,6 +296,15 @@ for (const [from, to] of [
     '/docs/api/modules/lexical_link#constructor',
     '/docs/api/modules/lexical_link/AutoLinkNode#constructor',
   ],
+  // A property without a description, and one with the name of a group.
+  [
+    '/docs/api/modules/lexical_table#row',
+    '/docs/api/modules/lexical_table/TableCellHeaderStates',
+  ],
+  [
+    '/docs/api/modules/lexical#nodes',
+    '/docs/api/modules/lexical/CreateEditorArgs#nodes',
+  ],
   // More of them than there are: the first.
   [
     '/docs/api/modules/lexical#getwritable-99',
@@ -279,16 +351,42 @@ for (const [query, expected] of [
     found === expected ? [] : [`found ${found}`],
   );
 }
+const box = search.page.getByRole('combobox', {name: 'Search'});
+const quick = [];
+try {
+  // Enter before the results of the new words are there.
+  await box.fill('createEditor');
+  await search.page.locator('.search-hit').first().waitFor();
+  await box.fill('node cloning');
+  await box.press('Enter');
+  await search.page.waitForURL(`${origin}/docs/concepts/node-cloning`, {
+    timeout: 10_000,
+  });
+  await search.page
+    .getByRole('combobox', {name: 'Search'})
+    .fill('using getWritable');
+  await search.page.locator('.search-hit[href*="node-cloning#"]').click();
+  await search.page.locator('#search-results').waitFor({state: 'hidden'});
+} catch (error) {
+  quick.push(`${search.page.url()}: ${error.message.split('\n')[0]}`);
+}
+report('search opens what was asked for, and closes', quick);
 await search.page.close();
 
 const copied = await open('/docs/intro', {
   permissions: ['clipboard-read', 'clipboard-write'],
 });
-await copied.page
-  .getByRole('button', {name: 'Copy this page as Markdown'})
-  .filter({visible: true})
-  .click();
-await copied.page.getByRole('menuitem', {name: 'Copy as Markdown'}).click();
+const copyPage = async () => {
+  const item = copied.page.getByRole('menuitem', {name: 'Copy as Markdown'});
+  if (!(await item.isVisible())) {
+    await copied.page
+      .getByRole('button', {name: 'Copy this page as Markdown'})
+      .filter({visible: true})
+      .click();
+  }
+  await item.click();
+};
+await copyPage();
 await copied.page
   .getByText('Copied!')
   .waitFor({timeout: 5000})
@@ -299,6 +397,17 @@ const clipboard = await copied.page.evaluate(() =>
 report(
   '"Copy page" copies the Markdown',
   clipboard.startsWith('# Introduction') ? [] : [clipboard.slice(0, 80)],
+);
+await copied.page.getByText('Copied!').waitFor({state: 'hidden'});
+await copied.page.route('**/llms/**', route => route.fulfill({status: 503}));
+report(
+  '"Copy page" says when it could not',
+  await copyPage()
+    .then(() =>
+      copied.page.getByText('Could not copy').waitFor({timeout: 5000}),
+    )
+    .then(() => [])
+    .catch(() => ['no message']),
 );
 await copied.page.close();
 
@@ -409,6 +518,19 @@ try {
   await phone.page.waitForURL(`${origin}/community`, {timeout: 5000});
 } catch (error) {
   menu.push(error.message.split('\n')[0]);
+}
+try {
+  await phone.page.goto(`${origin}/docs/api/modules/lexical_link`);
+  await phone.page
+    .getByRole('button', {name: /navigation/})
+    .first()
+    .click();
+  await drawer.locator('a[href$="lexical_link#classes"]').click();
+  await phone.page
+    .locator('.navbar-sidebar--show')
+    .waitFor({state: 'detached', timeout: 5000});
+} catch (error) {
+  menu.push(`a link to a group: ${error.message.split('\n')[0]}`);
 }
 report('the menu works on a phone', [...menu, ...phone.problems]);
 

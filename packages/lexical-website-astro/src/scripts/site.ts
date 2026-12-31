@@ -166,6 +166,12 @@ one('.navbar-sidebar__close', drawer)!.addEventListener('click', () =>
 one('.navbar-sidebar__backdrop', navbar)!.addEventListener('click', () =>
   openDrawer(false),
 );
+drawer.addEventListener('click', event => {
+  // A link to a part of this page loads nothing that would close it.
+  if ((event.target as Element).closest('a:not([role=button])')) {
+    openDrawer(false);
+  }
+});
 drawer.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     openDrawer(false);
@@ -317,17 +323,22 @@ for (const root of all('.copy-page')) {
   copy.addEventListener('click', async () => {
     let done = 'Copied!';
     try {
-      const text = fetch(root.dataset.markdown!).then(response =>
-        response.text(),
-      );
+      const text = fetch(root.dataset.markdown!).then(response => {
+        if (!response.ok) {
+          throw new Error(response.statusText);
+        }
+        return response.text();
+      });
       if ('ClipboardItem' in window) {
         // The promise goes in the item: Safari copies only while it still
         // counts as the click, not after a wait for the text.
         const blob = text.then(
           markdown => new Blob([markdown], {type: 'text/plain'}),
         );
-        await navigator.clipboard.write([
-          new ClipboardItem({'text/plain': blob}),
+        // Chrome never answers when the text fails, so wait for that too.
+        await Promise.all([
+          text,
+          navigator.clipboard.write([new ClipboardItem({'text/plain': blob})]),
         ]);
       } else {
         await navigator.clipboard.writeText(await text);
@@ -339,6 +350,7 @@ for (const root of all('.copy-page')) {
     label.textContent = done;
     one('svg', copy)!.outerHTML = done === 'Copied!' ? ICONS.check : ICONS.copy;
     setTimeout(() => {
+      label.removeAttribute('role');
       label.textContent = 'Copy as Markdown';
       one('svg', copy)!.outerHTML = ICONS.copy;
     }, 2000);
@@ -393,6 +405,13 @@ function choose(index: number) {
   });
   input.setAttribute('aria-activedescendant', `search-hit-${index}`);
 }
+// What the results are for, and whether Enter was pressed before they came.
+let shown = '';
+let isEntered = false;
+function follow(link: HTMLAnchorElement | undefined) {
+  isEntered = false;
+  link?.click();
+}
 async function search() {
   const query = input.value.trim();
   if (!query) {
@@ -422,13 +441,26 @@ async function search() {
     );
     choose(0);
   }
+  shown = query;
   showResults(document.activeElement === input);
+  if (isEntered) {
+    follow(all<HTMLAnchorElement>('.search-hit', results)[0]);
+  }
 }
 input.addEventListener('focus', () => {
   load().catch(() => {});
   search();
 });
-input.addEventListener('input', search);
+input.addEventListener('input', () => {
+  isEntered = false;
+  search();
+});
+results.addEventListener('click', event => {
+  // A result on this page loads nothing that would close them.
+  if ((event.target as Element).closest('a')) {
+    showResults(false);
+  }
+});
 input.addEventListener('keydown', event => {
   const options = all<HTMLAnchorElement>('.search-hit', results);
   const index = options.findIndex(
@@ -440,8 +472,10 @@ input.addEventListener('keydown', event => {
     const next = (index + step + options.length) % options.length;
     choose(next);
     options[next].scrollIntoView({block: 'nearest'});
+  } else if (event.key === 'Enter' && input.value.trim() !== shown) {
+    isEntered = true;
   } else if (event.key === 'Enter' && !results.hidden) {
-    options[index]?.click();
+    follow(options[index]);
   } else if (event.key === 'Escape') {
     showResults(false);
     input.blur();

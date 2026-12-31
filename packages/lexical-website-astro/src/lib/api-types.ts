@@ -57,6 +57,8 @@ export interface ApiEntry {
   code?: string;
   /** What is documented inside of its type. */
   fields?: Param[];
+  /** The properties of its type, for the old site's anchors. */
+  keys?: string[];
   returns?: Returns;
   signatures?: Signature[];
   members?: Member[];

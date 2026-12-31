@@ -248,10 +248,15 @@ export async function apiData() {
       .join('')
       .trim();
   const firstParagraph = text => text.split(/\n\s*\n/)[0].replace(/\s+/g, ' ');
-  const tagsOf = comment =>
-    (comment?.blockTags ?? [])
+  const tagsOf = comment => [
+    // TypeDoc keeps a tag that has no text of its own apart.
+    ...(comment?.hasModifier('@experimental')
+      ? [{md: '', tag: 'experimental'}]
+      : []),
+    ...(comment?.blockTags ?? [])
       .filter(tag => !PLACED_TAGS.includes(tag.tag))
-      .map(tag => ({md: markdown(tag.content), tag: tag.tag.slice(1)}));
+      .map(tag => ({md: markdown(tag.content), tag: tag.tag.slice(1)})),
+  ];
   const returnsOf = comment => markdown(comment?.getTag?.('@returns')?.content);
   const sourceOf = reflection => reflection.sources?.[0]?.url;
 
@@ -307,6 +312,14 @@ export async function apiData() {
       ];
     });
   };
+  /** Every property of an object type, documented or not. */
+  const keysIn = type =>
+    type instanceof ReflectionType
+      ? (type.declaration.children ?? []).flatMap(child => [
+          child.name,
+          ...keysIn(child.type),
+        ])
+      : (type?.types ?? type?.typeArguments ?? []).flatMap(keysIn);
   const parametersOf = signature =>
     (signature.parameters ?? []).flatMap(parameter => {
       const name = nameOf(parameter);
@@ -418,7 +431,7 @@ export async function apiData() {
         ? type.declaration.signatures[0]
         : undefined;
     const own = {
-      code: `${keyOf(member)}: ${type ?? 'unknown'}`,
+      code: `${member.getSignature && !member.setSignature ? 'readonly ' : ''}${keyOf(member)}: ${type ?? 'unknown'}`,
       doc: markdown(comment?.summary),
       params: callback ? parametersOf(callback) : fieldsIn(type),
       returns: {doc: returnsOf(comment) || returnsOf(callback?.comment)},
@@ -493,6 +506,9 @@ export async function apiData() {
       tags: tagsOf(comment),
       url: pageUrl(item),
     };
+    if (keysIn(item.type).length > 0) {
+      entry.keys = keysIn(item.type);
+    }
     if (signatures) {
       entry.signatures = await signaturesOf(item.name, signatures, comment);
     } else if (kind === 'variable') {
@@ -575,7 +591,7 @@ export async function apiData() {
       url: moduleUrl(module.name),
     });
   }
-  addGroupIds(modules);
+  addGroupIds(modules, entries);
   return {entries, modules};
 }
 
@@ -585,11 +601,19 @@ const slugify = text =>
     .replace(/[^\w\- ]/g, '')
     .replaceAll(' ', '-');
 
-/** A group's anchor is its title, unless an export's old anchor has that name. */
-function addGroupIds(modules) {
-  for (const {groups} of modules) {
+/**
+ * A group's anchor is its title, unless that is the old anchor of an export or
+ * of a member of one.
+ */
+function addGroupIds(modules, entries) {
+  for (const {groups, name: moduleName} of modules) {
     const names = new Set(
-      groups.flatMap(({items}) => items.map(({name}) => slugify(name))),
+      [
+        ...groups.flatMap(({items}) => items),
+        ...entries
+          .filter(({module}) => module === moduleName)
+          .flatMap(({members = []}) => members),
+      ].map(({name}) => slugify(name)),
     );
     for (const group of groups) {
       const slug = slugify(group.title);
@@ -632,8 +656,8 @@ export function oldAnchors({entries, modules}) {
       // Names that nothing above has: a parameter's, or a link to what another
       // module documents.
       const others = [];
-      // The properties of an exported object, which its own page lists.
-      const fields = [];
+      // The properties of an exported object or of a type.
+      const keys = [];
       for (const entry of byModule.get(moduleName) ?? []) {
         const describe = (place, signatures) =>
           others.push(
@@ -643,7 +667,7 @@ export function oldAnchors({entries, modules}) {
           );
         add(entry.name, entry.url);
         describe(entry.url, entry.signatures ?? []);
-        fields.push(...(entry.fields ?? []).map(({name}) => [name, entry.url]));
+        keys.push(...(entry.keys ?? []).map(name => [name, entry.url]));
         for (const {id, isIndex, name, signatures} of entry.members ?? []) {
           if (isIndex) {
             continue; // An index signature had none.
@@ -656,7 +680,7 @@ export function oldAnchors({entries, modules}) {
       for (const {name, url: place} of groups.flatMap(({items}) => items)) {
         others.push([name, place]);
       }
-      for (const [name, place] of [...fields, ...others]) {
+      for (const [name, place] of [...keys, ...others]) {
         if (!anchors.has(anchorOf(name))) {
           anchors.set(anchorOf(name), place);
         }

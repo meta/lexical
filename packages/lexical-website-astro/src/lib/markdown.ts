@@ -65,11 +65,20 @@ function plain(body: string): string {
               (_, src) => `[Run example](${new URL(src, SITE_URL)})`,
             )
             .replace(
-              /^[ \t]*<\/?(?:Callout|Tabs?|UpdateLifecycle|details|summary|figure|figcaption|div|p|img|br|i|b)\b.*$/gm,
-              '',
+              /<a\b[^>]*\bhref="([^"]+)"[^>]*>\s*\{`([^`]*)`\}\s*<\/a>/g,
+              '[$2]($1)',
+            )
+            .replace(
+              /<img\b[^>]*>/g,
+              image => /\balt="([^"]*)"/.exec(image)?.[1] ?? '',
+            )
+            .replace(/^[ \t]*<\/?(?:Callout|Tabs?|UpdateLifecycle)\b.*$/gm, '')
+            // A line of HTML keeps its text.
+            .replace(
+              /^[ \t]*<\/?(?:details|summary|figure|figcaption|div|p|br|i|b)\b.*$/gm,
+              line => line.replace(/<[^>]*>/g, ''),
             )
             .replace(/<a id="[^"]*"><\/a>/g, '')
-            .replace(/<img [^>]*alt="([^"]+)"[^>]*>/g, '$1')
             .replace(/\]\((\/[^\s)]*)\)/g, `](${SITE_URL}$1)`),
     )
     .join('')
@@ -122,12 +131,12 @@ function fields(params: Param[] = []) {
 }
 
 const tagText = ({md, tag}: Tag) =>
-  `**${tag}**${md.startsWith('```') ? '\n\n' : ': '}${md}`;
+  `**${tag}**${md && (md.startsWith('```') ? '\n\n' : ': ')}${md}`;
 
 function entryPage(entry: ApiEntry) {
   const {members = [], signatures = []} = entry;
   const text = list([
-    `A ${entry.kind} of \`${entry.module}\`.`,
+    `${/^[aeiou]/.test(entry.kind) ? 'An' : 'A'} ${entry.kind} of \`${entry.module}\`.`,
     entry.code && code(entry.code),
     entry.doc,
     fields(entry.fields),
