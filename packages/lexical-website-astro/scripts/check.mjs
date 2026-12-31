@@ -328,6 +328,11 @@ for (const [from, to] of [
     '/docs/api/modules/lexical_table#includeheaders',
     '/docs/api/modules/lexical_table/$createTableNodeWithDimensions',
   ],
+  // The second of a name.
+  [
+    '/docs/api/modules/lexical#getwritable-1',
+    '/docs/api/modules/lexical/ElementNode#getWritable',
+  ],
   // More of them than there are: the first.
   [
     '/docs/api/modules/lexical#getwritable-99',

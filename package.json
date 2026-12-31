@@ -7,7 +7,7 @@
   "type": "module",
   "packageManager": "pnpm@11.24.0",
   "engines": {
-    "node": ">=22.23.4",
+    "node": ">=20.19.0",
     "pnpm": ">=11.0.0"
   },
   "scripts": {
