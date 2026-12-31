@@ -128,6 +128,10 @@ describe('checkExamples', () => {
       '/** @param {NodeKey} key */\nfunction f(key) {\n  return $getNodeByKey(key);\n}',
       'js',
     ),
+    'an example at the root of the repository': examplesIn(
+      'README.md',
+      '```js\neditor.focus();\n```',
+    )[0],
     'names it does not declare': guide(
       'editor.update(() => {\n  $getRoot().append($createMyNode(options as MyOptions<string>));\n});',
     ),

@@ -109,7 +109,11 @@ export function examplesIn(file, text) {
 
 function allExamples() {
   const markdown = globSync(
-    ['packages/lexical-website/docs/**/*.{md,mdx}', 'packages/*/README.md'],
+    [
+      'README.md',
+      'packages/lexical-website/docs/**/*.{md,mdx}',
+      'packages/*/README.md',
+    ],
     {
       cwd: ROOT,
       // Copies that the website makes of the READMEs and the doc comments.
@@ -316,7 +320,7 @@ function checkWith(options, examples) {
     const dir = /^packages\/lexical-website\//.test(file)
       ? 'packages/lexical-website'
       : path.posix.dirname(file);
-    return `${root}/${dir}/__example-${index}.${lang}`;
+    return path.posix.join(root, dir, `__example-${index}.${lang}`);
   });
   const index = `${root}/packages/lexical-website/__exports.ts`;
   const entries = [...publicEntries(), {dir: '', name: 'react'}];
