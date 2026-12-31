@@ -585,18 +585,36 @@ export function checkDescriptions(root, base, head) {
   if (!range) {
     return [];
   }
-  const names = (/** @type {ReturnType<typeof publicAPI>} */ packages) =>
+  /** @param {ReturnType<typeof publicAPI>} packages */
+  const list = packages =>
     [...packages.values()].flatMap(entries =>
-      [...entries.values()].flatMap(symbols => [...symbols]),
+      [...entries].flatMap(([entry, symbols]) =>
+        Array.from(symbols, ([name, file]) => ({
+          entry,
+          name,
+          problem: file && `${name} in ${file}`,
+        })),
+      ),
     );
-  const before = new Set(
-    names(publicAPI(snapshot(root, range.from))).map(([name]) => name),
+  const before = list(publicAPI(snapshot(root, range.from)));
+  const after = list(publicAPI(snapshot(root, range.to)));
+  const pathOf = (/** @type {{entry: string, name: string}} */ {entry, name}) =>
+    `${entry} ${name}`;
+  const paths = new Set(before.map(pathOf));
+  const pathsNow = new Set(after.map(pathOf));
+  // Two packages can have a name each, so a name has moved only if it is gone
+  // from where it was.
+  const moved = new Set(
+    before.filter(old => !pathsNow.has(pathOf(old))).map(({name}) => name),
   );
+  const known = new Set(before.map(({problem}) => problem));
   return Array.from(
     new Set(
-      names(publicAPI(snapshot(root, range.to)))
-        .filter(([name, file]) => file && !before.has(name))
-        .map(([name, file]) => `${name} in ${file}`),
+      after
+        .filter(now => !paths.has(pathOf(now)) && !moved.has(now.name))
+        .flatMap(({problem}) =>
+          problem && !known.has(problem) ? [problem] : [],
+        ),
     ),
   ).sort();
 }

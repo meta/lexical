@@ -492,6 +492,25 @@ export {described as alias};`,
   expect(checkDescriptions(root, base, commit())).toEqual([]);
 });
 
+it('asks for a description on a name that only another package had', () => {
+  const {commit, manifest, root, write} = fixture();
+  manifest('@lexical/a');
+  manifest('@lexical/b');
+  write('packages/lexical-a/src/index.ts', 'export const shared = 1;');
+  write('packages/lexical-b/src/index.ts', 'export {};');
+  const base = commit();
+  write('packages/lexical-b/src/index.ts', 'export const shared = 2;');
+  expect(checkDescriptions(root, base, commit())).toEqual([
+    'shared in packages/lexical-b/src/index.ts',
+  ]);
+  // The same one, exported from a second place, is not new.
+  write(
+    'packages/lexical-b/src/index.ts',
+    "export {shared} from '@lexical/a';",
+  );
+  expect(checkDescriptions(root, base, commit())).toEqual([]);
+});
+
 it('finds a description wherever one is, and takes nothing else for one', () => {
   const {api, commit, manifest, root, write} = fixture();
   const source = {source: './src/version.ts'};
