@@ -20,8 +20,8 @@ import {
 import {useEffect} from 'react';
 
 /**
- * This is a legacy plugin. When building an editor with the extension API,
- * configure {@link HorizontalRuleExtension} instead.
+ * Adds a horizontal rule on `INSERT_HORIZONTAL_RULE_COMMAND`. When building an
+ * editor with the extension API, use {@link HorizontalRuleExtension} instead.
  *
  * @deprecated A pure Lexical implementation is available in `@lexical/extension`
  * as {@link HorizontalRuleExtension}

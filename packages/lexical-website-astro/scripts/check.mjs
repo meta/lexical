@@ -19,6 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
+import {isComponent} from './lists.mjs';
 import {startServer} from './serve.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -203,6 +204,29 @@ for (const url of [...guides, ...api.entries.map(entry => entry.url)]) {
   }
 }
 report('the pages have the text of their Markdown copies', lostText);
+
+for (const [page, what, isOne] of [
+  [
+    '/docs/extensions/included-extensions',
+    'extensions',
+    ({kind, name}) => kind === 'variable' && /Extension$/.test(name),
+  ],
+  ['/docs/react/plugins', 'React components', isComponent],
+]) {
+  const all = api.entries.filter(isOne);
+  const listed = pages.get(page);
+  report(
+    `the list of ${what} has every one`,
+    all.length === 0
+      ? ['found none']
+      : all
+          .filter(
+            ({name, url}) => !listed.includes(`href="${url}"><code>${name}<`),
+          )
+          .map(({url}) => url),
+    `(${all.length})`,
+  );
+}
 
 const isStable = [];
 for (const {members = [], signatures = [], tags, url} of api.entries) {

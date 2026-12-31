@@ -12,6 +12,12 @@ using LexicalComposer.
 
 :::
 
+## All components
+
+<!-- list: components -->
+
+## How to use them
+
 React-based plugins use a Lexical editor instance from `<LexicalExtensionComposer>` or `<LexicalComposer>` (legacy) context:
 
 ```js
