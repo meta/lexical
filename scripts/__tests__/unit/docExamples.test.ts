@@ -36,13 +36,37 @@ describe('examplesIn', () => {
     ]);
   });
 
+  test('reads every form of fence, to where Markdown ends it', () => {
+    const text = [
+      '``` ts',
+      'space;',
+      '````',
+      '~~~js',
+      '```',
+      '~~~',
+      '> ```tsx',
+      '> quote;',
+      '>',
+      '>   more;',
+      '> ```',
+    ].join('\n');
+    expect(
+      examplesIn(GUIDE, text).map(({code, lang, line}) => [line, lang, code]),
+    ).toEqual([
+      [1, 'ts', 'space;'],
+      [4, 'jsx', '```'],
+      [7, 'tsx', 'quote;\n\n  more;'],
+    ]);
+  });
+
   test('reads doc comments, and nothing else, of a source file', () => {
     const file = 'packages/lexical/src/a.ts';
     const text = [
       '/**',
       ' * ```ts',
       ' * if (one) {',
-      ' *   two;',
+      // Without its star, as some are.
+      '     two;',
       ' * }',
       ' * ```',
       ' */',
@@ -53,7 +77,7 @@ describe('examplesIn', () => {
       '`;',
     ].join('\n');
     expect(examplesIn(file, text)).toEqual([
-      {code: 'if (one) {\n  two;\n}', file, lang: 'ts', line: 2},
+      {code: 'if (one) {\n     two;\n}', file, lang: 'ts', line: 2},
     ]);
   });
 });
@@ -62,6 +86,9 @@ describe('checkExamples', () => {
   // One program for all, for each takes seconds.
   const cases = {
     'a fence of JavaScript with types': guide('const a: number = 1;', 'js'),
+    'a file of a package': guide(
+      "import {createEditor} from 'lexical/src/LexicalEditor';",
+    ),
     'a missing required prop': guide(
       "import {LexicalComposer} from '@lexical/react/LexicalComposer';\n<LexicalComposer />;",
       'jsx',
@@ -69,20 +96,45 @@ describe('checkExamples', () => {
     'a name no package exports': guide(
       "import {$getRoots} from 'lexical';\n$getRoots();",
     ),
+    'a path below lexical': guide(
+      "import {createEditor} from 'lexical/LexicalEditor';",
+    ),
     'a path that is not public': guide("import {x} from '@lexical/nothing';"),
+    'an argument in JavaScript, after another name': guide(
+      'const x = theme;\neditor.update(1);',
+      'js',
+    ),
     'an argument of the wrong type': guide(
       'editor.update(() => {\n  $getRoot().append(1);\n});',
     ),
   };
   const right = {
     'a file and a package of the reader': guide(
-      "import {App} from './App';\nimport thing from 'not-installed';\nthing(App);",
+      "import './styles.css';\nimport {App} from './App';\nimport thing from 'not-installed';\nthing(App);",
+    ),
+    'a name that is also a global of the browser': guide(
+      "parent.append($createTextNode('a'));\n$onKeyDown(event, name);\nfunction $onKeyDown(e: KeyboardEvent, n: string) {}",
+    ),
+    'a namespace it does not import': guide(
+      'function connect(docs: Map<string, Y.Doc>) {\n  docs.set("a", new Y.Doc());\n}',
     ),
     'a null check left out': guide('$getSelection().getNodes();'),
     'a part of a component': guide('return <div ref={ref} />;', 'tsx'),
+    'a type in the comments of JavaScript': guide(
+      '/** @param {NodeKey} key */\nfunction f(key) {\n  return $getNodeByKey(key);\n}',
+      'js',
+    ),
     'names it does not declare': guide(
       'editor.update(() => {\n  $getRoot().append($createMyNode(options as MyOptions<string>));\n});',
     ),
+    'state that starts empty in JavaScript': guide(
+      'const [node, setNode] = useState(null);\nconst [items, setItems] = useState([]);\nsetNode($getRoot());\nsetItems([1]);',
+      'jsx',
+    ),
+    "the name of a README's own package": examplesIn(
+      'packages/lexical-code-shiki/README.md',
+      '```ts\nregisterCodeHighlighting(editor, ShikiTokenizer);\n```',
+    )[0],
     'the same in JavaScript': guide(
       'editor.read(() => $isMyNode($getRoot()));',
       'js',
@@ -102,8 +154,11 @@ describe('checkExamples', () => {
     );
   });
 
-  test('names the line of the guide', () => {
-    expect(problems[names.indexOf('an argument of the wrong type')][0]).toMatch(
+  test.for([
+    'an argument of the wrong type',
+    'an argument in JavaScript, after another name',
+  ])('names the line of %s', name => {
+    expect(problems[names.indexOf(name)][0]).toMatch(
       /^packages\/lexical-website\/docs\/guide\.md:3 /,
     );
   });

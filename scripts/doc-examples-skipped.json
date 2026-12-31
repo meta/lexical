@@ -131,11 +131,6 @@
   },
   {
     "file": "packages/lexical-website/docs/concepts/commands.md",
-    "id": "11104b4e2bd9",
-    "starts": "editor.dispatchCommand(KEY_ARROW_LEFT_COMMAND, event);"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/commands.md",
     "id": "f888dcbf17d4",
     "starts": "const removeListener = editor.registerCommand("
   },
@@ -271,11 +266,6 @@
   },
   {
     "file": "packages/lexical-website/docs/concepts/shadow-dom.md",
-    "id": "36e4980a9945",
-    "starts": "const target = getComposedEventTarget(event);"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/shadow-dom.md",
     "id": "85d5ed343a2d",
     "starts": "if (getActiveElement(rootElement) === rootElement) { ... }"
   },
@@ -358,11 +348,6 @@
     "file": "packages/lexical-website/docs/react/plugins.md",
     "id": "903898b1465d",
     "starts": "import {LexicalCollaboration} from '@lexical/react/LexicalCo"
-  },
-  {
-    "file": "packages/lexical-website/docs/react/plugins.md",
-    "id": "e1c516de9357",
-    "starts": "import {DraggableBlockPlugin_EXPERIMENTAL} from '@lexical/re"
   },
   {
     "file": "packages/lexical-website/docs/react/plugins.md",
@@ -523,11 +508,6 @@
     "file": "packages/lexical/src/LexicalWarning.ts",
     "id": "40f039b43a34",
     "starts": "onWarn(error) {"
-  },
-  {
-    "file": "packages/lexical/src/caret/LexicalCaretTree.ts",
-    "id": "c28878f9199b",
-    "starts": "expect($getAdjacentNodes($getChildCaret(parent, 'next'))).to"
   },
   {
     "file": "packages/lexical/src/extension-core/defineExtension.ts",
