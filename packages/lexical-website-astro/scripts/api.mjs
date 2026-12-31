@@ -283,9 +283,13 @@ export async function apiData() {
       return [
         ...children.flatMap(child => {
           const name = prefix ? `${prefix}.${child.name}` : child.name;
-          const doc = markdown(
-            (child.signatures?.[0].comment ?? child.comment)?.summary,
-          );
+          const comment = child.signatures?.[0].comment ?? child.comment;
+          const doc = [
+            comment?.hasModifier('@experimental') && 'Experimental.',
+            markdown(comment?.summary),
+          ]
+            .filter(Boolean)
+            .join(' ');
           const field = {
             doc,
             name,

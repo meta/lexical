@@ -481,6 +481,7 @@ input.addEventListener('keydown', event => {
   } else if (event.key === 'Enter') {
     follow(options[index]);
   } else if (event.key === 'Escape') {
+    isEntered = false;
     showResults(false);
     input.blur();
   }
