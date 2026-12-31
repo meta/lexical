@@ -245,9 +245,10 @@ a release.
 
 ### pnpm run ci-check
 
-Run Flow, TypeScript, Prettier and ESLint, validate changeset files, and check
-for public exports that were removed, differ between TypeScript and Flow, or are
-new and have no description in a doc comment. That last check compares with
+Run Flow, TypeScript, Prettier and ESLint, validate changeset files, type-check
+the examples in the READMEs, the guides and the doc comments, and check for
+public exports that were removed, differ between TypeScript and Flow, or are new
+and have no description in a doc comment. That last check compares with
 `upstream/main`, or `origin/main` if you have no `upstream` remote, so fetch it
 first.
 The [Changesets workflow](#changesets) checks coverage separately.
