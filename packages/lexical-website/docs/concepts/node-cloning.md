@@ -44,7 +44,7 @@ class MyCustomNode extends ElementNode {
    ```typescript
    // Example of a node method implementation
    class MyCustomNode extends ElementNode {
-     // Declared in the node's schema, so that an edit keeps it.
+     // In the node's schema, so that an edit keeps it: see "Using getWritable".
      __data: string = '';
 
      setData(data: string): this {
@@ -311,7 +311,7 @@ function $duplicateNodeWrong(node: MyCustomNode): MyCustomNode {
 2. **State Management**
    ```typescript
    class MyCustomNode extends ElementNode {
-     // Declared in the node's schema, so that an edit keeps it.
+     // In the node's schema, so that an edit keeps it: see "Using getWritable".
      __data: string = '';
 
      setData(data: string): this {
