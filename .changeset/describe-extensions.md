@@ -1,8 +1,9 @@
 ---
 '@lexical/extension': patch
+'@lexical/link': patch
 '@lexical/plain-text': patch
 '@lexical/react': patch
 '@lexical/rich-text': patch
 ---
 
-[docs] Describe `RichTextExtension`, `PlainTextExtension`, `NestedEditorExtension` and `DefaultEditorChildrenComponent` in their doc comments
+[docs] Say what `RichTextExtension`, `PlainTextExtension`, `NestedEditorExtension`, `SelectBlockExtension`, `PreventSelectAllExtension`, `ClickableLinkExtension`, `HorizontalRulePlugin` and `DefaultEditorChildrenComponent` do in their doc comments

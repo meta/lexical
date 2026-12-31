@@ -57,15 +57,18 @@ function extensions({entries, modules}) {
     .join('\n\n');
 }
 
+/** Whether an export of `@lexical/react` is a component. */
+export const isComponent = ({code = '', kind, module, name}) =>
+  module.startsWith('@lexical/react/') &&
+  /^[A-Z]/.test(name) &&
+  (kind === 'function' ||
+    // One made with `forwardRef`.
+    new RegExp(`^const ${name}: \\w*ExoticComponent<`).test(code));
+
 /** Every React component that the packages export. */
 const components = ({entries}) =>
   entries
-    .filter(
-      ({kind, module, name}) =>
-        kind === 'function' &&
-        module.startsWith('@lexical/react/') &&
-        /^[A-Z]/.test(name),
-    )
+    .filter(isComponent)
     .toSorted((a, b) => a.name.localeCompare(b.name))
     .map(line)
     .join('\n');
@@ -77,7 +80,7 @@ const LISTS = {components, extensions};
  * @param {{entries: object[], modules: object[]}} api
  */
 export const withLists = (text, api) =>
-  text.replace(/^<!-- list: (\w+) -->$/gm, (_, name) => {
+  text.replace(/<!--\s*list:\s*(\w+)\s*-->/g, (_, name) => {
     if (!Object.hasOwn(LISTS, name)) {
       throw new Error(`No list is called ${name}`);
     }
