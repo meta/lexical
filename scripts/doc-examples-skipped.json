@@ -5,69 +5,14 @@
     "starts": "export const MarkExtension = defineExtension({name: '@lexica"
   },
   {
-    "file": "packages/lexical-eslint-plugin/README.md",
-    "id": "316813082c55",
-    "starts": "class CustomNode extends ElementNode {"
-  },
-  {
     "file": "packages/lexical-history/README.md",
     "id": "89ed6801a30a",
     "starts": "function registerHistory("
   },
   {
-    "file": "packages/lexical-html/README.md",
-    "id": "56f115e3da26",
-    "starts": "// In a headless mode, you need to initialize a headless bro"
-  },
-  {
-    "file": "packages/lexical-html/README.md",
-    "id": "f96185d490e9",
-    "starts": "// In the browser you can use the native DOMParser API to pa"
-  },
-  {
-    "file": "packages/lexical-html/README.md",
-    "id": "9636caa29c58",
-    "starts": "const nodes = $generateNodesFromDOM(editor, dom);"
-  },
-  {
-    "file": "packages/lexical-list/README.md",
-    "id": "b7890a852b3c",
-    "starts": "// MyListPlugin.ts"
-  },
-  {
-    "file": "packages/lexical-list/README.md",
-    "id": "5c3ae9f76d11",
-    "starts": "{"
-  },
-  {
-    "file": "packages/lexical-markdown/README.md",
-    "id": "11c3251d8601",
-    "starts": "import {"
-  },
-  {
-    "file": "packages/lexical-markdown/README.md",
-    "id": "c078e0bae461",
-    "starts": "<LexicalComposer initialConfig={{"
-  },
-  {
-    "file": "packages/lexical-markdown/README.md",
-    "id": "df76897d2f33",
-    "starts": "import { TRANSFORMERS } from '@lexical/markdown';"
-  },
-  {
-    "file": "packages/lexical-markdown/README.md",
-    "id": "2f39a2ebaca5",
-    "starts": "import {"
-  },
-  {
     "file": "packages/lexical-mdast/src/MdastHtmlExtension.ts",
     "id": "89724451390f",
     "starts": "const $exportCollapsible: MdastExportHandler = (node, ctx) ="
-  },
-  {
-    "file": "packages/lexical-react/README.md",
-    "id": "0252c0a91411",
-    "starts": "import {$getRoot, $getSelection} from 'lexical';"
   },
   {
     "file": "packages/lexical-react/src/LexicalNestedComposer.tsx",

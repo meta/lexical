@@ -183,7 +183,7 @@ It's important to note that these commands don't have any functionality on their
 // MyListPlugin.ts
 
 editor.registerCommand(INSERT_UNORDERED_LIST_COMMAND, () => {
-    $insertList(editor, 'bullet');
+    $insertList('bullet');
     return true;
 }, COMMAND_PRIORITY_LOW);
 
@@ -200,7 +200,8 @@ function onButtonClick(e: MouseEvent) {
 Lists can be styled using the following properties in the EditorTheme passed to the editor in the initial config (the values are classes that will be applied in the denoted contexts):
 
 ```ts
-{
+type EditorThemeClasses = {
+  // ...
   list?: {
     // Applies to all lists of type "bullet"
     ul?: EditorThemeClassName;
@@ -224,5 +225,5 @@ Lists can be styled using the following properties in the EditorTheme passed to 
       listitem?: EditorThemeClassName;
     };
   };
-}
+};
 ```
