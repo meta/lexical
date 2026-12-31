@@ -11,7 +11,7 @@
 // and code imported from the examples become plain MDX and components.
 //
 // While both sites exist this runs with every build, so the guides have one
-// source. When this site replaces the other, run it once more, commit the
+// source. When the Docusaurus site is deleted, run it once more, commit the
 // result as the source, and delete this file.
 
 import {globSync} from 'glob';

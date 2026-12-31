@@ -24,6 +24,11 @@ repository root. Use `pnpm run start:website` for a local preview on port
 
 Run `pnpm run ci-check` before generating bundles. For the production site,
 run `pnpm run build-docs`, then
-`pnpm -C packages/lexical-website-astro run test-site`, which checks every
-link and tries the pages in Playwright's Chromium.
+`pnpm -C packages/lexical-website-astro run test-site`, which checks the
+links within the site and tries the pages in Playwright's Chromium.
+
+Until the Docusaurus site is deleted, CI builds it too. Link to an export the
+way both understand, as `/docs/api/modules/lexical#createeditor`. After a
+change to links, MDX or an embedded example, also run
+`pnpm -C packages/lexical-website run build` and its `test-examples`.
 Check altered links, headings and rendered code in the preview.
