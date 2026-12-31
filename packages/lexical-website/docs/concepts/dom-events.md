@@ -77,7 +77,7 @@ Because `options` is shared, register a group that needs different options (such
 
 In some cases, it may be better to attach an event handler directly to the underlying DOM node of each specific node. With this approach, you generally don't need to filter the event target in the handler, which can make it a bit simpler. It will also guarantee that your handler isn't running for events that you don't care about. This approach is implemented via a [Mutation Listener](listeners.md).
 
-```js
+```ts
 const registeredElements: WeakSet<HTMLElement> = new WeakSet();
 const removeMutationListener = editor.registerMutationListener(nodeType, (mutations) => {
     editor.read('latest', () => {
@@ -109,7 +109,7 @@ Notice that here we don't worry about cleaning up, as Lexical will dereference t
 
 If you're using React, we've wrapped approach #2 up into a simple React plugin that you can render inside your composer to achieve the same effect, without worrying about the details:
 
-```jsx
+```tsx
 <LexicalExtensionComposer extension={appExtension}>
     <NodeEventPlugin
         nodeType={LinkNode}

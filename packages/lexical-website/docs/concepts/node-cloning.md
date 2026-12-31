@@ -19,6 +19,13 @@ The `clone` method is a static method that creates the next version of a node. A
 
 ```typescript
 class MyCustomNode extends ElementNode {
+  __someData: string;
+
+  constructor(someData: string, key?: NodeKey) {
+    super(key);
+    this.__someData = someData;
+  }
+
   static clone(node: MyCustomNode): MyCustomNode {
     // ✅ Correct implementation
     return new MyCustomNode(node.__someData, node.__key);
@@ -37,6 +44,8 @@ class MyCustomNode extends ElementNode {
    ```typescript
    // Example of a node method implementation
    class MyCustomNode extends ElementNode {
+     __data: string = '';
+
      setData(data: string): this {
        const self = this.getWritable();
        self.__data = data;
@@ -230,6 +239,8 @@ paragraph.insertAfter(duplicate);
 ```typescript
 // ✅ Correct: Implementation of a node method
 class MyCustomNode extends ElementNode {
+  __data: string = '';
+
   setData(data: string): this {
     const self = this.getWritable();
     self.__data = data;
@@ -288,6 +299,8 @@ function $duplicateNodeWrong(node: MyCustomNode): MyCustomNode {
 2. **State Management**
    ```typescript
    class MyCustomNode extends ElementNode {
+     __data: string = '';
+
      setData(data: string): this {
        const self = this.getWritable();
        self.__data = data; // Properly tracked by editor

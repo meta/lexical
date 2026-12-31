@@ -50,51 +50,6 @@
     "starts": "leftovers: {"
   },
   {
-    "file": "packages/lexical-website/docs/concepts/commands.md",
-    "id": "c0787a2f87a7",
-    "starts": "const HELLO_WORLD_COMMAND: LexicalCommand<string> = createCo"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/commands.md",
-    "id": "f888dcbf17d4",
-    "starts": "const removeListener = editor.registerCommand("
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/commands.md",
-    "id": "b794848cb870",
-    "starts": "editor.registerCommand("
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/decorators.mdx",
-    "id": "bca05eda49c6",
-    "starts": "class VideoNode extends DecoratorNode<ReactNode> {"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/dom-events.md",
-    "id": "355a58761e64",
-    "starts": "const registeredElements: WeakSet<HTMLElement> = new WeakSet"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/dom-events.md",
-    "id": "11debac9282a",
-    "starts": "<LexicalExtensionComposer extension={appExtension}>"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/history.md",
-    "id": "693a03330e0f",
-    "starts": "import {configExtension, defineExtension} from 'lexical';"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/history.md",
-    "id": "442e03345b5b",
-    "starts": "configExtension(HistoryExtension, {delay: 500, maxDepth: 100"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/key-management.md",
-    "id": "ca1628c7e172",
-    "starts": "class MyCustomNode extends ElementNode {"
-  },
-  {
     "file": "packages/lexical-website/docs/concepts/key-management.md",
     "id": "df653cc263d5",
     "starts": "class MyCustomNode extends ElementNode {"
@@ -103,36 +58,6 @@
     "file": "packages/lexical-website/docs/concepts/key-management.md",
     "id": "e206eb370a7d",
     "starts": "// Internal node structure (not for direct usage)"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/key-management.md",
-    "id": "626cd5890763",
-    "starts": "// ❌ Never do this - missing key in constructor"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/key-management.md",
-    "id": "6576ab893cc2",
-    "starts": "// ❌ Never re-use the key when changing the node class"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/node-cloning.md",
-    "id": "bd858d143ee0",
-    "starts": "class MyCustomNode extends ElementNode {"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/node-cloning.md",
-    "id": "01c1efa2c6ad",
-    "starts": "// Example of a node method implementation"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/node-cloning.md",
-    "id": "6bcf0871029b",
-    "starts": "// ✅ Correct: Implementation of a node method"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/node-cloning.md",
-    "id": "477000e90a00",
-    "starts": "class MyCustomNode extends ElementNode {"
   },
   {
     "file": "packages/lexical-website/docs/concepts/node-state.md",
@@ -150,74 +75,14 @@
     "starts": "import {"
   },
   {
-    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
-    "id": "e9c9e92e33a6",
-    "starts": "export function $createCustomParagraphNode(): CustomParagrap"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
-    "id": "f74e8cf8a76f",
-    "starts": "import {"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
-    "id": "091032cac843",
-    "starts": "import {"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
-    "id": "949360f9dee8",
-    "starts": "export function $createCustomParagraphNode(): CustomParagrap"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
-    "id": "868323477b91",
-    "starts": "export class VideoNode extends DecoratorNode<ReactNode> {"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/selection.md",
-    "id": "4d329cb5fb31",
-    "starts": "import {$getSelection, SELECTION_CHANGE_COMMAND} from 'lexic"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/selection.md",
-    "id": "3e2beffda75a",
-    "starts": "import {$setSelection, $createRangeSelection, $createNodeSel"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/selection.md",
-    "id": "4e880cd6f330",
-    "starts": "// NOTE: If you are already in a command listener or editor."
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/shadow-dom.md",
-    "id": "85d5ed343a2d",
-    "starts": "if (getActiveElement(rootElement) === rootElement) { ... }"
-  },
-  {
     "file": "packages/lexical-website/docs/concepts/transforms.md",
     "id": "c0e506cdadab",
     "starts": "editor.registerNodeTransform<T extends LexicalNode>(klass: K"
   },
   {
     "file": "packages/lexical-website/docs/concepts/transforms.md",
-    "id": "b18858f6b612",
-    "starts": "// Won't trigger"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/transforms.md",
-    "id": "22dc70972eba",
-    "starts": "editor.registerNodeTransform(ParagraphNode, paragraph => {"
-  },
-  {
-    "file": "packages/lexical-website/docs/concepts/transforms.md",
     "id": "b2315eeff1b6",
     "starts": "registerLexicalTextEntity<T extends TextNode>("
-  },
-  {
-    "file": "packages/lexical-website/docs/extensions/defining-extensions.md",
-    "id": "5d960dd34c3e",
-    "starts": "export const ExampleExtension = defineExtension({"
   },
   {
     "file": "packages/lexical-website/docs/faq.md",
@@ -228,16 +93,6 @@
     "file": "packages/lexical-website/docs/faq.md",
     "id": "1d09af404349",
     "starts": "editor.update(() => ...);"
-  },
-  {
-    "file": "packages/lexical-website/docs/faq.md",
-    "id": "98ade8dedd43",
-    "starts": "import {KEY_ENTER_COMMAND, COMMAND_PRIORITY_LOW} from 'lexic"
-  },
-  {
-    "file": "packages/lexical-website/docs/faq.md",
-    "id": "5d695f2866bb",
-    "starts": "import {KEY_DOWN_COMMAND, COMMAND_PRIORITY_LOW} from 'lexica"
   },
   {
     "file": "packages/lexical-website/docs/react/create_plugin.md",

@@ -91,7 +91,7 @@ import {configExtension, defineExtension} from 'lexical';
 import {HistoryExtension} from '@lexical/history';
 
 const editorExtension = defineExtension({
-  // ...
+  name: '[root]',
   dependencies: [
     // 100 events is a reasonable starting point that supports a deep
     // enough undo stack for almost any interactive editing session.
@@ -120,7 +120,7 @@ typing burst, which:
 For text-heavy editors a value in the `500`–`1000`ms range is common.
 
 ```ts
-configExtension(HistoryExtension, {delay: 500, maxDepth: 100}),
+configExtension(HistoryExtension, {delay: 500, maxDepth: 100})
 ```
 
 ### When NOT to cap history

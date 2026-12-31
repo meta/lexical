@@ -428,14 +428,14 @@ It's also good etiquette to provide some `$` prefixed utility functions for
 your custom `ElementNode` so that others can easily consume and validate nodes
 are that of your custom node. Here's how you might do this for the above example:
 
-```js
+```ts
 export function $createCustomParagraphNode(): CustomParagraph {
   return $create(CustomParagraph);
 }
 
 export function $isCustomParagraphNode(
-  node: LexicalNode | null | undefined
-): node is CustomParagraph  {
+  node: LexicalNode | null | undefined,
+): node is CustomParagraph {
   return node instanceof CustomParagraph;
 }
 ```
@@ -627,7 +627,7 @@ export function $isColoredNode(
 <Tabs>
 <TabItem value="$config" label="Using $config">
 
-```ts
+```tsx
 import {
   // highlight-start
   $create,
@@ -644,7 +644,7 @@ import {
 
 // highlight-start
 const idState = createState('id', {
-  parse: (value) => (typeof value === 'string' ? value : ''),
+  parse: value => (typeof value === 'string' ? value : ''),
 });
 // highlight-end
 
@@ -687,12 +687,13 @@ export function $isVideoNode(
 </TabItem>
 <TabItem value="legacy" label="Legacy static methods and properties">
 
-```ts
+```tsx
 import {
+  $applyNodeReplacement,
   DecoratorNode,
-  type EditorConfig,
   type LexicalNode,
   // highlight-start
+  type NodeKey,
   type SerializedLexicalNode,
   type Spread,
   // highlight-end
@@ -897,14 +898,14 @@ It's also good etiquette to provide some `$` prefixed utility functions for
 your custom `ElementNode` so that others can easily consume and validate nodes
 are that of your custom node. Here's how you might do this for the above example:
 
-```js
+```ts
 export function $createCustomParagraphNode(): CustomParagraph {
   return $applyNodeReplacement(new CustomParagraph());
 }
 
 export function $isCustomParagraphNode(
-  node: LexicalNode | null | undefined
-): node is CustomParagraph  {
+  node: LexicalNode | null | undefined,
+): node is CustomParagraph {
   return node instanceof CustomParagraph;
 }
 ```
@@ -956,7 +957,7 @@ export function $isColoredNode(
 
 ### Extending `DecoratorNode`
 
-```ts
+```tsx
 export class VideoNode extends DecoratorNode<ReactNode> {
   __id: string;
 

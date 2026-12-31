@@ -96,7 +96,11 @@ caret range that traversal API works with, and
 :::
 
 ```js
-import {$getSelection, SELECTION_CHANGE_COMMAND} from 'lexical';
+import {
+  $getSelection,
+  COMMAND_PRIORITY_LOW,
+  SELECTION_CHANGE_COMMAND,
+} from 'lexical';
 
 editor.update(() => {
   const selection = $getSelection();
@@ -110,16 +114,28 @@ editorState.read(
 );
 
 // SELECTION_CHANGE_COMMAND runs before reconciliation in the pending update.
-editor.registerCommand(SELECTION_CHANGE_COMMAND, () => {
-  const selection = $getSelection();
-});
+editor.registerCommand(
+  SELECTION_CHANGE_COMMAND,
+  () => {
+    const selection = $getSelection();
+    return false;
+  },
+  COMMAND_PRIORITY_LOW,
+);
 ```
 
 In some cases you might want to create a new type of selection and set the editor selection to
 be that. This can only be done in update or command listeners.
 
 ```js
-import {$setSelection, $createRangeSelection, $createNodeSelection} from 'lexical';
+import {
+  $createNodeSelection,
+  $createRangeSelection,
+  $getNodeByKey,
+  $isElementNode,
+  $isTextNode,
+  $setSelection,
+} from 'lexical';
 
 editor.update(() => {
   // Set a range selection
@@ -134,11 +150,13 @@ editor.update(() => {
   // referencing an offset relating to the child within the element.
   // On text nodes, this will create a RangeSelection with type "text",
   // referencing the text character offset.
-  someNode.select();
+  if ($isElementNode(someNode) || $isTextNode(someNode)) {
+    someNode.select();
+  }
+
+  // You can use these on any node.
   someNode.selectPrevious();
   someNode.selectNext();
-
-  // You can use this on any node.
   someNode.selectStart();
   someNode.selectEnd();
 
@@ -180,7 +198,7 @@ you can wrap it in an `editor.update`:
 //       current update without nesting)
 editor.update(() => {
   $addUpdateTag(SKIP_DOM_SELECTION_TAG);
-  editor.dispatchCommand(/* … */);
+  editor.dispatchCommand(command, payload);
 });
 ```
 
