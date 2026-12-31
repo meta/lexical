@@ -656,7 +656,8 @@ export function oldAnchors({entries, modules}) {
       // Names that nothing above has: a parameter's, or a link to what another
       // module documents.
       const others = [];
-      // The properties of an exported object or of a type.
+      // Then the properties of an exported object or a type, for what no
+      // description has.
       const keys = [];
       for (const entry of byModule.get(moduleName) ?? []) {
         const describe = (place, signatures) =>
@@ -667,6 +668,7 @@ export function oldAnchors({entries, modules}) {
           );
         add(entry.name, entry.url);
         describe(entry.url, entry.signatures ?? []);
+        others.push(...(entry.fields ?? []).map(({name}) => [name, entry.url]));
         keys.push(...(entry.keys ?? []).map(name => [name, entry.url]));
         for (const {id, isIndex, name, signatures} of entry.members ?? []) {
           if (isIndex) {
@@ -680,7 +682,7 @@ export function oldAnchors({entries, modules}) {
       for (const {name, url: place} of groups.flatMap(({items}) => items)) {
         others.push([name, place]);
       }
-      for (const [name, place] of [...keys, ...others]) {
+      for (const [name, place] of [...others, ...keys]) {
         if (!anchors.has(anchorOf(name))) {
           anchors.set(anchorOf(name), place);
         }

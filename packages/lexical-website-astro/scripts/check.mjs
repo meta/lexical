@@ -180,6 +180,17 @@ for (const url of [...guides, ...api.entries.map(entry => entry.url)]) {
     )
     .filter(line => line.length > 30);
   const gone = lines.filter(line => !shown.includes(line));
+  // And the text of an image, which a copy loses first.
+  const copy = letters(text);
+  const [article] = /<article[\s\S]*<\/article>/.exec(pages.get(url));
+  for (const [, alt, caption] of article.matchAll(
+    /<img\b[^>]*\balt="([^"]+)"|<figcaption>([\s\S]*?)<\/figcaption>/g,
+  )) {
+    const about = letters(decode((alt ?? caption).replace(/<[^>]*>/g, '')));
+    if (!copy.includes(about)) {
+      gone.push(`the copy has no ${about}`);
+    }
+  }
   if (gone.length > 0) {
     lostText.push(`${url}: ${gone.length} of ${lines.length}, ${gone[0]}`);
   }
@@ -305,6 +316,11 @@ for (const [from, to] of [
     '/docs/api/modules/lexical#nodes',
     '/docs/api/modules/lexical/CreateEditorArgs#nodes',
   ],
+  // A property of a parameter, whose name a type's property has too.
+  [
+    '/docs/api/modules/lexical_table#includeheaders',
+    '/docs/api/modules/lexical_table/$createTableNodeWithDimensions',
+  ],
   // More of them than there are: the first.
   [
     '/docs/api/modules/lexical#getwritable-99',
@@ -357,6 +373,16 @@ try {
   // Enter before the results of the new words are there.
   await box.fill('createEditor');
   await search.page.locator('.search-hit').first().waitFor();
+  await box.fill('node cloning');
+  await box.press('Enter');
+  await search.page.waitForURL(`${origin}/docs/concepts/node-cloning`, {
+    timeout: 10_000,
+  });
+  // The same words again, after none.
+  await search.page.goto(`${origin}/docs/intro`);
+  await box.fill('node cloning');
+  await search.page.locator('.search-hit').first().waitFor();
+  await box.fill('');
   await box.fill('node cloning');
   await box.press('Enter');
   await search.page.waitForURL(`${origin}/docs/concepts/node-cloning`, {

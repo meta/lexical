@@ -472,9 +472,13 @@ input.addEventListener('keydown', event => {
     const next = (index + step + options.length) % options.length;
     choose(next);
     options[next].scrollIntoView({block: 'nearest'});
-  } else if (event.key === 'Enter' && input.value.trim() !== shown) {
+  } else if (
+    event.key === 'Enter' &&
+    (results.hidden || input.value.trim() !== shown)
+  ) {
     isEntered = true;
-  } else if (event.key === 'Enter' && !results.hidden) {
+    search();
+  } else if (event.key === 'Enter') {
     follow(options[index]);
   } else if (event.key === 'Escape') {
     showResults(false);
