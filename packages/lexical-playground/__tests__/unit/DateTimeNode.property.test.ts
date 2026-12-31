@@ -99,8 +99,8 @@ const notDateOnly = fc
 const options = {numRuns: RUNS, seed: SEED};
 
 describe('DateTimeNode value properties', () => {
-  test('keeps every calendar date as written', () => {
-    fc.assert(
+  test('keeps every calendar date as written', async () => {
+    await fc.assert(
       fc.property(calendarDate, value => {
         expect(normalizeDateTime(value)).toBe(value);
       }),
@@ -108,8 +108,8 @@ describe('DateTimeNode value properties', () => {
     );
   });
 
-  test('drops a date-only value that is not a calendar date', () => {
-    fc.assert(
+  test('drops a date-only value that is not a calendar date', async () => {
+    await fc.assert(
       fc.property(notACalendarDate, value => {
         expect(normalizeDateTime(value)).toBe('');
       }),
@@ -117,8 +117,8 @@ describe('DateTimeNode value properties', () => {
     );
   });
 
-  test('keeps February 29 only in a leap year', () => {
-    fc.assert(
+  test('keeps February 29 only in a leap year', async () => {
+    await fc.assert(
       fc.property(february29, value => {
         const leap = isLeapYear(Number(value.slice(0, 4)));
         expect(normalizeDateTime(value)).toBe(leap ? value : '');
@@ -127,8 +127,8 @@ describe('DateTimeNode value properties', () => {
     );
   });
 
-  test('reads every other value as an instant, the same as before', () => {
-    fc.assert(
+  test('reads every other value as an instant, the same as before', async () => {
+    await fc.assert(
       fc.property(notDateOnly, value => {
         expect(normalizeDateTime(value)).toBe(readAsInstant(value));
       }),
@@ -136,8 +136,8 @@ describe('DateTimeNode value properties', () => {
     );
   });
 
-  test('gives the same value when normalized again', () => {
-    fc.assert(
+  test('gives the same value when normalized again', async () => {
+    await fc.assert(
       fc.property(
         fc.oneof(calendarDate, notACalendarDate, february29, notDateOnly),
         value => {

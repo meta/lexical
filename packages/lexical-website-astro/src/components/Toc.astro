@@ -1,0 +1,28 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import type {TocItem} from '../lib/html';
+
+const {items} = Astro.props as {items: TocItem[]};
+---
+
+<ul class="table-of-contents table-of-contents__left-border">
+  {items.map(({children, html, id}) => (
+    <li>
+      <a href={`#${id}`} class="table-of-contents__link" set:html={html} />
+      {children.length > 0 && (
+        <ul>
+          {children.map(child => (
+            <li><a href={`#${child.id}`} class="table-of-contents__link" set:html={child.html} /></li>
+          ))}
+        </ul>
+      )}
+    </li>
+  ))}
+</ul>

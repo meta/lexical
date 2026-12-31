@@ -1,0 +1,47 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import type {NavItem} from '../lib/nav';
+
+import {pagesOf} from '../lib/nav';
+
+interface Props {
+  items: NavItem[];
+  /** The page, and the categories it is in. */
+  active: NavItem[];
+}
+const {items, active} = Astro.props;
+---
+
+{items.map(item => {
+  const isActive = active.includes(item);
+  if (!item.items) {
+    const isPage = isActive && active.at(-1) === item;
+    return (
+      <li class="menu__list-item">
+        <a class:list={['menu__link', {'menu__link--active': isActive}]} aria-current={isPage ? 'page' : undefined} href={item.url}><span>{item.label}</span></a>
+      </li>
+    );
+  }
+  return (
+    <li class:list={['menu__list-item', {'menu__list-item--collapsed': !isActive}]}>
+      <div class:list={['menu__list-item-collapsible', {'menu__list-item-collapsible--active': item.url && active.at(-1) === item}]}>
+        <a
+          class:list={['menu__link menu__link--sublist', {'menu__link--active': isActive, 'menu__link--sublist-caret': !item.url}]}
+          href={item.url ?? pagesOf(item.items)[0].url}
+          role={item.url ? undefined : 'button'}
+          aria-expanded={item.url ? undefined : isActive ? 'true' : 'false'}
+          aria-current={active.at(-1) === item ? 'page' : undefined}
+        ><span>{item.label}</span></a>
+        {item.url && <button type="button" class="clean-btn menu__caret" aria-label={`Toggle sidebar category '${item.label}'`} aria-expanded={isActive ? 'true' : 'false'}></button>}
+      </div>
+      <ul class="menu__list"><Astro.self items={item.items} active={active} /></ul>
+    </li>
+  );
+})}

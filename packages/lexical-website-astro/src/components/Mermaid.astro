@@ -1,0 +1,56 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+const {code} = Astro.props as {code: string};
+---
+
+<mermaid-diagram class="mermaid"><pre>{code}</pre></mermaid-diagram>
+
+<script>
+  // A drawing pushes down what is below it. Until the reader moves, that must not
+  // be the heading that the address points to. A page that is loaded again goes
+  // back to where the reader was.
+  const [navigation] = performance.getEntriesByType('navigation') as PerformanceNavigationTiming[];
+  let still = navigation?.type === 'navigate';
+  for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    window.addEventListener(type, () => (still = false), {once: true, passive: true});
+  }
+
+  /** Draws the diagram in its <pre>, and again when the theme changes. */
+  class MermaidDiagram extends HTMLElement {
+    #source = '';
+    #observer = new MutationObserver(() => this.#draw());
+
+    connectedCallback() {
+      this.#source ||= this.textContent ?? '';
+      this.#draw();
+      this.#observer.observe(document.documentElement, {attributeFilter: ['data-theme']});
+    }
+    disconnectedCallback() {
+      this.#observer.disconnect();
+    }
+    async #draw() {
+      const {default: mermaid} = await import('mermaid');
+      const theme = document.documentElement.dataset.theme === 'light' ? 'default' : 'dark';
+      mermaid.initialize({startOnLoad: false, theme});
+      const {svg} = await mermaid.render(`mermaid-${crypto.randomUUID()}`, this.#source);
+      this.innerHTML = svg;
+      if (still && location.hash) {
+        document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView({behavior: 'instant'});
+      }
+    }
+  }
+  customElements.define('mermaid-diagram', MermaidDiagram);
+</script>
+
+<style>
+  mermaid-diagram {
+    display: block;
+  }
+</style>
