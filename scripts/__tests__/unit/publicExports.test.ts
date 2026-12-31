@@ -491,3 +491,51 @@ export {described as alias};`,
   );
   expect(checkDescriptions(root, base, commit())).toEqual([]);
 });
+
+it('finds a description wherever one is, and takes nothing else for one', () => {
+  const {api, commit, manifest, root, write} = fixture();
+  const source = {source: './src/version.ts'};
+  manifest('@lexical/internal', {'./version': source});
+  write('packages/lexical-internal/src/version.ts', 'export const v = 1;');
+  const base = commit();
+  const license = `/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+`;
+  write('packages/lexical/src/old.ts', 'const a = 1; export {a, a as b};');
+  write(
+    'packages/lexical/src/overloads.ts',
+    `/** @deprecated Pass a number. */
+export function someOld(a: string): void;
+export function someOld(a: number): void;
+export function someOld(a: unknown) {}
+/** For a string. */
+export function described(a: string): void;
+export function described(a: number): void;
+export function described(a: unknown) {}
+`,
+  );
+  write(
+    api,
+    `${license}
+export function underLicense() {}
+/** @experimental Says what it is for. */
+export const afterTag = 1;
+/** @see somewhere */
+export const onlyTag = 1;
+export {/** @deprecated Use other. */ a as renamed, /** What it is. */ b as told} from './old';
+export {v as version} from '@lexical/internal/version';
+export * from './overloads';
+export const oldName = 1;`,
+  );
+  expect(checkDescriptions(root, base, commit())).toEqual([
+    'onlyTag in packages/lexical/src/api.ts',
+    'someOld in packages/lexical/src/overloads.ts',
+    'underLicense in packages/lexical/src/api.ts',
+    'version in packages/lexical-internal/src/version.ts',
+  ]);
+});

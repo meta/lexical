@@ -120,9 +120,42 @@ function snapshot(root, rev) {
   );
 }
 
+// The license at the top of a file belongs to the first declaration under it.
+const LICENSE =
+  /Copyright \(c\)[\s\S]*?LICENSE file in the root directory of this source tree\./g;
+
+// Tags that say something about a name and may have its description after them.
+const MODIFIERS = new Set(['alpha', 'beta', 'experimental', 'internal']);
+
 /**
- * The file of an export without a description in its doc comment, or null.
- * An export that comes from outside the repository has no file here.
+ * @param {ts.Symbol | ts.Signature} documented
+ * @param {ts.TypeChecker} checker
+ */
+function isDescribed(documented, checker) {
+  const tags = documented.getJsDocTags(
+    // Only a symbol takes it.
+    /** @type {any} */ (checker),
+  );
+  return (
+    // `@deprecated Use newName.` says all there is to say.
+    tags.some(({name}) => name === 'deprecated') ||
+    [
+      ...documented.getDocumentationComment(checker),
+      ...tags
+        .filter(({name}) => MODIFIERS.has(name))
+        .flatMap(({text}) => text || []),
+    ]
+      .map(({text}) => text)
+      .join('')
+      .replace(LICENSE, '')
+      .trim() !== ''
+  );
+}
+
+/**
+ * The file of an export that has no description, or null. The description can
+ * be where a name is declared or where it is exported. An export that comes
+ * from outside the repository has no file here.
  * @param {ts.Symbol} symbol
  * @param {ts.TypeChecker} checker
  */
@@ -133,13 +166,26 @@ function undescribed(symbol, checker) {
       : symbol;
   if (
     !target.declarations ||
-    target.getDocumentationComment(checker).some(({text}) => text.trim()) ||
-    // `@deprecated Use newName.` says all there is to say.
-    target.getJsDocTags(checker).some(tag => tag.name === 'deprecated')
+    (target !== symbol && isDescribed(symbol, checker))
   ) {
     return null;
   }
-  return target.declarations[0].getSourceFile().fileName.slice(1);
+  // A deprecated overload says nothing about the others.
+  const overloads = target.declarations
+    .filter(ts.isFunctionDeclaration)
+    .filter((declaration, _, all) => all.length === 1 || !declaration.body)
+    .map(declaration => checker.getSignatureFromDeclaration(declaration))
+    .filter(signature => signature !== undefined);
+  const hasDescription = overloads.length
+    ? overloads.some(
+        signature =>
+          isDescribed(signature, checker) &&
+          !signature.getJsDocTags().some(({name}) => name === 'deprecated'),
+      ) || overloads.every(signature => isDescribed(signature, checker))
+    : isDescribed(target, checker);
+  return hasDescription
+    ? null
+    : target.declarations[0].getSourceFile().fileName.slice(1);
 }
 
 /**
@@ -154,6 +200,8 @@ function publicAPI(files) {
   const packages = new Map();
   /** @type {Map<string, {entries: Map<string, Map<string, string | null>>, source: string}>} */
   const modules = new Map();
+  /** @type {Record<string, string[]>} */
+  const paths = {};
   for (const [file, text] of files) {
     if (!/^packages\/[^/]+\/package\.json$/.test(file)) {
       continue;
@@ -162,6 +210,13 @@ function publicAPI(files) {
     const pkg = String(manifest.name);
     if (manifest.private) {
       continue;
+    }
+    for (const [key, entry] of Object.entries(manifest.exports || {})) {
+      if (entry && typeof entry.source === 'string') {
+        paths[pkg + key.slice(1)] = [
+          posix.resolve('/', posix.dirname(file), entry.source),
+        ];
+      }
     }
     /** @type {Map<string, Map<string, string | null>>} */
     const entries = new Map();
@@ -185,9 +240,7 @@ function publicAPI(files) {
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     noLib: true,
-    paths: Object.fromEntries(
-      Array.from(modules, ([name, {source}]) => [name, [source]]),
-    ),
+    paths,
     types: [],
   };
   /** @type {ts.CompilerHost} */
