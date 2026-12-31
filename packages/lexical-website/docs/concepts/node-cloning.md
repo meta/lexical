@@ -44,6 +44,7 @@ class MyCustomNode extends ElementNode {
    ```typescript
    // Example of a node method implementation
    class MyCustomNode extends ElementNode {
+     // Declared in the node's schema, so that an edit keeps it.
      __data: string = '';
 
      setData(data: string): this {
@@ -238,8 +239,19 @@ paragraph.insertAfter(duplicate);
 
 ```typescript
 // ✅ Correct: Implementation of a node method
+const myCustomSchema = nodeSchema<MyCustomNode>()({
+  data: withField(stringValue(), {field: '__data'}),
+});
+
 class MyCustomNode extends ElementNode {
   __data: string = '';
+
+  $config() {
+    return this.config('my-custom', {
+      extends: ElementNode,
+      json: myCustomSchema,
+    });
+  }
 
   setData(data: string): this {
     const self = this.getWritable();
@@ -299,6 +311,7 @@ function $duplicateNodeWrong(node: MyCustomNode): MyCustomNode {
 2. **State Management**
    ```typescript
    class MyCustomNode extends ElementNode {
+     // Declared in the node's schema, so that an edit keeps it.
      __data: string = '';
 
      setData(data: string): this {

@@ -155,10 +155,11 @@ editor.update(() => {
   }
 
   // You can use these on any node.
-  someNode.selectPrevious();
-  someNode.selectNext();
   someNode.selectStart();
   someNode.selectEnd();
+  // And these on any node but the root, which has nothing next to it.
+  someNode.selectPrevious();
+  someNode.selectNext();
 
   // Set a node selection
   const nodeSelection = $createNodeSelection();
