@@ -76,7 +76,11 @@ function plain(body: string): string {
             // A line of HTML keeps its text.
             .replace(
               /^[ \t]*<\/?(?:details|summary|figure|figcaption|div|p|br|i|b)\b.*$/gm,
-              line => line.replace(/<[^>]*>/g, ''),
+              line =>
+                line
+                  .split('<')
+                  .map(text => text.slice(text.indexOf('>') + 1))
+                  .join(''),
             )
             .replace(/<a id="[^"]*"><\/a>/g, '')
             .replace(/\]\((\/[^\s)]*)\)/g, `](${SITE_URL}$1)`),

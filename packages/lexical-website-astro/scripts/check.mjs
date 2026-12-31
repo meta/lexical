@@ -145,6 +145,11 @@ report('the Markdown copies are plain Markdown', leftovers);
 // The Markdown copies are made apart from the pages, so each shows what the
 // other lost.
 const letters = text => text.replace(/[^\p{L}\p{N}]+/gu, '');
+const textOf = html =>
+  html
+    .split('<')
+    .map((part, n) => (n === 0 ? part : part.slice(part.indexOf('>') + 1)))
+    .join('');
 const lostText = [];
 for (const url of [...guides, ...api.entries.map(entry => entry.url)]) {
   const text = await (await fetch(`${origin}/llms${url}.md`)).text();
@@ -152,9 +157,11 @@ for (const url of [...guides, ...api.entries.map(entry => entry.url)]) {
     decode(
       pages
         .get(url)
-        .replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '')
-        .replace(/<img\b[^>]*\balt="([^"]*)"[^>]*>/g, '$1')
-        .replace(/<[^>]*>/g, ''),
+        // What is between a script's or a style's tags is every second part.
+        .split(/<\/?(?:script|style)\b/)
+        .filter((_, n) => n % 2 === 0)
+        .map(part => textOf(part.replace(/<img\b[^>]*\balt="([^"]*)"/g, '$1<')))
+        .join(''),
     ),
   );
   const lines = text
@@ -186,7 +193,7 @@ for (const url of [...guides, ...api.entries.map(entry => entry.url)]) {
   for (const [, alt, caption] of article.matchAll(
     /<img\b[^>]*\balt="([^"]+)"|<figcaption>([\s\S]*?)<\/figcaption>/g,
   )) {
-    const about = letters(decode((alt ?? caption).replace(/<[^>]*>/g, '')));
+    const about = letters(decode(alt ?? textOf(caption)));
     if (!copy.includes(about)) {
       gone.push(`the copy has no ${about}`);
     }
