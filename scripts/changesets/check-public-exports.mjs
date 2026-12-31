@@ -120,17 +120,135 @@ function snapshot(root, rev) {
   );
 }
 
+// The license at the top of a file belongs to the first declaration under it.
+const LICENSE =
+  /Copyright \(c\)[\s\S]*?LICENSE file in the root directory of this source tree\./g;
+
+// Tags that say something about a name and may have its description after them.
+const MODIFIERS = new Set([
+  'alpha',
+  'beta',
+  'experimental',
+  'internal',
+  'public',
+]);
+
+/**
+ * Whether a doc comment has a description, or a `@deprecated Use newName.`,
+ * which says all there is to say.
+ * @param {string} description
+ * @param {{name: string, text: string}[]} tags
+ */
+function says(description, tags) {
+  return (
+    tags.some(({name}) => name === 'deprecated') ||
+    [
+      description,
+      ...tags.filter(({name}) => MODIFIERS.has(name)).map(({text}) => text),
+    ]
+      .join('')
+      .replace(LICENSE, '')
+      .trim() !== ''
+  );
+}
+
+/**
+ * @param {ts.Symbol | ts.Signature} documented
+ * @param {ts.TypeChecker} checker
+ */
+function isDescribed(documented, checker) {
+  /** @param {ts.SymbolDisplayPart[]} [parts] */
+  const textOf = (parts = []) => parts.map(({text}) => text).join('');
+  return says(
+    textOf(documented.getDocumentationComment(checker)),
+    documented
+      // Only a symbol takes it.
+      .getJsDocTags(/** @type {any} */ (checker))
+      .map(({name, text}) => ({name, text: textOf(text)})),
+  );
+}
+
+/**
+ * The comment above `export {a} from './a'`, which TypeScript gives to no name.
+ * @param {ts.Symbol} symbol
+ */
+function isStatementDescribed(symbol) {
+  return (symbol.declarations || []).some(declaration => {
+    const statement = ts.findAncestor(declaration, ts.isExportDeclaration);
+    return (
+      statement !== undefined &&
+      ts
+        .getJSDocCommentsAndTags(statement)
+        .filter(ts.isJSDoc)
+        .some(({comment, tags = []}) =>
+          says(
+            ts.getTextOfJSDocComment(comment) || '',
+            Array.from(tags, tag => ({
+              name: tag.tagName.text,
+              text: ts.getTextOfJSDocComment(tag.comment) || '',
+            })),
+          ),
+        )
+    );
+  });
+}
+
+/**
+ * The file of an export that has no description, or null. The description can
+ * be where a name is declared or where it is exported. An export that comes
+ * from outside the repository has no file here.
+ * @param {ts.Symbol} symbol
+ * @param {ts.TypeChecker} checker
+ */
+function undescribed(symbol, checker) {
+  const target =
+    symbol.flags & ts.SymbolFlags.Alias
+      ? checker.getAliasedSymbol(symbol)
+      : symbol;
+  if (
+    !target.declarations ||
+    (target !== symbol &&
+      (isDescribed(symbol, checker) || isStatementDescribed(symbol)))
+  ) {
+    return null;
+  }
+  // A deprecated overload says nothing about the others.
+  const functions = target.declarations.filter(ts.isFunctionDeclaration);
+  const signatures = functions.flatMap(
+    declaration => checker.getSignatureFromDeclaration(declaration) || [],
+  );
+  const isDeprecated = (/** @type {ts.Declaration} */ declaration) =>
+    ts.getJSDocDeprecatedTag(declaration) !== undefined;
+  const hasDescription =
+    functions.some(isDeprecated) &&
+    !functions.every(
+      declaration => declaration.body || isDeprecated(declaration),
+    )
+      ? signatures.some(
+          signature =>
+            !isDeprecated(signature.getDeclaration()) &&
+            isDescribed(signature, checker),
+        )
+      : isDescribed(target, checker);
+  return hasDescription
+    ? null
+    : target.declarations[0].getSourceFile().fileName.slice(1);
+}
+
 /**
  * Compare the names available at each import path, not the files that
  * implement them. Ask TypeScript to follow aliases and export-star barrels,
- * including those that forward another workspace package's exports.
+ * including those that forward another workspace package's exports. Each name
+ * comes with the file that should describe it and doesn't, or null.
  * @param {Map<string, string>} files
  */
 function publicAPI(files) {
-  /** @type {Map<string, Map<string, Set<string>>>} */
+  /** @type {Map<string, Map<string, Map<string, string | null>>>} */
   const packages = new Map();
-  /** @type {Map<string, {entries: Map<string, Set<string>>, source: string}>} */
+  /** @type {Map<string, {entries: Map<string, Map<string, string | null>>, source: string}>} */
   const modules = new Map();
+  /** @type {Record<string, string[]>} */
+  const paths = {};
   for (const [file, text] of files) {
     if (!/^packages\/[^/]+\/package\.json$/.test(file)) {
       continue;
@@ -140,7 +258,14 @@ function publicAPI(files) {
     if (manifest.private) {
       continue;
     }
-    /** @type {Map<string, Set<string>>} */
+    for (const [key, entry] of Object.entries(manifest.exports || {})) {
+      if (entry && typeof entry.source === 'string') {
+        paths[pkg + key.slice(1)] = [
+          posix.resolve('/', posix.dirname(file), entry.source),
+        ];
+      }
+    }
+    /** @type {Map<string, Map<string, string | null>>} */
     const entries = new Map();
     packages.set(pkg, entries);
     // @lexical/internal is published for resolution, not as a public API.
@@ -162,9 +287,7 @@ function publicAPI(files) {
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     noLib: true,
-    paths: Object.fromEntries(
-      Array.from(modules, ([name, {source}]) => [name, [source]]),
-    ),
+    paths,
     types: [],
   };
   /** @type {ts.CompilerHost} */
@@ -200,7 +323,11 @@ function publicAPI(files) {
     const exports = symbol ? checker.getExportsOfModule(symbol) : [];
     entries.set(
       name,
-      new Set(exports.map(s => s.name).filter(n => !n.startsWith('INTERNAL_'))),
+      new Map(
+        exports
+          .filter(s => !s.name.startsWith('INTERNAL_'))
+          .map(s => [s.name, undescribed(s, checker)]),
+      ),
     );
   }
   return packages;
@@ -256,7 +383,7 @@ function flowMismatches(files) {
         new Set([file]),
         read,
       );
-      for (const symbol of symbols) {
+      for (const symbol of symbols.keys()) {
         if (!flow.has(symbol)) {
           mismatches.set(
             `${name} missing ${symbol}`,
@@ -433,7 +560,7 @@ export function checkPublicExports(root, base, head) {
           problems.push(`${name}: entry point removed`);
         }
       } else {
-        const missing = [...symbols]
+        const missing = [...symbols.keys()]
           .filter(symbol => !kept.has(symbol) && !named(symbol))
           .sort();
         if (missing.length) {
@@ -443,6 +570,53 @@ export function checkPublicExports(root, base, head) {
     }
   }
   return problems.sort();
+}
+
+/**
+ * The exports this change adds without a description. The API reference and an
+ * editor's hint are made from it. A name that only moved doesn't count.
+ * @param {string} root
+ * @param {string} base
+ * @param {string} [head] a commit, or the working tree if left out
+ * @returns {string[]}
+ */
+export function checkDescriptions(root, base, head) {
+  const range = changedRange(root, base, head);
+  if (!range) {
+    return [];
+  }
+  /** @param {ReturnType<typeof publicAPI>} packages */
+  const list = packages =>
+    [...packages.values()].flatMap(entries =>
+      [...entries].flatMap(([entry, symbols]) =>
+        Array.from(symbols, ([name, file]) => ({
+          entry,
+          name,
+          problem: file && `${name} in ${file}`,
+        })),
+      ),
+    );
+  const before = list(publicAPI(snapshot(root, range.from)));
+  const after = list(publicAPI(snapshot(root, range.to)));
+  const pathOf = (/** @type {{entry: string, name: string}} */ {entry, name}) =>
+    `${entry} ${name}`;
+  const paths = new Set(before.map(pathOf));
+  const pathsNow = new Set(after.map(pathOf));
+  // Two packages can have a name each, so a name has moved only if it is gone
+  // from where it was.
+  const moved = new Set(
+    before.filter(old => !pathsNow.has(pathOf(old))).map(({name}) => name),
+  );
+  const known = new Set(before.map(({problem}) => problem));
+  return Array.from(
+    new Set(
+      after
+        .filter(now => !paths.has(pathOf(now)) && !moved.has(now.name))
+        .flatMap(({problem}) =>
+          problem && !known.has(problem) ? [problem] : [],
+        ),
+    ),
+  ).sort();
 }
 
 if (isMain(import.meta.url)) {
@@ -496,6 +670,17 @@ function run({base: ref, head, root}) {
       process.exitCode = 1;
     } else {
       console.log('No new differences between TypeScript and Flow exports.');
+    }
+    const silent = checkDescriptions(root, base, head);
+    if (silent.length) {
+      console.error('This change exports names without a description:');
+      silent.forEach(problem => console.error(`  ${problem}`));
+      console.error(
+        'Say in a doc comment what each is for. The API reference on lexical.dev and the hints of an editor show it.',
+      );
+      process.exitCode = 1;
+    } else {
+      console.log('Every new export has a description.');
     }
   }
 }

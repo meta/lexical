@@ -13,6 +13,7 @@ import {dirname, join} from 'node:path';
 import {describe, expect, it, onTestFinished, vi} from 'vitest';
 
 import {
+  checkDescriptions,
   checkFlowExports,
   checkPublicExports,
 } from '../../changesets/check-public-exports.mjs';
@@ -458,4 +459,117 @@ describe('without a head commit', () => {
     expect(output).not.toContain('No unannounced');
     expect(run(root, ['--base', 'missing']).status).not.toBe(0);
   });
+});
+
+it('asks for a description on what a change exports, and not on what was there', () => {
+  const {api, commit, manifest, root, write} = fixture();
+  const base = commit();
+  write(
+    api,
+    `export const oldName = 1;
+/** What it is for. */
+export function described() {}
+/** @deprecated Use described. */
+export const old = 1;
+export function silent() {}
+export interface Silent {}
+export * as other from 'not-in-the-repository';`,
+  );
+  expect(checkDescriptions(root, base, commit())).toEqual([
+    'Silent in packages/lexical/src/api.ts',
+    'silent in packages/lexical/src/api.ts',
+  ]);
+  // A name that moves to another package is not new, nor is an alias silent.
+  write(api, "export {} from './api';");
+  manifest('@lexical/new');
+  write(
+    'packages/lexical-new/src/index.ts',
+    `export const oldName = 1;
+/** What it is for. */
+export const described = 1;
+export {described as alias};`,
+  );
+  expect(checkDescriptions(root, base, commit())).toEqual([]);
+});
+
+it('asks for a description on a name that only another package had', () => {
+  const {commit, manifest, root, write} = fixture();
+  manifest('@lexical/a');
+  manifest('@lexical/b');
+  write('packages/lexical-a/src/index.ts', 'export const shared = 1;');
+  write('packages/lexical-b/src/index.ts', 'export {};');
+  const base = commit();
+  write('packages/lexical-b/src/index.ts', 'export const shared = 2;');
+  expect(checkDescriptions(root, base, commit())).toEqual([
+    'shared in packages/lexical-b/src/index.ts',
+  ]);
+  // The same one, exported from a second place, is not new.
+  write(
+    'packages/lexical-b/src/index.ts',
+    "export {shared} from '@lexical/a';",
+  );
+  expect(checkDescriptions(root, base, commit())).toEqual([]);
+});
+
+it('finds a description wherever one is, and takes nothing else for one', () => {
+  const {api, commit, manifest, root, write} = fixture();
+  const source = {source: './src/version.ts'};
+  manifest('@lexical/internal', {'./version': source});
+  write('packages/lexical-internal/src/version.ts', 'export const v = 1;');
+  const base = commit();
+  const license = `/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+`;
+  write('packages/lexical/src/old.ts', 'const a = 1; export {a, a as b};');
+  write(
+    'packages/lexical/src/overloads.ts',
+    `/** @deprecated Pass a number. */
+export function someOld(a: string): void;
+export function someOld(a: number): void;
+export function someOld(a: unknown) {}
+/** For a string. */
+export function described(a: string): void;
+export function described(a: number): void;
+export function described(a: unknown) {}
+export function atTheEnd(a: string): void;
+export function atTheEnd(a: number): void;
+/** For both. */
+export function atTheEnd(a: unknown) {}
+/** @deprecated Pass a number. */
+export function allOld(a: string): void;
+/** @deprecated Pass a number. */
+export function allOld(a: number): void;
+export function allOld(a: unknown) {}
+`,
+  );
+  write(
+    api,
+    `${license}
+export function underLicense() {}
+/** @experimental Says what it is for. */
+export const afterTag = 1;
+/** @see somewhere */
+export const onlyTag = 1;
+export {/** @deprecated Use other. */ a as renamed, /** What it is. */ b as told} from './old';
+export {v as version} from '@lexical/internal/version';
+export * from './overloads';
+/** @public Says what it is for. */
+export const isPublic = 1;
+/** What it is. */
+export {a as inStatement} from './old';
+/** What they are. */
+export * as space from './old';
+export const oldName = 1;`,
+  );
+  expect(checkDescriptions(root, base, commit())).toEqual([
+    'onlyTag in packages/lexical/src/api.ts',
+    'someOld in packages/lexical/src/overloads.ts',
+    'underLicense in packages/lexical/src/api.ts',
+    'version in packages/lexical-internal/src/version.ts',
+  ]);
 });

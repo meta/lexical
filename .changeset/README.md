@@ -232,6 +232,9 @@ The same command fails if the change leaves a name exported in only one of
 TypeScript and the package's `flow/*.js.flow` files. Differences that were
 already there don't count.
 
+It also fails if a new export has no description in its doc comment, unless the
+export is `@deprecated`. The API reference and editors show the description.
+
 This is a name check, not a compatibility proof. Review changes to signatures,
 members, type versus value exports, runtime behavior and build conditions
 separately. The Changesets workflow handles deletion of an entire package.
