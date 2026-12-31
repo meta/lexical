@@ -163,9 +163,8 @@ export function registerClickableLink(
 }
 
 /**
- * Opens a link when it is clicked, as outside of an editor, for example when
- * the editor is not editable. Without it, a click on a LinkNode moves the
- * selection.
+ * Opens a link when it is clicked, also while the editor is editable. Without
+ * it, a click on a link in an editable editor only moves the selection.
  */
 export const ClickableLinkExtension = defineExtension({
   build(editor, config, state) {

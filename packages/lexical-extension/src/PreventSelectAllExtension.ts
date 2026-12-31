@@ -37,9 +37,9 @@ export interface PreventSelectAllConfig {
 
 /**
  * Keeps Ctrl/Cmd+A in an input or textarea inside of the editor, typically
- * part of a decorator node, from selecting the content of the editor. It stops
- * the propagation of the keydown event, so that `SELECT_ALL_COMMAND` is not
- * dispatched.
+ * part of a decorator node, from selecting the content of the editor. It marks
+ * the keydown event as handled, so that Lexical does not dispatch
+ * `SELECT_ALL_COMMAND`.
  *
  * When used as a dependency of SelectBlockExtension, its disabled state is
  * kept in sync with that extension.
