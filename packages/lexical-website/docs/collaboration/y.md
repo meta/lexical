@@ -2495,8 +2495,9 @@ not merge as a user might expect:
   `synced: true`, what is typed until the first sync. Newer clients read text
   as usual. But if a late write holds a node type the newer app no longer
   registers, or a value one of its classes throws on, the document turns read
-  only for every newer client, open ones included, until the app reads that
-  type or value again. What follows applies
+  only for every newer client, and `readYState` and `editYState` refuse it,
+  until the app reads that type or value again (a tab that is open then has to
+  reload). What follows applies
   between clients of the same version whose classes differ (an app that did
   not bump its version), and to a newer client editing fields an older
   version wrote, such as one it removed. A client keeps the fields, text
