@@ -95,31 +95,6 @@
     "starts": "editor.update(() => ...);"
   },
   {
-    "file": "packages/lexical-website/docs/react/create_plugin.md",
-    "id": "34ae3bdd3d9b",
-    "starts": "//MyLexicalPlugin.js"
-  },
-  {
-    "file": "packages/lexical-website/docs/react/create_plugin.md",
-    "id": "c076b1928d1c",
-    "starts": "export const INSERT_TWEET_COMMAND: LexicalCommand<string> = "
-  },
-  {
-    "file": "packages/lexical-website/docs/react/plugins.md",
-    "id": "c5a4d02864f0",
-    "starts": "const initialConfig = {"
-  },
-  {
-    "file": "packages/lexical-website/docs/react/plugins.md",
-    "id": "bcdcdb5f5a97",
-    "starts": "const URL_MATCHER ="
-  },
-  {
-    "file": "packages/lexical-website/docs/react/plugins.md",
-    "id": "5fe13c4d36a1",
-    "starts": "import {LexicalAutoEmbedPlugin, AutoEmbedOption} from '@lexi"
-  },
-  {
     "file": "packages/lexical-website/docs/react/plugins.md",
     "id": "e07a23f44e0b",
     "starts": "<LexicalAutoEmbedPlugin"
@@ -128,16 +103,6 @@
     "file": "packages/lexical-website/docs/react/plugins.md",
     "id": "903898b1465d",
     "starts": "import {LexicalCollaboration} from '@lexical/react/LexicalCo"
-  },
-  {
-    "file": "packages/lexical-website/docs/react/plugins.md",
-    "id": "3a59a601cd6b",
-    "starts": "import {LexicalNodeMenuPlugin, MenuOption} from '@lexical/re"
-  },
-  {
-    "file": "packages/lexical-website/docs/react/plugins.md",
-    "id": "9f8a3c4f5059",
-    "starts": "import {"
   },
   {
     "file": "packages/lexical-website/docs/serialization/dom-import.md",
