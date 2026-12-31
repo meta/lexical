@@ -121,15 +121,38 @@ function snapshot(root, rev) {
 }
 
 /**
+ * The file of an export without a description in its doc comment, or null.
+ * An export that comes from outside the repository has no file here.
+ * @param {ts.Symbol} symbol
+ * @param {ts.TypeChecker} checker
+ */
+function undescribed(symbol, checker) {
+  const target =
+    symbol.flags & ts.SymbolFlags.Alias
+      ? checker.getAliasedSymbol(symbol)
+      : symbol;
+  if (
+    !target.declarations ||
+    target.getDocumentationComment(checker).some(({text}) => text.trim()) ||
+    // `@deprecated Use newName.` says all there is to say.
+    target.getJsDocTags(checker).some(tag => tag.name === 'deprecated')
+  ) {
+    return null;
+  }
+  return target.declarations[0].getSourceFile().fileName.slice(1);
+}
+
+/**
  * Compare the names available at each import path, not the files that
  * implement them. Ask TypeScript to follow aliases and export-star barrels,
- * including those that forward another workspace package's exports.
+ * including those that forward another workspace package's exports. Each name
+ * comes with the file that should describe it and doesn't, or null.
  * @param {Map<string, string>} files
  */
 function publicAPI(files) {
-  /** @type {Map<string, Map<string, Set<string>>>} */
+  /** @type {Map<string, Map<string, Map<string, string | null>>>} */
   const packages = new Map();
-  /** @type {Map<string, {entries: Map<string, Set<string>>, source: string}>} */
+  /** @type {Map<string, {entries: Map<string, Map<string, string | null>>, source: string}>} */
   const modules = new Map();
   for (const [file, text] of files) {
     if (!/^packages\/[^/]+\/package\.json$/.test(file)) {
@@ -140,7 +163,7 @@ function publicAPI(files) {
     if (manifest.private) {
       continue;
     }
-    /** @type {Map<string, Set<string>>} */
+    /** @type {Map<string, Map<string, string | null>>} */
     const entries = new Map();
     packages.set(pkg, entries);
     // @lexical/internal is published for resolution, not as a public API.
@@ -200,7 +223,11 @@ function publicAPI(files) {
     const exports = symbol ? checker.getExportsOfModule(symbol) : [];
     entries.set(
       name,
-      new Set(exports.map(s => s.name).filter(n => !n.startsWith('INTERNAL_'))),
+      new Map(
+        exports
+          .filter(s => !s.name.startsWith('INTERNAL_'))
+          .map(s => [s.name, undescribed(s, checker)]),
+      ),
     );
   }
   return packages;
@@ -256,7 +283,7 @@ function flowMismatches(files) {
         new Set([file]),
         read,
       );
-      for (const symbol of symbols) {
+      for (const symbol of symbols.keys()) {
         if (!flow.has(symbol)) {
           mismatches.set(
             `${name} missing ${symbol}`,
@@ -433,7 +460,7 @@ export function checkPublicExports(root, base, head) {
           problems.push(`${name}: entry point removed`);
         }
       } else {
-        const missing = [...symbols]
+        const missing = [...symbols.keys()]
           .filter(symbol => !kept.has(symbol) && !named(symbol))
           .sort();
         if (missing.length) {
@@ -443,6 +470,35 @@ export function checkPublicExports(root, base, head) {
     }
   }
   return problems.sort();
+}
+
+/**
+ * The exports this change adds without a description. The API reference and an
+ * editor's hint are made from it. A name that only moved doesn't count.
+ * @param {string} root
+ * @param {string} base
+ * @param {string} [head] a commit, or the working tree if left out
+ * @returns {string[]}
+ */
+export function checkDescriptions(root, base, head) {
+  const range = changedRange(root, base, head);
+  if (!range) {
+    return [];
+  }
+  const names = (/** @type {ReturnType<typeof publicAPI>} */ packages) =>
+    [...packages.values()].flatMap(entries =>
+      [...entries.values()].flatMap(symbols => [...symbols]),
+    );
+  const before = new Set(
+    names(publicAPI(snapshot(root, range.from))).map(([name]) => name),
+  );
+  return Array.from(
+    new Set(
+      names(publicAPI(snapshot(root, range.to)))
+        .filter(([name, file]) => file && !before.has(name))
+        .map(([name, file]) => `${name} in ${file}`),
+    ),
+  ).sort();
 }
 
 if (isMain(import.meta.url)) {
@@ -496,6 +552,17 @@ function run({base: ref, head, root}) {
       process.exitCode = 1;
     } else {
       console.log('No new differences between TypeScript and Flow exports.');
+    }
+    const silent = checkDescriptions(root, base, head);
+    if (silent.length) {
+      console.error('This change exports names without a description:');
+      silent.forEach(problem => console.error(`  ${problem}`));
+      console.error(
+        'Say in a doc comment what each is for. The API reference on lexical.dev and the hints of an editor show it.',
+      );
+      process.exitCode = 1;
+    } else {
+      console.log('Every new export has a description.');
     }
   }
 }

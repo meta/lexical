@@ -13,6 +13,7 @@ import {dirname, join} from 'node:path';
 import {describe, expect, it, onTestFinished, vi} from 'vitest';
 
 import {
+  checkDescriptions,
   checkFlowExports,
   checkPublicExports,
 } from '../../changesets/check-public-exports.mjs';
@@ -458,4 +459,35 @@ describe('without a head commit', () => {
     expect(output).not.toContain('No unannounced');
     expect(run(root, ['--base', 'missing']).status).not.toBe(0);
   });
+});
+
+it('asks for a description on what a change exports, and not on what was there', () => {
+  const {api, commit, manifest, root, write} = fixture();
+  const base = commit();
+  write(
+    api,
+    `export const oldName = 1;
+/** What it is for. */
+export function described() {}
+/** @deprecated Use described. */
+export const old = 1;
+export function silent() {}
+export interface Silent {}
+export * as other from 'not-in-the-repository';`,
+  );
+  expect(checkDescriptions(root, base, commit())).toEqual([
+    'Silent in packages/lexical/src/api.ts',
+    'silent in packages/lexical/src/api.ts',
+  ]);
+  // A name that moves to another package is not new, nor is an alias silent.
+  write(api, "export {} from './api';");
+  manifest('@lexical/new');
+  write(
+    'packages/lexical-new/src/index.ts',
+    `export const oldName = 1;
+/** What it is for. */
+export const described = 1;
+export {described as alias};`,
+  );
+  expect(checkDescriptions(root, base, commit())).toEqual([]);
 });
