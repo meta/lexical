@@ -319,9 +319,13 @@ are allowed in this position and how to package non-conforming runs:
 ```ts
 interface ChildSchema {
   $accepts(child: LexicalNode, parent: LexicalNode | null): boolean;
-  $packageRun?(rejected: LexicalNode[], ...): LexicalNode[];
+  $packageRun?(
+    rejected: LexicalNode[],
+    parent: LexicalNode | null,
+    domParent: Node | null,
+  ): LexicalNode[];
   onReject?: 'hoist' | 'drop';
-  $finalize?(children: LexicalNode[], ...): LexicalNode[];
+  $finalize?(children: LexicalNode[], parent: LexicalNode | null): LexicalNode[];
 }
 ```
 
@@ -635,9 +639,10 @@ const CollectStyleSheetsRule = defineImportRule({
 
 const ConsumesStyleSheetsRule = defineImportRule({
   match: sel.tag('article'),
-  $import: (ctx, el) => {
+  $import: (ctx, el, $next) => {
     const sheets = ctx.session.get(Stylesheets);
     // ... use the collected stylesheet text however the app needs
+    return $next();
   },
 });
 ```
@@ -834,7 +839,7 @@ const allOverlays = defineOverlayRules([
   GitHubCodeTableOverlayRules,
   ExcelTableOverlayRules,
   // ...plus inline rules if you want them at this priority position:
-  defineImportRule({match: sel.tag('foo'), $import: …}),
+  defineImportRule({match: sel.tag('foo'), $import: () => []}),
 ]);
 
 ctx.$importChildren(el, {rules: allOverlays});
@@ -1101,7 +1106,7 @@ const ExcelAwareTableRule = defineImportRule({
     if (transfer && transfer.types.includes('application/rtf')) {
       return $next();
     }
-    // …handle the table…
+    return $importExcelTable(ctx, el); // your own handling
   },
 });
 ```

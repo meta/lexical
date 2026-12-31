@@ -975,7 +975,7 @@ const IMPORTED_STYLES = [
 ];
 
 function $applyStyles(
-  nodes: LexicalNode[],
+  nodes: readonly LexicalNode[],
   styles: Record<string, string>,
 ): void {
   for (const node of nodes) {

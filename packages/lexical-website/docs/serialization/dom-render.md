@@ -127,10 +127,10 @@ an override only under certain conditions — see
 domOverride('*', { $decorateDOM(node, _, dom) { /* … */ } });
 
 // Apply to TextNode and its subclasses (the Klass form covers subclasses)
-domOverride([TextNode], { $createDOM(node, $next) { /* … */ } });
+domOverride([TextNode], { $createDOM(node, $next) { /* … */ return $next(); } });
 
 // Apply to a custom guard
-domOverride([$isQuoteNode], { $exportDOM(node, $next) { /* … */ } });
+domOverride([$isQuoteNode], { $exportDOM(node, $next) { /* … */ return $next(); } });
 ```
 
 :::tip
@@ -389,13 +389,15 @@ By default every override is always installed. Pass an optional third
 conditions, decided purely from the [render context](#render-context):
 
 ```ts
+// LineBreakWrapDisabled and TerseExport are render states of the app,
+// created in the examples below.
 domOverride(nodes, config, {
   // Install in the editor's render pipeline (reconciliation + the base for
   // export) only when this returns false. Default: always installed.
-  disabledForEditor?: (ctx) => boolean,
+  disabledForEditor: (ctx) => ctx.get(LineBreakWrapDisabled),
   // Participate in a single export/generate session only when this returns
   // false. Default: always participates.
-  disabledForSession?: (ctx) => boolean,
+  disabledForSession: (ctx) => !ctx.get(TerseExport),
 });
 ```
 

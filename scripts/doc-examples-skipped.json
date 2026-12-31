@@ -105,44 +105,9 @@
     "starts": "import {LexicalCollaboration} from '@lexical/react/LexicalCo"
   },
   {
-    "file": "packages/lexical-website/docs/serialization/dom-import.md",
-    "id": "59fa3cffa4f0",
-    "starts": "interface ChildSchema {"
-  },
-  {
-    "file": "packages/lexical-website/docs/serialization/dom-import.md",
-    "id": "ba4b6cc06e33",
-    "starts": "import {createImportState} from '@lexical/html';"
-  },
-  {
-    "file": "packages/lexical-website/docs/serialization/dom-import.md",
-    "id": "a5be9f8fd3c0",
-    "starts": "const allOverlays = defineOverlayRules(["
-  },
-  {
-    "file": "packages/lexical-website/docs/serialization/dom-import.md",
-    "id": "f76c30ef9efc",
-    "starts": "import {ImportSourceDataTransfer} from '@lexical/html';"
-  },
-  {
-    "file": "packages/lexical-website/docs/serialization/dom-render.md",
-    "id": "557835231fc8",
-    "starts": "// Apply to all nodes"
-  },
-  {
-    "file": "packages/lexical-website/docs/serialization/dom-render.md",
-    "id": "e515fcc76a61",
-    "starts": "domOverride(nodes, config, {"
-  },
-  {
     "file": "packages/lexical-website/docs/serialization/legacy.md",
     "id": "8f4485e20840",
     "starts": "exportDOM(editor: LexicalEditor): DOMExportOutput"
-  },
-  {
-    "file": "packages/lexical-website/docs/serialization/legacy.md",
-    "id": "1980bcf2233d",
-    "starts": "export interface DOMExportOutput {"
   },
   {
     "file": "packages/lexical-website/docs/serialization/legacy.md",
@@ -166,7 +131,7 @@
   },
   {
     "file": "packages/lexical-website/docs/serialization/legacy.md",
-    "id": "b0f9fd49e90f",
+    "id": "1fe671b909ef",
     "starts": "export type SerializedLexicalNode = {"
   },
   {
@@ -180,16 +145,6 @@
     "starts": "const serializedNode: SerializedTextNode = { /* ... */ };"
   },
   {
-    "file": "packages/lexical-website/docs/serialization/legacy.md",
-    "id": "a5e62724f589",
-    "starts": "class TextNode {"
-  },
-  {
-    "file": "packages/lexical-website/docs/serialization/legacy.md",
-    "id": "e5fc69dfcde7",
-    "starts": "class TextNode {"
-  },
-  {
     "file": "packages/lexical-website/docs/serialization/serialization.md",
     "id": "63c6131f0619",
     "starts": "textFormat: withAccessors(numberValue(), {"
@@ -198,11 +153,6 @@
     "file": "packages/lexical-website/docs/serialization/serialization.md",
     "id": "a42d8694fd18",
     "starts": "const calloutSchema = nodeSchema<CalloutNode>()({"
-  },
-  {
-    "file": "packages/lexical-website/docs/serialization/serialization.md",
-    "id": "366da053f4e6",
-    "starts": "import {configExtension, defineExtension} from '@lexical/ext"
   },
   {
     "file": "packages/lexical-y/src/internal/OfflineLeftovers.ts",
