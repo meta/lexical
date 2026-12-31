@@ -110,6 +110,14 @@ function mergeRichTextConfig(
   return merged;
 }
 
+/**
+ * A rich text editor, with {@link HeadingNode} and {@link QuoteNode}, where
+ * Enter starts a new paragraph.
+ *
+ * `escapeFormatTriggers` sets the keys that leave a text format, such as code,
+ * at the edge of its text. `shouldHandlePasteAsFiles` decides whether files on
+ * the clipboard win over text or HTML that comes with them.
+ */
 export const RichTextExtension = defineExtension({
   build: (_editor, config) => namedSignals(config),
   config: safeCast<RichTextConfig>(DEFAULT_RICH_TEXT_CONFIG),

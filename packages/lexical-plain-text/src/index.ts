@@ -450,7 +450,8 @@ export function registerPlainText(editor: LexicalEditor): () => void {
 }
 
 /**
- * An extension to register \@lexical/plain-text behavior
+ * A plain text editor, where Enter adds a line break, so that a document has
+ * one paragraph.
  */
 export const PlainTextExtension = defineExtension({
   conflictsWith: ['@lexical/rich-text'],

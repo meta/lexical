@@ -28,6 +28,9 @@ import {buildEditorComponent} from './shared/buildEditorComponent';
 export type {EditorChildrenComponentProps, ReactConfig, ReactOutputs};
 
 /**
+ * What {@link ReactExtension} renders inside of the editor's context unless
+ * its config says otherwise: the content editable, then the children.
+ *
  * @example
  * The default EditorChildrenComponent implementation
  * ```jsx

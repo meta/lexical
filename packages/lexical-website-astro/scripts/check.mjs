@@ -204,6 +204,15 @@ for (const url of [...guides, ...api.entries.map(entry => entry.url)]) {
 }
 report('the pages have the text of their Markdown copies', lostText);
 
+const listed = pages.get('/docs/extensions/included-extensions');
+report(
+  'the list of extensions has every one',
+  api.entries
+    .filter(({kind, name}) => kind === 'variable' && /Extension$/.test(name))
+    .filter(({name, url}) => !listed.includes(`href="${url}"><code>${name}<`))
+    .map(({url}) => url),
+);
+
 const isStable = [];
 for (const {members = [], signatures = [], tags, url} of api.entries) {
   const labels = [...members.flatMap(({signatures: own}) => own), ...signatures]

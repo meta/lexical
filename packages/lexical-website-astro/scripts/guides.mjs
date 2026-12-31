@@ -23,6 +23,7 @@ import {fileURLToPath} from 'node:url';
 import {packagesManager} from '../../../scripts/shared/packagesManager.mjs';
 import {SITE_URL, STACKBLITZ_PREFIX} from '../src/lib/site.mjs';
 import {oldAnchors} from './api.mjs';
+import {withLists} from './lists.mjs';
 
 const require = createRequire(import.meta.url);
 const {
@@ -262,7 +263,7 @@ function frontmatter(text) {
   return {body: block ? text.slice(block[0].length) : text, data};
 }
 
-function convert(source, link) {
+function convert(source, link, api) {
   const {body, data} = frontmatter(
     fs
       .readFileSync(source.file, 'utf8')
@@ -272,7 +273,7 @@ function convert(source, link) {
         STACKBLITZ_PREFIX,
       ),
   );
-  let text = callouts(exampleCode(body));
+  let text = callouts(exampleCode(withLists(body, api)));
   text = mapProse(text, prose =>
     tabs(withoutComments(prose))
       .replace(/^import .* from '(?:!!|@theme\/|@site\/).*;$/gm, '')
@@ -366,7 +367,11 @@ export function writeGuides(out, api) {
   const written = new Set();
   for (const source of all) {
     const assets = [];
-    const {data, text} = convert(source, linker(source, pages, assets, api));
+    const {data, text} = convert(
+      source,
+      linker(source, pages, assets, api),
+      api,
+    );
     const file = path.join(out, `${source.id}.mdx`);
     const fields = Object.entries(data)
       .filter(([, value]) => value)
