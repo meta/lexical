@@ -348,8 +348,8 @@ function runDocument(
 describe('block handles: property', () => {
   test(
     'handles, resolution and typo safety under random ids and edits',
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(
           fc.array(idSpec, {maxLength: 40, minLength: 3}),
           fc.array(fc.array(edit, {maxLength: 3, minLength: 1}), {

@@ -169,8 +169,8 @@ class TestDecoratorBlockNode extends DecoratorBlockNode {
  * rest all fail if its half of the copy stops happening.
  */
 describe('a clone carries every serialization schema property', () => {
-  test('TextNode', () => {
-    fc.assert(
+  test('TextNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(TextNode), props => {
         // Everything but `text` is used exactly as generated. An empty
         // TextNode is removed by normalization between the two updates, so
@@ -181,32 +181,32 @@ describe('a clone carries every serialization schema property', () => {
     );
   });
 
-  test('HeadingNode', () => {
-    fc.assert(
+  test('HeadingNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(HeadingNode), props => {
         expectCloneCarriesSchemaFields(HeadingNode, props);
       }),
     );
   });
 
-  test('LinkNode', () => {
-    fc.assert(
+  test('LinkNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(LinkNode), props => {
         expectCloneCarriesSchemaFields(LinkNode, props);
       }),
     );
   });
 
-  test('AutoLinkNode', () => {
-    fc.assert(
+  test('AutoLinkNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(AutoLinkNode), props => {
         expectCloneCarriesSchemaFields(AutoLinkNode, props);
       }),
     );
   });
 
-  test('MarkNode', () => {
-    fc.assert(
+  test('MarkNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(MarkNode), props => {
         expectCloneCarriesSchemaFields(MarkNode, props);
       }),
@@ -216,16 +216,16 @@ describe('a clone carries every serialization schema property', () => {
   // CodeNode writes its own afterCloneFrom for the one field its schema does
   // not name (`__isSyntaxHighlightSupported`) and calls the generated half for
   // the rest. Deleting that call is exactly the mistake this notices.
-  test('CodeNode', () => {
-    fc.assert(
+  test('CodeNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(CodeNode), props => {
         expectCloneCarriesSchemaFields(CodeNode, props);
       }),
     );
   });
 
-  test('CodeHighlightNode', () => {
-    fc.assert(
+  test('CodeHighlightNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(CodeHighlightNode), props => {
         expectCloneCarriesSchemaFields(CodeHighlightNode, {
           ...props,
@@ -235,8 +235,8 @@ describe('a clone carries every serialization schema property', () => {
     );
   });
 
-  test('ListNode', () => {
-    fc.assert(
+  test('ListNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(ListNode), props => {
         expectCloneCarriesSchemaFields(ListNode, props, {
           nodes: [ListItemNode],
@@ -253,8 +253,8 @@ describe('a clone carries every serialization schema property', () => {
   // `indent` is resolved by counting the item's list ancestors rather than
   // from a field, so this is the one class that has to be in a tree before the
   // properties under test can be applied at all.
-  test('ListItemNode', () => {
-    fc.assert(
+  test('ListItemNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(ListItemNode), props => {
         expectCloneCarriesSchemaFields(ListItemNode, props, {
           nodes: [ListNode],
@@ -266,8 +266,8 @@ describe('a clone carries every serialization schema property', () => {
     );
   });
 
-  test('TableNode', () => {
-    fc.assert(
+  test('TableNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(TableNode), props => {
         expectCloneCarriesSchemaFields(TableNode, props, {
           nodes: [TableRowNode, TableCellNode],
@@ -279,8 +279,8 @@ describe('a clone carries every serialization schema property', () => {
     );
   });
 
-  test('TableRowNode', () => {
-    fc.assert(
+  test('TableRowNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(TableRowNode), props => {
         expectCloneCarriesSchemaFields(TableRowNode, props, {
           nodes: [TableNode, TableCellNode],
@@ -295,16 +295,16 @@ describe('a clone carries every serialization schema property', () => {
   // DecoratorBlockNode has no concrete node type of its own, so the clone that
   // carries its `format` is reached through a subclass, which is how every
   // application meets it.
-  test('DecoratorBlockNode', () => {
-    fc.assert(
+  test('DecoratorBlockNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(TestDecoratorBlockNode), props => {
         expectCloneCarriesSchemaFields(TestDecoratorBlockNode, props);
       }),
     );
   });
 
-  test('TableCellNode', () => {
-    fc.assert(
+  test('TableCellNode', async () => {
+    await fc.assert(
       fc.property(nodeArbitrary(TableCellNode), props => {
         expectCloneCarriesSchemaFields(TableCellNode, props, {
           nodes: [TableNode, TableRowNode],
