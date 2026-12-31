@@ -557,18 +557,18 @@ describe('a schema that narrows its own domain', () => {
   // A predicate nothing in the metadata's domain satisfies would otherwise make
   // `filter` retry forever, and the test hang without naming the property.
   describe('a predicate no generated value satisfies', () => {
-    // Accepts one string that `fc.string()` is too short to generate.
-    const unreachable = '#'.repeat(1000);
-    const unlikely = Object.assign(() => '', stringValue(), {
+    // Accepts one integer of all the safe ones, which no run will draw.
+    const unreachable = 1234567890123;
+    const unlikely = Object.assign(() => 0, numberValue(0, {integer: true}), {
       accepts: (value: unknown) => value === unreachable,
-    }) as unknown as ReturnType<typeof stringValue>;
+    }) as unknown as ReturnType<typeof numberValue>;
     class UnlikelyNode extends ElementNode {
-      __tag: string = '';
+      __size: number = 0;
       $config() {
         return this.config('fast-check-unlikely', {
           extends: ElementNode,
           json: nodeSchema<UnlikelyNode>()({
-            tag: withField(unlikely, {field: '__tag'}),
+            size: withField(unlikely, {field: '__size'}),
           }),
         });
       }
@@ -586,10 +586,67 @@ describe('a schema that narrows its own domain', () => {
     test('is reported after the predicate has accepted a value', async () => {
       const arbitrary = nodeArbitrary(UnlikelyNode);
       // Shrinking a value given by hand asks the same predicate.
-      expect(arbitrary.canShrinkWithoutContext({tag: unreachable})).toBe(true);
+      expect(arbitrary.canShrinkWithoutContext({size: unreachable})).toBe(true);
       await expect(async () =>
         fc.sample(arbitrary, {numRuns: 20, seed: 1}),
       ).rejects.toThrow(message);
     });
+  });
+
+  // Each array it rejects takes thousands of draws to build, so counting only
+  // its own rejections would take many minutes.
+  test('is reported for a container of narrowed items too', async () => {
+    let calls = 0;
+    const item = Object.assign(() => 0, numberValue(0, {integer: true}), {
+      accepts: () => ++calls % 1000 === 0,
+    }) as unknown as ReturnType<typeof numberValue>;
+    const items = arrayValue(item);
+    const unreachable = Object.assign(() => [], items, {
+      // `fc.array` generates at most ten items by default.
+      accepts: (value: unknown) => Array.isArray(value) && value.length === 12,
+    }) as unknown as typeof items;
+    class PaletteNode extends ElementNode {
+      __sizes: number[] = [];
+      $config() {
+        return this.config('fast-check-palette', {
+          extends: ElementNode,
+          json: nodeSchema<PaletteNode>()({
+            sizes: withField(unreachable, {field: '__sizes'}),
+          }),
+        });
+      }
+    }
+    await expect(async () =>
+      fc.sample(nodeArbitrary(PaletteNode), {numRuns: 20, seed: 1}),
+    ).rejects.toThrow(
+      'a schema of kind array declares a membership predicate that rejected',
+    );
+  }, 60000);
+
+  // Only rejections in a row mean that nothing can be drawn: a long run over a
+  // predicate that accepts one value in a thousand rejects millions.
+  test('keeps generating while the predicate accepts a value now and then', async () => {
+    let calls = 0;
+    const rare = Object.assign(() => 0, numberValue(0, {integer: true}), {
+      accepts: () => ++calls % 1000 === 0,
+    }) as unknown as ReturnType<typeof numberValue>;
+    class RareNode extends ElementNode {
+      __size: number = 0;
+      $config() {
+        return this.config('fast-check-rare', {
+          extends: ElementNode,
+          json: nodeSchema<RareNode>()({
+            size: withField(rare, {field: '__size'}),
+          }),
+        });
+      }
+    }
+    const samples = await fc.sample(nodeArbitrary(RareNode), {
+      numRuns: 3000,
+      seed: 1,
+    });
+    expect(samples.length).toBe(3000);
+    // Not vacuous: more rejections in total than are allowed in a row.
+    expect(calls).toBeGreaterThan(1000000);
   });
 });

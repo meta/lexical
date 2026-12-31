@@ -105,17 +105,27 @@ function schemaArbitrary(
   // ask up front, is asynchronous from fast-check 5 on, and this function is
   // not.
   let rejected = 0;
+  let totalAtFirstRejection = 0;
   return arbitrary.filter(value => {
     if (accepts.call(schema, value)) {
       rejected = 0;
       return true;
     }
-    if (++rejected >= MAX_REJECTIONS_IN_A_ROW) {
+    if (rejected === 0) {
+      totalAtFirstRejection = totalRejections;
+    }
+    rejected++;
+    totalRejections++;
+    if (
+      rejected >= MAX_REJECTIONS_IN_A_ROW ||
+      totalRejections - totalAtFirstRejection >= MAX_NESTED_REJECTIONS
+    ) {
+      const count = rejected;
       rejected = 0;
       throw new Error(
         `nodeArbitrary: a schema of kind ${String(
           schema.meta.kind,
-        )} declares a membership predicate that rejected ${MAX_REJECTIONS_IN_A_ROW} values in a row of those its metadata generates, so no example can be drawn for it. Widen the predicate, or describe the narrowed domain in the schema's metadata.`,
+        )} declares a membership predicate that rejected ${count} values in a row of those its metadata generates, so no example can be drawn for it. Widen the predicate, or describe the narrowed domain in the schema's metadata.`,
       );
     }
     return false;
@@ -127,9 +137,21 @@ function schemaArbitrary(
  * reject before it calls the predicate unsatisfiable over its metadata's
  * domain. The draws are random, so this is large enough that a predicate
  * accepting one value in ten thousand doesn't fail a run by bad luck. Only an
- * unsatisfiable predicate pays for it: about a second for most schemas.
+ * unsatisfiable predicate pays for it: about a second for a string, and more
+ * for arrays and objects.
  */
 const MAX_REJECTIONS_IN_A_ROW = 1000000;
+
+/**
+ * The same limit for a predicate over a value that holds other narrowed
+ * schemas, such as an array of them. Each value it rejects took many draws,
+ * and rejections, to build, so reaching its own limit can take minutes or
+ * hours. This one also counts the rejections of every schema since its first.
+ */
+const MAX_NESTED_REJECTIONS = 10000000;
+
+/** The rejections of every schema so far; only differences are used. */
+let totalRejections = 0;
 
 function metaArbitrary(meta: SerializationSchemaMeta): fc.Arbitrary<unknown> {
   switch (meta.kind) {
