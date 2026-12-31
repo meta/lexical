@@ -58,7 +58,7 @@ export function guides() {
       },
       'astro:build:start': () => {
         // The other site's build leaves its own Markdown copies in the folder
-        // that both publish, where they would replace this site's.
+        // that both build from, where they would replace this site's.
         fs.rmSync(path.join(DOCS, '../static/llms'), {
           force: true,
           recursive: true,

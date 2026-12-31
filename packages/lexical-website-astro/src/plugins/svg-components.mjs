@@ -14,7 +14,7 @@ const PREFIX = '\0svg-component:';
 const MAX_INLINE = 20_000;
 
 /**
- * An SVG that a React component of the current site imports is a React
+ * An SVG that a React component of the Docusaurus site imports is a React
  * component there. Everywhere else Astro has its own.
  */
 export const svgComponents = () => ({

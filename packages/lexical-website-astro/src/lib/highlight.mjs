@@ -6,7 +6,7 @@
  *
  */
 
-// Colours code as the current site does: Prism, GitHub's theme in light and
+// Colours code as the Docusaurus site does: Prism, GitHub's theme in light and
 // Dracula in dark.
 
 import {Highlight, Prism, themes} from 'prism-react-renderer';
