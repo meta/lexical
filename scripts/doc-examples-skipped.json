@@ -11,18 +11,13 @@
   },
   {
     "file": "packages/lexical-mdast/src/MdastHtmlExtension.ts",
-    "id": "89724451390f",
+    "id": "0e821b8c3d19",
     "starts": "const $exportCollapsible: MdastExportHandler = (node, ctx) ="
   },
   {
     "file": "packages/lexical-react/src/LexicalNestedComposer.tsx",
     "id": "34961c52e1c4",
     "starts": "// This is normally in the implementation of a LexicalNode t"
-  },
-  {
-    "file": "packages/lexical-react/src/useExtensionSignalValue.ts",
-    "id": "dadc14f1488f",
-    "starts": "const signal = new Signal(0);"
   },
   {
     "file": "packages/lexical-rich-text/src/LexicalRichTextExtension.ts",
@@ -410,16 +405,6 @@
     "starts": "recoverYOfflineEdits({"
   },
   {
-    "file": "packages/lexical/src/LexicalEditor.ts",
-    "id": "8ac77956bd78",
-    "starts": "const MY_COMMAND = createCommand<SomeType>();"
-  },
-  {
-    "file": "packages/lexical/src/LexicalNode.ts",
-    "id": "6efbae539ffb",
-    "starts": "class CustomText extends TextNode {"
-  },
-  {
     "file": "packages/lexical/src/LexicalNode.ts",
     "id": "78a70e6697fd",
     "starts": "class MyTextNode extends TextNode {"
@@ -430,19 +415,9 @@
     "starts": "const fooState = createState(\"foo\", { parse: ... });"
   },
   {
-    "file": "packages/lexical/src/LexicalNodeState.ts",
-    "id": "a740843921c1",
-    "starts": "const isoDateState = createState('isoDate', {"
-  },
-  {
     "file": "packages/lexical/src/LexicalSchema.ts",
     "id": "91ed11113f44",
     "starts": "const codeNodeSchema = nodeSchema<CodeNode>()({"
-  },
-  {
-    "file": "packages/lexical/src/LexicalSchema.ts",
-    "id": "6d2c88e411ae",
-    "starts": "nodeSchema<TextNode>()({"
   },
   {
     "file": "packages/lexical/src/LexicalSerializedExport.ts",
@@ -453,11 +428,6 @@
     "file": "packages/lexical/src/LexicalWarning.ts",
     "id": "40f039b43a34",
     "starts": "onWarn(error) {"
-  },
-  {
-    "file": "packages/lexical/src/extension-core/defineExtension.ts",
-    "id": "e383d4ffdcc5",
-    "starts": "export const ReactDecoratorExtension = defineExtension({"
   },
   {
     "file": "packages/lexical/src/extension-core/types.ts",

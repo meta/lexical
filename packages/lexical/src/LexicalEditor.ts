@@ -784,7 +784,7 @@ export type AnyLexicalCommand = LexicalCommand<any>;
  *   // Type of `payload` is inferred here. But lets say we want to extract a function to delegate to
  *   $handleMyCommand(editor, payload);
  *   return true;
- * });
+ * }, COMMAND_PRIORITY_EDITOR);
  *
  * function $handleMyCommand(editor: LexicalEditor, payload: CommandPayloadType<typeof MY_COMMAND>) {
  *   // `payload` is of type `SomeType`, extracted from the command.
