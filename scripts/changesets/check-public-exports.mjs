@@ -125,31 +125,72 @@ const LICENSE =
   /Copyright \(c\)[\s\S]*?LICENSE file in the root directory of this source tree\./g;
 
 // Tags that say something about a name and may have its description after them.
-const MODIFIERS = new Set(['alpha', 'beta', 'experimental', 'internal']);
+const MODIFIERS = new Set([
+  'alpha',
+  'beta',
+  'experimental',
+  'internal',
+  'public',
+]);
+
+/**
+ * Whether a doc comment has a description, or a `@deprecated Use newName.`,
+ * which says all there is to say.
+ * @param {string} description
+ * @param {{name: string, text: string}[]} tags
+ */
+function says(description, tags) {
+  return (
+    tags.some(({name}) => name === 'deprecated') ||
+    [
+      description,
+      ...tags.filter(({name}) => MODIFIERS.has(name)).map(({text}) => text),
+    ]
+      .join('')
+      .replace(LICENSE, '')
+      .trim() !== ''
+  );
+}
 
 /**
  * @param {ts.Symbol | ts.Signature} documented
  * @param {ts.TypeChecker} checker
  */
 function isDescribed(documented, checker) {
-  const tags = documented.getJsDocTags(
-    // Only a symbol takes it.
-    /** @type {any} */ (checker),
+  /** @param {ts.SymbolDisplayPart[]} [parts] */
+  const textOf = (parts = []) => parts.map(({text}) => text).join('');
+  return says(
+    textOf(documented.getDocumentationComment(checker)),
+    documented
+      // Only a symbol takes it.
+      .getJsDocTags(/** @type {any} */ (checker))
+      .map(({name, text}) => ({name, text: textOf(text)})),
   );
-  return (
-    // `@deprecated Use newName.` says all there is to say.
-    tags.some(({name}) => name === 'deprecated') ||
-    [
-      ...documented.getDocumentationComment(checker),
-      ...tags
-        .filter(({name}) => MODIFIERS.has(name))
-        .flatMap(({text}) => text || []),
-    ]
-      .map(({text}) => text)
-      .join('')
-      .replace(LICENSE, '')
-      .trim() !== ''
-  );
+}
+
+/**
+ * The comment above `export {a} from './a'`, which TypeScript gives to no name.
+ * @param {ts.Symbol} symbol
+ */
+function isStatementDescribed(symbol) {
+  return (symbol.declarations || []).some(declaration => {
+    const statement = ts.findAncestor(declaration, ts.isExportDeclaration);
+    return (
+      statement !== undefined &&
+      ts
+        .getJSDocCommentsAndTags(statement)
+        .filter(ts.isJSDoc)
+        .some(({comment, tags = []}) =>
+          says(
+            ts.getTextOfJSDocComment(comment) || '',
+            Array.from(tags, tag => ({
+              name: tag.tagName.text,
+              text: ts.getTextOfJSDocComment(tag.comment) || '',
+            })),
+          ),
+        )
+    );
+  });
 }
 
 /**
@@ -166,23 +207,29 @@ function undescribed(symbol, checker) {
       : symbol;
   if (
     !target.declarations ||
-    (target !== symbol && isDescribed(symbol, checker))
+    (target !== symbol &&
+      (isDescribed(symbol, checker) || isStatementDescribed(symbol)))
   ) {
     return null;
   }
   // A deprecated overload says nothing about the others.
-  const overloads = target.declarations
-    .filter(ts.isFunctionDeclaration)
-    .filter((declaration, _, all) => all.length === 1 || !declaration.body)
-    .map(declaration => checker.getSignatureFromDeclaration(declaration))
-    .filter(signature => signature !== undefined);
-  const hasDescription = overloads.length
-    ? overloads.some(
-        signature =>
-          isDescribed(signature, checker) &&
-          !signature.getJsDocTags().some(({name}) => name === 'deprecated'),
-      ) || overloads.every(signature => isDescribed(signature, checker))
-    : isDescribed(target, checker);
+  const functions = target.declarations.filter(ts.isFunctionDeclaration);
+  const signatures = functions.flatMap(
+    declaration => checker.getSignatureFromDeclaration(declaration) || [],
+  );
+  const isDeprecated = (/** @type {ts.Declaration} */ declaration) =>
+    ts.getJSDocDeprecatedTag(declaration) !== undefined;
+  const hasDescription =
+    functions.some(isDeprecated) &&
+    !functions.every(
+      declaration => declaration.body || isDeprecated(declaration),
+    )
+      ? signatures.some(
+          signature =>
+            !isDeprecated(signature.getDeclaration()) &&
+            isDescribed(signature, checker),
+        )
+      : isDescribed(target, checker);
   return hasDescription
     ? null
     : target.declarations[0].getSourceFile().fileName.slice(1);

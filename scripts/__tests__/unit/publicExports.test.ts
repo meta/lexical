@@ -517,6 +517,15 @@ export function someOld(a: unknown) {}
 export function described(a: string): void;
 export function described(a: number): void;
 export function described(a: unknown) {}
+export function atTheEnd(a: string): void;
+export function atTheEnd(a: number): void;
+/** For both. */
+export function atTheEnd(a: unknown) {}
+/** @deprecated Pass a number. */
+export function allOld(a: string): void;
+/** @deprecated Pass a number. */
+export function allOld(a: number): void;
+export function allOld(a: unknown) {}
 `,
   );
   write(
@@ -530,6 +539,12 @@ export const onlyTag = 1;
 export {/** @deprecated Use other. */ a as renamed, /** What it is. */ b as told} from './old';
 export {v as version} from '@lexical/internal/version';
 export * from './overloads';
+/** @public Says what it is for. */
+export const isPublic = 1;
+/** What it is. */
+export {a as inStatement} from './old';
+/** What they are. */
+export * as space from './old';
 export const oldName = 1;`,
   );
   expect(checkDescriptions(root, base, commit())).toEqual([
