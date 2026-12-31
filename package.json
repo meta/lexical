@@ -153,7 +153,6 @@
     "@rollup/plugin-replace": "^6.0.3",
     "@rollup/plugin-terser": "^1.0.0",
     "@types/babel__core": "^7.20.5",
-    "@types/babel__helper-module-imports": "^7.18.3",
     "@types/fs-extra": "^11.0.4",
     "@types/jsdom": "^30.0.0",
     "@types/katex": "^0.16.7",
