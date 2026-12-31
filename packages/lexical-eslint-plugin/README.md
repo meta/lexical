@@ -187,7 +187,7 @@ function validUsesEditorOrState(editor) {
 ```js
 class CustomNode extends ElementNode {
   appendText(string) {
-    this.appendChild($createTextNode(string));
+    this.append($createTextNode(string));
   }
 }
 ```

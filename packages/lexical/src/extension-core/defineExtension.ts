@@ -76,7 +76,7 @@ export function defineExtension<
  * @returns `[extension, config, ...configs]`
  *
  * @example
- * ```ts
+ * ```tsx
  * export const ReactDecoratorExtension = defineExtension({
  *   name: "react-decorator",
  *   dependencies: [

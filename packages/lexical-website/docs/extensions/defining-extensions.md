@@ -151,7 +151,7 @@ there must not be any dependency path from B to A
 This array can contain either direct references to extensions, or calls to
 [configExtension](/docs/api/modules/lexical#configextension).
 
-```ts
+```tsx
 export const ExampleExtension = defineExtension({
   name: "@example/extension",
   dependencies: [

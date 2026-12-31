@@ -360,9 +360,10 @@ export type NodeStateJSON<T extends LexicalNode> = Prettify<
  *   parse: (v): null | Date => {
  *     const date = typeof v === 'string' ? new Date(v) : null;
  *     return date && !isNaN(date.valueOf()) ? date : null;
- *   }
- *   isEqual: (a, b) => a === b || (a && b && a.valueOf() === b.valueOf()),
- *   unparse: (v) => v && v.toString()
+ *   },
+ *   isEqual: (a, b) =>
+ *     a === b || (a !== null && b !== null && a.valueOf() === b.valueOf()),
+ *   unparse: (v) => v && v.toISOString(),
  * });
  * ```
  *

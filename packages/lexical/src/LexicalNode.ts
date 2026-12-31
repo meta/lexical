@@ -173,7 +173,7 @@ export interface MergeAdjacentConfig {
  * ```ts
  * class CustomText extends TextNode {
  *   $config() {
- *     return this.config('custom-text', {extends: TextNode}};
+ *     return this.config('custom-text', {extends: TextNode});
  *   }
  * }
  * ```

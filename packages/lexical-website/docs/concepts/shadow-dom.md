@@ -284,7 +284,9 @@ descending into nested shadow roots when an editor whose decorator embeds a
 web component needs the innermost focused element.
 
 ```js
-if (getActiveElement(rootElement) === rootElement) { ... }
+if (getActiveElement(rootElement) === rootElement) {
+  // the editor has focus
+}
 ```
 
 ### Outside-click handlers

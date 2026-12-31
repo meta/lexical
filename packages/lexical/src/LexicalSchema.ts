@@ -3258,6 +3258,9 @@ function objectSchema<S extends SerializationSchemaFields>(
  *   // for a subclass that overrides either — neither is spelled here, since
  *   // both are the conventional name for a `style` property.
  *   style: withField(stringValue(), {field: '__style'}),
+ * });
+ *
+ * nodeSchema<LinkNode>()({
  *   // LinkNode's own field, standing in for getURL/setURL rather than the
  *   // getUrl/setUrl the property name would derive.
  *   url: withField(stringValue(), {

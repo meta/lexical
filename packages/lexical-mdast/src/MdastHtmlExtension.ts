@@ -685,16 +685,19 @@ export type RawHtmlBlockPart =
  * handler for an HTML-encoded construct is just a template:
  *
  * ```ts
- * const $exportCollapsible: MdastExportHandler = (node, ctx) =>
- *   $isCollapsibleNode(node)
- *     ? rawHtmlBlock(
- *         '<details><summary>\n',
- *         ctx.exportInline($getSlot(node, 'summary')),
- *         '\n</summary>\n\n',
- *         {flow: ctx.exportChildren(node) as BlockContent[]},
- *         '\n</details>',
- *       )
- *     : null;
+ * const $exportCollapsible: MdastExportHandler = (node, ctx) => {
+ *   if (!$isCollapsibleNode(node)) {
+ *     return null;
+ *   }
+ *   const summary = $getSlot(node, 'summary');
+ *   return rawHtmlBlock(
+ *     '<details><summary>\n',
+ *     $isElementNode(summary) ? ctx.exportInline(summary) : [],
+ *     '\n</summary>\n\n',
+ *     {flow: ctx.exportChildren(node) as BlockContent[]},
+ *     '\n</details>',
+ *   );
+ * };
  * ```
  *
  * The embedded Markdown goes through the regular to-markdown machinery

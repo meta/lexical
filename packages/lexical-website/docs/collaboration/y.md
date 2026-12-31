@@ -1562,13 +1562,17 @@ import {
 } from '@lexical/y/offline';
 
 // The rollout stage, from your feature flag: 'off', 'persist' or 'replay'.
-const stage: YOfflineStage = 'replay';
+const stage: YOfflineStage = getOfflineStage();
 const key = documentId;
 
 const opened = await openYOfflineStore({
   idb: {indexedDB: globalThis.indexedDB, IDBKeyRange: globalThis.IDBKeyRange},
 });
-const store = opened.ok ? opened.value : null; // null: tell the user, run at 'off'
+if (!opened.ok) {
+  tellOfflineIsUnavailable();
+}
+// At 'off', load nothing either: the session does not check its epoch then.
+const store = opened.ok && stage !== 'off' ? opened.value : null;
 const loaded = store === null ? null : await loadYOffline({key, store});
 const stored = loaded !== null && loaded.ok ? loaded.value : null;
 
@@ -2960,9 +2964,19 @@ flowchart LR
 
    ```ts
    import {readYState, seedYState} from '@lexical/y/headless';
-   import {$getEditor, $getRoot, $parseSerializedNode} from 'lexical';
+   import {
+     $getEditor,
+     $getRoot,
+     $parseSerializedNode,
+     type LexicalWarning,
+   } from 'lexical';
 
-   const config = {extensions: [AppNodesExtension], schemaVersion: 1};
+   const config = {
+     extensions: [AppNodesExtension],
+     // Required, or null: both calls return their warnings nowhere else.
+     onWarn: (warning: LexicalWarning) => log.warn(warning),
+     schemaVersion: 1,
+   };
 
    // 1. The content as Lexical JSON (here read from an @lexical/y room).
    const json = readYState(oldState, config, () =>
@@ -2971,6 +2985,8 @@ flowchart LR
 
    // 2. A new room holding it.
    const seed = seedYState(config, () => {
+     // The root has values of its own, such as its direction and NodeState.
+     $getRoot().updateFromJSON(json.root);
      for (const child of json.root.children) {
        $getRoot().append($parseSerializedNode(child));
      }
