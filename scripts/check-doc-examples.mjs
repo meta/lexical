@@ -160,6 +160,7 @@ const LOOKALIKES = new Set([
   'origin',
   'parent',
   'status',
+  'toolbar',
   'top',
 ]);
 
@@ -243,7 +244,9 @@ function browserNames(source, checker) {
   /** @param {ts.Node} node */
   const visit = node => {
     if (ts.isIdentifier(node) && LOOKALIKES.has(node.text)) {
-      const symbol = checker.getSymbolAtLocation(node);
+      const symbol = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node);
       if (
         symbol &&
         symbol.declarations &&
@@ -368,11 +371,18 @@ function checkWith(options, examples) {
     if (program.getSyntacticDiagnostics(source).length > 0) {
       return;
     }
+    const missing = program
+      .getSemanticDiagnostics(source)
+      .filter(diagnostic => UNDECLARED.has(diagnostic.code))
+      .map(diagnostic => ({
+        code: diagnostic.code,
+        name: message(diagnostic).split("'")[1],
+      }));
+    const namespaces = new Set(
+      missing.filter(found => found.code === 2503).map(({name}) => name),
+    );
     const undeclared = new Set([
-      ...program
-        .getSemanticDiagnostics(source)
-        .filter(diagnostic => UNDECLARED.has(diagnostic.code))
-        .map(diagnostic => message(diagnostic).split("'")[1]),
+      ...missing.map(({name}) => name),
       ...browserNames(source, checker),
     ]);
     const before = Array.from(undeclared, name => {
@@ -386,30 +396,28 @@ function checkWith(options, examples) {
           ? `/** @import {${name}} from '${from.name}' */`
           : `import {${name}} from '${from.name}';`;
       }
-      const type = AMBIENT.get(name) ?? 'any';
-      if (lang === 'jsx') {
-        return `/** @type {${type}} */ var ${name} = /** @type {any} */ (0);`;
-      }
-      const members = new Set(
-        Array.from(
-          code.matchAll(
-            new RegExp(
-              `(?<![\\w$.])${name.replaceAll('$', '\\$')}\\.(\\w+)`,
-              'g',
-            ),
-          ),
-          match => match[1],
-        ),
-      );
-      const isNamespace = program
-        .getSemanticDiagnostics(source)
-        .some(
-          diagnostic =>
-            diagnostic.code === 2503 &&
-            message(diagnostic).split("'")[1] === name,
+      if (namespaces.has(name)) {
+        // A module with what the example takes from it.
+        const members = new Set(
+          Array.from(
+            code.matchAll(/([$\w]+)\??\.([$\w]+)/g),
+            ([, of, member]) => (of === name ? member : ''),
+          ).filter(Boolean),
         );
-      return isNamespace
-        ? `declare namespace ${name} {${Array.from(members, member => `const ${member}: any; type ${member}<A = any, B = any, C = any> = any;`).join(' ')}}`
+        const module = `__namespace-${i}-${name}`;
+        written.set(
+          path.posix.join(path.posix.dirname(files[i]), `${module}.d.ts`),
+          Array.from(
+            members,
+            member =>
+              `declare const _${member}: any; type _${member}<A = any, B = any, C = any> = any; export {_${member} as ${member}};`,
+          ).join('\n'),
+        );
+        return `import * as ${name} from './${module}';`;
+      }
+      const type = AMBIENT.get(name) ?? 'any';
+      return lang === 'jsx'
+        ? `/** @type {${type}} */ var ${name} = /** @type {any} */ (0);`
         : `declare const ${name}: ${type}; type ${name}<A = any, B = any, C = any> = any;`;
     });
     write(i, before);

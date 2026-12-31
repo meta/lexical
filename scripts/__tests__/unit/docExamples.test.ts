@@ -113,10 +113,14 @@ describe('checkExamples', () => {
       "import './styles.css';\nimport {App} from './App';\nimport thing from 'not-installed';\nthing(App);",
     ),
     'a name that is also a global of the browser': guide(
-      "parent.append($createTextNode('a'));\n$onKeyDown(event, name);\nfunction $onKeyDown(e: KeyboardEvent, n: string) {}",
+      "parent.append($createTextNode('a'));\ntoolbar.append(parent);\nconst {event: e2} = {event};\n$onKeyDown(event, name ?? e2.key);\nfunction $onKeyDown(e: KeyboardEvent, n: string) {}",
+    ),
+    'a namespace in the comments of JavaScript': guide(
+      '/** @param {Y.Doc} doc */\nfunction f(doc) {\n  return new Y.Doc(doc);\n}',
+      'js',
     ),
     'a namespace it does not import': guide(
-      'function connect(docs: Map<string, Y.Doc>) {\n  docs.set("a", new Y.Doc());\n}',
+      'function connect(docs: Map<string, Y.Doc>) {\n  docs.set("a", new Y.Doc());\n  return Y.$get()?.delete(1);\n}',
     ),
     'a null check left out': guide('$getSelection().getNodes();'),
     'a part of a component': guide('return <div ref={ref} />;', 'tsx'),
