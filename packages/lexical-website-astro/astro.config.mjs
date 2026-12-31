@@ -50,11 +50,11 @@ export default defineConfig({
   markdown: {
     processor: satteri({mdastPlugins: [code, autoImport]}),
     smartypants: false,
-    // Done by the plugin, as the current site does it.
+    // Done by the plugin, as the Docusaurus site does it.
     syntaxHighlight: false,
   },
   prefetch: {defaultStrategy: 'hover', prefetchAll: true},
-  // The current site's images, and the example apps built for its pages.
+  // The Docusaurus site's images, and the example apps built for its pages.
   publicDir: '../lexical-website/static',
   site: SITE_URL,
   trailingSlash: 'never',
@@ -76,7 +76,7 @@ export default defineConfig({
       alias: [
         ...moduleResolution('source'),
         {find: /^@examples\/([^/]+)/, replacement: `${repo}/examples/$1/src`},
-        // The current site's components, with stand-ins for what they take from
+        // The Docusaurus site's components, with stand-ins for what they take from
         // Docusaurus.
         {find: '@site', replacement: current},
         {

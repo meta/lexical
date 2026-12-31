@@ -29,7 +29,7 @@ export const moduleByName = new Map(
 );
 
 const packages = Map.groupBy(modules, module => module.package);
-// As the files of the current site are sorted: `code-shiki.md`, `code.md`.
+// As the files of the Docusaurus site are sorted: `code-shiki.md`, `code.md`.
 const sortKey = (name: string) => (name === 'lexical' ? '' : `${name}.`);
 export const packageNames = [...packages.keys()].sort((a, b) =>
   sortKey(a) < sortKey(b) ? -1 : 1,

@@ -39,7 +39,7 @@ const textOf = (html: string) =>
 
 const EXTERNAL = /^(?:https?:)?\/\//;
 
-/** What the current site's Markdown has besides plain HTML. */
+/** What the Docusaurus site's Markdown has besides plain HTML. */
 export const finish = (html: string): string =>
   html
     // An id that a guide gives to a heading comes before it.

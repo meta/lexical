@@ -1,6 +1,9 @@
 # Documentation site
 
-Read the [root guide](../../AGENTS.md). Run the commands here from the
+Read the [root guide](../../AGENTS.md). lexical.dev is built by
+[`lexical-website-astro`](../lexical-website-astro/README.md), from the
+guides, images and components in this folder. The Docusaurus site here is no
+longer published, but CI still builds it. Run the commands here from the
 repository root. Use `pnpm run start:website` for a local preview on port
 3001. Check examples against this checkout's exports and signatures.
 
@@ -20,7 +23,7 @@ repository root. Use `pnpm run start:website` for a local preview on port
 ## Verify
 
 Run `pnpm run ci-check` before generating bundles. For the production site,
-run `pnpm run build-docs`. For example or export changes, follow the build
-with `pnpm -C packages/lexical-website run test-examples`. Use Playwright's
-Chromium or set `PLAYWRIGHT_CHROMIUM_PATH` to a compatible executable.
+run `pnpm run build-docs`, then
+`pnpm -C packages/lexical-website-astro run test-site`, which checks every
+link and tries the pages in Playwright's Chromium.
 Check altered links, headings and rendered code in the preview.

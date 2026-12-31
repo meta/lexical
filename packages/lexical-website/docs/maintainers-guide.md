@@ -22,8 +22,10 @@ Some packages in the monorepo do not get published to npm, for example:
   sites
 * `packages/lexical-playground` - the
   [playground.lexical.dev](https://playground.lexical.dev/) demo site
-* `packages/lexical-website` - the [lexical.dev](https://lexical.dev/)
-  docusaurus website that you may even be reading right now
+* `packages/lexical-website-astro` - the [lexical.dev](https://lexical.dev/)
+  website, built with Astro, that you may even be reading right now
+* `packages/lexical-website` - its guides, images and components, and the
+  Docusaurus site it replaced
 Internal runtime code shared by more than one package lives in
 `packages/lexical-internal` (`@lexical/internal`). Unlike the others above
 it **is** published, but only so its source resolves through normal package

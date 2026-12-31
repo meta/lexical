@@ -44,7 +44,7 @@ const urlOf = id =>
 function sources() {
   const guides = globSync('**/*.{md,mdx}', {
     cwd: DOCS,
-    // What the current site generates there.
+    // What the Docusaurus site generates there.
     ignore: ['api/**', 'packages/**'],
   }).map(file => ({
     file: path.join(DOCS, file),
@@ -316,7 +316,7 @@ function convert(source, link) {
   };
 }
 
-/** The guides' sidebar, from the current site's. */
+/** The guides' sidebar, from the Docusaurus site's. */
 function navigation(readmes) {
   const convertItem = item => {
     if (typeof item === 'string') {
@@ -324,7 +324,7 @@ function navigation(readmes) {
     }
     if (item.label === 'Packages') {
       return {
-        // As the files of the current site are sorted: `code-shiki.md`, `code.md`.
+        // As the files of the Docusaurus site are sorted: `code-shiki.md`, `code.md`.
         items: readmes
           .toSorted((a, b) =>
             a.name === 'lexical' ||
@@ -359,7 +359,7 @@ export function writeGuides(out, api) {
     all.flatMap(({file, id}) => [
       [file, urlOf(id)],
       [file.replace(/\.mdx?$/, ''), urlOf(id)],
-      // The guides link to a README by the page the current site makes of it.
+      // The guides link to a README by the page the Docusaurus site makes of it.
       [path.join(DOCS, `${id}.md`), urlOf(id)],
     ]),
   );

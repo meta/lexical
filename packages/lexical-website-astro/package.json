@@ -6,7 +6,7 @@
   "scripts": {
     "build": "pnpm -C ../.. run build && pnpm -C ../.. run build:dev-examples && pnpm -C ../.. run build:doc-examples && astro build",
     "build:site": "astro build",
-    "start": "astro dev --port 3002",
+    "start": "astro dev --port 3001",
     "serve": "node scripts/serve.mjs",
     "tsc": "astro check",
     "test-site": "node scripts/check.mjs"
