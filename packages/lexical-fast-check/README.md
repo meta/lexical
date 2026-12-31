@@ -30,7 +30,7 @@ so they can be handed to it without a cast.
 import {nodeArbitrary} from '@lexical/fast-check';
 import * as fc from 'fast-check';
 
-fc.assert(
+await fc.assert(
   fc.property(nodeArbitrary(MyNode), props => {
     const json = {...props, type: 'my-node'};
     // importing and re-exporting is a fixed point
@@ -71,8 +71,8 @@ import {
   TextNode,
 } from 'lexical';
 
-test('a clone carries every property TextNode declares', () => {
-  fc.assert(
+test('a clone carries every property TextNode declares', async () => {
+  await fc.assert(
     fc.property(nodeArbitrary(TextNode), props => {
       const editor = createEditor({
         nodes: [TextNode],

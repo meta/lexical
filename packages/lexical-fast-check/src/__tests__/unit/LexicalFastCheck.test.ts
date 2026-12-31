@@ -190,8 +190,8 @@ describe('@lexical/fast-check', () => {
     ['merge-test', MergeNode],
     ['flat-state-test', FlatStateNode],
   ])('%s', (type, klass) => {
-    test('generated JSON imports and re-exports stably (idempotent)', () => {
-      fc.assert(
+    test('generated JSON imports and re-exports stably (idempotent)', async () => {
+      await fc.assert(
         fc.property(nodeArbitrary(klass), props => {
           const once = importExport(klass, {
             ...props,
@@ -207,11 +207,11 @@ describe('@lexical/fast-check', () => {
     });
   });
 
-  test('nodeArbitrary generates absent properties, not only complete records', () => {
+  test('nodeArbitrary generates absent properties, not only complete records', async () => {
     // The parsers face SerializedPartial: any node-specific property may be
     // missing (an older document, or a compact export that omitted a
     // default-valued property). A fixed seed keeps this deterministic.
-    const samples = fc.sample(nodeArbitrary(TextNode), {
+    const samples = await fc.sample(nodeArbitrary(TextNode), {
       numRuns: 200,
       seed: 42,
     });
@@ -253,7 +253,7 @@ describe('@lexical/fast-check', () => {
     });
   });
 
-  test('TextNode tolerates out-of-domain property values', () => {
+  test('TextNode tolerates out-of-domain property values', async () => {
     const garbage = fc.record({
       detail: fc.anything(),
       format: fc.anything(),
@@ -261,7 +261,7 @@ describe('@lexical/fast-check', () => {
       style: fc.anything(),
       text: fc.anything(),
     });
-    fc.assert(
+    await fc.assert(
       fc.property(garbage, props => {
         const exported = importExport(TextNode, {
           ...props,
@@ -315,7 +315,7 @@ describe('an arbitrary covers the whole domain a schema declares', () => {
     // min: 0.5, max: 0.7}` — cannot be tested here, because `numberValue`
     // refuses to build one.
     ['a domain past 2^53', {integer: true, min: 1e16} as const, 1e16],
-  ])('%s generates instead of throwing', (_label, options, dflt) => {
+  ])('%s generates instead of throwing', async (_label, options, dflt) => {
     class OddNode extends ElementNode {
       __v = dflt;
       $config() {
@@ -333,7 +333,7 @@ describe('an arbitrary covers the whole domain a schema declares', () => {
         return false;
       }
     }
-    const samples = fc.sample(nodeArbitrary(OddNode), 20);
+    const samples = await fc.sample(nodeArbitrary(OddNode), {numRuns: 20});
     expect(samples.length).toBe(20);
     for (const sample of samples) {
       const {v} = sample as {v?: number};
@@ -343,9 +343,9 @@ describe('an arbitrary covers the whole domain a schema declares', () => {
     }
   });
 
-  test('an unbounded-above integer domain and an empty alias table generate', () => {
+  test('an unbounded-above integer domain and an empty alias table generate', async () => {
     const arbitrary = nodeArbitrary(BoundedNode);
-    fc.assert(
+    await fc.assert(
       fc.property(arbitrary, value => {
         const {big, n} = value as {big?: number; n?: number};
         // Everything generated is in the domain the schema declared, which is
@@ -383,13 +383,15 @@ describe('a flat NodeState is generated as the JSON that carries it', () => {
     }
   }
 
-  test('so its input type is unknown, not the parsed value type', () => {
+  test('so its input type is unknown, not the parsed value type', async () => {
     // Typing it `Date` let a caller write `timestamp.getTime()` against a
     // string, with no cast anywhere to warn them.
     expectTypeOf<
       LexicalSchemaInput<StampedNode>['timestamp']
     >().toEqualTypeOf<unknown>();
-    for (const sample of fc.sample(nodeArbitrary(StampedNode), 20)) {
+    for (const sample of await fc.sample(nodeArbitrary(StampedNode), {
+      numRuns: 20,
+    })) {
       const {timestamp: value} = sample as {timestamp?: unknown};
       // What is generated is what the JSON holds, which the state parses.
       expect(value === undefined || typeof value === 'string').toBe(true);
@@ -412,8 +414,8 @@ describe('a flat set-valued NodeState', () => {
     }
   }
 
-  test('is generated as any array of its items, which import makes a set', () => {
-    const samples = fc.sample(nodeArbitrary(TaggedNode), {
+  test('is generated as any array of its items, which import makes a set', async () => {
+    const samples = await fc.sample(nodeArbitrary(TaggedNode), {
       numRuns: 300,
       seed: 1,
     });
@@ -497,8 +499,8 @@ describe('a schema that narrows its own domain', () => {
     }
   }
 
-  test('generates only what it accepts', () => {
-    const samples = fc.sample(nodeArbitrary(TaggedNode), 50);
+  test('generates only what it accepts', async () => {
+    const samples = await fc.sample(nodeArbitrary(TaggedNode), {numRuns: 50});
     for (const sample of samples) {
       const {tag: value} = sample as {tag?: unknown};
       expect(value === undefined || accepts(value)).toBe(true);
@@ -533,8 +535,10 @@ describe('a schema that narrows its own domain', () => {
     }
   }
 
-  test('generates only what it accepts inside a container or wrapper', () => {
-    const samples = fc.sample(nodeArbitrary(NestedTaggedNode), 50);
+  test('generates only what it accepts inside a container or wrapper', async () => {
+    const samples = await fc.sample(nodeArbitrary(NestedTaggedNode), {
+      numRuns: 50,
+    });
     let items = 0;
     for (const sample of samples) {
       const {maybe, tags} = sample as {maybe?: unknown; tags?: unknown};
@@ -548,5 +552,44 @@ describe('a schema that narrows its own domain', () => {
     }
     // Not vacuous: elements really are generated.
     expect(items).toBeGreaterThan(0);
+  });
+
+  // A predicate nothing in the metadata's domain satisfies would otherwise make
+  // `filter` retry forever, and the test hang without naming the property.
+  describe('a predicate no generated value satisfies', () => {
+    // Accepts one string that `fc.string()` is too short to generate.
+    const unreachable = '#'.repeat(1000);
+    const unlikely = Object.assign(() => '', stringValue(), {
+      accepts: (value: unknown) => value === unreachable,
+    }) as unknown as ReturnType<typeof stringValue>;
+    class UnlikelyNode extends ElementNode {
+      __tag: string = '';
+      $config() {
+        return this.config('fast-check-unlikely', {
+          extends: ElementNode,
+          json: nodeSchema<UnlikelyNode>()({
+            tag: withField(unlikely, {field: '__tag'}),
+          }),
+        });
+      }
+    }
+    const message = 'declares a membership predicate that rejected';
+
+    // `async`, so that a throw and a rejection are the same thing here:
+    // fast-check samples synchronously before version 5.
+    test('is reported', async () => {
+      await expect(async () =>
+        fc.sample(nodeArbitrary(UnlikelyNode), {numRuns: 20, seed: 1}),
+      ).rejects.toThrow(message);
+    });
+
+    test('is reported after the predicate has accepted a value', async () => {
+      const arbitrary = nodeArbitrary(UnlikelyNode);
+      // Shrinking a value given by hand asks the same predicate.
+      expect(arbitrary.canShrinkWithoutContext({tag: unreachable})).toBe(true);
+      await expect(async () =>
+        fc.sample(arbitrary, {numRuns: 20, seed: 1}),
+      ).rejects.toThrow(message);
+    });
   });
 });
