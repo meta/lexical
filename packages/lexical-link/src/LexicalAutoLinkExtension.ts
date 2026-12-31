@@ -358,6 +358,73 @@ function $createAutoLinkNode_(
   return undefined;
 }
 
+/**
+ * Checks that the first matcher that matches at the start of `text` takes
+ * exactly `length` characters.
+ */
+function isMatchAtStart(
+  text: string,
+  length: number,
+  matchers: LinkMatcher[],
+): boolean {
+  for (const matcher of matchers) {
+    const match = matcher(text);
+    if (match && match.index === 0) {
+      return match.length === length;
+    }
+  }
+  return false;
+}
+
+/**
+ * Finds a match that can be linked between `start` and `end`, where a match
+ * that can't be linked starts. Returns it with its position in `text`.
+ */
+function findMatchBefore(
+  text: string,
+  start: number,
+  end: number,
+  matchers: LinkMatcher[],
+  separatorRegex: RegExp,
+  nodes: TextNode[],
+): [matchStart: number, match: LinkMatcherResult] | null {
+  for (let offset = start; offset < end;) {
+    const match = findFirstMatch(text.slice(offset, end), matchers);
+    if (match === null || match.length === 0) {
+      break;
+    }
+    const matchStart = offset + match.index;
+    const matchEnd = matchStart + match.length;
+    if (
+      isContentAroundIsValid(
+        matchStart,
+        matchEnd,
+        separatorRegex,
+        text,
+        nodes,
+      ) &&
+      // The matchers did not see the text after end, so make sure that this is
+      // not only the beginning of a longer match.
+      isMatchAtStart(text.slice(matchStart), match.length, matchers)
+    ) {
+      return [matchStart, match];
+    }
+    const earlierMatch = findMatchBefore(
+      text,
+      offset,
+      matchStart,
+      matchers,
+      separatorRegex,
+      nodes,
+    );
+    if (earlierMatch) {
+      return earlierMatch;
+    }
+    offset = Math.max(matchEnd, offset + 1);
+  }
+  return null;
+}
+
 function $handleLinkCreation(
   nodes: TextNode[],
   matchers: LinkMatcher[],
@@ -379,16 +446,33 @@ function $handleLinkCreation(
   let invalidMatchEnd = 0;
 
   while ((match = findFirstMatch(text, matchers)) && match !== null) {
-    const matchStart = match.index;
-    const matchLength = match.length;
-    const matchEnd = matchStart + matchLength;
-    const isValid = isContentAroundIsValid(
+    let matchStart = match.index;
+    let isValid = isContentAroundIsValid(
       invalidMatchEnd + matchStart,
-      invalidMatchEnd + matchEnd,
+      invalidMatchEnd + matchStart + match.length,
       separatorRegex,
       initialText,
       currentNodes,
     );
+    if (!isValid) {
+      // The matchers after this one in the list have not seen the text before
+      // the match yet.
+      const textStart = initialText.length - text.length;
+      const earlierMatch = findMatchBefore(
+        initialText,
+        textStart,
+        textStart + matchStart,
+        matchers,
+        separatorRegex,
+        currentNodes,
+      );
+      if (earlierMatch) {
+        matchStart = earlierMatch[0] - textStart;
+        match = earlierMatch[1];
+        isValid = true;
+      }
+    }
+    const matchEnd = matchStart + match.length;
 
     if (isValid) {
       const [matchingOffset, , matchingNodes, unmodifiedAfterNodes] =
