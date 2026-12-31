@@ -47,7 +47,8 @@ export function registerNodeStructure(editor: LexicalEditor): () => void {
 }
 
 /**
- * Enforces the structure node classes declare in `$config()`:
+ * Enforces the structure that node classes declare in `$config()`.
+ *
  * - `children`: a block in a node that holds inline content is lifted out
  *   and the node split around it (a plain paragraph becomes lines of the
  *   node instead), inline content in a node that holds blocks is wrapped in
