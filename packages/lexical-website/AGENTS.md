@@ -30,5 +30,6 @@ links within the site and tries the pages in Playwright's Chromium.
 Until the Docusaurus site is deleted, CI builds it too. Link to an export the
 way both understand, as `/docs/api/modules/lexical#createeditor`. After a
 change to links, MDX or an embedded example, also run
-`pnpm -C packages/lexical-website run build` and its `test-examples`.
+`pnpm -C packages/lexical-website run build` and its `test-examples`, which
+uses Playwright's Chromium or the one at `PLAYWRIGHT_CHROMIUM_PATH`.
 Check altered links, headings and rendered code in the preview.

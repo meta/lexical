@@ -36,6 +36,8 @@ If you're contributing to the website or documentation, you can run the
 
 - `pnpm run start:website`
 
+The examples embedded in some guides appear after a full build.
+
 A full build of the website can be done with:
 
 - `pnpm run build-docs`
