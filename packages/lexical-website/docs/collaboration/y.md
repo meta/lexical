@@ -1562,7 +1562,7 @@ import {
 } from '@lexical/y/offline';
 
 // The rollout stage, from your feature flag: 'off', 'persist' or 'replay'.
-const stage: YOfflineStage = 'replay';
+const stage: YOfflineStage = getOfflineStage();
 const key = documentId;
 
 const opened = await openYOfflineStore({
@@ -2960,9 +2960,19 @@ flowchart LR
 
    ```ts
    import {readYState, seedYState} from '@lexical/y/headless';
-   import {$getEditor, $getRoot, $parseSerializedNode} from 'lexical';
+   import {
+     $getEditor,
+     $getRoot,
+     $parseSerializedNode,
+     type LexicalWarning,
+   } from 'lexical';
 
-   const config = {extensions: [AppNodesExtension], schemaVersion: 1};
+   const config = {
+     extensions: [AppNodesExtension],
+     // Required, or null: both calls return their warnings nowhere else.
+     onWarn: (warning: LexicalWarning) => log.warn(warning),
+     schemaVersion: 1,
+   };
 
    // 1. The content as Lexical JSON (here read from an @lexical/y room).
    const json = readYState(oldState, config, () =>

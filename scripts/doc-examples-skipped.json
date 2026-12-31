@@ -35,19 +35,9 @@
     "starts": "// Dev-testing only, do not use in real-world cases."
   },
   {
-    "file": "packages/lexical-website/docs/collaboration/react.md",
-    "id": "2e518311cdb2",
-    "starts": "// ✅ Correct — property is guaranteed to be an own property"
-  },
-  {
     "file": "packages/lexical-website/docs/collaboration/y.md",
     "id": "354c19c5a6d4",
     "starts": "const loaded = await loadYOffline({epoch: serverEpoch, key, "
-  },
-  {
-    "file": "packages/lexical-website/docs/collaboration/y.md",
-    "id": "8d873745bf4d",
-    "starts": "import {createYBinding, createYDoc} from '@lexical/y';"
   },
   {
     "file": "packages/lexical-website/docs/collaboration/y.md",
@@ -58,11 +48,6 @@
     "file": "packages/lexical-website/docs/collaboration/y.md",
     "id": "f333c6fd1f70",
     "starts": "leftovers: {"
-  },
-  {
-    "file": "packages/lexical-website/docs/collaboration/y.md",
-    "id": "cad8ca75388b",
-    "starts": "import {readYState, seedYState} from '@lexical/y/headless';"
   },
   {
     "file": "packages/lexical-website/docs/concepts/commands.md",

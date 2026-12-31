@@ -271,7 +271,9 @@ class MyNode extends ElementNode {
     this.__someValue = someValue; // explicitly initialized
   }
 }
+```
 
+```ts
 // ❌ Incorrect — property may not exist as an own property
 class MyNode extends ElementNode {
   __someValue?: string; // optional syntax without initialization
