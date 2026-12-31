@@ -1,0 +1,163 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import '../styles/site.css';
+
+import Analytics from '@vercel/analytics/astro';
+import SpeedInsights from '@vercel/speed-insights/astro';
+
+import {ICONS} from '../lib/icons';
+import {DISCORD_URL, REPO_URL, SITE_URL} from '../lib/site.mjs';
+
+interface Props {
+  title?: string;
+  description?: string;
+  /** Docs pages have a line under the header. */
+  docs?: boolean;
+  /** The sidebar the page is in, which the header shows as current. */
+  sidebar?: 'api' | 'docs';
+  noindex?: boolean;
+}
+const {title, description, docs = false, noindex = false, sidebar} = Astro.props;
+const heading = title ? `${title} | Lexical` : 'Lexical';
+const path = Astro.url.pathname.replace(/(?:\.html|(?<=.)\/)$/, '');
+const canonical = SITE_URL + path;
+const image = `${SITE_URL}/img/opengraph-image.png`;
+const links = [
+  {current: false, href: 'https://playground.lexical.dev/', label: 'Playground'},
+  {current: sidebar === 'docs', href: '/docs/intro', label: 'Docs'},
+  {current: sidebar === 'api', href: '/docs/api', label: 'API'},
+  {current: path === '/community', href: '/community', label: 'Community'},
+  {current: path === '/gallery', href: '/gallery', label: 'Demos'},
+];
+const newTab = (href: string) =>
+  href.startsWith('http') ? {rel: 'noopener noreferrer', target: '_blank'} : {};
+
+const TRACKING_ID = 'G-7C6YYBYBBT';
+const {VERCEL, VERCEL_ENV} = process.env;
+---
+
+<!doctype html>
+<html lang="en" dir="ltr" data-theme="light" class:list={{'plugin-docs': docs}}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{heading}</title>
+    {description && <meta name="description" content={description} />}
+    {noindex && <meta name="robots" content="noindex, follow" />}
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href="/img/favicon.ico" />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    <meta property="og:title" content={heading} />
+    {description && <meta property="og:description" content={description} />}
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={image} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content={image} />
+    <script is:inline>
+      // Before the first paint, so that a dark page never shows in light.
+      try {
+        if (localStorage.getItem('theme') === 'dark') {
+          document.documentElement.dataset.theme = 'dark';
+        }
+        if (sessionStorage.getItem('sidebar-hidden')) {
+          document.documentElement.classList.add('sidebar-hidden');
+        }
+      } catch {}
+    </script>
+    {VERCEL && <Fragment><Analytics /><SpeedInsights /></Fragment>}
+    {VERCEL_ENV === 'production' && (
+      <Fragment>
+        <script is:inline async src={`https://www.googletagmanager.com/gtag/js?id=${TRACKING_ID}`}></script>
+        <script is:inline define:vars={{TRACKING_ID}}>
+          window.dataLayer = window.dataLayer || [];
+          function gtag() {
+            dataLayer.push(arguments);
+          }
+          gtag('js', new Date());
+          gtag('config', TRACKING_ID);
+        </script>
+      </Fragment>
+    )}
+  </head>
+  <body>
+    <div id="site">
+      <a class="skip-to-content" href="#content">Skip to main content</a>
+      <nav aria-label="Main" class="navbar navbar--fixed-top">
+        <div class="navbar__inner">
+          <div class="navbar__items">
+            <button aria-label="Toggle navigation bar" aria-expanded="false" class="navbar__toggle clean-btn" type="button" set:html={ICONS.menu} />
+            <a class="navbar__brand" href="/">
+              <div class="navbar__logo">
+                <img src="/img/logo.svg" alt="Lexical" class="only-light" height="12" />
+                <img src="/img/logo-dark.svg" alt="Lexical" class="only-dark" height="12" />
+              </div>
+            </a>
+            {links.map(({current, href, label}) => (
+              <a class:list={['navbar__item navbar__link', {'navbar__link--active': current}]} aria-current={current ? 'page' : undefined} {href} {...newTab(href)}>{label}</a>
+            ))}
+          </div>
+          <div class="navbar__items navbar__items--right">
+            <a href={REPO_URL} {...newTab(REPO_URL)} class="navbar__item navbar__link icon-link icon-link-mask icon-link-github" aria-label="GitHub"></a>
+            <a href={DISCORD_URL} {...newTab(DISCORD_URL)} class="navbar__item navbar__link icon-link icon-link-mask icon-link-discord" aria-label="Discord"></a>
+            <div class="color-mode-toggle"><button class="clean-btn" type="button" aria-label="Switch between dark and light mode" set:html={ICONS.sun + ICONS.moon} /></div>
+            <div class="navbar-search">
+              <div class="navbar__search" role="search">
+                <Fragment set:html={ICONS.search} />
+                <input type="search" placeholder="Search" aria-label="Search" class="navbar__search-input" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" />
+                <div class="search-results" id="search-results" role="listbox" aria-label="Search results" hidden></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div role="presentation" class="navbar-sidebar__backdrop"></div>
+        <div class="navbar-sidebar" inert>
+          <div class="navbar-sidebar__brand">
+            <a class="navbar__brand" href="/">
+              <div class="navbar__logo">
+                <img src="/img/logo.svg" alt="Lexical" class="only-light" height="12" loading="lazy" />
+                <img src="/img/logo-dark.svg" alt="Lexical" class="only-dark" height="12" loading="lazy" />
+              </div>
+            </a>
+            <div class="color-mode-toggle margin-right--md"><button class="clean-btn" type="button" aria-label="Switch between dark and light mode" set:html={ICONS.sun + ICONS.moon} /></div>
+            <button type="button" aria-label="Close navigation bar" class="clean-btn navbar-sidebar__close" set:html={ICONS.close} />
+          </div>
+          <div class="navbar-sidebar__items">
+            <div class="navbar-sidebar__item menu">
+              <ul class="menu__list">
+                {[...links, {current: false, href: REPO_URL, label: 'GitHub'}, {current: false, href: DISCORD_URL, label: 'Discord'}].map(({current, href, label}) => (
+                  <li class="menu__list-item">
+                    {label === 'GitHub' || label === 'Discord' ? (
+                      <a class={`menu__link icon-link icon-link-mask icon-link-${label.toLowerCase()}`} aria-label={label} {href} {...newTab(href)}></a>
+                    ) : (
+                      <a class:list={['menu__link', {'menu__link--active': current}]} aria-current={current ? 'page' : undefined} {href} {...newTab(href)}>{label}</a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div class="navbar-sidebar__item menu" data-page-menu></div>
+          </div>
+        </div>
+      </nav>
+      <div class="main-wrapper"><slot /></div>
+      <footer class="w-full bg-[#E4E4E7] text-sm text-[#4B5563] dark:bg-[#27272A] dark:text-[#A1A1AA]">
+        <div class="flex flex-col items-center gap-2 px-6 py-10">
+          <div class="pt-6 text-center text-sm">Copyright © Meta Platforms, Inc. Built with Astro.</div>
+          <div class="space-x-4">
+            <a href="https://opensource.fb.com/legal/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a><a href="https://opensource.fb.com/legal/terms/" target="_blank" rel="noopener noreferrer">Terms of Use</a>
+          </div>
+        </div>
+      </footer>
+    </div>
+    <script>
+      import '../scripts/site';
+    </script>
+  </body>
+</html>

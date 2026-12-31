@@ -1,0 +1,58 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import type {ApiModule} from '../../lib/api-types';
+
+import Doc from '../../layouts/Doc.astro';
+import {apiNav, inline} from '../../lib/api';
+
+const {module} = Astro.props as {module: ApiModule};
+---
+
+<Doc
+  title={module.name}
+  description={`API reference of ${module.name}: ${module.groups.map(group => group.title).join(', ')}.`}
+  nav={apiNav(module)}
+  url={module.url}
+  markdown={`/llms${module.url}.md`}
+  section="API module"
+>
+  <Fragment set:html={module.doc} />
+  {module.groups.map(group => (<>
+    <h2 id={group.id}>{group.title}</h2>
+    <Fragment set:html={group.doc} />
+    <dl class="exports">
+      {group.items.map(item => (
+        <div>
+          <dt><a href={item.url}><code>{item.name}</code></a></dt>
+          <dd set:html={inline(item.summary)} />
+        </div>
+      ))}
+    </dl>
+  </>))}
+  <div data-old-anchors={module.slug} hidden></div>
+</Doc>
+
+<script>
+  // The old site had one page per module, with an anchor for everything in it. When a link's
+  // anchor isn't on this page, look up where it went.
+  const slug = document.querySelector<HTMLElement>('[data-old-anchors]')?.dataset.oldAnchors;
+  const redirect = async () => {
+    const id = decodeURIComponent(location.hash.slice(1));
+    if (!id || document.getElementById(id)) return;
+    const response = await fetch(`/old-anchors/${slug}.json`);
+    if (!response.ok) return;
+    const anchors: Record<string, string> = await response.json();
+    // A number that no longer exists: the first of that name is close.
+    const known = [id, id.replace(/[-_]\d+$/, '')].find(name => Object.hasOwn(anchors, name));
+    if (known !== undefined) location.replace(anchors[known]);
+  };
+  redirect();
+  window.addEventListener('hashchange', redirect);
+</script>

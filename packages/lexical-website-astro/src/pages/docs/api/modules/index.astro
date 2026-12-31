@@ -1,0 +1,28 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import Doc from '../../../../layouts/Doc.astro';
+import {apiNav, modules} from '../../../../lib/api';
+
+const sorted = modules.toSorted((a, b) => (a.name < b.name ? -1 : 1));
+---
+
+<Doc
+  title="@lexical/monorepo"
+  description="Every module of Lexical, with its exports."
+  nav={apiNav()}
+  url="/docs/api/modules"
+  markdown="/llms/docs/api/modules.md"
+  pager
+>
+  <h2 id="modules">Modules</h2>
+  <ul>
+    {sorted.map(({name, url}) => <li><a href={url}>{name}</a></li>)}
+  </ul>
+</Doc>

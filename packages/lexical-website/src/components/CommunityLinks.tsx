@@ -51,7 +51,7 @@ const links: CommunityLinkData[] = [
         discuss upcoming features and plans together.
       </Translate>
     ),
-    image: <ImageSwitcher light={DiscordLogoSvg} dark={DiscordLogoSvg} />,
+    image: <DiscordLogoSvg />,
     title: (
       <Translate
         id="pages.community.links.discord.title"
