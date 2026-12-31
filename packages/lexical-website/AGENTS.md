@@ -12,8 +12,8 @@ repository root. Use `pnpm run start:website` for a local preview on port
 - For code from a runnable example, edit its source and import a named
   [example region](plugins/example-source/README.md) into MDX. Don't paste
   a second copy. A short alternative snippet can stay in MDX. Run and
-  type-check changed examples in their own project; the website's type
-  check doesn't compile fenced Markdown.
+  type-check changed examples in their own project. For a TypeScript or
+  JavaScript fence, run `pnpm run check-doc-examples`.
 - For changes to Markdown export or example rendering, check the generated
   text as well as the page. Don't commit generated site output.
 
