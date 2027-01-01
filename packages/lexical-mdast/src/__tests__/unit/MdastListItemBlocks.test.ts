@@ -372,6 +372,32 @@ describe('mdast shortcuts in list items that hold blocks', () => {
     });
   }
 
+  it('"[ ] " on a plain item of a mixed list marks only that item', () => {
+    using editor = build(true);
+    importMarkdown(editor, '- plain\n- [x] done');
+    editor.update(
+      () => {
+        const list = $getRoot().getFirstChild();
+        if ($isListNode(list)) {
+          const item = list.getChildAtIndex(0);
+          if ($isListItemNode(item)) {
+            item.selectStart();
+          }
+        }
+      },
+      {discrete: true},
+    );
+    type(editor, '[ ] ');
+    editor.read(() => {
+      expect($convertToMarkdownString()).toBe('- [ ] plain\n- [x] done');
+      const list = $getRoot().getFirstChild();
+      if (!$isListNode(list)) {
+        throw new Error('expected a list');
+      }
+      expect(list.getListType()).toBe('bullet');
+    });
+  });
+
   it('"# " typed in a paragraph of an item after its head makes a heading there', () => {
     using editor = build(true);
     editor.update(
