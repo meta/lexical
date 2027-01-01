@@ -9,15 +9,16 @@
 import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
 import {$isDecoratorBlockNode} from '@lexical/react/LexicalDecoratorBlockNode';
 import {useLexicalNodeSelection} from '@lexical/react/useLexicalNodeSelection';
-import {$getNearestBlockElementAncestorOrThrow} from '@lexical/utils';
 import {
-  $getNodeByKey,
+  $findMatchingParent,
   $getSelection,
+  $isElementNode,
   $isNodeSelection,
   $isRangeSelection,
   CLICK_COMMAND,
   COMMAND_PRIORITY_LOW,
   type ElementFormatType,
+  type ElementNode,
   FORMAT_ELEMENT_COMMAND,
   getComposedEventTarget,
   mergeRegister,
@@ -66,10 +67,10 @@ export function BlockWithAlignableContents({
             const selection = $getSelection();
 
             if ($isNodeSelection(selection)) {
-              const node = $getNodeByKey(nodeKey);
-
-              if ($isDecoratorBlockNode(node)) {
-                node.setFormat(formatType);
+              for (const node of selection.getNodes()) {
+                if ($isDecoratorBlockNode(node)) {
+                  node.setFormat(formatType);
+                }
               }
             } else if ($isRangeSelection(selection)) {
               const nodes = selection.getNodes();
@@ -78,8 +79,15 @@ export function BlockWithAlignableContents({
                 if ($isDecoratorBlockNode(node)) {
                   node.setFormat(formatType);
                 } else {
-                  const element = $getNearestBlockElementAncestorOrThrow(node);
-                  element.setFormat(formatType);
+                  // A top-level horizontal rule has no block element to align.
+                  const element = $findMatchingParent(
+                    node,
+                    (parent): parent is ElementNode =>
+                      $isElementNode(parent) && !parent.isInline(),
+                  );
+                  if (element !== null) {
+                    element.setFormat(formatType);
+                  }
                 }
               }
             }
@@ -109,7 +117,7 @@ export function BlockWithAlignableContents({
         COMMAND_PRIORITY_LOW,
       ),
     );
-  }, [clearSelection, editor, isSelected, nodeKey, setSelected]);
+  }, [clearSelection, editor, isSelected, setSelected]);
 
   return (
     <div
