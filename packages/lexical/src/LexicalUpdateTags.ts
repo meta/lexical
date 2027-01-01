@@ -12,7 +12,8 @@
  */
 
 /**
- * Indicates that the update is related to history operations (undo/redo)
+ * Marks a history update (undo/redo). On its own this tag does not change
+ * how the reconciler derives a block's textFormat and textStyle.
  */
 export const HISTORIC_TAG = 'historic';
 
@@ -37,7 +38,8 @@ export const PASTE_TAG = 'paste';
 export const CUT_TAG = 'cut';
 
 /**
- * Indicates that the update is related to collaborative editing
+ * Marks a collaborative update. The reconciler preserves the block textFormat
+ * and textStyle supplied by the update even when the first text node differs.
  */
 export const COLLABORATION_TAG = 'collaboration';
 

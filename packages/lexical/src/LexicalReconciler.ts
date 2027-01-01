@@ -48,6 +48,7 @@ import {
 } from './LexicalConstants';
 import {cloneMap} from './LexicalGenMap';
 import {$isSlotChild, $isSlotHost, EMPTY_SLOTS} from './LexicalSlot';
+import {COLLABORATION_TAG} from './LexicalUpdateTags';
 import {
   $createChildrenArray,
   $getDocument,
@@ -63,6 +64,10 @@ import {
 } from './LexicalUtils';
 
 const __DEV__ = process.env.NODE_ENV !== 'production';
+
+// Private tag shared with SyncEditorStates. HISTORIC_TAG alone also marks
+// ordinary undo/redo, which must still derive these fields from the text.
+const PRESERVE_BLOCK_TEXT_FIELDS_TAG = 'lexical-preserve-block-text-fields';
 
 type IntentionallyMarkedAsDirtyElement = boolean;
 
@@ -362,6 +367,7 @@ let activeEditor: LexicalEditor;
 let activeEditorNodes: RegisteredNodes;
 let treatAllNodesAsDirty = false;
 let activeEditorStateReadOnly = false;
+let preserveBlockTextFields = false;
 let activeMutationListeners: MutationListeners;
 let activeDirtyElements: Map<NodeKey, IntentionallyMarkedAsDirtyElement>;
 let activeDirtyLeaves: Set<NodeKey>;
@@ -1119,21 +1125,30 @@ function $reconcileElementTerminatingLineBreak(
   slot.setManagedLineBreak(nextLineBreak);
 }
 
+/**
+ * A remote change or collaborative undo/redo supplies the block's values.
+ * Copying from the first text node would leave this editor with a change
+ * the binding doesn't write back (#9568). Inline elements still copy because
+ * `@lexical/y` doesn't store their values while they hold text (D82).
+ */
 function reconcileTextFormat(element: ElementNode): void {
   if (
     subTreeTextFormat != null &&
     subTreeTextFormat !== element.__textFormat &&
-    !activeEditorStateReadOnly
+    !activeEditorStateReadOnly &&
+    (!preserveBlockTextFields || element.isInline())
   ) {
     element.setTextFormat(subTreeTextFormat);
   }
 }
 
+/** Copies the first text's style onto `element`, as reconcileTextFormat. */
 function reconcileTextStyle(element: ElementNode): void {
   if (
     subTreeTextStyle != null &&
     subTreeTextStyle !== element.__textStyle &&
-    !activeEditorStateReadOnly
+    !activeEditorStateReadOnly &&
+    (!preserveBlockTextFields || element.isInline())
   ) {
     element.setTextStyle(subTreeTextStyle);
   }
@@ -2484,6 +2499,9 @@ export function $reconcileRoot(
   activePrevEditorState = prevEditorState;
   activeNextNodeMap = nextEditorState._nodeMap;
   activeEditorStateReadOnly = nextEditorState._readOnly;
+  preserveBlockTextFields =
+    editor._updateTags.has(COLLABORATION_TAG) ||
+    editor._updateTags.has(PRESERVE_BLOCK_TEXT_FIELDS_TAG);
   activePrevKeyToDOMMap = cloneMap(editor._keyToDOMMap);
   activeDirtyChildrenByParent = $buildDirtyChildrenByParent();
   activeMovedSlotContainers = new Map();

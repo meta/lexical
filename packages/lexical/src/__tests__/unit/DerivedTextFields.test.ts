@@ -7,17 +7,27 @@
  */
 
 import {buildEditorFromExtensions} from '@lexical/extension';
+import {createEmptyHistoryState, registerHistory} from '@lexical/history';
+import {$createLinkNode, $isLinkNode, LinkNode} from '@lexical/link';
 import {RichTextExtension} from '@lexical/rich-text';
 import {
+  $createParagraphNode,
+  $createTextNode,
   $fullReconcile,
   $getRoot,
   $isElementNode,
   $isTextNode,
+  COLLABORATION_TAG,
   defineExtension,
+  HISTORIC_TAG,
+  HISTORY_PUSH_TAG,
   type LexicalEditor,
+  REDO_COMMAND,
   type SerializedEditorState,
+  UNDO_COMMAND,
 } from 'lexical';
-import {afterEach, describe, expect, test, vi} from 'vitest';
+import {$assertNodeType} from 'lexical/src/__tests__/utils';
+import {afterEach, describe, expect, onTestFinished, test, vi} from 'vitest';
 
 // A paragraph whose stored textFormat (0) is not the format of its first
 // text (bold), as a client that never rendered it writes it, and a second
@@ -74,11 +84,16 @@ const STATE = {
   },
 } as unknown as SerializedEditorState;
 
+function $firstParagraph() {
+  return $assertNodeType($getRoot().getFirstChild(), $isElementNode);
+}
+
+function $firstText() {
+  return $assertNodeType($getRoot().getFirstDescendant(), $isTextNode);
+}
+
 function $firstParagraphTextFields(): [number, string] {
-  const paragraph = $getRoot().getFirstChild();
-  if (!$isElementNode(paragraph)) {
-    throw new Error('expected a paragraph');
-  }
+  const paragraph = $firstParagraph();
   return [paragraph.getTextFormat(), paragraph.getTextStyle()];
 }
 
@@ -98,11 +113,13 @@ describe('derived textFormat and textStyle of an element', () => {
         $initialEditorState: null,
         dependencies: [RichTextExtension],
         name: 'derived-text-fields',
+        nodes: () => [LinkNode],
         onError: e => {
           throw e;
         },
       }),
     );
+    onTestFinished(() => editor.dispose());
     root = document.createElement('div');
     root.contentEditable = 'true';
     document.body.appendChild(root);
@@ -110,6 +127,90 @@ describe('derived textFormat and textStyle of an element', () => {
     editor.setRootElement(root);
     return editor;
   }
+
+  test.each([
+    {paragraph: [0, ''], tag: COLLABORATION_TAG},
+    {paragraph: [2, 'color: blue'], tag: HISTORIC_TAG},
+  ])(
+    '$tag updates the link fields but only collaboration preserves the paragraph fields',
+    ({paragraph, tag}) => {
+      const editor = setup();
+      editor.update(
+        () => {
+          const link = $createLinkNode('https://lexical.dev');
+          $firstParagraph()
+            .clear()
+            .append(link.append($createTextNode('link')));
+        },
+        {discrete: true},
+      );
+      editor.update(
+        () => {
+          $firstText().setFormat('italic').setStyle('color: blue');
+        },
+        {discrete: true, tag},
+      );
+      expect(editor.read($firstParagraphTextFields)).toEqual(paragraph);
+      const linkFields = editor.read('latest', () => {
+        const link = $assertNodeType(
+          $firstParagraph().getFirstChild(),
+          $isLinkNode,
+        );
+        return [link.getTextFormat(), link.getTextStyle()];
+      });
+      expect(linkFields).toEqual([2, 'color: blue']);
+
+      editor.update(() => $firstText().setTextContent('edited'), {
+        discrete: true,
+      });
+      expect(editor.read($firstParagraphTextFields)).toEqual([
+        2,
+        'color: blue',
+      ]);
+    },
+  );
+
+  test('emptying a paragraph after a remote edit keeps its earlier fields', () => {
+    const editor = setup();
+    editor.update(() => $firstText().setTextContent('edited'), {
+      discrete: true,
+    });
+    expect(editor.read($firstParagraphTextFields)).toEqual([1, 'color: red']);
+    editor.update(
+      () => {
+        $firstText().setFormat(0).setStyle('');
+      },
+      {discrete: true, tag: COLLABORATION_TAG},
+    );
+    editor.update(() => $firstParagraph().clear(), {discrete: true});
+    expect(editor.read($firstParagraphTextFields)).toEqual([1, 'color: red']);
+  });
+
+  test('plain editor undo and redo derive the fields from the restored text', () => {
+    const editor = setup();
+    onTestFinished(registerHistory(editor, createEmptyHistoryState(), 0));
+    editor.update(
+      () => {
+        const text = $createTextNode('bold')
+          .setFormat('bold')
+          .setStyle('color: red');
+        $getRoot().clear().append($createParagraphNode().append(text));
+      },
+      {discrete: true},
+    );
+    expect(editor.read($firstParagraphTextFields)).toEqual([0, '']);
+    editor.update(
+      () => {
+        $firstText().setFormat('italic').setStyle('color: blue');
+      },
+      {discrete: true, tag: HISTORY_PUSH_TAG},
+    );
+    expect(editor.read($firstParagraphTextFields)).toEqual([2, 'color: blue']);
+    editor.dispatchCommand(UNDO_COMMAND, undefined);
+    expect(editor.read($firstParagraphTextFields)).toEqual([1, 'color: red']);
+    editor.dispatchCommand(REDO_COMMAND, undefined);
+    expect(editor.read($firstParagraphTextFields)).toEqual([2, 'color: blue']);
+  });
 
   test('a full reconcile changes no element that the update did not change', () => {
     const editor = setup();

@@ -65,6 +65,11 @@ import {
   syncWithTransaction,
 } from './Utils';
 
+// Private tag shared with LexicalReconciler. UndoManager restores the block
+// fields from Yjs, but COLLABORATION_TAG would make a local undo look like
+// a peer's edit to DOM selection handling and update listeners.
+const PRESERVE_BLOCK_TEXT_FIELDS_TAG = 'lexical-preserve-block-text-fields';
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function $syncStateEvent(binding: Binding, event: YMapEvent<any>): boolean {
   const {target} = event;
@@ -286,7 +291,9 @@ export function syncYjsChangesToLexical(
         }
       },
       skipTransforms: true,
-      tag: isFromUndoManger ? HISTORIC_TAG : COLLABORATION_TAG,
+      tag: isFromUndoManger
+        ? [HISTORIC_TAG, PRESERVE_BLOCK_TEXT_FIELDS_TAG]
+        : COLLABORATION_TAG,
     },
   );
 
@@ -633,7 +640,9 @@ export function syncYjsChangesToLexicalV2__EXPERIMENTAL(
         }
       },
       skipTransforms: true,
-      tag: isFromUndoManger ? HISTORIC_TAG : COLLABORATION_TAG,
+      tag: isFromUndoManger
+        ? [HISTORIC_TAG, PRESERVE_BLOCK_TEXT_FIELDS_TAG]
+        : COLLABORATION_TAG,
     },
   );
 }
