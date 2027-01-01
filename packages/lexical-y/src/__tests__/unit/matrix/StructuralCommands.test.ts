@@ -311,8 +311,7 @@ function $all(keep: (n: LexicalNode) => boolean): LexicalNode[] {
 
 const $text = (s: string) =>
   $all(n => $isTextNode(n) && n.getTextContent().includes(s))[0] as
-    | TextNode
-    | undefined;
+    TextNode | undefined;
 
 const $caret = (s: string, offset: number) => $text(s)!.select(offset, offset);
 
@@ -432,31 +431,29 @@ function $inside(
 }
 
 const CMDS: Cmd[] = [
-  ...(['bullet', 'number', 'check'] as const).map(
-    (type: ListType): Cmd => ({
-      $check: (ctx, before) => {
-        const lists = $all(n => $isListNode(n) && n.getListType() === type);
-        if (lists.length === 0) {
-          return 'no list';
-        }
-        const list = lists.find(l => l.getTextContent().includes('abc'));
-        const def = $text('def')?.getParent();
-        return $inside(ctx, before, list) === 'in place' &&
-          !list!.getTextContent().includes('def') &&
-          $isParagraphNode(def) &&
-          def.getParent() === $container(ctx)
-          ? 'in place'
-          : 'not in place';
-      },
-      inner: $paras,
-      kind: 'list',
-      name: `$insertList('${type}')`,
-      run: () => {
-        $caret('abc', 1);
-        $insertList(type);
-      },
-    }),
-  ),
+  ...(['bullet', 'number', 'check'] as const).map((type: ListType): Cmd => ({
+    $check: (ctx, before) => {
+      const lists = $all(n => $isListNode(n) && n.getListType() === type);
+      if (lists.length === 0) {
+        return 'no list';
+      }
+      const list = lists.find(l => l.getTextContent().includes('abc'));
+      const def = $text('def')?.getParent();
+      return $inside(ctx, before, list) === 'in place' &&
+        !list!.getTextContent().includes('def') &&
+        $isParagraphNode(def) &&
+        def.getParent() === $container(ctx)
+        ? 'in place'
+        : 'not in place';
+    },
+    inner: $paras,
+    kind: 'list',
+    name: `$insertList('${type}')`,
+    run: () => {
+      $caret('abc', 1);
+      $insertList(type);
+    },
+  })),
   {
     $check: (ctx, before) => {
       const list = $all($isListNode)[0] as ElementNode | undefined;
@@ -540,36 +537,32 @@ const CMDS: Cmd[] = [
       ['- ', (n: LexicalNode) => $isListNode(n)],
       ['> ', (n: LexicalNode) => $isQuoteNode(n)],
     ] as const
-  ).map(
-    ([shortcut, is]): Cmd => ({
-      $check: (ctx, before) =>
-        $inside(
-          ctx,
-          before,
-          $all(n => is(n) && n.getTextContent().includes('abc'))[0],
-        ),
-      inner: $paras,
-      kind: 'structural',
-      name: `markdown "${shortcut}"`,
-      run: () => $caret('abc', 0),
-      type: shortcut,
-    }),
-  ),
+  ).map(([shortcut, is]): Cmd => ({
+    $check: (ctx, before) =>
+      $inside(
+        ctx,
+        before,
+        $all(n => is(n) && n.getTextContent().includes('abc'))[0],
+      ),
+    inner: $paras,
+    kind: 'structural',
+    name: `markdown "${shortcut}"`,
+    run: () => $caret('abc', 0),
+    type: shortcut,
+  })),
   ...(
     [
       ['--- ', (n: LexicalNode) => $isHorizontalRuleNode(n)],
       ['``` ', (n: LexicalNode) => $isCodeNode(n)],
     ] as const
-  ).map(
-    ([shortcut, is]): Cmd => ({
-      $check: (ctx, before) => $inside(ctx, before, $all(is)[0]),
-      inner: $emptyFirst,
-      kind: 'structural',
-      name: `markdown "${shortcut.trim()}"`,
-      run: () => $selectEmpty(),
-      type: shortcut,
-    }),
-  ),
+  ).map(([shortcut, is]): Cmd => ({
+    $check: (ctx, before) => $inside(ctx, before, $all(is)[0]),
+    inner: $emptyFirst,
+    kind: 'structural',
+    name: `markdown "${shortcut.trim()}"`,
+    run: () => $selectEmpty(),
+    type: shortcut,
+  })),
   {
     $check: ctx =>
       $edge(ctx, ['before', 'abc', 'def', 'after'], 'beforeabc', 'abc'),
@@ -775,18 +768,15 @@ type BlockCmd = {
 };
 
 const BLOCK_CMDS: BlockCmd[] = [
-  ...(['bullet', 'number', 'check'] as const).map(
-    (type): BlockCmd => ({
-      made: n =>
-        $isListItemNode(n) &&
-        $isListNode(n.getParent()) &&
-        (
-          n.getParent() as ElementNode & {getListType(): string}
-        ).getListType() === type,
-      name: `$insertList('${type}')`,
-      run: () => $insertList(type),
-    }),
-  ),
+  ...(['bullet', 'number', 'check'] as const).map((type): BlockCmd => ({
+    made: n =>
+      $isListItemNode(n) &&
+      $isListNode(n.getParent()) &&
+      (n.getParent() as ElementNode & {getListType(): string}).getListType() ===
+        type,
+    name: `$insertList('${type}')`,
+    run: () => $insertList(type),
+  })),
   {
     made: n => $isQuoteNode(n),
     name: '$wrapNodes in a quote',
@@ -803,14 +793,12 @@ const BLOCK_CMDS: BlockCmd[] = [
       ['- ', (n: LexicalNode) => $isListItemNode(n)],
       ['> ', (n: LexicalNode) => $isQuoteNode(n)],
     ] as const
-  ).map(
-    ([typed, made]): BlockCmd => ({
-      made,
-      name: `markdown "${typed}"`,
-      run: () => $caret('abc', 0),
-      type: typed,
-    }),
-  ),
+  ).map(([typed, made]): BlockCmd => ({
+    made,
+    name: `markdown "${typed}"`,
+    run: () => $caret('abc', 0),
+    type: typed,
+  })),
 ];
 
 /** The inline content of a block: its text and its inline node types. */

@@ -2,7 +2,7 @@
   "name": "@lexical/devtools",
   "description": "Lexical DevTools browser extension",
   "private": true,
-  "version": "0.53.0",
+  "version": "0.54.0",
   "type": "module",
   "scripts": {
     "dev": "wxt",
@@ -43,7 +43,7 @@
     "@vitejs/plugin-react": "^6.1.1",
     "lexical": "workspace:*",
     "typescript": "^6.0.3",
-    "vite": "^8.3.3",
+    "vite": "^8.3.8",
     "wxt": "^0.21.4"
   },
   "sideEffects": false

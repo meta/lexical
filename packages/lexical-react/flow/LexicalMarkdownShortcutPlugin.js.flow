@@ -9,8 +9,10 @@
 
 import type {Transformer} from '@lexical/markdown';
 
-declare export var DEFAULT_TRANSFORMERS: Transformer[];
+declare export const DEFAULT_TRANSFORMERS: Transformer[];
 
-declare export function MarkdownShortcutPlugin(v: {
-  transformers?: Transformer[],
-}): React.Node;
+declare export function MarkdownShortcutPlugin(
+  props: Readonly<{
+    transformers?: Transformer[],
+  }>,
+): null;

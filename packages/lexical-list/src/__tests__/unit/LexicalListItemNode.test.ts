@@ -1247,7 +1247,7 @@ describe('LexicalListItemNode tests', () => {
         const {editor} = testEnv;
 
         await editor.update(() => {
-          listItemNode3.insertNewAfter($createRangeSelection());
+          listItemNode2.insertNewAfter($createRangeSelection());
         });
 
         expectHtmlToBeEqual(
@@ -1265,9 +1265,11 @@ describe('LexicalListItemNode tests', () => {
                   <span data-lexical-text="true">two</span>
                 </li>
                 <li>
+                  <br data-lexical-managed-linebreak="true" />
+                </li>
+                <li>
                   <span data-lexical-text="true">three</span>
                 </li>
-                <li><br data-lexical-managed-linebreak="true" /></li>
               </ul>
             </div>
           `,

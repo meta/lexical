@@ -7,15 +7,11 @@
  * @flow strict
  */
 
-import type {LexicalEditor} from 'lexical';
+import type {CanIndentPredicate} from '@lexical/extension';
 
-declare export function registerTabIndentation(
-  editor: LexicalEditor,
+export {registerTabIndentation} from '@lexical/extension';
+
+declare export function TabIndentationPlugin(props: {
   maxIndent?: number,
-): () => void;
-
-type Props = Readonly<{
-  maxIndent?: number,
-}>;
-
-declare export function TabIndentationPlugin(props: Props): null;
+  $canIndent?: CanIndentPredicate,
+}): null;

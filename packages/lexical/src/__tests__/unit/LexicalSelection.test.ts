@@ -24,7 +24,7 @@ import {
   type ListItemNode,
   type ListNode,
 } from '@lexical/list';
-import {$createQuoteNode, QuoteNode} from '@lexical/rich-text';
+import {$createQuoteNode, $isQuoteNode, QuoteNode} from '@lexical/rich-text';
 import {
   $caretRangeFromSelection,
   $comparePointCaretNext,
@@ -1417,6 +1417,360 @@ describe('Regression tests for #8075', () => {
       expect(shadow.getChildrenSize()).toBe(1);
       expect(shadow.getTextContent()).toBe('');
       expect(children[1].getTextContent()).toBe('next');
+    });
+  });
+});
+
+describe('Deleting an empty block next to a block of another type', () => {
+  // The empty block is removed by deleting from just outside it, so the
+  // selection used to collapse onto the parent between the two remaining
+  // blocks (an element point on the root). Typing there created a new
+  // paragraph instead of writing into the block that kept its type.
+  const emptyBlockTestExtension = defineExtension({
+    dependencies: [selectionTestExtension],
+    name: '@test/selection-empty-block',
+    nodes: [QuoteNode],
+  });
+
+  test.each([
+    {direction: 'forward', isBackward: false},
+    {direction: 'backward', isBackward: true},
+  ])(
+    '$direction delete leaves the caret in the neighbouring block',
+    ({isBackward}) => {
+      using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+      editor.update(
+        () => {
+          const empty = $createParagraphNode();
+          $getRoot()
+            .clear()
+            .append(
+              $createQuoteNode().append(
+                $createTextNode(isBackward ? 'quote' : 'other'),
+              ),
+              empty,
+              $createQuoteNode().append(
+                $createTextNode(isBackward ? 'other' : 'quote'),
+              ),
+            );
+          empty.selectStart();
+        },
+        {discrete: true},
+      );
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.deleteCharacter(isBackward);
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        expect(selection.isCollapsed()).toBe(true);
+        expect(selection.anchor.type).toBe('text');
+        expect(selection.anchor.getNode().getTextContent()).toBe('quote');
+        expect(selection.anchor.offset).toBe(isBackward ? 5 : 0);
+      });
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.insertText('x');
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        expect(
+          $getRoot()
+            .getChildren()
+            .map(child => `${child.getType()} ${child.getTextContent()}`),
+        ).toEqual(
+          isBackward
+            ? ['quote quotex', 'quote other']
+            : ['quote other', 'quote xquote'],
+        );
+      });
+    },
+  );
+
+  test.each([
+    {direction: 'forward', isBackward: false},
+    {direction: 'backward', isBackward: true},
+  ])(
+    '$direction delete keeps the caret outside a link at the neighbouring edge',
+    ({isBackward}) => {
+      using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+      let neighbourKey = '';
+      editor.update(
+        () => {
+          const empty = $createParagraphNode();
+          const link = $createLinkNode('https://example.com').append(
+            $createTextNode('link'),
+          );
+          const neighbour = isBackward
+            ? $createParagraphNode().append($createTextNode('one '), link)
+            : $createParagraphNode().append(link, $createTextNode(' two'));
+          neighbourKey = neighbour.getKey();
+          $getRoot()
+            .clear()
+            .append(
+              ...(isBackward
+                ? [neighbour, empty, $createParagraphNode()]
+                : [$createParagraphNode(), empty, neighbour]),
+            );
+          empty.selectStart();
+        },
+        {discrete: true},
+      );
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.deleteCharacter(isBackward);
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        // Beside the link: before it going forward, after it going back.
+        expect(selection.anchor.type).toBe('element');
+        expect(selection.anchor.key).toBe(neighbourKey);
+        expect(selection.anchor.offset).toBe(isBackward ? 2 : 0);
+      });
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.insertText('x');
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        const link = $getRoot()
+          .getAllTextNodes()
+          .map(node => node.getParent())
+          .find($isLinkNode);
+        assert(link !== undefined, 'Expected a LinkNode');
+        expect(link.getTextContent()).toBe('link');
+      });
+    },
+  );
+
+  test('forward delete in an empty list item leaves the caret in the next item', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createListItemNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $createListItemNode().append($createTextNode('one')),
+              empty,
+              $createListItemNode().append($createTextNode('two')),
+            ),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(false);
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const list = $assertNodeType($getRoot().getFirstChild(), $isListNode);
+      expect(
+        list
+          .getChildren()
+          .map(child => `${child.getType()} ${child.getTextContent()}`),
+      ).toEqual(['listitem one', 'listitem xtwo']);
+    });
+  });
+
+  test('forward delete moves the caret into a shadow root that opens the next block', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createParagraphNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createQuoteNode().append($createTextNode('other')),
+            empty,
+            $createQuoteNode().append(
+              $createTestShadowRootNode().append(
+                $createParagraphNode().append($createTextNode('inside')),
+              ),
+            ),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(false);
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const quote = $assertNodeType($getRoot().getLastChild(), $isQuoteNode);
+      expect(quote.getChildrenSize()).toBe(1);
+      const shadow = $assertNodeType(
+        quote.getFirstChild(),
+        $isTestShadowRootNode,
+      );
+      expect(shadow.getTextContent()).toBe('xinside');
+    });
+  });
+
+  test('backward delete moves the caret into a shadow root that closes the previous block', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createParagraphNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createQuoteNode().append(
+              $createTextNode('before'),
+              $createTestShadowRootNode().append(
+                $createParagraphNode().append($createTextNode('inside')),
+              ),
+            ),
+            empty,
+            $createQuoteNode().append($createTextNode('other')),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(true);
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const quote = $assertNodeType($getRoot().getFirstChild(), $isQuoteNode);
+      expect(quote.getChildrenSize()).toBe(2);
+      const shadow = $assertNodeType(
+        quote.getLastChild(),
+        $isTestShadowRootNode,
+      );
+      expect(shadow.getTextContent()).toBe('insidex');
+    });
+  });
+
+  test('forward delete takes the format and style of the next block', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createParagraphNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createQuoteNode().append($createTextNode('other')),
+            empty,
+            $createQuoteNode().append(
+              $createTextNode('quote')
+                .toggleFormat('bold')
+                .setStyle('color: red'),
+            ),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(false);
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'Expected RangeSelection');
+      expect(selection.format).toBe(IS_BOLD);
+      expect(selection.style).toBe('color: red');
+    });
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const children = $assertNodeType(
+        $getRoot().getLastChildOrThrow(),
+        $isQuoteNode,
+      ).getChildren();
+      expect(children).toHaveLength(1);
+      const text = $assertNodeType(children[0], $isTextNode);
+      expect(text.getTextContent()).toBe('xquote');
+      expect(text.getFormat()).toBe(IS_BOLD);
+      expect(text.getStyle()).toBe('color: red');
     });
   });
 });

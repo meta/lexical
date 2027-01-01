@@ -2332,8 +2332,10 @@ describe('MarkStateExtension', () => {
 
     test('an update tagged COLLABORATION_TAG editing the paragraph of a composition', () => {
       // Comparing with the paragraph from before the composition would take
-      // the "P" of the tagged update for composed text and change its ids, so
-      // the composed text is left in the node it was composed in
+      // the "P" of the tagged update for composed text and change its ids.
+      // The composed text is compared with that update instead, without
+      // what was composed by then: "P" keeps the ids it came with, and the
+      // composed text is text inserted at the end of the run
       const editor = createTestEditor();
       update(editor, () => $init());
       mark(editor, 8, 15, 'c1');
@@ -2343,7 +2345,20 @@ describe('MarkStateExtension', () => {
         marked.select(9, 9);
       });
       expect(tree(editor)).toBe(
-        'paragraph("Revenue " "grew 4%P日本"[c1] " in Q3.")',
+        'paragraph("Revenue " "grew 4%P"[c1] "日本 in Q3.")',
+      );
+      // When the composed text cannot be found next to the caret in the
+      // tagged update, it is left in the node it was composed in
+      const moved = createTestEditor();
+      update(moved, () => $init());
+      mark(moved, 8, 15, 'c1');
+      compose(moved, () => {
+        const marked = $paragraph().getChildAtIndex(1) as TextNode;
+        marked.setTextContent('grew 4%にP');
+        marked.select(9, 9);
+      });
+      expect(tree(moved)).toBe(
+        'paragraph("Revenue " "grew 4%日本P"[c1] " in Q3.")',
       );
       // An edit in another paragraph does not change how it is compared
       const other = createTestEditor();

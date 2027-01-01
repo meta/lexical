@@ -145,8 +145,7 @@ function $op(peer: Peer, rnd: () => number): void {
     }
   } else if (r < 0.56) {
     const item = pick($all().filter($isListItemNode)) as
-      | ListItemNode
-      | undefined;
+      ListItemNode | undefined;
     if (item) {
       item.setIndent(Math.floor(rnd() * 2));
     }

@@ -9,8 +9,10 @@
 
 import type {LexicalEditor, NodeKey} from 'lexical';
 
+import * as React from 'react';
+
 declare export function useLexicalSlotRef<T extends HTMLElement = HTMLElement>(
   editor: LexicalEditor,
   nodeKey: NodeKey,
   slotName: string,
-): {current: T | null};
+): React.RefCallback<T | null>;

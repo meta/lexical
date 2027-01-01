@@ -54,6 +54,14 @@ updates:
           - 'vitest-*'
           - '@vitest/*'
 
+      # `@lexical/y` works with one matching set of Yjs 14 and the packages
+      # built for it, so propose their updates in one PR. This only applies
+      # once they are final: `ignore` below skips their prereleases.
+      yjs-14:
+        patterns:
+          - '@y/*'
+          - 'lib0'
+
       dev-dependencies:
         dependency-type: 'development'
         patterns:
@@ -67,6 +75,23 @@ updates:
       # it until those tools support the 7.x API.
       - dependency-name: 'typescript'
         update-types: ['version-update:semver-major']
+      # Yjs 14 is a prerelease that we depend on deliberately, so `@lexical/y`
+      # pins an exact, matching set and moves it by hand (D13 and D14 in
+      # packages/lexical-y/DECISIONS.md). Dependabot can't do that: it also
+      # reads the older `1.0.0-0` as newer than `1.0.0-rc.37`, and proposes a
+      # downgrade. Skip only the prereleases of the versions we are waiting
+      # for, so that the final releases are still proposed. `.a` sorts before
+      # every prerelease. This skips a security fix that is only a prerelease
+      # too; GitHub still raises the alert. Remove these four entries when
+      # Yjs 14 is final.
+      - dependency-name: '@y/y'
+        versions: ['>= 14.0.0.a, < 14.0.0']
+      - dependency-name: '@y/websocket'
+        versions: ['>= 4.0.0.a, < 4.0.0']
+      - dependency-name: '@y/protocols'
+        versions: ['>= 1.0.6.a, < 1.0.6']
+      - dependency-name: 'lib0'
+        versions: ['>= 1.0.0.a, < 1.0.0']
 
     # Examples and integration test fixtures are standalone projects
     # (excluded from the pnpm workspace). Their lockfiles are not tracked

@@ -57,6 +57,7 @@ import {
   type Peer,
   setup,
 } from '../../utils/harness';
+import {BLOCK_ITEM_NODES} from '../../utils/listItemBlocks';
 import {prepareMarkState} from '../../utils/sizeOps';
 
 const IDS = [
@@ -1033,37 +1034,41 @@ describe('R-1: a peer deletes the end of the text node A composes in, after a li
 });
 
 describe('R-2: a peer centers the line A composes in, then a read regroups the lines around it', () => {
-  for (const ids of IDS) {
-    test(`the line shows the alignment when the composition ends, not before (ids ${ids})`, async () => {
-      const t = await setup(
-        () =>
-          $getRoot().append(
-            $createListNode('bullet').append(
-              ...['pre', 'composed', 'next'].map(s =>
-                $createListItemNode().append($createTextNode(s)),
+  for (const ids of IDS)
+    for (const blocks of [false, true]) {
+      test(`the line shows the alignment when the composition ends, not before (ids ${ids})${blocks ? ', items that hold blocks' : ''}`, async () => {
+        const t = await setup(
+          () =>
+            $getRoot().append(
+              $createListNode('bullet').append(
+                ...['pre', 'composed', 'next'].map(s =>
+                  blocks
+                    ? $createListItemNode().splice(0, 0, [$p(s)])
+                    : $createListItemNode().append($createTextNode(s)),
+                ),
               ),
             ),
-          ),
-        {ids},
-      );
-      const line = t.a.read(() => $block([0, 1]).getKey());
-      const key = compose(t.a, keyOf(t.a, [0, 1]), 8);
-      const format = () =>
-        t.a.read(() => ($getNodeByKey(line) as ElementNode).getFormatType());
-      t.b.update(() => $block([0, 1]).setFormat('center'));
-      await t.sync();
-      expect(format()).toBe('');
-      // Enter at the end of the item before: the read regroups the list.
-      t.b.update(() => $block([0, 0]).selectEnd().insertParagraph());
-      await t.sync();
-      expect(format()).toBe('');
-      step(t.a, key, 8, '', 'に');
-      endComposition(t.a);
-      await t.sync();
-      await expectConverged(t.peers);
-      expect(format()).toBe('center');
-    });
-  }
+          blocks ? {ids, nodes: BLOCK_ITEM_NODES} : {ids},
+        );
+        const line = t.a.read(() => $block([0, 1]).getKey());
+        // In an item that holds blocks, the text is in its head.
+        const key = compose(t.a, keyOf(t.a, blocks ? [0, 1, 0] : [0, 1]), 8);
+        const format = () =>
+          t.a.read(() => ($getNodeByKey(line) as ElementNode).getFormatType());
+        t.b.update(() => $block([0, 1]).setFormat('center'));
+        await t.sync();
+        expect(format()).toBe('');
+        // Enter at the end of the item before: the read regroups the list.
+        t.b.update(() => $block([0, 0]).selectEnd().insertParagraph());
+        await t.sync();
+        expect(format()).toBe('');
+        step(t.a, key, 8, '', 'に');
+        endComposition(t.a);
+        await t.sync();
+        await expectConverged(t.peers);
+        expect(format()).toBe('center');
+      });
+    }
 });
 
 describe('R-3: a peer realigns the line A composes in while a local edit of A waits to be written', () => {

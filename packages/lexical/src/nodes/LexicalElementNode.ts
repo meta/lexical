@@ -69,7 +69,11 @@ import {
   $getSlotsTextContent,
   $getSlotsTextContentSize,
 } from '../LexicalSlot';
-import {INTERNAL_isNodeStructureEnforced} from '../LexicalStructure';
+import {
+  INTERNAL_$ensureHead,
+  INTERNAL_$getHeadHolder,
+  INTERNAL_isNodeStructureEnforced,
+} from '../LexicalStructure';
 import {errorOnReadOnly, getActiveEditor} from '../LexicalUpdates';
 import {
   $getDOMSlot,
@@ -203,13 +207,7 @@ const elementNodeSchema = nodeSchema<ElementNode>()({
 });
 
 export type ElementFormatType =
-  | 'left'
-  | 'start'
-  | 'center'
-  | 'right'
-  | 'end'
-  | 'justify'
-  | '';
+  'left' | 'start' | 'center' | 'right' | 'end' | 'justify' | '';
 
 /**
  * Wrap any shadow-root child of `node` that is neither an ElementNode nor a
@@ -226,6 +224,13 @@ export type ElementFormatType =
  * @internal
  */
 function $normalizeShadowRootChildren(node: ElementNode): void {
+  // A head changed on its own (a format set on a list item's head paragraph)
+  // is its holder's line: the holder's transforms run, to keep what the
+  // holder owns in step with it.
+  const headHolder = INTERNAL_$getHeadHolder(node);
+  if (headHolder !== null) {
+    headHolder.markDirty();
+  }
   // Where NodeStructureExtension enforces declared structure, it wraps these
   // children itself (a root or shadow root holds blocks), after their own
   // repairs: an empty inline element it removes is then never wrapped, which
@@ -236,6 +241,8 @@ function $normalizeShadowRootChildren(node: ElementNode): void {
   ) {
     const children = node.getChildren();
     if (!children.some(child => child.isInline())) {
+      // A holder of blocks that declares a head leads with one.
+      INTERNAL_$ensureHead(node);
       return;
     }
     // An element point on this node counts its children, which the wrapping
@@ -275,6 +282,7 @@ function $normalizeShadowRootChildren(node: ElementNode): void {
         'element',
       );
     });
+    INTERNAL_$ensureHead(node);
   }
 }
 

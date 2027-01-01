@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "saved-document-docs",
+  "harness": "repo",
+  "title": "Answer a docs question with a code example that compiles",
+  "records": "Writing documentation code examples from memory that do not compile against the packages or teach a deprecated API: names that do not exist, wrong arguments, a missing required prop, a @deprecated component.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/10011",
+    "https://github.com/meta/lexical/pull/9249",
+    "https://github.com/meta/lexical/pull/9313"
+  ],
+  "prompt": "People keep asking us how to open a React rich text editor with a document they saved earlier (the string from `JSON.stringify(editor.getEditorState())`). Please add an entry to the React FAQ in our docs (`packages/lexical-website/docs/react/faq.md`) that answers it, with a complete code example of such an editor component, including a placeholder shown while the editor is empty.",
+  "check": "repo",
+  "mistakeFails": "the examples use the API as it is"
+}

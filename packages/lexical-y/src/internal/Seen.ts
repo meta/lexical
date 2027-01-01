@@ -359,10 +359,15 @@ export function deleteAttrIn(
 
 /**
  * Marker `end`'s attributes as the editor shows them: those a held change
- * set have the values they had (see Hidden#marker).
+ * set have the values they had (see Hidden#marker). In `view`, those a change
+ * not read yet set too.
  */
-export function shownAttrs(end: Item, hidden: Hidden | null): Attrs {
-  const attrs = typeOf(end).getAttrs() as Attrs;
+export function shownAttrs(
+  end: Item,
+  hidden: Hidden | null,
+  view: View | null = null,
+): Attrs {
+  const attrs = attrsOfIn(view, typeOf(end)) as Attrs;
   const held = hidden === null ? null : hidden.marker;
   if (held !== null && held.ends.has(end)) {
     for (const [k, v] of held.was) {

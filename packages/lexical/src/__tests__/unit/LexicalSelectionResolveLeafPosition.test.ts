@@ -279,9 +279,10 @@ describe('Selection resolution for leaf nodes (resolveLeafPosition)', () => {
       // The <br> ends the first line at x 400, just past the view. The
       // wrapper's rect also covers the start of the next line, 1000px left of
       // the view, as it does when the wrapper draws that line's number there.
-      vi.spyOn(br, 'getBoundingClientRect').mockReturnValue(
-        new DOMRect(400, 10, 0, 20),
-      );
+      const brRect = new DOMRect(400, 10, 0, 20);
+      // jsdom has no layout, so every element reports no client rects.
+      vi.spyOn(br, 'getClientRects').mockReturnValue([brRect] as never);
+      vi.spyOn(br, 'getBoundingClientRect').mockReturnValue(brRect);
       vi.spyOn(wrapDOM, 'getBoundingClientRect').mockReturnValue(
         new DOMRect(-1000, 10, 1400, 40),
       );

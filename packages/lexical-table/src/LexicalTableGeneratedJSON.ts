@@ -72,13 +72,7 @@ export function afterCloneTableNode(
 export const GENERATED_TABLE: GeneratedJSONFactory = fields => {
   const TABLE_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const TABLE_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -86,13 +80,7 @@ export const GENERATED_TABLE: GeneratedJSONFactory = fields => {
   };
 
   const TABLE_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from TableNode's serialization schema. Do not edit by hand. */
   function exportTableNode(node: TableNode): {[key: string]: unknown} {
@@ -231,13 +219,7 @@ export function afterCloneTableRowNode(
 export const GENERATED_TABLEROW: GeneratedJSONFactory = fields => {
   const TABLEROW_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const TABLEROW_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -245,13 +227,7 @@ export const GENERATED_TABLEROW: GeneratedJSONFactory = fields => {
   };
 
   const TABLEROW_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from TableRowNode's serialization schema. Do not edit by hand. */
   function exportTableRowNode(node: TableRowNode): {[key: string]: unknown} {
@@ -372,13 +348,7 @@ export function afterCloneTableCellNode(
 export const GENERATED_TABLECELL: GeneratedJSONFactory = fields => {
   const TABLECELL_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const TABLECELL_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -386,13 +356,7 @@ export const GENERATED_TABLECELL: GeneratedJSONFactory = fields => {
   };
 
   const TABLECELL_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from TableCellNode's serialization schema. Do not edit by hand. */
   function exportTableCellNode(node: TableCellNode): {[key: string]: unknown} {

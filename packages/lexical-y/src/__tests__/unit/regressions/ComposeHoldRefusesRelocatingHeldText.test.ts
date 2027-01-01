@@ -47,11 +47,13 @@ import {
   $setCompositionKey,
   $setSelection,
   ElementNode,
+  type LexicalNode,
   type TextNode,
 } from 'lexical';
 import {expect, onTestFinished, test} from 'vitest';
 
 import {freshReader, NODES, setup} from '../../utils/harness';
+import {BLOCK_ITEM_NODES} from '../../utils/listItemBlocks';
 
 /** One warning: the refusal of an edit for what a composition holds back. */
 function expectHeldRefusal(warnings: string[]): void {
@@ -94,24 +96,28 @@ async function run(
   gc: boolean,
   ids: number[],
   also: 'append' | 'italic' | null = null,
+  blocks = false,
 ) {
+  // An item: its content inline, or (items that hold blocks) in its head.
+  const $item = (...content: LexicalNode[]) =>
+    blocks
+      ? $createListItemNode().splice(0, 0, [
+          $createParagraphNode().append(...content),
+        ])
+      : $createListItemNode().append(...content);
   const t = await setup(
     () => {
       const text = $createTextNode('abc').setFormat(bold ? 1 : 0);
       $getRoot().append(
         $createListNode('number').append(
-          $createListItemNode().append(
-            shape === 'box' ? $create(Box).append(text) : text,
-          ),
-          $createListItemNode().append($createTextNode('tail')),
+          $item(shape === 'box' ? $create(Box).append(text) : text),
+          $item($createTextNode('tail')),
         ),
         $createParagraphNode().append($createTextNode('separator')),
-        $createListNode('number', 7).append(
-          $createListItemNode().append($createTextNode('other')),
-        ),
+        $createListNode('number', 7).append($item($createTextNode('other'))),
       );
     },
-    {gc, ids, nodes: [...NODES, Box]},
+    {gc, ids, nodes: [...(blocks ? BLOCK_ITEM_NODES : NODES), Box]},
   );
   const {a, b} = t;
   const host = document.createElement('div');
@@ -189,7 +195,8 @@ async function run(
         $createListItemNode().append($createListNode('number').append(item)),
       );
     } else {
-      const box = item.getFirstChildOrThrow() as ElementNode;
+      const line = blocks ? (item.getFirstChildOrThrow() as ElementNode) : item;
+      const box = line.getFirstChildOrThrow() as ElementNode;
       if (edit === 'unwrap') {
         for (const child of box.getChildren()) {
           box.insertBefore(child);
@@ -231,19 +238,21 @@ for (const gc of [false, true]) {
         ['other list', 'line'],
         ['nest', 'line'],
       ] as [Edit, Shape][]) {
-        test(`a local ${edit} of the item composed in (${shape}) is refused: nothing is written, the edit is undone, and R and B's format stay (bold ${bold}, ids ${ids}, gc ${gc})`, async () => {
-          const {a, clockAfter, clockBefore, fresh, localUpdates, stored, t} =
-            await run(edit, shape, bold, gc, ids);
-          expect(localUpdates).toBe(0);
-          expect(clockAfter).toBe(clockBefore);
-          expect(a.describe()).toBe(stored);
-          expect(fresh.describe()).toBe(stored);
-          for (const p of t.peers) {
-            expect(p.describe()).toBe(stored);
-          }
-          expect(a.read(() => $text().getFormat())).toBe(bold ? 0 : 1);
-          expectHeldRefusal(a.warnings);
-        });
+        for (const blocks of [false, true]) {
+          test(`a local ${edit} of the item composed in (${shape}) is refused: nothing is written, the edit is undone, and R and B's format stay (bold ${bold}, ids ${ids}, gc ${gc})${blocks ? ', items that hold blocks' : ''}`, async () => {
+            const {a, clockAfter, clockBefore, fresh, localUpdates, stored, t} =
+              await run(edit, shape, bold, gc, ids, null, blocks);
+            expect(localUpdates).toBe(0);
+            expect(clockAfter).toBe(clockBefore);
+            expect(a.describe()).toBe(stored);
+            expect(fresh.describe()).toBe(stored);
+            for (const p of t.peers) {
+              expect(p.describe()).toBe(stored);
+            }
+            expect(a.read(() => $text().getFormat())).toBe(bold ? 0 : 1);
+            expectHeldRefusal(a.warnings);
+          });
+        }
       }
       test(`deleting the inline container composed in is refused too: R and the composed text stay (bold ${bold}, ids ${ids}, gc ${gc})`, async () => {
         const {a, clockAfter, clockBefore, fresh, localUpdates, stored, t} =

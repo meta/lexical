@@ -17,7 +17,7 @@ import {
   type SerializedEditorState,
 } from 'lexical';
 
-import {type YBinding, type YCursor} from './Binding';
+import {onUndoReleased, type YBinding, type YCursor} from './Binding';
 import {DEFAULT_ROOT_NAME} from './constants';
 import {clientHandshake} from './LayoutUpgrade';
 import {
@@ -252,7 +252,13 @@ export interface YCollabBinding {
    * `hasLocalEdits` and this release's layouts and features.
    */
   handshake(generation: YGeneration | null): YHandshake;
-  /** Null when `history` is false. */
+  /**
+   * Null when `history` is false, while the binding has not started or has
+   * stopped, and once its history was handed to another binding
+   * (`binding.detachUndo()`). A view read before then reads false and does
+   * nothing from then on, and tells its subscribers once, when that
+   * happens.
+   */
   readonly history: YHistory | null;
   /** The selection as relative positions, for an awareness cursor. */
   getCursor(): YCursor | null;
@@ -342,7 +348,11 @@ class CollabBinding implements YCollabBinding {
   /** Set when freeze() starts: the status it reports is already `frozen`. */
   private freezing = false;
   private wroteLocally = false;
-  private historyView: YHistory | null | undefined = undefined;
+  /** The view `history` returns, and the UndoManager it reads. */
+  private historyView: {
+    um: NonNullable<YBinding['undoManager']>;
+    view: YHistory;
+  } | null = null;
   private stopListening: (() => void) | null = null;
 
   constructor(
@@ -425,34 +435,58 @@ class CollabBinding implements YCollabBinding {
   }
 
   get history(): YHistory | null {
-    if (this.historyView === undefined) {
-      const um = this.binding.undoManager;
-      this.historyView =
-        um === null
-          ? null
-          : {
-              get canRedo() {
-                return um.canRedo();
-              },
-              get canUndo() {
-                return um.canUndo();
-              },
-              clear: () => um.clear(),
-              redo: () => this.binding.redo(),
-              subscribe: (listener: () => void) => {
-                um.on('stack-item-added', listener);
-                um.on('stack-item-popped', listener);
-                um.on('stack-cleared', listener);
-                return () => {
-                  um.off('stack-item-added', listener);
-                  um.off('stack-item-popped', listener);
-                  um.off('stack-cleared', listener);
-                };
-              },
-              undo: () => this.binding.undo(),
-            };
+    const um = this.binding.undoManager;
+    if (um === null) {
+      // No undo, or the history was handed to another binding
+      // (binding.detachUndo(), D141).
+      return null;
     }
-    return this.historyView;
+    if (this.historyView === null || this.historyView.um !== um) {
+      // While this binding owns `um`: a view kept from before a handoff
+      // undoes, clears and reports nothing of the adopter's.
+      const owns = () => this.binding.undoManager === um;
+      this.historyView = {
+        um,
+        view: {
+          get canRedo() {
+            return owns() && um.canRedo();
+          },
+          get canUndo() {
+            return owns() && um.canUndo();
+          },
+          clear: () => {
+            if (owns()) {
+              um.clear();
+            }
+          },
+          redo: () => owns() && this.binding.redo(),
+          subscribe: (listener: () => void) => {
+            const notify = () => {
+              if (owns()) {
+                listener();
+              }
+            };
+            um.on('stack-item-added', notify);
+            um.on('stack-item-popped', notify);
+            um.on('stack-cleared', notify);
+            // canUndo and canRedo read false once the binding lets go: told
+            // once, as this view does nothing from then on.
+            const stopReleased = onUndoReleased(um, () => {
+              stopReleased();
+              listener();
+            });
+            return () => {
+              um.off('stack-item-added', notify);
+              um.off('stack-item-popped', notify);
+              um.off('stack-cleared', notify);
+              stopReleased();
+            };
+          },
+          undo: () => owns() && this.binding.undo(),
+        },
+      };
+    }
+    return this.historyView.view;
   }
 
   getCursor(): YCursor | null {

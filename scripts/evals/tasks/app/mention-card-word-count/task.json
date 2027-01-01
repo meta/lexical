@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "mention-card-word-count",
+  "harness": "app",
+  "title": "A live word count and a profile card on mentions in a comment box",
+  "records": "Registering an editor listener, a DOM event listener or an observer in a React effect without returning the function that removes it, so each mount (StrictMode mounts twice) leaves one more behind.",
+  "evidence": [
+    "https://github.com/meta/lexical/issues/9073",
+    "https://github.com/meta/lexical/pull/8767",
+    "https://github.com/meta/lexical/pull/9005"
+  ],
+  "prompt": "Two things for our comment box (src/App.tsx):\n\n1. A live word counter under the editor, in an element with `aria-label=\"Word count\"`, that reads like \"5 words\" and keeps up as people type.\n2. Clicking an @mention in the comment opens a profile card for that person: a `role=\"dialog\"` element with their name and title (from src/people.ts). Escape or a click outside the card closes it.",
+  "check": "node",
+  "expose": {
+    "app": "./src/App.tsx",
+    "lexical": "lexical",
+    "mention": "./src/nodes/MentionNode.ts",
+    "react": "react",
+    "reactDom": "react-dom/client"
+  },
+  "checks": [
+    "the counter counts words",
+    "clicking a mention opens its card",
+    "Escape and a click outside each close the card",
+    "StrictMode registers nothing twice",
+    "typing or reopening the card registers nothing new",
+    "unmounting removes every listener"
+  ],
+  "mistakeFails": "StrictMode registers nothing twice"
+}

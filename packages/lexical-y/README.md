@@ -78,13 +78,14 @@ collab.markSynced();
 ## Install
 
 ```sh
-npm i --save-exact @lexical/y@nightly @lexical/extension@nightly \
-  @lexical/rich-text@nightly lexical@nightly @y/y@14.0.0-rc.29
+npm i --save-exact @lexical/y @lexical/extension @lexical/rich-text lexical \
+  @y/y@$(npm view @lexical/y peerDependencies.@y/y)
 ```
 
 `@y/y` is a peer dependency pinned to the one release candidate this package
-supports: install exactly that version, once. The peer dependency enforces
-the version (`@y/y` exposes none at run time); at run time `createYDoc`,
+supports: install exactly that version, once (the command above asks npm which
+one it is). The peer dependency enforces the version (`@y/y` exposes none at
+run time); at run time `createYDoc`,
 `YBinding` and the headless helpers throw a `YUnsupportedYjsError`
 (`data.supported` names the version) when the `@y/y` the app loaded lacks
 what the binding uses, or the document comes from a second copy. A release
@@ -94,10 +95,11 @@ declarations do not
 type-check on their own (an upstream issue): projects that run `tsc` need
 `skipLibCheck: true`.
 
-Until a Lexical release includes `@lexical/y`, npm's `latest` for it is a
-placeholder: install every Lexical package from the same nightly, in one
-command, as above; once a release includes it, install that release instead.
-Name the version of the `@y/*` packages you add too: the `latest` tags of
+Keep every Lexical package of your app on the same version: install them in
+one command, as above. For something that is not released yet, write
+`@nightly` after the name of every Lexical package in the command, the one
+inside `npm view` included. Name the version of the `@y/*` packages you add
+too: the `latest` tags of
 `@y/websocket` and `@y/protocols` are builds for the earlier `yjs@14.0.0-*`
 prereleases, so npm installs a second copy of Yjs next to `@y/y`. Use the
 release candidates that peer on `@y/y` (`@y/websocket@4.0.0-rc.2`,
@@ -187,8 +189,10 @@ change, never a range:
    version, and re-check each changed one in the code that uses it.
 3. Run the equivalence test (`Cursor.test.ts`, the binding's cursor against
    `Y.Node#applyDelta`), the catalog matrix (`src/__tests__/unit/matrix`)
-   and the long fuzz above, then update the version in the install
-   commands here and in the docs (`docs/collaboration/y.md`).
+   and the long fuzz above, then update the versions the text of
+   `docs/collaboration/y.md` names. The install commands here and there ask
+   npm for the `@y/y` version, so they need no change; `lib0` in the relay's
+   command moves when the release that needs it ships.
 
 ## Storage
 
@@ -204,6 +208,17 @@ class's data to be fully in its schema and NodeState, and no declared
 type records its kind on the root (`k:<type>`); a later client whose class
 derives another kind uses the recorded one when it can, and opens read only
 otherwise.
+
+A block that always holds blocks as a shadow root and declares a `head`
+(`$config`'s `head`, a line class such as `ParagraphNode`) is a `line` too:
+a head line, such as `BlockListItemNode`. Its head's inline content is the
+line's, and each block after the head is a line (or a `b:<type>` node) of the
+same sequence, right after it, that names its item: `owner` on the block is
+the item's name, `headId` on the item's marker, else that marker's Yjs id
+(`<client>:<clock>`). The first such block records
+`lexical-y-require:owned-lines-v1` and `lexical-y-owned-lines:<item type>` on
+the root. How a reader finds a block's
+item is part of the format (DECISIONS.md D149, D150).
 
 ## Wire format
 
@@ -229,7 +244,7 @@ only until its migration (see [layout 4](#wire-format-layout-4)).
 
 Layout 1 is frozen: these names are stored in documents and do not change.
 A change to any of them is a new layout version, which older clients open
-read only. Move records (#9449) need a later layout.
+read only.
 
 - **Root:** the top-level type `lexical-y` (or the `root` option). Root
   attributes: `lexical-y:<n>` = `true` for each layout version `n` the
@@ -470,6 +485,101 @@ every content id. This release reads layout 3 only to show it (see
   restored copy), before the transaction's update is encoded, so every peer
   receives a correct end. A copy of an end of a reserved shape (see Reading)
   keeps its value as it is.
+
+### Wire format: root NodeState
+
+NodeState on the root node is stored as attributes of the root type, next
+to its records, in every layout: `s:<key>` = the value for each key, and a
+set-valued state (a StateConfig whose parse is `arraySetValue`, or a set the
+reader joined without one) as one entry `s:<key>\u001f<member>` = `true`
+per member, with the member escaping of block NodeState (layout 2's member
+entries). A key that holds U+001F, starts with U+001E or holds a lone
+surrogate (an escaped key) is stored under `s:` U+001E and JSON, which
+writes those characters as ASCII escapes: its whole value under the key's
+JSON (a JSON string), a member of its set under the JSON of
+`[key, member]` (a JSON array) = `true`. The two forms are told apart by
+their JSON type, escaped names hold no U+001F, and member entries are the
+only other names with U+001F in them, so a key never shares a name with a
+set's member, whichever StateConfigs a client knows, sets under escaped
+keys merge by member too, and Yjs (which stores names as UTF-8) keeps
+every key as it is. A name with U+001F in it holding another value than
+`true` (a raw writer's) is read as a key of its own. Values are plain JSON, encoded as
+on a node stored as its own `Y.Node` (a primitive, object or array as is),
+as they are stored: a lone surrogate in a string as U+FFFD and an array
+hole as null (as Yjs stores them), and `-0` as `0` (which most comparisons
+take for 0, so a change between the two would not be written); the editor
+that set such a value reads it back as stored, as for text; a key at its default is absent. They are map values, not paired
+runs: two writes of one key keep one value (Yjs's map rule, the same on
+every client), and writes of different keys or members never touch each
+other. A key whose value is one object (or one JSON string) is one value:
+two collaborators who change different entries of it at once keep one of
+the two objects. Where collaborators edit entries independently, use a
+set-valued state or one key per entry.
+
+- **Writing.** A local update that changes root NodeState sets each
+  changed key (or added member) and deletes each removed one, in the
+  transaction of the rest of that update, so it is one undo step. A key the
+  update did not change is never written, so a value this editor reads but
+  cannot show (a key it does not know, a value of another type, a value
+  that is not plain JSON) stays as stored. An app's edit in the update of a
+  remote change's read is written as this client's change, out of the undo
+  history (D111); while read only, nothing is written and the root reads
+  the stored values again. A seed (`initialize`, `seedYState`) writes the
+  root NodeState right after the content, in the seed's own transaction
+  (one update, admitted once), on the same document the seed is written on
+  (an empty one for a pristine root), or on a copy of the document as it is
+  where the root already holds items under those names or its NodeState
+  changed before the write was admitted, in name order with each value in
+  canonical form (object keys sorted, `-0` as `0`), under a client id
+  hashed from those bytes (names, values, origins). The seed's bytes do not
+  depend on it (they are the bytes a seed without root NodeState stores),
+  so two clients that seed the same content merge it whatever their root
+  NodeState; equal root NodeState is the same items, and different values
+  of one key resolve as two writes of it do. A root that holds only root
+  NodeState (another client's, arrived before its seed) is still pristine
+  to a seed, and on a root that is not pristine the seed's id is hashed
+  from the document's state vector and deletes without the root's `s:`
+  items, so root NodeState that arrives first does not change it, except
+  an overwrite still pending when the root is seeded (see y.md, Limits).
+- **Reading.** A reader takes every `s:` root attribute as the root's
+  NodeState (member entries joined into their sets, keys sorted), on load
+  and when a change touches one, as a remote read. A key it does not know
+  stays unknown NodeState and is kept. Every other root attribute
+  (`lexical-y*` records, `k:` pins, the epoch) is the binding's, never
+  NodeState.
+- **Older releases** (before root NodeState was stored) ignore and keep
+  `s:` root attributes: the root observer of those releases reads only the
+  layout, schema and `k:` keys, so they stay active, show no root
+  NodeState, write none, and the attributes survive their edits and a
+  fresh load (measured on the release before this one). So storing it
+  needs no layout version and no `lexical-y-require` feature. An app whose
+  documents rely on a root NodeState value raises its `schemaVersion`,
+  which opens older builds of the app read only. One case differs: such a
+  release counts a root that holds only `s:` attributes as holding content,
+  so where it gets a seed's root NodeState before the seed itself (a relay
+  that splits updates by client can deliver them so; the seed and its root
+  NodeState are one update) and then initializes, it writes its initial
+  content as on a root that held content, and the content shows twice once
+  the seed arrives. This release counts such a root as empty: its seed,
+  the server's room description (`describeYRoom`) and the migration runner.
+
+- **The root's fields.** The root's direction, alignment and indent are
+  stored beside its NodeState, one attribute per field, under the names and
+  values a node stored as its own `Y.Node` has: `p:direction` (`'ltr'` or
+  `'rtl'`), `p:format` (the alignment's name) and `p:indent` (a whole number
+  above 0). A field at its default has no attribute. Everything above holds
+  for them as for a NodeState key: a local update writes only the fields it
+  changed, in its own transaction; a seed writes them beside its content, in
+  the same update as root NodeState but under a client id of their own (so
+  that root NodeState's items do not depend on them); and a root that holds only `s:` and `p:`
+  attributes is empty. A value a reader cannot show (another type, a field of
+  a later release: any other `p:` name) shows as the default and stays as
+  stored. The root's `textFormat`, `textStyle` and `style` are not stored.
+  Older releases ignore and keep them (measured on 0.54.0 and the nightlies
+  of 12-16, 12-17 and 12-28), so they need no layout version and no
+  `lexical-y-require` feature. The case above that differs also applies to
+  the nightlies that store root NodeState and not these fields: one that gets
+  the fields before the seed, and initializes, writes its content again.
 
 ### Wire format: layout 4
 

@@ -12,6 +12,12 @@ using LexicalComposer.
 
 :::
 
+## All components
+
+<!-- list: components -->
+
+## How to use them
+
 React-based plugins use a Lexical editor instance from `<LexicalExtensionComposer>` or `<LexicalComposer>` (legacy) context:
 
 ```js
@@ -42,7 +48,7 @@ const initialConfig = {
   />
   <HistoryPlugin />
   <OnChangePlugin onChange={onChange} />
-  ...
+  {/* ... */}
 </LexicalComposer>;
 ```
 
@@ -348,8 +354,6 @@ const MATCHERS = [
   },
 ];
 
-...
-
 <AutoLinkPlugin matchers={MATCHERS} />
 ```
 
@@ -367,7 +371,6 @@ Watches for pasted links that match any of the provided embed configurations (e.
 
 ```jsx
 import {LexicalAutoEmbedPlugin, AutoEmbedOption} from '@lexical/react/LexicalAutoEmbedPlugin';
-import type {EmbedConfig} from '@lexical/react/LexicalAutoEmbedPlugin';
 
 const YouTubeEmbedConfig = {
   type: 'youtube',
@@ -546,6 +549,16 @@ Renders a menu anchored to a specific Lexical node identified by `nodeKey`. Prov
 ```jsx
 import {LexicalNodeMenuPlugin, MenuOption} from '@lexical/react/LexicalNodeMenuPlugin';
 
+class ActionOption extends MenuOption {
+  constructor(title, action) {
+    super(title); // The key of the option
+    this.title = title;
+    this.action = action;
+  }
+}
+
+const menuOptions = [new ActionOption('Delete', () => deleteSelectedNode())];
+
 <LexicalNodeMenuPlugin
   nodeKey={selectedNodeKey}
   options={menuOptions}
@@ -578,9 +591,18 @@ Provides a typeahead/autocomplete menu that appears when the user types a trigge
 ```jsx
 import {
   LexicalTypeaheadMenuPlugin,
+  MenuOption,
   useBasicTypeaheadTriggerMatch,
 } from '@lexical/react/LexicalTypeaheadMenuPlugin';
 
+class MentionOption extends MenuOption {
+  constructor(name) {
+    super(name); // The key of the option
+    this.name = name;
+  }
+}
+
+const mentionOptions = [new MentionOption('Ada'), new MentionOption('Grace')];
 const triggerMatch = useBasicTypeaheadTriggerMatch('@', {minLength: 1});
 
 <LexicalTypeaheadMenuPlugin

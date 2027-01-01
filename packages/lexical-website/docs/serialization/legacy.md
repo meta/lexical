@@ -18,7 +18,7 @@ handles the node first.
 ### `LexicalNode.exportDOM()`
 You can control how a `LexicalNode` is represented as HTML by adding an `exportDOM()` method.
 
-```js
+```ts
 exportDOM(editor: LexicalEditor): DOMExportOutput
 ```
 
@@ -26,7 +26,7 @@ When transforming an editor state into HTML, we simply traverse the current edit
 
 Sometimes, it's necessary or useful to do some post-processing after a node has been converted to HTML. For this, we expose the "after" API on `DOMExportOutput`, which allows `exportDOM` to specify a function that should be run after the conversion to an `HTMLElement` has happened.
 
-```js
+```ts
 export interface DOMExportOutput {
   after?: (
     generatedElement: HTMLElement | DocumentFragment | Text | null | undefined,
@@ -66,7 +66,7 @@ editor.update(() => {
 ### `LexicalNode.importDOM()`
 You can control how an `HTMLElement` is represented in `Lexical` by adding an `importDOM()` method to your `LexicalNode`.
 
-```js
+```ts
 static importDOM(): DOMConversionMap | null;
 ```
 The return value of `importDOM` is a map of the lower case (DOM) [Node.nodeName](https://developer.mozilla.org/en-US/docs/Web/API/Node/nodeName) property to an object that specifies a conversion function and a priority for that conversion. This allows `LexicalNodes` to specify which type of DOM nodes they can convert and what the relative priority of their conversion should be. This is useful in cases where a DOM Node with specific attributes should be interpreted as one type of `LexicalNode`, and otherwise it should be represented as another type of `LexicalNode`.
@@ -98,7 +98,7 @@ type DOMChildConversion = (
 
 @lexical/code provides a good example of the usefulness of this design. GitHub uses HTML ```<table>``` elements to represent the structure of copied code in HTML. If we interpreted all HTML ```<table>``` elements as literal tables, then code pasted from GitHub would appear in Lexical as a Lexical TableNode. Instead, CodeNode specifies that it can handle ```<table>``` elements too:
 
-```js
+```ts
 class CodeNode extends ElementNode {
 ...
 static importDOM(): DOMConversionMap | null {
@@ -159,7 +159,7 @@ schema still works this way.
 
 You can control how a `LexicalNode` is represented as JSON by adding an `exportJSON()` method. It's important that you extend the serialization of the superclass by invoking `super`: e.g. `{ ...super.exportJSON(), /* your other properties */ }`.
 
-```js
+```ts
 export type SerializedLexicalNode = {
   type: string;
   version: number;
@@ -172,7 +172,7 @@ When transforming an editor state into JSON, we simply traverse the current edit
 
 Here's what an `exportJSON` for a node like the `HeadingNode` looks like:
 
-```js
+```ts
 export type SerializedHeadingNode = Spread<
   {
     tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
@@ -192,13 +192,13 @@ exportJSON(): SerializedHeadingNode {
 
 You can control how a `LexicalNode` is deserialized back into a node from JSON by adding an `importJSON()` method.
 
-```js
+```ts
 export type SerializedLexicalNode = {
   type: string;
   version: number;
 };
 
-importJSON(jsonNode: SerializedLexicalNode): LexicalNode
+static importJSON(jsonNode: SerializedLexicalNode): LexicalNode
 ```
 
 This method works in the opposite way to how `exportJSON` works. Lexical uses the `type` field on the JSON object to determine what Lexical node class it needs to map to, so keeping the `type` field consistent with the `getType()` of the LexicalNode is essential.
@@ -246,7 +246,7 @@ export type SerializedExtendedTextNode = Spread<
 
 ```ts
 export type SerializedExtendedTextNode = Spread<
-  // SAFE. This property is not optional
+  // SAFE. This property is optional
   { newProperty?: string },
   SerializedTextNode
 >;
@@ -272,7 +272,7 @@ The reason that `version` is no longer recommended is that it does not compose w
 ```ts
 class TextNode {
   exportJSON() {
-    return { /* ... */, version: 1 };
+    return { /* ... */ version: 1 };
   }
 }
 class ExtendedTextNode extends TextNode {
@@ -287,7 +287,7 @@ If `TextNode` is updated to `version: 2` then this version and new serialization
 ```ts
 class TextNode {
   exportJSON() {
-    return { /* ... */, version: 2 };
+    return { /* ... */ version: 2 };
   }
 }
 class ExtendedTextNode extends TextNode {

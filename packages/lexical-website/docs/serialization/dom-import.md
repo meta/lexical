@@ -319,9 +319,13 @@ are allowed in this position and how to package non-conforming runs:
 ```ts
 interface ChildSchema {
   $accepts(child: LexicalNode, parent: LexicalNode | null): boolean;
-  $packageRun?(rejected: LexicalNode[], ...): LexicalNode[];
+  $packageRun?(
+    rejected: LexicalNode[],
+    parent: LexicalNode | null,
+    domParent: Node | null,
+  ): LexicalNode[];
   onReject?: 'hoist' | 'drop';
-  $finalize?(children: LexicalNode[], ...): LexicalNode[];
+  $finalize?(children: LexicalNode[], parent: LexicalNode | null): LexicalNode[];
 }
 ```
 
@@ -635,9 +639,10 @@ const CollectStyleSheetsRule = defineImportRule({
 
 const ConsumesStyleSheetsRule = defineImportRule({
   match: sel.tag('article'),
-  $import: (ctx, el) => {
+  $import: (ctx, el, $next) => {
     const sheets = ctx.session.get(Stylesheets);
     // ... use the collected stylesheet text however the app needs
+    return $next();
   },
 });
 ```
@@ -834,7 +839,7 @@ const allOverlays = defineOverlayRules([
   GitHubCodeTableOverlayRules,
   ExcelTableOverlayRules,
   // ...plus inline rules if you want them at this priority position:
-  defineImportRule({match: sel.tag('foo'), $import: …}),
+  defineImportRule({match: sel.tag('foo'), $import: () => []}),
 ]);
 
 ctx.$importChildren(el, {rules: allOverlays});
@@ -963,6 +968,13 @@ configExtension(ClipboardImportExtension, {
   priority: {'application/vnd.myapp+json': 5},
 })
 ```
+
+When a built-in handler fails to insert what it read, it logs the error and
+the next MIME type is tried, usually `text/plain`. If none is left, the error
+is thrown. The whole update is then discarded, so the selected text stays, and
+the editor's `onError` gets the error. Data that can't be read is only logged.
+A handler that throws, as the one of `ClipboardDOMImportExtension` does when it
+fails, ends the paste at once in the same way, without trying another type.
 
 ### Routing pastes through `DOMImportExtension`
 
@@ -1094,7 +1106,7 @@ const ExcelAwareTableRule = defineImportRule({
     if (transfer && transfer.types.includes('application/rtf')) {
       return $next();
     }
-    // …handle the table…
+    return $importExcelTable(ctx, el); // your own handling
   },
 });
 ```

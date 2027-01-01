@@ -420,8 +420,7 @@ describe.each([false, true])('@lexical/y/server, gc %s', gc => {
     test('a grid of rooms and clients: the first matching row wins, and no client with material is refused', () => {
       let count = 0;
       for (const layouts of [null, [1, 1], [2, 2], [3, 3], [1, 2], [2, 3]] as (
-        | [number, number]
-        | null
+        [number, number] | null
       )[]) {
         for (const pristine of [false, true]) {
           for (const inherited of [false, true]) {

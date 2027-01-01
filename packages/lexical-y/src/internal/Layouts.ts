@@ -11,6 +11,7 @@ import type {Doc, Node as YNode, Transaction} from '@y/y';
 import {
   DEFAULT_ROOT_NAME,
   EPOCH_KEY,
+  isRootValue,
   LAYOUT_PREFIX,
   REQUIRE_PREFIX,
 } from './constants';
@@ -57,6 +58,24 @@ export type LayoutRecord =
   | {readonly kind: 'none'}
   | {readonly kind: 'malformed'; readonly key: string; readonly found: unknown}
   | {readonly kind: 'layout'; readonly layout: number};
+
+/**
+ * Whether `root` holds content: live items, or a live attribute that is not
+ * the root node's (`s:` and `p:` names, D142 and D155). A root that holds
+ * only those (a seed's, which a relay that splits updates by client can
+ * deliver before the seed) holds none, as the binding's seed counts it.
+ */
+export function rootHoldsContent(root: YNode): boolean {
+  if (root.length > 0) {
+    return true;
+  }
+  for (const name of Object.keys(root.getAttrs())) {
+    if (!isRootValue(name)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * The layout `root` records: the highest of its `lexical-y:<n>` attributes,
@@ -172,8 +191,19 @@ export interface YRequirements {
   }[];
 }
 
-/** The features this release supports (none yet). */
-export const SUPPORTED_FEATURES: ReadonlySet<string> = new Set();
+/** An incompatible line projection, not a change to the app's schema. */
+export const OWNED_LINES = 'owned-lines-v1';
+/** REQUIRE_PREFIX + OWNED_LINES, whole: bundlers keep an unused concatenation. */
+export const OWNED_LINES_KEY = 'lexical-y-require:owned-lines-v1';
+export const SUPPORTED_FEATURES: ReadonlySet<string> = /* @__PURE__ */ new Set([
+  OWNED_LINES,
+]);
+/**
+ * `lexical-y-owned-lines:<type>` = true: items of `<type>` hold blocks that
+ * name them. Beside OWNED_LINES_KEY, since a release that supports the
+ * feature can still have an editor whose items of that type hold none.
+ */
+export const OWNED_LINES_TYPE_PREFIX = 'lexical-y-owned-lines:';
 
 /**
  * The feature requirements `root` records (`lexical-y-require:<feature> =
@@ -222,7 +252,8 @@ export function isGateKey(key: string): boolean {
   return (
     key.startsWith(LAYOUT_PREFIX) ||
     key === EPOCH_KEY ||
-    key.startsWith(REQUIRE_PREFIX)
+    key.startsWith(REQUIRE_PREFIX) ||
+    key.startsWith(OWNED_LINES_TYPE_PREFIX)
   );
 }
 

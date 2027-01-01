@@ -36,13 +36,25 @@ describe('@lexical/y composition hold-back', () => {
   for (const [shapeName, shape] of Object.entries(SHAPES)) {
     for (const [remoteName, remote] of Object.entries(REMOTE)) {
       for (const end of ENDS) {
+        if (
+          shape.skip?.remote?.includes(remoteName) === true ||
+          shape.skip?.ends?.includes(end) === true
+        ) {
+          continue;
+        }
+        const fails = (shape.fails ?? []).some(
+          ([r, e]) => r === remoteName && e === end,
+        );
         for (const ids of [
           [1, 2],
           [2, 1],
         ]) {
-          test(`${shapeName} line, remote ${remoteName}, ${end} (ids ${ids})`, async () => {
-            await runCase(shape, remote, end, ids);
-          });
+          (fails ? test.fails : test)(
+            `${shapeName} line, remote ${remoteName}, ${end} (ids ${ids})`,
+            async () => {
+              await runCase(shape, remote, end, ids);
+            },
+          );
         }
       }
     }

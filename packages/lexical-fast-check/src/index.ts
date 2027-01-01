@@ -95,48 +95,63 @@ function schemaArbitrary(
   if (accepts === undefined) {
     return arbitrary;
   }
-  const claims = (value: unknown) => accepts.call(schema, value);
   // `filter` retries without a cap, so a predicate the metadata's domain
   // cannot satisfy makes generation spin rather than fail — synchronously, so
   // a test runner's own timeout cannot interrupt it and nothing names the
   // property responsible. A `rawValue()` narrowed to strings is exactly that:
   // its metadata describes no domain, so `raw` generates `undefined` alone and
-  // no draw is ever accepted. Probing first turns the hang into a diagnostic.
-  //
-  // Asked once per schema: the answer cannot change, and this recurses, so a
-  // node with five narrowed properties otherwise burned five thousand
-  // discarded draws every time its arbitrary was built.
-  let satisfiable = SATISFIABLE.get(schema);
-  if (satisfiable === undefined) {
-    satisfiable = fc
-      .sample(arbitrary, {numRuns: FILTER_PROBE_RUNS, seed: 0})
-      .some(claims);
-    SATISFIABLE.set(schema, satisfiable);
-  }
-  if (!satisfiable) {
-    throw new Error(
-      `nodeArbitrary: a schema of kind ${String(
-        schema.meta.kind,
-      )} declares a membership predicate that rejected all ${FILTER_PROBE_RUNS} values its metadata generates, so no example can be drawn for it. Widen the predicate, or describe the narrowed domain in the schema's metadata.`,
-    );
-  }
-  return arbitrary.filter(claims);
+  // no draw is ever accepted. Counting the rejections in a row turns the hang
+  // into a diagnostic. They are counted here because `fc.sample`, which could
+  // ask up front, is asynchronous from fast-check 5 on, and this function is
+  // not.
+  let rejected = 0;
+  let totalAtFirstRejection = 0;
+  return arbitrary.filter(value => {
+    if (accepts.call(schema, value)) {
+      rejected = 0;
+      return true;
+    }
+    if (rejected === 0) {
+      totalAtFirstRejection = totalRejections;
+    }
+    rejected++;
+    totalRejections++;
+    if (
+      rejected >= MAX_REJECTIONS_IN_A_ROW ||
+      totalRejections - totalAtFirstRejection >= MAX_NESTED_REJECTIONS
+    ) {
+      const count = rejected;
+      rejected = 0;
+      throw new Error(
+        `nodeArbitrary: a schema of kind ${String(
+          schema.meta.kind,
+        )} declares a membership predicate that rejected ${count} values in a row of those its metadata generates, so no example can be drawn for it. Widen the predicate, or describe the narrowed domain in the schema's metadata.`,
+      );
+    }
+    return false;
+  });
 }
 
 /**
- * Whether a schema's declared predicate can be satisfied over its metadata's
- * domain — a property of the schema alone, so it is asked once, the same
- * reason the core memoizes `$isCatchAll`.
+ * How many values in a row {@link schemaArbitrary} lets a declared predicate
+ * reject before it calls the predicate unsatisfiable over its metadata's
+ * domain. The draws are random, so this is large enough that a predicate
+ * accepting one value in ten thousand doesn't fail a run by bad luck. Only an
+ * unsatisfiable predicate pays for it: about a second for a string, and more
+ * for arrays and objects.
  */
-const SATISFIABLE = new WeakMap<AnySerializationSchema, boolean>();
+const MAX_REJECTIONS_IN_A_ROW = 1000000;
 
 /**
- * How many draws {@link schemaArbitrary} tries before calling a declared
- * predicate unsatisfiable over its metadata's domain. Large enough that a
- * predicate accepting a reasonable fraction is never mistaken for one that
- * accepts nothing, small enough to cost nothing next to a property run.
+ * The same limit for a predicate over a value that holds other narrowed
+ * schemas, such as an array of them. Each value it rejects took many draws,
+ * and rejections, to build, so reaching its own limit can take minutes or
+ * hours. This one also counts the rejections of every schema since its first.
  */
-const FILTER_PROBE_RUNS = 1000;
+const MAX_NESTED_REJECTIONS = 10000000;
+
+/** The rejections of every schema so far; only differences are used. */
+let totalRejections = 0;
 
 function metaArbitrary(meta: SerializationSchemaMeta): fc.Arbitrary<unknown> {
   switch (meta.kind) {

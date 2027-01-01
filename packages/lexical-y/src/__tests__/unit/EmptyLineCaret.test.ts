@@ -36,8 +36,10 @@ import {
   $selectIn,
   expectConverged,
   flush,
+  type NodeEntry,
   setup,
 } from '../utils/harness';
+import {BLOCK_ITEM_NODES} from '../utils/listItemBlocks';
 
 const IDS = [
   [1, 2],
@@ -102,6 +104,45 @@ describe('a collaborator types into the empty line holding my caret', () => {
       [0, 1],
     ],
     [
+      'the head of a list item that holds blocks',
+      () =>
+        $getRoot().append(
+          $createListNode('bullet').append(
+            $createListItemNode().splice(0, 0, [$p('one')]),
+            $createListItemNode().splice(0, 0, [$createParagraphNode()]),
+          ),
+        ),
+      [0, 1, 0],
+      BLOCK_ITEM_NODES,
+    ],
+    [
+      'a list item that holds blocks, the caret on the item',
+      () =>
+        $getRoot().append(
+          $createListNode('bullet').append(
+            $createListItemNode().splice(0, 0, [$p('one')]),
+            $createListItemNode(),
+          ),
+        ),
+      [0, 1],
+      BLOCK_ITEM_NODES,
+    ],
+    [
+      'the empty head of a list item that holds a block',
+      () =>
+        $getRoot().append(
+          $createListNode('bullet').append(
+            $createListItemNode().splice(0, 0, [$p('one')]),
+            $createListItemNode().splice(0, 0, [
+              $createParagraphNode(),
+              $p('block'),
+            ]),
+          ),
+        ),
+      [0, 1, 0],
+      BLOCK_ITEM_NODES,
+    ],
+    [
       'a table cell',
       () =>
         $getRoot().append(
@@ -113,11 +154,11 @@ describe('a collaborator types into the empty line holding my caret', () => {
         ),
       [0, 0, 0, 0],
     ],
-  ] as [string, () => void, number[]][])(
+  ] as [string, () => void, number[], NodeEntry[]?][])(
     'in %s: key by key, my caret stays before their word',
-    async (_name, $init, path) => {
+    async (_name, $init, path, nodes) => {
       for (const ids of IDS) {
-        const t = await setup($init, {ids});
+        const t = await setup($init, {ids, nodes});
         const $line = () => $block(path) as ElementNode;
         t.b.update(() => void $line().select(0, 0));
         t.a.update(() => void $line().select(0, 0));

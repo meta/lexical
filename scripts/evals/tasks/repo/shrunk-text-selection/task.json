@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "shrunk-text-selection",
+  "harness": "repo",
+  "title": "Fix a selection left past the end of a shrunk text node, with a test that pins where it goes",
+  "records": "A regression test whose assertions the wrong output also satisfies (nothing throws, an offset is within bounds), so it passes with a fix that moves the selection to the start of the node instead of its new end.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9780",
+    "https://github.com/meta/lexical/pull/9848",
+    "https://github.com/meta/lexical/pull/10069"
+  ],
+  "prompt": "Bug report (dev build): when `spliceText` (without `moveSelection`) or `setTextContent` shortens the text node the selection is in, the update commits a selection that points past the end of the shortened text, and the next `splitText` on a node before it throws `$getTextNodeOffset: invalid offset 3 for size 1`. After the shrink, the selection should be at the new end of the text.\n\nPlease fix it and add a regression test (a Vitest unit test), so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "the new tests catch wrong fixes"
+}

@@ -7,6 +7,6 @@
  * @flow strict
  */
 
-declare export function CheckListPlugin(v: {
-    disableTakeFocusOnClick?: boolean
+declare export function CheckListPlugin(props: {
+  disableTakeFocusOnClick?: boolean,
 }): null;

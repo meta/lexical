@@ -1,0 +1,117 @@
+diff --git a/.changeset/composed-mention-plain-text.md b/.changeset/composed-mention-plain-text.md
+new file mode 100644
+index 000000000..a0e08545e
+--- /dev/null
++++ b/.changeset/composed-mention-plain-text.md
+@@ -0,0 +1,7 @@
++---
++'lexical': patch
++---
++
++[fix] Composing with an input method into the middle of a segmented `TextNode` (a mention) ends with the text as a plain `TextNode`, as typing into it does, instead of leaving the node in normal mode with its own type and styling
++
++Verify: compose Korean or Japanese text into the middle of a mention: when the composition ends, the mention's text and the composed text are one plain text node, which keeps the mention's NodeState (a comment's id, say), as typing into it does.
+diff --git a/packages/lexical/src/LexicalEvents.ts b/packages/lexical/src/LexicalEvents.ts
+index 15769bd84..2810f728f 100644
+--- a/packages/lexical/src/LexicalEvents.ts
++++ b/packages/lexical/src/LexicalEvents.ts
+@@ -22,6 +22,7 @@ import warnOnlyOnce from '@lexical/internal/warnOnlyOnce';
+ 
+ import {
+   $createRangeSelection,
++  $createTextNode,
+   $getChildCaret,
+   $getPreviousSelection,
+   $getRoot,
+@@ -107,6 +108,7 @@ import {
+   CONTROL_OR_ALT,
+   CONTROL_OR_META,
+ } from './LexicalKeyboardShortcuts';
++import {$carryNodeState} from './LexicalNodeState';
+ import {createRefCountedRegistry} from './LexicalRefCountedRegistry';
+ import {
+   $createPoint,
+@@ -1536,10 +1538,12 @@ function $handleBeforeInput(event: InputEvent): boolean {
+       $applyPendingCompositionFormatAfterUpdate(editor);
+       const skipRedundantInsert = inputState.hadOrphanedCompositionEvents;
+       inputState.hadOrphanedCompositionEvents = false;
++      const prevCompositionKey = editor._compositionKey;
+       $setCompositionKey(null);
+       if (!skipRedundantInsert) {
+         dispatchCommand(editor, CONTROLLED_TEXT_INSERTION_COMMAND, event);
+       }
++      $cleanupComposedSubclass(prevCompositionKey);
+       break;
+     }
+ 
+@@ -1953,6 +1957,46 @@ function $applyPendingCompositionFormatAfterUpdate(
+   });
+ }
+ 
++/**
++ * insertText switches a segmented node (a mention) composed into in its middle
++ * to normal mode, so the browser keeps composing into its DOM. When the
++ * composition ends, the node is still the subclass, with its styling: replace
++ * it with a plain TextNode, as typing into its middle does.
++ */
++function $cleanupComposedSubclass(compositionKey: NodeKey | null): void {
++  if (compositionKey === null) {
++    return;
++  }
++  const composedNode = $getNodeByKey(compositionKey);
++  if (
++    !$isTextNode(composedNode) ||
++    // Exactly TextNode, which needs no replacing
++    // eslint-disable-next-line @lexical/internal/no-constant-node-type-comparison
++    composedNode.getType() === 'text' ||
++    $isTokenOrSegmented(composedNode) ||
++    !composedNode.isAttached()
++  ) {
++    return;
++  }
++  const sel = $getSelection();
++  const offset =
++    $isRangeSelection(sel) && sel.anchor.key === compositionKey
++      ? sel.anchor.offset
++      : null;
++  const replacement = $createTextNode(composedNode.getTextContent());
++  replacement.setFormat(composedNode.getFormat());
++  replacement.setStyle(composedNode.getStyle());
++  // As typing into its middle does: the text keeps its detail and the state
++  // an app put on it (a comment's id, say).
++  replacement.setDetail(composedNode.getDetail());
++  $carryNodeState(composedNode, replacement);
++  composedNode.replace(replacement);
++  if (offset !== null) {
++    const safeOffset = Math.min(offset, replacement.getTextContentSize());
++    replacement.select(safeOffset, safeOffset);
++  }
++}
++
+ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+   const compositionKey = editor._compositionKey;
+   $setCompositionKey(null);
+@@ -1997,6 +2041,7 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+           true,
+         );
+       }
++      $cleanupComposedSubclass(compositionKey);
+       return false;
+     } else if (data[data.length - 1] === '\n') {
+       const selection = $getSelection();
+@@ -2009,6 +2054,7 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+           selection.anchor.set(focus.key, focus.offset, focus.type);
+         }
+         dispatchCommand(editor, KEY_ENTER_COMMAND, null);
++        $cleanupComposedSubclass(compositionKey);
+         return false;
+       }
+     }
+@@ -2031,6 +2077,7 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+   }
+ 
+   $updateSelectedTextFromDOM(true, editor, data);
++  $cleanupComposedSubclass(compositionKey);
+   return false;
+ }
+ 

@@ -25,58 +25,56 @@ import viteCopyExcalidrawAssets from './viteCopyExcalidrawAssets.ts';
 const reactPlugins: PluginOption[] = react();
 
 // https://vitejs.dev/config/
-export default defineConfig(
-  ({mode}): UserConfig => ({
-    build: {
-      outDir: 'build',
-      rollupOptions: {
-        input: {
-          // fileURLToPath, not URL.pathname: pathname is a URI path, so it keeps
-          // the percent-encoding of a checkout under a space, `#`, `%`, `~` or a
-          // non-ASCII directory, and the entries then resolve to nothing.
-          main: fileURLToPath(new URL('./index.html', import.meta.url)),
-          split: fileURLToPath(new URL('./split/index.html', import.meta.url)),
-        },
+export default defineConfig(({mode}): UserConfig => ({
+  build: {
+    outDir: 'build',
+    rollupOptions: {
+      input: {
+        // fileURLToPath, not URL.pathname: pathname is a URI path, so it keeps
+        // the percent-encoding of a checkout under a space, `#`, `%`, `~` or a
+        // non-ASCII directory, and the entries then resolve to nothing.
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        split: fileURLToPath(new URL('./split/index.html', import.meta.url)),
       },
-      target: 'es2022',
-      ...(mode === 'production'
-        ? {
-            minify: 'terser',
-            terserOptions: {
-              compress: {
-                toplevel: true,
-              },
-              keep_classnames: true,
-            },
-          }
-        : {minify: false}),
     },
-    plugins: [
-      viteMonorepoResolutionPlugin(),
-      babel({
-        babelHelpers: 'bundled',
-        babelrc: false,
-        configFile: false,
-        exclude: '**/node_modules/**',
-        extensions: ['jsx', 'js', 'ts', 'tsx', 'mjs'],
-        plugins: [
-          '@babel/plugin-transform-flow-strip-types',
-          ...(mode !== 'production'
-            ? [
-                [
-                  transformErrorMessages,
-                  {
-                    noMinify: true,
-                  },
-                ],
-              ]
-            : []),
-        ],
-        presets: [['@babel/preset-react', {runtime: 'automatic'}]],
-      }),
-      ...reactPlugins,
-      ...viteCopyExcalidrawAssets(),
-      viteCopyEsm(),
-    ],
-  }),
-);
+    target: 'es2022',
+    ...(mode === 'production'
+      ? {
+          minify: 'terser',
+          terserOptions: {
+            compress: {
+              toplevel: true,
+            },
+            keep_classnames: true,
+          },
+        }
+      : {minify: false}),
+  },
+  plugins: [
+    viteMonorepoResolutionPlugin(),
+    babel({
+      babelHelpers: 'bundled',
+      babelrc: false,
+      configFile: false,
+      exclude: '**/node_modules/**',
+      extensions: ['jsx', 'js', 'ts', 'tsx', 'mjs'],
+      plugins: [
+        '@babel/plugin-transform-flow-strip-types',
+        ...(mode !== 'production'
+          ? [
+              [
+                transformErrorMessages,
+                {
+                  noMinify: true,
+                },
+              ],
+            ]
+          : []),
+      ],
+      presets: [['@babel/preset-react', {runtime: 'automatic'}]],
+    }),
+    ...reactPlugins,
+    ...viteCopyExcalidrawAssets(),
+    viteCopyEsm(),
+  ],
+}));

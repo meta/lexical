@@ -29,6 +29,29 @@ Both the `anchor` and `focus` points refer to an object that represents a specif
 - `offset` representing the position from within its selected Lexical node. For the `text` type this is the character, and for the `element` type this is the child index from within the `ElementNode`
 - `type` representing either `element` or `text`.
 
+To show the active text formats (for example in a toolbar), read the format with
+`$getEffectiveTextFormat(selection)` rather than `selection.format` or
+`selection.hasFormat()`. When a format command such as Bold is sent while the
+browser is composing text with an input method (IME), Lexical does not change
+the composed text: it applies the format to the caret once the composition
+ends, so the text typed after it gets the format. Until then the change is not
+in `selection.format`, and `$getEffectiveTextFormat` includes it. Read it as
+well when code decides a value from the current format, such as
+`{bold: !selection.hasFormat('bold')}` for `SET_TEXT_FORMAT_COMMAND` or
+`$setTextFormat`: with `hasFormat()`, a second press in the same composition
+sets Bold again instead of turning it off. `FORMAT_TEXT_COMMAND` needs no
+change, as it toggles the pending change itself. The pending change is
+kept on the editor, so read it in `editor.read()` or
+`editorState.read(fn, {editor})`: without an active editor the function returns
+`selection.format`.
+
+```js
+import {$getEffectiveTextFormat, TEXT_TYPE_TO_FORMAT} from 'lexical';
+
+const isBold =
+  ($getEffectiveTextFormat(selection) & TEXT_TYPE_TO_FORMAT.bold) !== 0;
+```
+
 ### `NodeSelection`
 
 NodeSelection represents a selection of multiple arbitrary nodes. For example, three images selected at the same time.
@@ -73,7 +96,11 @@ caret range that traversal API works with, and
 :::
 
 ```js
-import {$getSelection, SELECTION_CHANGE_COMMAND} from 'lexical';
+import {
+  $getSelection,
+  COMMAND_PRIORITY_LOW,
+  SELECTION_CHANGE_COMMAND,
+} from 'lexical';
 
 editor.update(() => {
   const selection = $getSelection();
@@ -87,16 +114,28 @@ editorState.read(
 );
 
 // SELECTION_CHANGE_COMMAND runs before reconciliation in the pending update.
-editor.registerCommand(SELECTION_CHANGE_COMMAND, () => {
-  const selection = $getSelection();
-});
+editor.registerCommand(
+  SELECTION_CHANGE_COMMAND,
+  () => {
+    const selection = $getSelection();
+    return false;
+  },
+  COMMAND_PRIORITY_LOW,
+);
 ```
 
 In some cases you might want to create a new type of selection and set the editor selection to
 be that. This can only be done in update or command listeners.
 
 ```js
-import {$setSelection, $createRangeSelection, $createNodeSelection} from 'lexical';
+import {
+  $createNodeSelection,
+  $createRangeSelection,
+  $getNodeByKey,
+  $isElementNode,
+  $isTextNode,
+  $setSelection,
+} from 'lexical';
 
 editor.update(() => {
   // Set a range selection
@@ -111,13 +150,16 @@ editor.update(() => {
   // referencing an offset relating to the child within the element.
   // On text nodes, this will create a RangeSelection with type "text",
   // referencing the text character offset.
-  someNode.select();
-  someNode.selectPrevious();
-  someNode.selectNext();
+  if ($isElementNode(someNode) || $isTextNode(someNode)) {
+    someNode.select();
+  }
 
-  // You can use this on any node.
+  // You can use these on any node.
   someNode.selectStart();
   someNode.selectEnd();
+  // And these on any node but the root, which has nothing next to it.
+  someNode.selectPrevious();
+  someNode.selectNext();
 
   // Set a node selection
   const nodeSelection = $createNodeSelection();
@@ -157,7 +199,7 @@ you can wrap it in an `editor.update`:
 //       current update without nesting)
 editor.update(() => {
   $addUpdateTag(SKIP_DOM_SELECTION_TAG);
-  editor.dispatchCommand(/* … */);
+  editor.dispatchCommand(command, payload);
 });
 ```
 

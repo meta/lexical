@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "table-dir-import",
+  "harness": "repo",
+  "title": "Keep a pasted table's direction, through both HTML importers",
+  "records": "Fixing a bug in one of several parallel paths (here the nodes' importDOM) and leaving it in the others (the DOMImportExtension rules, which the playground's paste uses).",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/8914",
+    "https://github.com/meta/lexical/pull/9000",
+    "https://github.com/meta/lexical/pull/9152"
+  ],
+  "prompt": "Bug report: pasting or importing HTML with a right-to-left table (`<table dir=\"rtl\">`, with its rows and cells marked `dir=\"rtl\"` too, as editors write it for Arabic or Hebrew documents) gives a table, rows and cells with no direction, so the table renders left to right. Pasted paragraphs, headings, quotes and lists keep their `dir`; tables should keep theirs too.\n\nPlease fix it so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "the DOMImportExtension rules keep a table's direction"
+}

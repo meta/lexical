@@ -34,6 +34,7 @@ import {
   HISTORIC_TAG,
   HISTORY_MERGE_TAG,
   type InitialEditorConfig,
+  INTERNAL_$getHeadHolder,
   INTERNAL_getActiveEditorState,
   type Klass,
   type LexicalEditor,
@@ -348,6 +349,9 @@ function declaresInlineChildren(node: LexicalNode): boolean {
  *   declares `children: 'inline'` in `$config()` (or a list that includes
  *   `'inline'`), such as a paragraph, heading, quote or code block in a
  *   table cell, or a list item;
+ * - every nested holder whose class declares a head (`head` in `$config()`),
+ *   such as a list item that holds blocks, which its head paragraph stands
+ *   for: the holder has the id, and its head has none;
  * - every nested non-inline decorator.
  *
  * Nested wrappers get no id: nested lists, table rows and cells, shadow roots
@@ -378,6 +382,20 @@ export function $defaultIsIdentifiedBlock(node: LexicalNode): boolean {
   }
   if (!$isElementNode(node)) {
     // A block decorator.
+    return true;
+  }
+  if (INTERNAL_$getHeadHolder(node) !== null) {
+    // A head (a list item's head paragraph) is its holder's line: the
+    // holder has the id.
+    return false;
+  }
+  const head = getDeclaredNodeStructure(
+    node.constructor as Klass<LexicalNode>,
+  ).head;
+  if (head !== undefined) {
+    // A holder whose head holds its text (a list item that holds blocks) is
+    // identified as a block that holds text is, as is one that only nests a
+    // list (as an item that holds its text directly would be).
     return true;
   }
   return !node.isShadowRoot() && declaresInlineChildren(node);
@@ -1830,6 +1848,20 @@ function $resolveHandle(
     : {node: found, status: 'found'};
 }
 
+/**
+ * `config` with a predicate that never identifies a head (a list item's head
+ * paragraph, see `StaticNodeConfigValue.head`), whatever the configured one
+ * says: a head is its holder's line, and the holder holds the id.
+ */
+function withHeadsUnidentified(config: BlockIdConfig): BlockIdConfig {
+  const {$isIdentifiedBlock} = config;
+  return {
+    ...config,
+    $isIdentifiedBlock: node =>
+      INTERNAL_$getHeadHolder(node) === null && $isIdentifiedBlock(node),
+  };
+}
+
 function createRuntime(config: BlockIdConfig): BlockIdRuntime {
   const runtime: BlockIdRuntime = {
     $getBlockById(id: string): LexicalNode | null {
@@ -1903,7 +1935,7 @@ export const BlockIdExtension = defineExtension({
       $getBlockById: runtime.$getBlockById,
       $getBlockHandle: node => $getHandleOf(runtime, node),
       $getBlockHandles: () => $getAllHandles(runtime),
-      $isIdentifiedBlock: config.$isIdentifiedBlock,
+      $isIdentifiedBlock: runtime.config.$isIdentifiedBlock,
       $resolveBlockHandle: (handle, options) =>
         $resolveHandle(runtime, handle, options),
       disabled: signals.disabled,
@@ -1919,7 +1951,7 @@ export const BlockIdExtension = defineExtension({
   // (`unknown`, as in the Flow types). The parameters are annotated so that
   // TypeScript infers the init type before it checks build and register.
   init: (editorConfig: InitialEditorConfig, config: BlockIdConfig): unknown =>
-    createRuntime(config),
+    createRuntime(withHeadsUnidentified(config)),
   name: '@lexical/extension/BlockId',
   // Where the editor also enforces declared node structure, register after
   // it, so that blocks are named on the structure its normalization leaves.

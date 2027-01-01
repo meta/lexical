@@ -919,7 +919,7 @@ export class TextReplay {
       list = {head: null, key, live: new Map(), tail: null};
       const old = this.prevMap.get(key);
       if ($isElementNode(old)) {
-        for (let c = old.__first; c !== null; ) {
+        for (let c = old.__first; c !== null;) {
           const node = this.prevMap.get(c);
           if (node === undefined) {
             list = null;
@@ -1199,7 +1199,7 @@ export class TextReplay {
       if (!$isElementNode(el)) {
         return;
       }
-      for (let c = el.__first; c !== null; ) {
+      for (let c = el.__first; c !== null;) {
         const node = this.prevMap.get(c);
         if (node === undefined) {
           return;
@@ -1503,7 +1503,7 @@ export class TextReplay {
           pk = g;
         }
         let back = left.length;
-        for (let j = s.length; back > pk && j > pj; ) {
+        for (let j = s.length; back > pk && j > pj;) {
           const [g, t] = group(back, true);
           if (left[back - 1].from === null) {
             const m = same(t, j, pj, true);
@@ -1861,7 +1861,7 @@ export class TextReplay {
             [tl - oq, tl, from + was.length - tl],
           ];
           for (const [x0, x1, dx] of keep) {
-            for (let x = x0; x < x1; ) {
+            for (let x = x0; x < x1;) {
               const run = runOf(r, o0 + x + dx);
               const end = Math.min(x1, run[0] + run[2] - o0 - dx);
               const c = o0 + dx + run[1] - run[0];

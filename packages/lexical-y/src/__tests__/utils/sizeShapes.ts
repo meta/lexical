@@ -49,6 +49,7 @@ import step1to2 from '../../migrate/1to2';
 import step2to3 from '../../migrate/2to3';
 import step3to4 from '../../migrate/3to4';
 import {freshReader, NODES, setup} from './harness';
+import {layout1Document} from './layout1Document';
 
 /**
  * The smallest power of two of arguments a spread into a call throws on in
@@ -286,30 +287,6 @@ export function describeShape(shape: Shape): void {
   });
 }
 
-/**
- * A layout 1 document of `lines` top-level paragraphs, each holding `text`
- * (see MigrateLargeContainer.test.ts).
- */
-function layout1Document(lines: number, text: string): Uint8Array {
-  const doc = new Y.Doc({gc: false});
-  doc.cleanupFormatting = false;
-  doc.clientID = 4243;
-  const root = doc.get('lexical-y');
-  doc.transact(() => {
-    root.setAttr('lexical-y:1', true);
-    root.setAttr('lexical-y-schema:1', true);
-    root.setAttr('k:paragraph', 'line');
-    let index = 0;
-    for (let i = 0; i < lines; i++) {
-      root.insert(index, text);
-      index += text.length;
-      root.insert(index, [new Y.Node('¶')]);
-      index += 1;
-    }
-  });
-  return Y.encodeStateAsUpdate(doc);
-}
-
 /** Registers a migration's tests: `lines` lines of `text`, from layout 1. */
 export function describeMigration(lines: number, text: string): void {
   const name =
@@ -321,9 +298,9 @@ export function describeMigration(lines: number, text: string): void {
       expect(LIMIT).toBeLessThanOrEqual(131_072);
       expect(UNITS).toBeGreaterThan(130_000);
     });
+    const input = layout1Document(lines, text);
     for (const gc of [false, true]) {
       test(`${name} (gc ${gc ? 'on' : 'off'})`, () => {
-        const input = layout1Document(lines, text);
         const result = migrateYState(input, [step1to2, step2to3, step3to4], {
           gc,
           pending: 'discard',

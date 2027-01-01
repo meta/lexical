@@ -38,6 +38,8 @@ import {
   getPeerDependencyFromEditor,
 } from '@lexical/extension';
 import {
+  applyUpdate,
+  Doc,
   encodeStateAsUpdate,
   encodeStateVector,
   mergeUpdates,
@@ -85,8 +87,13 @@ import {
   type YLeftoversWrapped,
 } from './OfflineLeftovers';
 import {
+  contentCaptureId,
+  markExistingCaptureUpdate,
+  markInsertIfAbsent,
+  markSourceMove,
   offlineFail as fail,
   offlineOk as ok,
+  sourceIdOf,
   Y_OFFLINE_DEFAULTS,
   type YOfflineCapture,
   type YOfflineError,
@@ -374,9 +381,10 @@ export type YOfflineVerdict =
    * The room moved on. The binding is frozen, `stopSync` was called and
    * the session has ended: never sync this document. Open a fresh one at the new epoch and call
    * {@link recoverYOfflineEdits} there. `capture` is what was kept (null
-   * when the document held nothing the server lacked); `saved` says whether
-   * it reached the store (when not, `capture` is all there is: keep the tab
-   * open and offer Copy).
+   * when the document held nothing the server lacked, or when the restored
+   * rows had already been captured by another tab or cleared from the store);
+   * `saved` says whether it reached the store (when not, `capture` is all
+   * there is: keep the tab open and offer Copy).
    */
   | {
       readonly kind: 'moved';
@@ -455,6 +463,32 @@ function newCaptureId(now: number): string {
   )}-${captureCount++}`;
 }
 
+/**
+ * Whether `state` contains any Yjs insertion or deletion not already present
+ * in `loadedState`: used on the rare epoch-moved path to catch updates applied
+ * to `doc` before `attachYOfflineSession` attached its listeners.
+ */
+function hasChangesBeyond(
+  state: Uint8Array,
+  loadedState: Uint8Array,
+  gc: boolean,
+): boolean {
+  const probe = new Doc({gc});
+  let extra = false;
+  try {
+    applyUpdate(probe, loadedState);
+    probe.on('afterTransaction', tr => {
+      if (tr.insertSet.clients.size > 0 || tr.deleteSet.clients.size > 0) {
+        extra = true;
+      }
+    });
+    applyUpdate(probe, state);
+  } finally {
+    probe.destroy();
+  }
+  return extra;
+}
+
 class Session implements YOfflineSession {
   private epochValue: string | null;
   private base: Uint8Array | null;
@@ -464,21 +498,40 @@ class Session implements YOfflineSession {
   private storedBaseVector: Uint8Array | null = null;
   private unsynced: boolean;
   /**
+   * Whether `doc` received any mutation (local edit or remote peer update,
+   * insert or deletion) since attach or the last `markSynced()`: when true,
+   * the document may hold changes beyond the restored closed-writer rows and
+   * must NOT be skipped as already-consumed source rows on an epoch move.
+   */
+  private docChangedSinceLoad = false;
+  /**
+   * Restored closed-writer state at attach time (only when loaded with
+   * unsynced edits): used at `moveOn` to catch any edits applied to `doc`
+   * between `loadYOffline()` and `attachYOfflineSession()`.
+   */
+  private loadedState: Uint8Array | null;
+  /**
    * The unsynced edits loaded are only a live tab's (see
    * `YOfflineLoaded.unsyncedInLiveTabs`), and this page has written none
    * since: a moved epoch captures nothing of them.
    */
   private onlyLiveTabEdits: boolean;
   /**
-   * The load's unsynced edits were only a live tab's, so the first row
-   * waits for the page's first own edit (or a markSynced(), which stores
-   * the base); see the constructor.
+   * The document came from stored unsynced rows (`loaded.hasUnsyncedEdits`),
+   * so the handle waits for the first mutation (or `markSynced()`) before
+   * writing a whole-document row of its own: avoids leaving redundant copies
+   * under a new writer id when a tab restores and closes or moves on without
+   * changing the document. Clean restores (`!loaded.hasUnsyncedEdits`) keep
+   * the eager base replacement so `persist: 'document'` does not double storage
+   * on the first subsequent edit.
    */
   private readonly deferredFirstRow: boolean;
   private firstRowWritten = false;
   private isEnded = false;
   private isPersisted = true;
   private slot: YOfflineSlot | null = null;
+  /** The slot handle handed over by `loadYOffline`, if any (also for `captures-only`). */
+  private readonly loadedSlot: YOfflineSlot | null;
   /** Updates not stored yet, oldest first. */
   private pending: Uint8Array[] = [];
   /** A confirmed state not stored yet: it replaces what was pending before it. */
@@ -527,7 +580,11 @@ class Session implements YOfflineSession {
       loaded === null || loaded.base === null ? null : (loaded.baseAt ?? null);
     this.unsynced = loaded !== null && loaded.hasUnsyncedEdits;
     this.onlyLiveTabEdits = loaded !== null && loaded.unsyncedInLiveTabs;
-    this.deferredFirstRow = this.onlyLiveTabEdits;
+    this.loadedSlot = loaded === null ? null : loaded.slot;
+    this.loadedState =
+      loaded !== null && loaded.hasUnsyncedEdits ? loaded.state : null;
+    this.deferredFirstRow =
+      loaded !== null && loaded.state !== null && loaded.hasUnsyncedEdits;
     const store = this.store;
     if (store === null) {
       return;
@@ -546,14 +603,14 @@ class Session implements YOfflineSession {
       // build only on rows it wrote: another tab may replace the rows it
       // loaded. With persist 'unsynced', only when it loaded unsynced rows
       // (otherwise its first local edit stores the base and since).
-      // Not while the only unsynced edits loaded are a live tab's: that
-      // row would be a copy of them, read as a closed tab's edits once this
-      // page is gone (it may close without dispose()). The page's first own
-      // edit writes it (see onUpdate), or markSynced() stores the base.
+      // Deferred when the document came from stored rows (`deferredFirstRow`):
+      // those rows are already in the store, so writing a duplicate copy under
+      // a fresh writer id before this tab edits would leave orphan copies if
+      // the tab closes or race concurrent restorations at a moved epoch.
       if (
         doc.store.clients.size > 0 &&
         (!this.keepUnsyncedOnly || this.started) &&
-        !this.onlyLiveTabEdits
+        !this.deferredFirstRow
       ) {
         if (
           loaded !== null &&
@@ -580,16 +637,18 @@ class Session implements YOfflineSession {
     // seed of an empty document).
     const yBinding = binding.binding;
     const onTransaction = (tr: Transaction) => {
-      if (
-        (tr.insertSet.clients.size > 0 || tr.deleteSet.clients.size > 0) &&
-        (tr.local ||
+      if (tr.insertSet.clients.size > 0 || tr.deleteSet.clients.size > 0) {
+        this.docChangedSinceLoad = true;
+        if (
+          tr.local ||
           tr.origin === yBinding ||
           (typeof tr.origin === 'object' &&
             tr.origin !== null &&
-            (tr.origin as {binding?: unknown}).binding === yBinding))
-      ) {
-        this.unsynced = true;
-        this.onlyLiveTabEdits = false;
+            (tr.origin as {binding?: unknown}).binding === yBinding)
+        ) {
+          this.unsynced = true;
+          this.onlyLiveTabEdits = false;
+        }
       }
     };
     doc.on('afterTransaction', onTransaction);
@@ -887,6 +946,8 @@ class Session implements YOfflineSession {
     this.base = state;
     this.baseAt = this.now();
     this.unsynced = false;
+    this.docChangedSinceLoad = false;
+    this.loadedState = null;
     this.onlyLiveTabEdits = false;
     // The base this stores is the whole document: later rows build on it.
     this.firstRowWritten = true;
@@ -998,6 +1059,16 @@ class Session implements YOfflineSession {
     // Read after the freeze: it commits what the editor still held. Edits
     // only a live tab's rows hold are that tab's to capture.
     const wasUnsynced = this.unsynced && !this.onlyLiveTabEdits;
+    const hasNewContent =
+      this.docChangedSinceLoad ||
+      edits.differs ||
+      (this.loadedState !== null &&
+        hasChangesBeyond(
+          edits.state,
+          this.loadedState,
+          binding.binding.doc.gc,
+        ));
+    const fromLoadedOnly = !hasNewContent && this.loadedSlot !== null;
     this.isEnded = true;
     this.stop();
     // No write may run while the rows are moved into the capture (a
@@ -1034,7 +1105,7 @@ class Session implements YOfflineSession {
     let moved = () => {};
     this.moveDone = new Promise<void>(resolve => (moved = resolve));
     try {
-      return await this.moveRows(capture, store);
+      return await this.moveRows(capture, store, fromLoadedOnly);
     } finally {
       this.moving = false;
       this.moveDone = null;
@@ -1046,9 +1117,10 @@ class Session implements YOfflineSession {
   private async moveRows(
     capture: YOfflineCapture | null,
     store: YOfflineStore,
+    fromLoadedOnly: boolean,
   ): Promise<YOfflineVerdict> {
     let saved: YOfflineResult<void> = DONE;
-    const slot = this.slot;
+    const slot = this.slot ?? this.loadedSlot;
     if (slot !== null && slot.moveIntoCapture !== undefined) {
       // One transaction: the capture in, this page's rows out (only its
       // own: another tab at the old epoch may hold edits it has not
@@ -1056,6 +1128,10 @@ class Session implements YOfflineSession {
       // What is still queued (what the freeze committed) stays queued
       // until the capture is in.
       await this.writing;
+      const tagged =
+        capture !== null && fromLoadedOnly
+          ? markSourceMove(capture, true)
+          : null;
       // Nothing captured because the only unsynced edits loaded are a live
       // tab's: the rows read stay (that tab's recovery may build on a base
       // row of a gone writer), only this page's go.
@@ -1065,13 +1141,19 @@ class Session implements YOfflineSession {
         this.onlyLiveTabEdits &&
         slot.discardWritten !== undefined
           ? await slot.discardWritten()
-          : await slot.moveIntoCapture(capture);
+          : await slot.moveIntoCapture(
+              tagged !== null ? tagged.capture : capture,
+            );
+      let finalCapture = capture;
       if (saved.ok) {
         this.pending = [];
         this.confirmed = null;
         this.adopting = null;
         this.clearing = false;
         this.startPending = false;
+        if (tagged !== null && tagged.meta.storedCapture !== undefined) {
+          finalCapture = tagged.meta.storedCapture;
+        }
       } else {
         // Nothing changed: the rows keep the edits, and what the freeze
         // committed is stored now, for the next page to capture.
@@ -1081,10 +1163,42 @@ class Session implements YOfflineSession {
         await this.storeQueued();
       }
       slot.close();
-      return {capture, kind: 'moved', saved};
+      return {capture: finalCapture, kind: 'moved', saved};
     }
-    if (capture !== null) {
-      saved = await store.putCapture(capture);
+    let finalCapture = capture;
+    if (finalCapture !== null && fromLoadedOnly) {
+      const slots = await store.slots(finalCapture.key);
+      const sourceStillUnsynced =
+        !slots.ok ||
+        slots.value.some(
+          info => info.epoch === finalCapture!.epoch && info.hasUnsyncedEdits,
+        );
+      if (!sourceStillUnsynced) {
+        finalCapture = null;
+      } else {
+        const deterministicId = contentCaptureId(
+          finalCapture.key,
+          finalCapture.epoch,
+          finalCapture.state,
+          finalCapture.base,
+        );
+        finalCapture = {...finalCapture, id: deterministicId};
+        const existing = await store.captures(finalCapture.key);
+        if (
+          existing.ok &&
+          existing.value.some(each => each.id === finalCapture!.id)
+        ) {
+          finalCapture = null;
+        }
+      }
+    }
+    if (finalCapture !== null) {
+      const insertCheck = fromLoadedOnly
+        ? markInsertIfAbsent(finalCapture)
+        : null;
+      saved = await store.putCapture(
+        insertCheck !== null ? insertCheck.capture : finalCapture,
+      );
       if (!saved.ok) {
         // The slot (when there is one) keeps the edits, with what the
         // freeze just committed: the next page captures them from it.
@@ -1092,10 +1206,13 @@ class Session implements YOfflineSession {
         this.report(saved.error);
         this.moving = false;
         await this.storeQueued();
-        return {capture, kind: 'moved', saved};
+        return {capture: finalCapture, kind: 'moved', saved};
+      }
+      if (insertCheck !== null && !insertCheck.token.inserted) {
+        finalCapture = null;
       }
     }
-    if (this.slot !== null) {
+    if (slot !== null) {
       // What was queued is in the capture; this page's rows are stale.
       // Only its own: another tab at the old epoch may hold edits it has
       // not captured yet.
@@ -1105,13 +1222,19 @@ class Session implements YOfflineSession {
       this.clearing = false;
       this.startPending = false;
       await this.writing;
-      const discarded = await this.slot.discard();
+      const discarded =
+        capture === null &&
+        this.unsynced &&
+        this.onlyLiveTabEdits &&
+        slot.discardWritten !== undefined
+          ? await slot.discardWritten()
+          : await slot.discard();
       if (!discarded.ok) {
         this.report(discarded.error);
       }
-      this.slot.close();
+      slot.close();
     }
-    return {capture, kind: 'moved', saved};
+    return {capture: finalCapture, kind: 'moved', saved};
   }
 
   /** The first row still waits for the page's first own edit. */
@@ -1122,7 +1245,7 @@ class Session implements YOfflineSession {
   dispose(): void {
     this.isEnded = true;
     this.stop();
-    const slot = this.slot;
+    const slot = this.slot ?? this.loadedSlot;
     // What a delay held back is stored, then the writer lock goes (the
     // rows become the next handle's to replace).
     void (
@@ -2157,19 +2280,17 @@ function replayWithIds(input: YReplayInput, preset: string[]): YReplayResult {
   // The ids minted for what was written; positions in an editor without
   // block ids.
   const written = editor.read('latest', () =>
-    places.map(
-      (place): YLeftoversInserted => ({
-        after: place.after,
-        blocks: place.blocks.map(block => block.id),
-        fallback: place.fallback,
-        inserted: place.keys.flatMap(key => {
-          const node = $getNodeByKey(key);
-          return node === null
-            ? []
-            : [$storedBlockId(node) ?? `#${node.getIndexWithinParent()}`];
-        }),
+    places.map((place): YLeftoversInserted => ({
+      after: place.after,
+      blocks: place.blocks.map(block => block.id),
+      fallback: place.fallback,
+      inserted: place.keys.flatMap(key => {
+        const node = $getNodeByKey(key);
+        return node === null
+          ? []
+          : [$storedBlockId(node) ?? `#${node.getIndexWithinParent()}`];
       }),
-    ),
+    })),
   );
   return {
     applied,
@@ -2313,7 +2434,9 @@ export async function recoverYOfflineEdits(
         claimed: false,
         differs: false,
         epoch: staleEpoch,
-        id: newCaptureId(now()),
+        id:
+          sourceIdOf(stored) ??
+          contentCaptureId(key, staleEpoch, stored.state, stored.base),
         json: null,
         key,
         reason: 'stale',
@@ -2333,23 +2456,33 @@ export async function recoverYOfflineEdits(
       return stored;
     }
     if (stored.value !== null && stored.value.hasUnsyncedEdits) {
-      const saved = await store.putCapture({
-        base: stored.value.base,
-        baseAt:
-          stored.value.base === null ? null : (stored.value.baseAt ?? null),
-        capturedAt: now(),
-        claimed: false,
-        differs: false,
-        epoch: info.epoch,
-        id: newCaptureId(now()),
-        json: null,
+      const id = contentCaptureId(
         key,
-        reason: 'stale',
-        state: stored.value.state,
-        text: null,
-      });
-      if (!saved.ok) {
-        return saved;
+        info.epoch,
+        stored.value.state,
+        stored.value.base,
+      );
+      const existing = await store.captures(key);
+      if (!existing.ok || !existing.value.some(each => each.id === id)) {
+        const {capture: tagged} = markInsertIfAbsent({
+          base: stored.value.base,
+          baseAt:
+            stored.value.base === null ? null : (stored.value.baseAt ?? null),
+          capturedAt: now(),
+          claimed: false,
+          differs: false,
+          epoch: info.epoch,
+          id,
+          json: null,
+          key,
+          reason: 'stale',
+          state: stored.value.state,
+          text: null,
+        });
+        const saved = await store.putCapture(tagged);
+        if (!saved.ok) {
+          return saved;
+        }
       }
     }
     const discarded = await stale.discard();
@@ -2387,22 +2520,34 @@ export async function recoverYOfflineEdits(
     }
     return true;
   };
+  const putExistingCapture = async (
+    updated: YOfflineCapture,
+  ): Promise<YOfflineResult<boolean>> => {
+    const {capture: tagged, token} = markExistingCaptureUpdate(updated);
+    const saved = await store.putCapture(tagged);
+    return saved.ok ? ok(token.applied) : saved;
+  };
   const resolve = async (
     capture: YOfflineCapture,
     inserted: readonly string[],
-  ): Promise<YOfflineResult<YOfflineCapture>> => {
+  ): Promise<YOfflineResult<YOfflineCapture | null>> => {
     const made: YOfflineCapture = {
       ...capture,
       claimed: true,
       resolved: {at: now(), inserted, vector: encodeStateVector(doc)},
     };
-    const saved = await store.putCapture(made);
-    return saved.ok ? ok(made) : saved;
+    const saved = await putExistingCapture(made);
+    if (!saved.ok) {
+      return saved;
+    }
+    return ok(saved.value ? made : null);
   };
   /** Give the claim up: nothing was written. */
   const release = (capture: YOfflineCapture) => {
     const {claimedWrite: _written, ...rest} = capture;
-    return store.putCapture({...rest, claimed: false});
+    const released: YOfflineCapture = {...rest, claimed: false};
+    const {capture: tagged} = markExistingCaptureUpdate(released);
+    return store.putCapture(tagged);
   };
   const recovered: YOfflineRecovered[] = [];
   for (const stored of captures.value) {
@@ -2466,29 +2611,54 @@ export async function recoverYOfflineEdits(
             if (!resolved.ok) {
               return resolved;
             }
+            if (resolved.value === null) {
+              continue;
+            }
             capture = resolved.value;
             report = describe(capture);
             taken = false;
-          } else if (wraps) {
-            // The ids the first blocks it writes for the leftovers get,
-            // chosen before the write: a retake can tell the write is in its
-            // document if the mark after it is lost (by its content: the
-            // document's clock also moves for a write that failed, then for
-            // anything typed after). Only with wrap (a handler's claim
-            // writes only the replayable blocks) and block ids; without
-            // them a retake writes again: seen twice, never lost.
-            const ids = report.ok
-              ? chooseBlockIds(
-                  binding.binding.editor,
-                  CLAIMED_IDS,
-                  report.value,
-                )
-              : [];
-            if (ids.length > 0) {
-              capture = {...capture, claimedWrite: {ids}};
-              const recorded = await store.putCapture(capture);
-              if (!recorded.ok) {
-                return recorded;
+          } else {
+            let checkedExistence = false;
+            if (wraps) {
+              // The ids the first blocks it writes for the leftovers get,
+              // chosen before the write: a retake can tell the write is in its
+              // document if the mark after it is lost (by its content: the
+              // document's clock also moves for a write that failed, then for
+              // anything typed after). Only with wrap (a handler's claim
+              // writes only the replayable blocks) and block ids; without
+              // them a retake writes again: seen twice, never lost.
+              const ids = report.ok
+                ? chooseBlockIds(
+                    binding.binding.editor,
+                    CLAIMED_IDS,
+                    report.value,
+                  )
+                : [];
+              if (ids.length > 0) {
+                capture = {...capture, claimedWrite: {ids}};
+                const recorded = await putExistingCapture(capture);
+                if (!recorded.ok) {
+                  return recorded;
+                }
+                if (!recorded.value) {
+                  // Explicitly cleared or deleted after claimCapture: do not
+                  // replay or resurrect it.
+                  taken = false;
+                  continue;
+                }
+                checkedExistence = true;
+              }
+            }
+            if (!checkedExistence) {
+              // Without block ids (or with a handler), re-verify the capture
+              // was not explicitly cleared between claimCapture and replay.
+              const present = await store.captures(key);
+              if (!present.ok) {
+                return present;
+              }
+              if (!present.value.some(each => each.id === capture.id)) {
+                taken = false;
+                continue;
               }
             }
           }
@@ -2549,6 +2719,9 @@ export async function recoverYOfflineEdits(
           if (!resolved.ok) {
             return resolved;
           }
+          if (resolved.value === null) {
+            continue;
+          }
           capture = resolved.value;
         }
         report = describe(capture);
@@ -2582,6 +2755,9 @@ export async function recoverYOfflineEdits(
       const resolved = await resolve(capture, []);
       if (!resolved.ok) {
         return resolved;
+      }
+      if (resolved.value === null) {
+        continue;
       }
       capture = resolved.value;
       recovered.push({capture, replay, report});

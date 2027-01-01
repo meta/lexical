@@ -33,6 +33,7 @@ import {
   type ElementNode,
   flipDirection,
   getStyleObjectFromCSS,
+  INTERNAL_$getHeadHolder,
   INTERNAL_$isBlock,
   INTERNAL_isInlineContent,
   type LexicalNode,
@@ -194,6 +195,18 @@ export function $setBlocksType<T extends ElementNode>(
     if ($getSlotHost(prevNode) !== null) {
       continue;
     }
+    // A head (a list item's head paragraph, see StaticNodeConfigValue.head)
+    // stands for its holder: the holder is what becomes the new block (the
+    // item leaves its list, as one that holds its text directly does), the
+    // new block takes the head's content, and the holder's other blocks
+    // follow it.
+    const holder = INTERNAL_$getHeadHolder(prevNode);
+    if (holder !== null) {
+      const element = $createElement();
+      $afterCreateElement(holder, element);
+      holder.replace(element, true);
+      continue;
+    }
     if ($isBlockContainer(prevNode)) {
       // An empty declared container (roots and shadow roots are never in
       // the map) is not a block to convert: with a selection point in it
@@ -234,6 +247,14 @@ function isPointAttached(point: Point): boolean {
 function $removeParentEmptyElements(startingNode: ElementNode): void {
   let node: ElementNode | null = startingNode;
 
+  // A holder left with nothing but an empty head (a list item that holds
+  // blocks, whose text moved) is empty.
+  const head = $getHeadOfHolder(startingNode);
+  if (head !== null && head.isEmpty() && startingNode.getChildrenSize() === 1) {
+    node = startingNode.getParent();
+    startingNode.remove(true);
+  }
+
   while (node !== null && !$isBlockContainer(node)) {
     const latest = node.getLatest();
     const parentNode: ElementNode | null = node.getParent();
@@ -273,7 +294,8 @@ function $wrappedBlock(
       $isBlockContainer(block) ||
       ($isElementNode(block) && !INTERNAL_isInlineContent(block))
     ) {
-      found = block;
+      // A head (a list item's head paragraph) stands for its holder.
+      found = INTERNAL_$getHeadHolder(block) || block;
     } else {
       walked.push(block.getKey());
       block = block.getParent();
@@ -283,6 +305,14 @@ function $wrappedBlock(
     cache.set(key, found);
   }
   return found;
+}
+
+/** The head of `node`, when it is a holder with a head, or null. */
+function $getHeadOfHolder(node: ElementNode): ElementNode | null {
+  const first = node.getFirstChild();
+  return $isElementNode(first) && INTERNAL_$getHeadHolder(first) === node
+    ? first
+    : null;
 }
 
 /**
@@ -460,7 +490,12 @@ export function $wrapNodes(
     // user selected multiple Root-like nodes that have to be treated separately as if they are
     // their own branch. I.e. you don't want to wrap a whole table, but rather the contents of each
     // of each of the cell nodes.
-    if ($isBlockContainer(node)) {
+    if (
+      $isBlockContainer(node) &&
+      // A holder whose head is its line (a list item that holds blocks) is
+      // wrapped as a whole, as a block that holds its text is.
+      !($isElementNode(node) && INTERNAL_$getHeadHolder(node.getFirstChild()))
+    ) {
       $wrapNodesImpl(
         selection,
         descendants,
@@ -534,37 +569,6 @@ export function $wrapNodesImpl(
   const blockOf = new Map<NodeKey, ElementNode | null>();
   const childOf = new Map<NodeKey, LexicalNode>();
   const blockLeafParents = new Map<NodeKey, boolean>();
-  const firstNodeBlock = $wrappedBlock(firstNode, blockOf);
-  if (firstNodeBlock === null) {
-    return;
-  }
-  // For inline content directly in a block container, its run (see
-  // $inlineRun) stands for the block, and a block leaf there for itself.
-  let target: LexicalNode = firstNodeBlock;
-  if ($isBlockContainer(firstNodeBlock)) {
-    const child = $childIn(firstNodeBlock, firstNode, childOf);
-    target = INTERNAL_isInlineContent(child) ? $inlineRun(child)[0] : child;
-  } else if ($isBlockLeafInElement(firstNode, blockLeafParents)) {
-    target = firstNode;
-  }
-
-  let targetIsPrevSibling = false;
-  while (target !== null) {
-    const prevSibling: LexicalNode | null = target.getPreviousSibling();
-
-    if (prevSibling !== null) {
-      target = prevSibling;
-      targetIsPrevSibling = true;
-      break;
-    }
-
-    target = target.getParentOrThrow();
-
-    if ($isBlockContainer(target)) {
-      break;
-    }
-  }
-
   const emptyElements = new Set();
 
   // Find any top level empty elements
@@ -603,6 +607,18 @@ export function $wrapNodesImpl(
     }
     const block =
       nodeParent === null ? null : $wrappedBlock(nodeParent, blockOf);
+    const head = block === null ? null : $getHeadOfHolder(block);
+    if (head !== null) {
+      // A holder whose head is its line (a list item that holds blocks) is
+      // wrapped as a block that holds its text is: the head's content moves
+      // into the new element (its other blocks stay in the holder).
+      units.push({
+        block: block!,
+        key: block!.getKey(),
+        run: head.getChildren(),
+      });
+      continue;
+    }
     if (block === null || !$isBlockContainer(block)) {
       units.push(block && {block, key: block.getKey(), run: null});
       continue;
@@ -624,6 +640,80 @@ export function $wrapNodesImpl(
       }
     }
     units.push(unit);
+  }
+
+  // Direct text in a mixed block moves all of that block's children. Its
+  // nested blocks must not move separately, or the insertion anchor can
+  // move inside a new element and the children can change order (#9665).
+  const wholeBlocks = new Map<NodeKey, Unit>();
+  for (let i = 0; i < nodesLength; i++) {
+    const unit = units[i];
+    if (unit !== null && unit.run === null && $isLeafNode(nodes[i])) {
+      wholeBlocks.set(unit.key, unit);
+    }
+  }
+  const coveringBlocks = new Map<NodeKey, Unit | null>();
+  const $coveringBlock = (start: LexicalNode): Unit | null => {
+    const walked: NodeKey[] = [];
+    let node: LexicalNode | null = start;
+    let covering: Unit | null = null;
+    while (node !== null && !$isBlockContainer(node)) {
+      const key = node.getKey();
+      if (coveringBlocks.has(key)) {
+        covering = coveringBlocks.get(key) ?? null;
+        break;
+      }
+      walked.push(key);
+      node = node.getParent();
+    }
+    for (let i = walked.length - 1; i >= 0; i--) {
+      const key = walked[i];
+      covering = covering ?? wholeBlocks.get(key) ?? null;
+      coveringBlocks.set(key, covering);
+    }
+    return covering;
+  };
+  for (let i = 0; i < nodesLength; i++) {
+    const unit = units[i];
+    if (unit !== null) {
+      units[i] = $coveringBlock(unit.block) ?? unit;
+    }
+    if (emptyElements.has(nodes[i].getKey()) && $coveringBlock(nodes[i])) {
+      emptyElements.delete(nodes[i].getKey());
+    }
+  }
+
+  const firstUnit = emptyElements.has(firstNode.getKey())
+    ? null
+    : units[nodes.indexOf(firstNode)];
+  const firstNodeBlock =
+    firstUnit == null ? $wrappedBlock(firstNode, blockOf) : firstUnit.block;
+  if (firstNodeBlock === null) {
+    return;
+  }
+  // Choose the anchor from the whole unit that actually moves, not a
+  // descendant whose preceding sibling may move along with that unit.
+  let target: LexicalNode =
+    firstUnit != null && firstUnit.run !== null
+      ? firstUnit.run[0]
+      : firstNodeBlock;
+  if (firstUnit == null && $isBlockContainer(firstNodeBlock)) {
+    const child = $childIn(firstNodeBlock, firstNode, childOf);
+    target = INTERNAL_isInlineContent(child) ? $inlineRun(child)[0] : child;
+  }
+
+  let targetIsPrevSibling = false;
+  while (target !== null) {
+    const prevSibling: LexicalNode | null = target.getPreviousSibling();
+    if (prevSibling !== null) {
+      target = prevSibling;
+      targetIsPrevSibling = true;
+      break;
+    }
+    target = target.getParentOrThrow();
+    if ($isBlockContainer(target) && $getHeadOfHolder(target) === null) {
+      break;
+    }
   }
 
   // Move out all leaf nodes into our elements array.

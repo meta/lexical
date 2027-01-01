@@ -13,6 +13,8 @@ packages/playwright
 packages/playwright-core
 packages/lexical-website/docs/api
 packages/lexical-website/fb/*.json
+packages/lexical-website-astro/.astro
+packages/lexical-website-astro/.generated
 examples/*svelte*
 **/*.md
 **/*.js.flow

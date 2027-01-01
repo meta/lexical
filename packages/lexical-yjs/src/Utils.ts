@@ -41,12 +41,17 @@ import {
   $createCollabDecoratorNode,
   CollabDecoratorNode,
 } from './CollabDecoratorNode';
-import {$createCollabElementNode, CollabElementNode} from './CollabElementNode';
+import {
+  $createCollabElementNode,
+  $createFlatCollabElementNode,
+  CollabElementNode,
+} from './CollabElementNode';
 import {
   $createCollabLineBreakNode,
   type CollabLineBreakNode,
 } from './CollabLineBreakNode';
 import {$createCollabTextNode, CollabTextNode} from './CollabTextNode';
+import {LIST_ITEM_BLOCKS_ATTR, recordNodeTypeInfo} from './HeadHolder';
 
 // Mirrors the file-local alias used in CollabElementNode / CollabDecoratorNode.
 type IntentionallyMarkedAsDirtyElement = boolean;
@@ -87,6 +92,9 @@ const baseExcludedProperties = new Set<string>([
   // so this one entry doubles as the channel reservation: the channel's Y.Map is
   // never restored as a node property in either sync version.
   '__slots',
+  // The root's mark of a document whose list items may hold blocks
+  // (allowListItemBlocks__EXPERIMENTAL): a document attribute, not a property.
+  LIST_ITEM_BLOCKS_ATTR,
 ]);
 const elementExcludedProperties = new Set<string>([
   '__first',
@@ -175,6 +183,7 @@ export function initializeNodeProperties(binding: BaseBinding): void {
         }
       }
       nodeProperties.set(node.__type, Object.freeze(defaultProperties));
+      recordNodeTypeInfo(binding, node);
     });
   });
 }
@@ -319,6 +328,10 @@ export function $createCollabNodeFromLexicalNode(
   // A slot value (element or decorator) can be parented to a decorator host, so
   // the parent is not necessarily an element.
   parent: CollabElementNode | CollabDecoratorNode,
+  // Store an element as a flat line of `parent`, a head holder (see
+  // HeadHolder.ts): its content is written into the parent's shared type
+  // when the parent places it.
+  flat: boolean = false,
 ):
   | CollabElementNode
   | CollabTextNode
@@ -327,7 +340,15 @@ export function $createCollabNodeFromLexicalNode(
   const nodeType = lexicalNode.__type;
   let collabNode;
 
-  if ($isElementNode(lexicalNode)) {
+  if (flat && $isElementNode(lexicalNode)) {
+    invariant(
+      parent instanceof CollabElementNode,
+      'Expected the holder of a flat line to be a collab element node',
+    );
+    collabNode = $createFlatCollabElementNode(parent, nodeType);
+    collabNode._flatPending = true;
+    collabNode.syncChildrenFromLexical(binding, lexicalNode, null, null, null);
+  } else if ($isElementNode(lexicalNode)) {
     const xmlText = new XmlText();
     collabNode = $createCollabElementNode(xmlText, parent, nodeType);
     collabNode.syncPropertiesFromLexical(binding, lexicalNode, null);
@@ -476,14 +497,28 @@ export function createLexicalNodeFromCollabNode(
   const nodeInfo = registeredNodes.get(type);
   invariant(nodeInfo !== undefined, 'Node %s is not registered', type);
   const lexicalNode:
-    | DecoratorNode<unknown>
-    | TextNode
-    | ElementNode
-    | LexicalNode = new nodeInfo.klass();
+    DecoratorNode<unknown> | TextNode | ElementNode | LexicalNode =
+    new nodeInfo.klass();
   lexicalNode.__parent = parentKey;
   collabNode._key = lexicalNode.__key;
 
-  if (collabNode instanceof CollabElementNode) {
+  if (collabNode instanceof CollabElementNode && collabNode._flat) {
+    // A flat line's children were read with its holder's; the head takes
+    // the text format and style of its holder, which owns them.
+    const holder = collabNode._parent;
+    const holderNode =
+      holder instanceof CollabElementNode ? holder.getNode() : null;
+    if (
+      holder instanceof CollabElementNode &&
+      holder._children[0] === collabNode &&
+      holderNode !== null &&
+      $isElementNode(lexicalNode)
+    ) {
+      lexicalNode.__textFormat = holderNode.__textFormat;
+      lexicalNode.__textStyle = holderNode.__textStyle;
+    }
+    collabNode.syncChildrenFromYjs(binding);
+  } else if (collabNode instanceof CollabElementNode) {
     const xmlText = collabNode._xmlText;
     collabNode.syncPropertiesFromYjs(binding, null);
     collabNode.applyChildrenYjsDelta(binding, xmlText.toDelta());
@@ -920,13 +955,11 @@ export function $syncSlotsFromYjsShared(
     if (isReservedSlotName(name)) {
       continue;
     }
-    if (
-      !(
-        slotSharedType instanceof XmlText ||
-        slotSharedType instanceof XmlElement ||
-        slotSharedType instanceof YMap
-      )
-    ) {
+    if (!(
+      slotSharedType instanceof XmlText ||
+      slotSharedType instanceof XmlElement ||
+      slotSharedType instanceof YMap
+    )) {
       continue;
     }
     const existingSlot = $getSlot(lexicalNode, name);

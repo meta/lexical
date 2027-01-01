@@ -1,0 +1,66 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import Site from '../layouts/Site.astro';
+---
+
+<Site title="Search" noindex>
+  <main id="content" class="container margin-vert--lg search-page">
+    <h1>Search the documentation</h1>
+    <div class="row">
+      <div class="col col--12"><input type="search" name="q" aria-label="Search" autocomplete="off" autofocus /></div>
+    </div>
+    <p role="status"></p>
+    <section></section>
+  </main>
+</Site>
+
+<script>
+  import {find, type Hit, mark} from '../scripts/search';
+
+  const page = document.querySelector<HTMLElement>('.search-page')!;
+  const input = page.querySelector('input')!;
+  const title = page.querySelector('h1')!;
+  const status = page.querySelector('[role=status]')!;
+  const list = page.querySelector('section')!;
+
+  function row(query: string, {excerpt, section, title: name, url}: Hit) {
+    const article = document.createElement('article');
+    const heading = document.createElement('h2');
+    const link = Object.assign(document.createElement('a'), {href: url, innerHTML: mark(name, query)});
+    heading.append(link);
+    article.append(
+      heading,
+      Object.assign(document.createElement('small'), {textContent: section}),
+      // Pagefind escapes the excerpt; the only markup in it is <mark>.
+      Object.assign(document.createElement('p'), {innerHTML: excerpt}),
+    );
+    return article;
+  }
+
+  async function search() {
+    const query = input.value.trim();
+    history.replaceState(history.state, '', query ? `?q=${encodeURIComponent(query)}` : location.pathname);
+    title.textContent = query ? `Search results for "${query}"` : 'Search the documentation';
+    document.title = `${title.textContent} | Lexical`;
+    const found = query ? await find(query, 100).catch(() => 'failed' as const) : {hits: [], total: 0};
+    if (!found || query !== input.value.trim()) return;
+    if (found === 'failed') {
+      status.textContent = 'The search could not load.';
+      return;
+    }
+    const {hits, total} = found;
+    status.textContent = !query ? '' : total === 0 ? 'No documents were found' : total === 1 ? '1 document found' : `${total} documents found`;
+    list.replaceChildren(...hits.map(hit => row(query, hit)));
+  }
+
+  input.value = new URLSearchParams(location.search).get('q') ?? '';
+  input.addEventListener('input', search);
+  search();
+</script>

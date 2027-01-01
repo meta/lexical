@@ -159,7 +159,9 @@ editor.registerNodeTransform(ParagraphNode, () => {});
 editor.registerNodeTransform(TextNode, () => {});
 editor.update(() => {
   const textNode = $getNodeByKey('3');
-  textNode.setTextContent('foo');
+  if ($isTextNode(textNode)) {
+    textNode.setTextContent('foo');
+  }
 });
 ```
 
@@ -174,7 +176,9 @@ editor.registerNodeTransform(ParagraphNode, paragraph => {
 });
 editor.update(() => {
   const paragraph = $getRoot().getFirstChild();
-  paragraph.append($createTextNode('foo'));
+  if ($isParagraphNode(paragraph)) {
+    paragraph.append($createTextNode('foo'));
+  }
 });
 ```
 

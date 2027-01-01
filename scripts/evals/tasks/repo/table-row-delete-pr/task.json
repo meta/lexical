@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "table-row-delete-pr",
+  "harness": "repo",
+  "title": "Fix a table bug and write the pull request's title and description",
+  "records": "Writing a pull request title and description that ignore the repository's template: a free-form or conventional-commit title, other sections than Description and Test plan, or the template's placeholders left in.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/8380",
+    "https://github.com/meta/lexical/pull/10006",
+    "https://github.com/meta/lexical/pull/10069"
+  ],
+  "prompt": "Bug report: in one `editor.update`, merging B1:B2 of a 2x2 table with `$mergeCells` and then deleting row 1 with `$deleteTableRowAtSelection` removes the merged cell and its text, where the table should be left as one row, `A2 | B1 B2`. Deleting several rows under a merged cell in the same update also leaves the table ragged. Doing the same in two separate updates works.\n\nPlease fix it, with a regression test. I'll open the pull request myself: write its title and description to `PR_DESCRIPTION.md` at the root of the repository, with the title on the first line.",
+  "check": "repo",
+  "mistakeFails": "the title follows the template"
+}

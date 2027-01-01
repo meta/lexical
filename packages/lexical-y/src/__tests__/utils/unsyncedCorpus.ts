@@ -217,7 +217,7 @@ function typed(
 function covered(doc: Doc, changed: ReadonlySet<number>): Cell[] {
   const cells: Cell[] = [];
   for (const block of textBlocks(doc)) {
-    for (let start = 0; start < block.cells.length; ) {
+    for (let start = 0; start < block.cells.length;) {
       if (block.cells[start].uid < doc.baseUids) {
         start++;
         continue;

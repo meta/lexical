@@ -10,7 +10,7 @@
     "crdt"
   ],
   "license": "MIT",
-  "version": "0.53.0",
+  "version": "0.54.0",
   "types": "./dist/typescript-too-old.d.ts",
   "dependencies": {
     "@lexical/extension": "workspace:*",
@@ -18,12 +18,13 @@
     "lexical": "workspace:*"
   },
   "devDependencies": {
-    "@y/y": "14.0.0-rc.29",
+    "@y/y": "14.0.0-rc.31",
+    "lib0": "1.0.0-rc.37",
     "ywasm": "0.28.0",
     "ywasm-0.23": "npm:ywasm@0.23.5"
   },
   "peerDependencies": {
-    "@y/y": "14.0.0-rc.29",
+    "@y/y": "14.0.0-rc.31",
     "typescript": ">=5.2"
   },
   "repository": {

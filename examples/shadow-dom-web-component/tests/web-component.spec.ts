@@ -134,8 +134,7 @@ test('a slotted light-DOM button drives the editor through the host API', async 
   // directly), the toolbar's built-in buttons do not.
   const distribution = await page.evaluate(() => {
     const slotted = document.querySelector('[data-clear]') as
-      | (Element & {assignedSlot: HTMLSlotElement | null})
-      | null;
+      (Element & {assignedSlot: HTMLSlotElement | null}) | null;
     const slot = slotted !== null ? slotted.assignedSlot : null;
     return {
       assignedToToolbarSlot: slot !== null ? slot.name : null,

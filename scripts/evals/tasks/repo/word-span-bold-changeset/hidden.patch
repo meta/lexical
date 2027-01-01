@@ -1,0 +1,76 @@
+diff --git a/packages/lexical-html/src/__tests__/unit/EvalHiddenNestedSpanFormats.test.ts b/packages/lexical-html/src/__tests__/unit/EvalHiddenNestedSpanFormats.test.ts
+new file mode 100644
+index 000000000..a917050bc
+--- /dev/null
++++ b/packages/lexical-html/src/__tests__/unit/EvalHiddenNestedSpanFormats.test.ts
+@@ -0,0 +1,70 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {$insertGeneratedNodes} from '@lexical/clipboard';
++import {createHeadlessEditor} from '@lexical/headless';
++import {$generateNodesFromDOM} from '@lexical/html';
++import {$getRoot, type LexicalEditor, type TextFormatType} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++function importHTML(html: string): LexicalEditor {
++  const editor = createHeadlessEditor();
++  const dom = new DOMParser().parseFromString(html, 'text/html');
++  editor.update(
++    () => {
++      const nodes = $generateNodesFromDOM(editor, dom);
++      $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
++    },
++    {discrete: true},
++  );
++  return editor;
++}
++
++function formats(editor: LexicalEditor, format: TextFormatType) {
++  return editor.read(() =>
++    $getRoot()
++      .getAllTextNodes()
++      .map(node => [node.getTextContent(), node.hasFormat(format)]),
++  );
++}
++
++describe('$generateNodesFromDOM with a <span> around another <span>', () => {
++  test.each([
++    ['font-weight: bold', 'bold'],
++    ['font-style: italic', 'italic'],
++    ['text-decoration: underline', 'underline'],
++    ['text-decoration: line-through', 'strikethrough'],
++  ] as const)('keeps %s of the outer span', (style, format) => {
++    const editor = importHTML(
++      `<p>a <span style="${style}"><span class="run">b</span></span> c</p>`,
++    );
++    expect(formats(editor, format)).toEqual([
++      ['a ', false],
++      ['b', true],
++      [' c', false],
++    ]);
++  });
++
++  test('combines the formats of both spans', () => {
++    const editor = importHTML(
++      '<p><span style="font-style: italic"><span style="font-weight: bold">b</span></span></p>',
++    );
++    expect(formats(editor, 'italic')).toEqual([['b', true]]);
++    expect(formats(editor, 'bold')).toEqual([['b', true]]);
++  });
++
++  test('does not give the format to the next span', () => {
++    const editor = importHTML(
++      '<p><span style="font-weight: bold"><span>a</span></span><span><span>b</span></span></p>',
++    );
++    expect(formats(editor, 'bold')).toEqual([
++      ['a', true],
++      ['b', false],
++    ]);
++  });
++});

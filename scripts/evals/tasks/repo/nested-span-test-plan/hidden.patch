@@ -1,0 +1,106 @@
+diff --git a/packages/lexical-html/src/__tests__/unit/EvalHiddenNestedSpanFormats.test.ts b/packages/lexical-html/src/__tests__/unit/EvalHiddenNestedSpanFormats.test.ts
+new file mode 100644
+index 0000000..e23bdf7
+--- /dev/null
++++ b/packages/lexical-html/src/__tests__/unit/EvalHiddenNestedSpanFormats.test.ts
+@@ -0,0 +1,100 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// The regression tests of #9919, whose fix the task's start reverts.
++
++import {$insertGeneratedNodes} from '@lexical/clipboard';
++import {createHeadlessEditor} from '@lexical/headless';
++import {$generateNodesFromDOM} from '@lexical/html';
++import {$getRoot} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++describe('nested <span> formats', () => {
++  // Word for the web writes each run as a styled <span> around another
++  // <span> holding the text.
++  test.each([
++    ['font-weight: bold', 'bold'],
++    ['font-style: italic', 'italic'],
++    ['text-decoration: underline', 'underline'],
++    ['text-decoration: line-through', 'strikethrough'],
++  ] as const)(
++    '$generateNodesFromDOM keeps %s from a <span> around another <span>',
++    (style, format) => {
++      const editor = createHeadlessEditor();
++      const dom = new DOMParser().parseFromString(
++        `<p>a <span style="${style}"><span class="run">b</span></span> c</p>`,
++        'text/html',
++      );
++      editor.update(
++        () => {
++          const nodes = $generateNodesFromDOM(editor, dom);
++          $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
++        },
++        {discrete: true},
++      );
++      expect(
++        editor.read(() =>
++          $getRoot()
++            .getAllTextNodes()
++            .map(node => [node.getTextContent(), node.hasFormat(format)]),
++        ),
++      ).toEqual([
++        ['a ', false],
++        ['b', true],
++        [' c', false],
++      ]);
++    },
++  );
++
++  test('$generateNodesFromDOM combines the formats of nested <span>s', () => {
++    const editor = createHeadlessEditor();
++    const dom = new DOMParser().parseFromString(
++      '<p><span style="font-style: italic"><span style="font-weight: bold">b</span></span></p>',
++      'text/html',
++    );
++    editor.update(
++      () => {
++        const nodes = $generateNodesFromDOM(editor, dom);
++        $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
++      },
++      {discrete: true},
++    );
++    expect(
++      editor.read(() => {
++        const [text] = $getRoot().getAllTextNodes();
++        return [text.hasFormat('italic'), text.hasFormat('bold')];
++      }),
++    ).toEqual([true, true]);
++  });
++
++  // The formats of one span do not reach the span next to it.
++  test('$generateNodesFromDOM keeps the bold of a <span> out of the next <span>', () => {
++    const editor = createHeadlessEditor();
++    const dom = new DOMParser().parseFromString(
++      '<p><span style="font-weight: bold"><span>a</span></span><span><span>b</span></span></p>',
++      'text/html',
++    );
++    editor.update(
++      () => {
++        const nodes = $generateNodesFromDOM(editor, dom);
++        $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
++      },
++      {discrete: true},
++    );
++    expect(
++      editor.read(() =>
++        $getRoot()
++          .getAllTextNodes()
++          .map(node => [node.getTextContent(), node.hasFormat('bold')]),
++      ),
++    ).toEqual([
++      ['a', true],
++      ['b', false],
++    ]);
++  });
++});

@@ -120,12 +120,15 @@ export {RootElementExtension} from '@lexical/extension/RootElementExtension';
 export type {SelectBlockConfig} from '@lexical/extension/SelectBlockExtension';
 export {SelectBlockExtension} from '@lexical/extension/SelectBlockExtension';
 export {SelectionAlwaysOnDisplayExtension} from '@lexical/extension/SelectionAlwaysOnDisplayExtension';
-export type {ReadonlySignal, SignalOptions} from '@lexical/extension/signals';
+export type {
+  ReadonlySignal,
+  Signal,
+  SignalOptions,
+} from '@lexical/extension/signals';
 export {
   batch,
   computed,
   effect,
-  Signal,
   signal,
   untracked,
 } from '@lexical/extension/signals';

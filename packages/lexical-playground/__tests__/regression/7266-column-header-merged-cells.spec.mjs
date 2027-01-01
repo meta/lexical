@@ -25,8 +25,6 @@ import {
 test.skip(({isPlainText}) => isPlainText, 'Requires rich text');
 
 test.describe('Regression test #7266', () => {
-  test.beforeEach(({isCollab, page}) => initialize({isCollab, page}));
-
   test('toggling column header with merged column cells should only apply column header to the selected column', async ({
     page,
     isCollab,

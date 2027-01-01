@@ -21,6 +21,7 @@ import type {
 
 import {
   checkYSession,
+  compactYEmptyRuns,
   createYDoc,
   createYQuarantineRecord,
   createYSessionCapture,
@@ -32,6 +33,20 @@ import {
 
 declare const stored: Uint8Array;
 declare const pending: Uint8Array;
+
+const compacted = compactYEmptyRuns(stored, {
+  gc: false,
+  roots: ['lexical-y'],
+  settled: 'edits-quiesced',
+});
+const compactedState: Uint8Array = compacted.state;
+const compactedUpdate: Uint8Array | null = compacted.update;
+const compactedRefused: 'incomplete' | null = compacted.refused;
+const compactedSkipped: ReadonlyArray<string> = compacted.skipped.map(
+  skip => skip.root + skip.reason,
+);
+const rotated = compactYEmptyRuns(stored, {settled: 'incarnation-rotated'});
+const compactedRuns: number = rotated.runs;
 
 const doc = createYDoc(stored);
 const generation: string = getYGeneration(doc, 'incarnation', ['lexical-y']);

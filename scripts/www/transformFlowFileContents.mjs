@@ -6,7 +6,7 @@
  *
  */
 
-import {t, transform} from 'hermes-transform';
+import {t, transform} from 'flow-transform';
 import prettier from 'prettier';
 
 import {packagesManager} from '../shared/packagesManager.mjs';
@@ -26,7 +26,7 @@ const prettierConfig = prettier
 
 /**
  * Add a statement to the end of the code so the comments don't
- * disappear. This is a workaround for a hermes transform issue.
+ * disappear. This is a workaround for a flow-transform issue.
  *
  * @param {string} code
  */
@@ -59,8 +59,9 @@ export default async function transformFlowFileContents(source) {
   return unwrapCode(
     await transform(
       wrapCode(source),
-      // `context` and the visited `node`s are untyped hermes-transform AST
-      // values (hermes-transform ships no types), so they are `any` here.
+      // `context` and the visited `node`s are untyped flow-transform AST
+      // values (flow-transform ships no TypeScript types), so they are `any`
+      // here.
       /** @param {any} context */
       context => ({
         /** @param {any} node */

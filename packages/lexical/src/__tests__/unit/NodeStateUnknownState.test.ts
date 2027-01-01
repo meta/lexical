@@ -157,3 +157,36 @@ describe('a state that is still in unknownState', () => {
     );
   });
 });
+
+// A key named like an Object.prototype property is unset until it is set:
+// unknownState is a plain object, and reading the key looked it up through
+// the prototype chain (a `toString` state parsed Object.prototype.toString,
+// a `constructor` state the Object function).
+describe('a state named like an Object.prototype property', () => {
+  for (const key of ['toString', 'constructor', 'hasOwnProperty']) {
+    test(`${key} reads its default while unknownState holds other keys`, () => {
+      const state = createState(key, {
+        parse: (v: unknown) => (v === undefined ? 'default' : v),
+      });
+      const editor = createEditor({
+        nodes: [ParagraphNode],
+        onError: e => {
+          throw e;
+        },
+      });
+      editor.update(
+        () => {
+          const node = $appendFromJSON();
+          expect($getState(node, state)).toBe('default');
+          // Counted once, and kept out of the JSON while unset.
+          expect(
+            Object.keys(
+              (node.exportJSON() as unknown as {$?: object}).$ ?? {},
+            ).sort(),
+          ).toEqual(Object.keys(JSON_STATE).sort());
+        },
+        {discrete: true},
+      );
+    });
+  }
+});

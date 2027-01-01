@@ -273,14 +273,28 @@ export const YCollabExtension = defineExtension({
     attachCollabBinding(binding);
     const stop = binding.start();
     const um = binding.undoManager;
+    let stopHistory = () => {};
     if (um !== null) {
       const update = () => {
+        // Not once the history was handed off (binding.detachUndo(), which
+        // told this editor there is nothing to undo or redo): the adopter's
+        // steps are not this editor's.
+        if (binding.undoManager !== um) {
+          return;
+        }
         editor.dispatchCommand(CAN_UNDO_COMMAND, um.canUndo());
         editor.dispatchCommand(CAN_REDO_COMMAND, um.canRedo());
       };
       um.on('stack-item-added', update);
       um.on('stack-item-popped', update);
       um.on('stack-cleared', update);
+      // Off with the editor: an UndoManager handed to another binding
+      // (binding.detachUndo()) outlives it.
+      stopHistory = () => {
+        um.off('stack-item-added', update);
+        um.off('stack-item-popped', update);
+        um.off('stack-cleared', update);
+      };
       // An edit written while the binding started (a listener's follow-up
       // of the initialization start() runs) has made a step already.
       if (um.canUndo() || um.canRedo()) {
@@ -291,6 +305,7 @@ export const YCollabExtension = defineExtension({
       binding.initialize();
     }
     return () => {
+      stopHistory();
       detachCollabBinding(binding);
       stop();
     };

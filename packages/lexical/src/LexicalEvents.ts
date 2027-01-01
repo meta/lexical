@@ -118,6 +118,7 @@ import {
   $internalResolveSelectionPoint,
   $isSameFrame,
   $prepareCompositionTarget,
+  mergePendingCompositionFormat,
   type RangeSelection,
 } from './LexicalSelection';
 import {
@@ -137,6 +138,7 @@ import {
   $isSelectionCapturedInDecoratorInput,
   $isTokenOrSegmented,
   $isTokenOrTab,
+  $onUpdate,
   $setSelection,
   $shouldInsertTextAfterOrBeforeTextNode,
   $updateSelectedTextFromDOM,
@@ -1532,6 +1534,7 @@ function $handleBeforeInput(event: InputEvent): boolean {
 
     case 'insertFromComposition': {
       inputState.compositionPhase = 'idle';
+      $applyPendingCompositionFormatAfterUpdate(editor);
       const skipRedundantInsert = inputState.hadOrphanedCompositionEvents;
       inputState.hadOrphanedCompositionEvents = false;
       const prevCompositionKey = editor._compositionKey;
@@ -1719,13 +1722,13 @@ function $handleInput(event: InputEvent): boolean {
         ? getDOMSelectionPoints(domSelection, editor._rootElement)
         : null;
 
-    // formatText() (e.g. Bold during composition) clears compositionKey,
-    // but the browser still sends insertCompositionText with the
-    // committed text. The browser has already updated the DOM, so we
-    // must not re-insert via CONTROLLED_TEXT_INSERTION_COMMAND — let
+    // An update that releases the composition key while the browser
+    // composes (e.g. $setCompositionKey(null) from app code) leaves the
+    // browser still sending insertCompositionText with the committed
+    // text. The browser has already updated the DOM, so we must not
+    // re-insert via CONTROLLED_TEXT_INSERTION_COMMAND — let
     // $updateSelectedTextFromDOM sync from the DOM instead. Not gated
-    // on IS_IOS because the formatText → $setCompositionKey(null) path
-    // is platform-independent.
+    // on IS_IOS because releasing the key is platform-independent.
     const isOrphanedCompositionEnd =
       event.inputType === 'insertCompositionText' &&
       inputState.compositionPhase !== 'ending-firefox' &&
@@ -1761,6 +1764,7 @@ function $handleInput(event: InputEvent): boolean {
       if (inputState.compositionPhase === 'ending-firefox') {
         const tokenRedirected = $onCompositionEndImpl(editor, data);
         inputState.compositionPhase = 'idle';
+        $applyPendingCompositionFormatAfterUpdate(editor);
         if (tokenRedirected) {
           $addUpdateTag(COMPOSITION_END_TAG);
           $flushMutations();
@@ -1834,6 +1838,7 @@ function $handleInput(event: InputEvent): boolean {
       $onCompositionEndImpl(editor, data || undefined);
       $addUpdateTag(COMPOSITION_END_TAG);
       inputState.compositionPhase = 'idle';
+      $applyPendingCompositionFormatAfterUpdate(editor);
     }
   }
 
@@ -1855,6 +1860,8 @@ function $handleCompositionStart(event: CompositionEvent): boolean {
   const editor = getActiveEditor();
   const inputState = editor._inputState;
   const selection = $getSelection();
+  // A format change pending from a composition that never ended is dropped.
+  inputState.pendingCompositionFormat = null;
 
   if ($isRangeSelection(selection) && !editor.isComposing()) {
     inputState.compositionPhase = 'composing';
@@ -1909,9 +1916,44 @@ function $handleCompositionStart(event: CompositionEvent): boolean {
 function $handleCompositionEnd(event: CompositionEvent): boolean {
   const editor = getActiveEditor();
   editor._inputState.compositionPhase = 'idle';
+  $applyPendingCompositionFormatAfterUpdate(editor);
   $onCompositionEndImpl(editor, event.data);
   $addUpdateTag(COMPOSITION_END_TAG);
   return true;
+}
+
+/**
+ * Called where a composition ends: applies the text format change requested
+ * while the browser was composing (see $formatText) to the caret, in an update
+ * that runs after the current one. The change is read when that update runs,
+ * so updates queued by listeners of the current one can still change it.
+ */
+function $applyPendingCompositionFormatAfterUpdate(
+  editor: LexicalEditor,
+): void {
+  $onUpdate(() => {
+    if (editor._inputState.pendingCompositionFormat === null) {
+      return;
+    }
+    editor.update(() => {
+      const inputState = editor._inputState;
+      const pending = inputState.pendingCompositionFormat;
+      // A composition that app code started in the meantime keeps the
+      // change for its own end.
+      if (pending === null || inputState.compositionPhase !== 'idle') {
+        return;
+      }
+      inputState.pendingCompositionFormat = null;
+      const selection = $getSelection();
+      if ($isRangeSelection(selection) && selection.isCollapsed()) {
+        // The reconciler keeps the caret's format for the next input
+        // (markCollapsedSelectionFormat).
+        selection.setFormat(
+          mergePendingCompositionFormat(selection.format, pending),
+        );
+      }
+    });
+  });
 }
 
 function $cleanupComposedSubclass(compositionKey: NodeKey | null): void {

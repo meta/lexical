@@ -145,7 +145,7 @@ describe('the node catalog', () => {
       ...CATALOG_NODES.map(k => k.name),
     ]);
     // Classes that extend a node class, to a fixed point.
-    for (let grew = true; grew; ) {
+    for (let grew = true; grew;) {
       grew = false;
       for (const [name, base] of declared) {
         if (nodeNames.has(base) && !nodeNames.has(name)) {

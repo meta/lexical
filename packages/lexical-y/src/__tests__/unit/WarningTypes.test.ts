@@ -323,7 +323,7 @@ describe('typed warnings', () => {
     for (const file of fs.readdirSync(dir)) {
       const src = fs.readFileSync(path.join(dir, file), 'utf8');
       for (const call of src.matchAll(
-        /(?:this\.warn|noteOnce|warnOnce)\(\s*[^,]*,\s*([`'][^`']*[`'])/g,
+        /(?:this\.warn|noteOnce|noteValue|warnOnce)\(\s*[^,]*,\s*([`'][^`']*[`'])/g,
       )) {
         expect(call[1]).not.toMatch(/@lexical\//);
       }

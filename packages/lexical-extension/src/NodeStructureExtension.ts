@@ -47,9 +47,8 @@ export function registerNodeStructure(editor: LexicalEditor): () => void {
 }
 
 /**
- * @experimental node-structure
+ * Enforces the structure that node classes declare in `$config()`.
  *
- * Enforces the structure node classes declare in `$config()`:
  * - `children`: a block in a node that holds inline content is lifted out
  *   and the node split around it (a plain paragraph becomes lines of the
  *   node instead), inline content in a node that holds blocks is wrapped in
@@ -74,6 +73,8 @@ export function registerNodeStructure(editor: LexicalEditor): () => void {
  * that applies updates with `skipTransforms` calls the normalization itself.
  *
  * Opt-in: without it, the declarations change nothing at runtime.
+ *
+ * @experimental node-structure
  */
 export const NodeStructureExtension = defineExtension({
   build: (editor, config, state) => namedSignals(config),

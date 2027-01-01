@@ -1223,9 +1223,7 @@ export type KeyboardEventModifiers = Pick<
  */
 export type KeyboardEventModifierMask = {
   [K in Exclude<keyof KeyboardEventModifiers, 'key' | 'code'>]?:
-    | boolean
-    | undefined
-    | 'any';
+    boolean | undefined | 'any';
 };
 
 export {CONTROL_OR_OTHER_KEY};
@@ -1549,8 +1547,7 @@ export function $nodesOfType<T extends LexicalNode>(klass: Klass<T>): T[] {
   const editorState = getActiveEditorState();
   if (editorState._readOnly) {
     const nodes = getCachedTypeToNodeMap(editorState).get(klassType) as
-      | undefined
-      | Map<string, T>;
+      undefined | Map<string, T>;
     return nodes ? Array.from(nodes.values()) : [];
   }
   const nodes = editorState._nodeMap;
@@ -2048,8 +2045,7 @@ const InlineNodeBrand: unique symbol = Symbol.for('@lexical/InlineNodeBrand');
 
 /** Returns true if the given node is an inline ElementNode or an inline DecoratorNode. */
 export function $isInlineElementOrDecoratorNode<T>(node: LexicalNode): node is (
-  | ElementNode
-  | DecoratorNode<T>
+  ElementNode | DecoratorNode<T>
 ) & {
   isInline(): true;
   [InlineNodeBrand]: never;
@@ -2204,6 +2200,21 @@ function $appendDeepCopyChildren(
   }
 }
 
+/**
+ * @internal
+ *
+ * Whether `registeredNode` is a replacement whose class keeps the type of the
+ * class it replaces (see `LexicalNodeReplacement.withKlass`): its
+ * `klass` is the replacement class, and its `replace` still turns a node of
+ * the replaced class into one.
+ */
+export function isSameTypeReplacement(registeredNode: RegisteredNode): boolean {
+  return (
+    registeredNode.replaceWithKlass !== null &&
+    registeredNode.klass === registeredNode.replaceWithKlass
+  );
+}
+
 /** Applies any registered node replacement for the given node's type, returning the replacement node or the original if none is registered. */
 export function $applyNodeReplacement<N extends LexicalNode>(node: N): N {
   const editor = getActiveEditor();
@@ -2216,7 +2227,13 @@ export function $applyNodeReplacement<N extends LexicalNode>(node: N): N {
     nodeType,
   );
   const {replace, replaceWithKlass} = registeredNode;
-  if (replace !== null) {
+  if (
+    replace !== null &&
+    // A node of a same-type replacement class is already the replacement.
+    !(
+      isSameTypeReplacement(registeredNode) && node instanceof replaceWithKlass!
+    )
+  ) {
     const replacementNode = replace(node);
     const replacementNodeKlass = replacementNode.constructor;
     if (replaceWithKlass !== null) {
@@ -3217,6 +3234,40 @@ export function $getDOMTextNode(
 }
 
 const cachedSelectedKeys = new WeakMap<LexicalNode[], Set<NodeKey> | null>();
+const committedSelectedKeys = new WeakMap<
+  BaseSelection,
+  [EditorState, Set<NodeKey> | null]
+>();
+/**
+ * The keys of the nodes of a committed EditorState's own selection, read in
+ * read-only mode, from the second lookup on. A read does not cache
+ * `getNodes()` on the selection (a committed state is frozen), so without
+ * this each `isSelected()` in a read walks the whole selection again: a
+ * listener asking it of every table in a long document under a large
+ * selection was quadratic. A committed state and its selection never change,
+ * so the keys never go stale. Null when the lookup should scan instead.
+ */
+function $committedSelectionKeys(
+  selection: BaseSelection,
+): Set<NodeKey> | null {
+  if (!isCurrentlyReadOnlyMode()) {
+    return null;
+  }
+  const editorState = getActiveEditorState();
+  if (!editorState._readOnly || editorState._selection !== selection) {
+    return null;
+  }
+  const entry = committedSelectedKeys.get(selection);
+  if (entry === undefined || entry[0] !== editorState) {
+    // The first lookup scans, as an uncached one always did.
+    committedSelectedKeys.set(selection, [editorState, null]);
+    return null;
+  }
+  if (entry[1] === null) {
+    entry[1] = new Set(selection.getNodes().map(node => node.__key));
+  }
+  return entry[1];
+}
 /**
  * @internal
  * Whether the node with `key` is among the nodes of `selection`. When the
@@ -3228,6 +3279,10 @@ export function $isKeyInSelectionNodes(
   selection: BaseSelection,
   key: NodeKey,
 ): boolean {
+  const committedKeys = $committedSelectionKeys(selection);
+  if (committedKeys !== null) {
+    return committedKeys.has(key);
+  }
   const nodes = selection.getNodes();
   if (nodes === selection.getCachedNodes()) {
     let keys = cachedSelectedKeys.get(nodes);
@@ -3439,6 +3494,90 @@ export function $cloneWithProperties<T extends LexicalNode>(latestNode: T): T {
     }
   }
   return mutableNode;
+}
+
+/**
+ * DEV only: warn when an edit gives a node a new version without a field value
+ * the old one had. Nothing else reports it, and it only shows once the field
+ * has a value other than its default, so every edit is checked until the
+ * class has been reported.
+ *
+ * Logs rather than calling `onWarn`, whose handler could throw or read the
+ * editor in the middle of the edit.
+ */
+export function warnLostFields(prevNode: LexicalNode, node: LexicalNode): void {
+  const klass = node.constructor as Klass<LexicalNode>;
+  // RootNode's text cache is meant to reset.
+  if (!isSynthesizedClone(klass.clone) || node.__key === 'root') {
+    return;
+  }
+  const record = getNodeClassRecord(klass);
+  if (record.checksLostFields === undefined) {
+    record.checksLostFields = !copiesFieldsByHand(klass);
+  }
+  if (!record.checksLostFields) {
+    return;
+  }
+  const lost = Object.keys(prevNode).filter(field => {
+    if (!field.startsWith('__')) {
+      return false;
+    }
+    // Descriptors, because reading a getter would run the app's code.
+    const prev = Object.getOwnPropertyDescriptor(prevNode, field);
+    const next = Object.getOwnPropertyDescriptor(node, field);
+    return (
+      prev !== undefined &&
+      prev.get === undefined &&
+      (next === undefined || next.get === undefined) &&
+      isLostValue(prev.value, next && next.value)
+    );
+  });
+  if (lost.length > 0) {
+    record.checksLostFields = false;
+    console.warn(
+      `${klass.name} (type ${klass.getType()}) lost the value of ${lost.join(', ')} in an edit, because nothing copies it to the new version of the node. To keep it and save it to JSON, declare it in the $config() schema with withField or use NodeState. To keep it without saving it, write an afterCloneFrom that calls super and copies every field of the class, including those in the schema. If it should reset on every edit, like a cache, use a WeakMap keyed by the node instead of a field. See https://lexical.dev/docs/concepts/node-cloning`,
+    );
+  }
+}
+
+/**
+ * Whether a custom class in the chain writes `afterCloneFrom`. It may reset a
+ * field on purpose, so its fields are not checked.
+ */
+function copiesFieldsByHand(klass: Klass<LexicalNode>): boolean {
+  for (
+    let ancestor = klass;
+    ancestor.prototype instanceof LexicalNode &&
+    ancestor !== ElementNode &&
+    ancestor !== DecoratorNode;
+    ancestor = Object.getPrototypeOf(ancestor)
+  ) {
+    if (declaresOwnAfterCloneFrom(ancestor)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether `next` can only be the field's default and not `prev`. Two objects
+ * can differ and still both be the default, such as a `{}` built for each
+ * node, so those count only if one is an array, `Set` or `Map` of another size.
+ */
+function isLostValue(prev: unknown, next: unknown): boolean {
+  if (Object.is(prev, next)) {
+    return false;
+  }
+  const isObject = (value: unknown) =>
+    typeof value === 'function' ||
+    (typeof value === 'object' && value !== null);
+  const sizeOf = (value: unknown) =>
+    Array.isArray(value)
+      ? value.length
+      : value instanceof Set || value instanceof Map
+        ? value.size
+        : 0;
+  return !isObject(prev) || !isObject(next) || sizeOf(prev) !== sizeOf(next);
 }
 
 /**
@@ -3683,8 +3822,7 @@ export interface OwnStaticNodeConfig {
   klass: Klass<LexicalNode>;
   ownNodeType: undefined | string;
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>;
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>;
   /**
    * Whether `klass` declared `$config()` itself.
    *
@@ -3714,6 +3852,8 @@ interface NodeClassRecord {
   readonly config: OwnStaticNodeConfig;
   composed: undefined | ComposedSchema;
   compiled: undefined | CompiledNodeClass;
+  /** DEV only: whether {@link warnLostFields} still checks this class. */
+  checksLostFields: undefined | boolean;
   /** DEV only: whether validateOwnFields has run for this class. */
   ownFieldsValidated: boolean;
 }
@@ -4723,8 +4863,7 @@ function compileSetters(klass: Klass<LexicalNode>): readonly CompiledSetter[] {
 function resolveGenerated(
   klass: Klass<LexicalNode>,
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>,
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>,
   tables: Pick<CompiledNodeClass, 'getters' | 'setters'>,
 ): null | GeneratedJSONFactory {
   // The nearest declaration up the chain. A class with no `$config` of its own
@@ -5220,8 +5359,7 @@ function buildNodeClassRecord(klass: Klass<LexicalNode>): NodeClassRecord {
       ? ownGetType.call(klass)
       : undefined;
   let ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>;
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>;
   let ownNodeType = nodeType;
   if (nodeConfigRecord) {
     if (nodeType) {
@@ -5250,6 +5388,7 @@ function buildNodeClassRecord(klass: Klass<LexicalNode>): NodeClassRecord {
     }
   }
   const record: NodeClassRecord = {
+    checksLostFields: undefined,
     compiled: undefined,
     composed: undefined,
     config: {
@@ -5349,8 +5488,7 @@ export function isSynthesizedIsInline(isInline: unknown): boolean {
 function injectDeclaredIsInline(
   klass: Klass<LexicalNode>,
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>,
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>,
 ): void {
   if (
     !ownNodeConfig ||
@@ -5369,6 +5507,13 @@ function injectDeclaredIsInline(
   });
 }
 
+/** DEV only: marks a `clone` that {@link injectSynthesizedStatics} supplied. */
+const SYNTHESIZED_CLONE = '__lexicalSynthesizedClone';
+
+function isSynthesizedClone(clone: unknown): boolean {
+  return (clone as {[SYNTHESIZED_CLONE]?: true})[SYNTHESIZED_CLONE] === true;
+}
+
 /**
  * Give a concrete node class the statics it did not define for itself:
  * `getType`, `clone`, `importJSON` and `importDOM`, each derived from what its
@@ -5379,8 +5524,7 @@ function injectSynthesizedStatics(
   isAbstract: boolean,
   ownNodeType: undefined | string,
   ownNodeConfig:
-    | undefined
-    | StaticNodeConfigValue<LexicalNode, string | symbol>,
+    undefined | StaticNodeConfigValue<LexicalNode, string | symbol>,
 ): void {
   if (!isAbstract && ownNodeType) {
     if (!hasOwnStaticMethod(klass, 'getType')) {
@@ -5442,6 +5586,9 @@ function injectSynthesizedStatics(
         }
         return node;
       };
+      if (__DEV__) {
+        (klass.clone as {[SYNTHESIZED_CLONE]?: true})[SYNTHESIZED_CLONE] = true;
+      }
     }
     if (!hasOwnStaticMethod(klass, 'importJSON')) {
       if (__DEV__ && IS_UNOPTIMIZED_DEV_BUILD) {

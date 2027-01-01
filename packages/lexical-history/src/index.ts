@@ -472,7 +472,8 @@ function getInverseEntry(
   current: null | HistoryStateEntry,
 ): null | HistoryStateEntry {
   if (current !== null && current.editor === historyStateEntry.editor) {
-    return current;
+    // An empty EditorState can not be restored (setEditorState throws).
+    return current.editorState.isEmpty() ? null : current;
   }
   const {editor} = historyStateEntry;
   const editorState = editor.getEditorState();
@@ -499,7 +500,8 @@ function getUndoEntry(
     return null;
   }
   if (current.editor === editor) {
-    return {...current};
+    // An empty EditorState can not be restored (setEditorState throws).
+    return current.editorState.isEmpty() ? null : {...current};
   }
   // An empty EditorState can not be restored (setEditorState throws). Skipping
   // it mirrors the way the first update of an editor is not undoable.

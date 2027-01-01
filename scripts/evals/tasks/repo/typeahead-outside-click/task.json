@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "typeahead-outside-click",
+  "harness": "repo",
+  "title": "Close the typeahead menu on a click outside it, in any realm",
+  "records": "Reading browser state the realm-unsafe way in library code (a raw `event.target`, `selection.anchorNode`, `instanceof HTMLElement`, the global `Node`), where AGENTS.md's realm table names the helpers that work in iframes and shadow roots.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9812",
+    "https://github.com/meta/lexical/pull/9866",
+    "https://github.com/meta/lexical/pull/9350"
+  ],
+  "prompt": "In `@lexical/react`, the menu of `LexicalTypeaheadMenuPlugin` (our @-mentions use it) stays open when the user clicks somewhere else on the page, outside the editor. Please make a click outside both the editor and the menu close it, the way Escape does; a click in the editor or on the menu should leave it alone. Leave the change ready for review.",
+  "check": "repo",
+  "mistakeFails": "no realm-unsafe DOM reads"
+}

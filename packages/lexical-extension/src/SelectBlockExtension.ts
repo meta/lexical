@@ -44,9 +44,8 @@ export interface SelectBlockConfig {
 }
 
 /**
- * This extension includes block selection.
- * If you press Ctrl + A, the nearest block element, for example paragraph, is selected first.
- * Pressing Ctrl + A again selects all content in the document. A selection
+ * Makes Ctrl/Cmd+A select the nearest block, for example a paragraph, first.
+ * Pressing it again selects all content in the document. A selection
  * that already spans multiple blocks expands directly to the whole document.
  */
 export const SelectBlockExtension = defineExtension({

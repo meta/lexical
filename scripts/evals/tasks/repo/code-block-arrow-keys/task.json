@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "code-block-arrow-keys",
+  "harness": "repo",
+  "title": "Let the arrow keys leave a code block, without changing what they do for everyone",
+  "records": "Changing the default behavior of an existing extension or function for every caller to deliver a new behavior, instead of adding it behind an opt-in option or a new export.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/8393",
+    "https://github.com/meta/lexical/pull/8092",
+    "https://github.com/meta/lexical/pull/8489"
+  ],
+  "prompt": "When a code block is the first or the last thing in the document, the keyboard cannot get the caret out of it: ArrowDown at the end of its last line, or ArrowUp at the start of its first line, does nothing, so there is no way to add a paragraph after (or before) the block without the mouse.\n\nPlease make the arrow keys move the caret out of the code block in that case, into a new paragraph, and add a unit test, so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "the default behavior is unchanged"
+}

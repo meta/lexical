@@ -1,0 +1,346 @@
+diff --git a/.changeset/typed-arrow-extension.md b/.changeset/typed-arrow-extension.md
+new file mode 100644
+index 0000000..506f243
+--- /dev/null
++++ b/.changeset/typed-arrow-extension.md
+@@ -0,0 +1,5 @@
++---
++'@lexical/extension': patch
++---
++
++[feature] `TypedArrowExtension` turns `-->` into `→` as it is typed. Add it to an editor's extensions (in React, to the extension given to `LexicalExtensionComposer`); its `disabled` option and output signal turn it off.
+diff --git a/.flowconfig b/.flowconfig
+index 757619a..7061ea8 100644
+--- a/.flowconfig
++++ b/.flowconfig
+@@ -66,6 +66,7 @@ module.name_mapper='^@lexical/extension/SelectBlockExtension$' -> '<PROJECT_ROOT
+ module.name_mapper='^@lexical/extension/SelectionAlwaysOnDisplayExtension$' -> '<PROJECT_ROOT>/packages/lexical-extension/flow/LexicalExtensionSelectionAlwaysOnDisplayExtension.js.flow'
+ module.name_mapper='^@lexical/extension/signals$' -> '<PROJECT_ROOT>/packages/lexical-extension/flow/LexicalExtensionSignals.js.flow'
+ module.name_mapper='^@lexical/extension/TabIndentationExtension$' -> '<PROJECT_ROOT>/packages/lexical-extension/flow/LexicalExtensionTabIndentationExtension.js.flow'
++module.name_mapper='^@lexical/extension/TypedArrowExtension$' -> '<PROJECT_ROOT>/packages/lexical-extension/flow/LexicalExtensionTypedArrowExtension.js.flow'
+ module.name_mapper='^@lexical/extension/WatchEditableExtension$' -> '<PROJECT_ROOT>/packages/lexical-extension/flow/LexicalExtensionWatchEditableExtension.js.flow'
+ module.name_mapper='^@lexical/extension/watchedSignal$' -> '<PROJECT_ROOT>/packages/lexical-extension/flow/LexicalExtensionWatchedSignal.js.flow'
+ module.name_mapper='^@lexical/fast-check$' -> '<PROJECT_ROOT>/packages/lexical-fast-check/flow/LexicalFastCheck.js.flow'
+diff --git a/packages/lexical-devtools/tsconfig.json b/packages/lexical-devtools/tsconfig.json
+index 60ff003..8580793 100644
+--- a/packages/lexical-devtools/tsconfig.json
++++ b/packages/lexical-devtools/tsconfig.json
+@@ -118,6 +118,9 @@
+       "@lexical/extension/TabIndentationExtension": [
+         "../lexical-extension/src/TabIndentationExtension.ts"
+       ],
++      "@lexical/extension/TypedArrowExtension": [
++        "../lexical-extension/src/TypedArrowExtension.ts"
++      ],
+       "@lexical/extension/WatchEditableExtension": [
+         "../lexical-extension/src/WatchEditableExtension.ts"
+       ],
+diff --git a/packages/lexical-extension/flow/LexicalExtension.js.flow b/packages/lexical-extension/flow/LexicalExtension.js.flow
+index 51be586..0ca86e7 100644
+--- a/packages/lexical-extension/flow/LexicalExtension.js.flow
++++ b/packages/lexical-extension/flow/LexicalExtension.js.flow
+@@ -140,6 +140,8 @@ export {
+   registerTabIndentation,
+   TabIndentationExtension,
+ } from '@lexical/extension/TabIndentationExtension';
++export type {TypedArrowConfig} from '@lexical/extension/TypedArrowExtension';
++export {TypedArrowExtension} from '@lexical/extension/TypedArrowExtension';
+ export {WatchEditableExtension} from '@lexical/extension/WatchEditableExtension';
+ export {watchedSignal} from '@lexical/extension/watchedSignal';
+ export type {
+diff --git a/packages/lexical-extension/flow/LexicalExtensionTypedArrowExtension.js.flow b/packages/lexical-extension/flow/LexicalExtensionTypedArrowExtension.js.flow
+new file mode 100644
+index 0000000..ebdbefa
+--- /dev/null
++++ b/packages/lexical-extension/flow/LexicalExtensionTypedArrowExtension.js.flow
+@@ -0,0 +1,22 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ * @flow strict
++ */
++
++import type {LexicalExtension} from 'lexical';
++import type {NamedSignalsOutput} from '@lexical/extension/namedSignals';
++
++export type TypedArrowConfig = {
++  disabled: boolean,
++};
++
++declare export var TypedArrowExtension: LexicalExtension<
++  TypedArrowConfig,
++  '@lexical/extension/TypedArrow',
++  NamedSignalsOutput<TypedArrowConfig>,
++  void,
++>;
+diff --git a/packages/lexical-extension/package.json b/packages/lexical-extension/package.json
+index 7f17977..dc64fc4 100644
+--- a/packages/lexical-extension/package.json
++++ b/packages/lexical-extension/package.json
+@@ -395,6 +395,22 @@
+       "production": "./dist/LexicalExtensionTabIndentationExtension.prod.js",
+       "default": "./dist/LexicalExtensionTabIndentationExtension.js"
+     },
++    "./TypedArrowExtension": {
++      "source": "./src/TypedArrowExtension.ts",
++      "types@<5.2": "./dist/typescript-too-old.d.ts",
++      "types": "./dist/TypedArrowExtension.d.ts",
++      "development": "./dist/LexicalExtensionTypedArrowExtension.dev.js",
++      "production": "./dist/LexicalExtensionTypedArrowExtension.prod.js",
++      "default": "./dist/LexicalExtensionTypedArrowExtension.js"
++    },
++    "./TypedArrowExtension.js": {
++      "source": "./src/TypedArrowExtension.ts",
++      "types@<5.2": "./dist/typescript-too-old.d.ts",
++      "types": "./dist/TypedArrowExtension.d.ts",
++      "development": "./dist/LexicalExtensionTypedArrowExtension.dev.js",
++      "production": "./dist/LexicalExtensionTypedArrowExtension.prod.js",
++      "default": "./dist/LexicalExtensionTypedArrowExtension.js"
++    },
+     "./WatchEditableExtension": {
+       "source": "./src/WatchEditableExtension.ts",
+       "types@<5.2": "./dist/typescript-too-old.d.ts",
+diff --git a/packages/lexical-extension/src/TypedArrowExtension.ts b/packages/lexical-extension/src/TypedArrowExtension.ts
+new file mode 100644
+index 0000000..63c38ea
+--- /dev/null
++++ b/packages/lexical-extension/src/TypedArrowExtension.ts
+@@ -0,0 +1,69 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {
++  $getSelection,
++  $isRangeSelection,
++  defineExtension,
++  safeCast,
++  TextNode,
++} from 'lexical';
++
++import {namedSignals} from './namedSignals';
++import {effect} from './signals';
++
++export interface TypedArrowConfig {
++  /**
++   * When `true`, `-->` stays as typed. Can be flipped at runtime.
++   */
++  disabled: boolean;
++}
++
++const TYPED = '-->';
++const ARROW = '\u2192';
++
++/**
++ * Replaces the `-->` just before a collapsed caret in `node` with an arrow.
++ * Only plain text is changed: code, tokens and segmented text keep what was
++ * typed.
++ */
++function $replaceTypedArrow(node: TextNode): void {
++  if (!node.isSimpleText() || node.hasFormat('code')) {
++    return;
++  }
++  const selection = $getSelection();
++  if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
++    return;
++  }
++  const {anchor} = selection;
++  if (anchor.type !== 'text' || anchor.key !== node.getKey()) {
++    return;
++  }
++  const end = anchor.offset;
++  const start = end - TYPED.length;
++  if (start >= 0 && node.getTextContent().slice(start, end) === TYPED) {
++    node.spliceText(start, TYPED.length, ARROW, true);
++  }
++}
++
++/**
++ * Turns `-->` into `→` as it is typed, as word processors do.
++ */
++export const TypedArrowExtension = defineExtension({
++  build: (editor, config) => namedSignals(config),
++  config: safeCast<TypedArrowConfig>({disabled: false}),
++  name: '@lexical/extension/TypedArrow',
++  register: (editor, config, state) => {
++    const {disabled} = state.getOutput();
++    return effect(() =>
++      disabled.value
++        ? undefined
++        : editor.registerNodeTransform(TextNode, $replaceTypedArrow),
++    );
++  },
++});
+diff --git a/packages/lexical-extension/src/__tests__/unit/TypedArrowExtension.test.ts b/packages/lexical-extension/src/__tests__/unit/TypedArrowExtension.test.ts
+new file mode 100644
+index 0000000..885e015
+--- /dev/null
++++ b/packages/lexical-extension/src/__tests__/unit/TypedArrowExtension.test.ts
+@@ -0,0 +1,91 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {
++  buildEditorFromExtensions,
++  getExtensionDependencyFromEditor,
++  TypedArrowExtension,
++} from '@lexical/extension';
++import {RichTextExtension} from '@lexical/rich-text';
++import {
++  $createParagraphNode,
++  $createTextNode,
++  $getRoot,
++  configExtension,
++  CONTROLLED_TEXT_INSERTION_COMMAND,
++  defineExtension,
++  type LexicalEditor,
++} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++function buildEditor(disabled = false, code = false) {
++  return buildEditorFromExtensions(
++    defineExtension({
++      $initialEditorState: () => {
++        const text = $createTextNode(code ? 'x' : '');
++        if (code) {
++          text.toggleFormat('code');
++        }
++        $getRoot().append($createParagraphNode().append(text));
++        // As a click at the end of the text does, so typing continues it.
++        text.selectEnd().setFormat(text.getFormat());
++      },
++      dependencies: [
++        RichTextExtension,
++        configExtension(TypedArrowExtension, {disabled}),
++      ],
++      name: '[typed-arrow]',
++    }),
++  );
++}
++
++function type(editor: LexicalEditor, text: string) {
++  for (const character of text) {
++    editor.dispatchCommand(CONTROLLED_TEXT_INSERTION_COMMAND, character);
++  }
++  return editor.read(() => $getRoot().getTextContent());
++}
++
++describe('TypedArrowExtension', () => {
++  test('turns --> into an arrow as it is typed', () => {
++    using editor = buildEditor();
++    expect(type(editor, 'a --> b')).toBe('a \u2192 b');
++  });
++
++  test('leaves -- and -> alone', () => {
++    using editor = buildEditor();
++    expect(type(editor, 'a -- b -> c')).toBe('a -- b -> c');
++  });
++
++  test('turns every arrow typed into one', () => {
++    using editor = buildEditor();
++    expect(type(editor, '1 --> 2 --> 3')).toBe('1 \u2192 2 \u2192 3');
++  });
++
++  test('leaves code as typed', () => {
++    using editor = buildEditor(false, true);
++    expect(type(editor, '-->y')).toBe('x-->y');
++  });
++
++  test('does nothing when disabled', () => {
++    using editor = buildEditor(true);
++    expect(type(editor, 'a --> b')).toBe('a --> b');
++  });
++
++  test('can be disabled and enabled again at runtime', () => {
++    using editor = buildEditor();
++    const {disabled} = getExtensionDependencyFromEditor(
++      editor,
++      TypedArrowExtension,
++    ).output;
++    disabled.value = true;
++    expect(type(editor, 'a --> ')).toBe('a --> ');
++    disabled.value = false;
++    expect(type(editor, 'b --> c')).toBe('a --> b \u2192 c');
++  });
++});
+diff --git a/packages/lexical-extension/src/index.ts b/packages/lexical-extension/src/index.ts
+index f7799d8..42c3388 100644
+--- a/packages/lexical-extension/src/index.ts
++++ b/packages/lexical-extension/src/index.ts
+@@ -134,6 +134,10 @@ export {
+   type TabIndentationConfig,
+   TabIndentationExtension,
+ } from './TabIndentationExtension';
++export {
++  type TypedArrowConfig,
++  TypedArrowExtension,
++} from './TypedArrowExtension';
+ export {WatchEditableExtension} from './WatchEditableExtension';
+ export {watchedSignal} from './watchedSignal';
+ export {
+diff --git a/packages/lexical-website/docs/extensions/included-extensions.md b/packages/lexical-website/docs/extensions/included-extensions.md
+index b39d090..ad37b36 100644
+--- a/packages/lexical-website/docs/extensions/included-extensions.md
++++ b/packages/lexical-website/docs/extensions/included-extensions.md
+@@ -58,6 +58,7 @@ Framework-agnostic accessibility extensions. See [Keyboard Accessibility](/docs/
+ - [SelectBlockExtension](/docs/api/modules/lexical_extension#selectblockextension) - Select all (Ctrl/Cmd+A) selects the nearest block element first, pressing it again selects the whole document
+ - [SelectionAlwaysOnDisplayExtension](/docs/api/modules/lexical_extension#selectionalwaysondisplayextension) - Highlights selected content even when the editor is not focused
+ - [TabIndentationExtension](/docs/api/modules/lexical_extension#tabindentationextension) - Changes Tab key to insert tabs and indent instead of natively focusing the next field
++- [TypedArrowExtension](/docs/api/modules/lexical_extension#typedarrowextension) - Turns `-->` into `→` as it is typed
+ - [WatchEditableExtension](/docs/api/modules/lexical_extension#watcheditableextension) - Exposes the editor's editable state as a reactive `Signal<boolean>`
+ 
+ [@lexical/hashtag](/docs/api/modules/lexical_hashtag)
+diff --git a/packages/lexical-website/tsconfig.json b/packages/lexical-website/tsconfig.json
+index 7f08bb4..9365cbf 100644
+--- a/packages/lexical-website/tsconfig.json
++++ b/packages/lexical-website/tsconfig.json
+@@ -124,6 +124,9 @@
+       "@lexical/extension/TabIndentationExtension": [
+         "../lexical-extension/src/TabIndentationExtension.ts"
+       ],
++      "@lexical/extension/TypedArrowExtension": [
++        "../lexical-extension/src/TypedArrowExtension.ts"
++      ],
+       "@lexical/extension/WatchEditableExtension": [
+         "../lexical-extension/src/WatchEditableExtension.ts"
+       ],
+diff --git a/tsconfig.json b/tsconfig.json
+index 5e58d44..6122cc7 100644
+--- a/tsconfig.json
++++ b/tsconfig.json
+@@ -131,6 +131,9 @@
+       "@lexical/extension/TabIndentationExtension": [
+         "./packages/lexical-extension/src/TabIndentationExtension.ts"
+       ],
++      "@lexical/extension/TypedArrowExtension": [
++        "./packages/lexical-extension/src/TypedArrowExtension.ts"
++      ],
+       "@lexical/extension/WatchEditableExtension": [
+         "./packages/lexical-extension/src/WatchEditableExtension.ts"
+       ],
+diff --git a/tsconfig.test.json b/tsconfig.test.json
+index d4c2cb9..2b18691 100644
+--- a/tsconfig.test.json
++++ b/tsconfig.test.json
+@@ -115,6 +115,9 @@
+       "@lexical/extension/TabIndentationExtension": [
+         "./packages/lexical-extension/src/TabIndentationExtension.ts"
+       ],
++      "@lexical/extension/TypedArrowExtension": [
++        "./packages/lexical-extension/src/TypedArrowExtension.ts"
++      ],
+       "@lexical/extension/WatchEditableExtension": [
+         "./packages/lexical-extension/src/WatchEditableExtension.ts"
+       ],

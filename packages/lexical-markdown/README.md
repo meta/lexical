@@ -14,7 +14,7 @@ import {
 
 editor.update(() => {
   const markdown = $convertToMarkdownString(TRANSFORMERS);
-  ...
+  // ...
 });
 
 editor.update(() => {
@@ -24,12 +24,33 @@ editor.update(() => {
 
 It can also be used for initializing editor's state from markdown string. Here's an example with react `<RichTextPlugin>`
 ```jsx
-<LexicalComposer initialConfig={{
-  editorState: () => $convertFromMarkdownString(markdown, TRANSFORMERS)
-}}>
-  <RichTextPlugin />
+const initialConfig = {
+  namespace: 'MyEditor',
+  // The nodes TRANSFORMERS needs, from @lexical/rich-text, @lexical/list,
+  // @lexical/code and @lexical/link
+  nodes: [HeadingNode, QuoteNode, ListNode, ListItemNode, CodeNode, LinkNode],
+  onError,
+  editorState: () => $convertFromMarkdownString(markdown, TRANSFORMERS),
+};
+
+<LexicalComposer initialConfig={initialConfig}>
+  <RichTextPlugin
+    contentEditable={<ContentEditable />}
+    ErrorBoundary={LexicalErrorBoundary}
+  />
 </LexicalComposer>
 ```
+
+### List items that hold blocks
+
+In an editor with `ListItemBlocksExtension` (`@lexical/list`), where a list
+item holds its text in a head paragraph and blocks after it, export writes an
+item's blocks under it, indented to where its content starts, as CommonMark
+nests blocks in a list item: a code block right under the item's line, any
+other block after a blank line. Import reads a line indented under an item
+back into it (a paragraph right under the item's text continues it, after a
+blank line it is a paragraph of its own). A block under an item after its
+sublist goes in an item after the sublist, and is written back there.
 
 ## Shortcuts
 Can use `<MarkdownShortcutPlugin>` if using React
@@ -37,7 +58,7 @@ Can use `<MarkdownShortcutPlugin>` if using React
 import { TRANSFORMERS } from '@lexical/markdown';
 import {MarkdownShortcutPlugin} from '@lexical/react/LexicalMarkdownShortcutPlugin';
 
-<LexicalComposer>
+<LexicalComposer initialConfig={initialConfig}>
   <MarkdownShortcutPlugin transformers={TRANSFORMERS} />
 </LexicalComposer>
 ```
@@ -49,7 +70,9 @@ import {
   TRANSFORMERS,
 } from '@lexical/markdown';
 
-const editor = createEditor(...);
+const editor = createEditor({
+  nodes: [HeadingNode, QuoteNode, ListNode, ListItemNode, CodeNode, LinkNode],
+});
 registerMarkdownShortcuts(editor, TRANSFORMERS);
 ```
 

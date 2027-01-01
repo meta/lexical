@@ -36,6 +36,7 @@ import {
   $getChildCaret,
   $getChildCaretOrSelf,
   $getCollapsedCaretRange,
+  $getNodeByKey,
   $getPreviousSelection,
   $getRoot,
   $getSelection,
@@ -62,6 +63,7 @@ import {
   type CaretDirection,
   type EditorState,
   type ElementNode,
+  INTERNAL_$getHeadHolder,
   type Klass,
   type LexicalEditor,
   type LexicalNode,
@@ -739,21 +741,25 @@ function $hasContentAfter(caret: PointCaret<'next'>): boolean {
 export function $insertNodeToNearestRoot<T extends LexicalNode>(node: T): T {
   const selection = $getSelection() || $getPreviousSelection();
   let initialCaret: undefined | PointCaret<'next'>;
-  if ($isRangeSelection(selection)) {
-    initialCaret = $caretFromPoint(selection.focus, 'next');
-  } else {
-    if (selection != null) {
+  if (selection !== null) {
+    const points = selection.getStartEndPoints();
+    const focusNode = points && $getNodeByKey(points[1].key);
+    if ($isRangeSelection(selection)) {
+      initialCaret = $caretFromPoint(selection.focus, 'next');
+    } else if ($isBlockContainer(focusNode)) {
+      initialCaret = $getChildCaret(focusNode, 'previous').getFlipped();
+    } else {
       const nodes = selection.getNodes();
       const lastNode = nodes[nodes.length - 1];
       if (lastNode) {
         initialCaret = $getSiblingCaret(lastNode, 'next');
       }
     }
-    initialCaret =
-      initialCaret ||
-      $getChildCaret($getRoot(), 'previous')
-        .getFlipped()
-        .insert($createParagraphNode());
+  }
+  if (initialCaret === undefined) {
+    initialCaret = $getChildCaret($getRoot(), 'previous')
+      .getFlipped()
+      .insert($createParagraphNode());
   }
   // Splitting at the end of a block would otherwise leave an empty copy of
   // that block after the inserted node. That empty block is only useful when
@@ -893,7 +899,9 @@ export function $filter<T>(
 }
 
 /**
- * Applies the provided callback to each indentable block element in the Selection
+ * Applies the provided callback to each indentable block element in the Selection.
+ * For a head (the first child its holder declares, such as a list item's
+ * head paragraph) the callback is given the holder.
  *
  * @param indentOrOutdent callback for performing the indent or outdent action
  * on a given block element.
@@ -914,14 +922,17 @@ export function $handleIndentAndOutdent(
     if (alreadyHandled.has(key)) {
       continue;
     }
-    const parentBlock = $findMatchingParent(
+    const nearestBlock = $findMatchingParent(
       node,
       (parentNode): parentNode is ElementNode =>
         $isElementNode(parentNode) && !parentNode.isInline(),
     );
-    if (parentBlock === null) {
+    if (nearestBlock === null) {
       continue;
     }
+    // A head (a list item's head paragraph) stands for its holder: the item
+    // is indented.
+    const parentBlock = INTERNAL_$getHeadHolder(nearestBlock) || nearestBlock;
     const parentKey = parentBlock.getKey();
     if (parentBlock.canIndent() && !alreadyHandled.has(parentKey)) {
       alreadyHandled.add(parentKey);

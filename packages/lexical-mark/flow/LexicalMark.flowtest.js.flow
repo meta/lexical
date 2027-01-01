@@ -19,20 +19,46 @@ import type {
   AnyMarkFlavorExtension,
   MarkFlavorExtension,
   MarkIDsChange,
+  MarkInsertedTextContext,
   MarkStateConfig,
   MarkStateOutput,
+  SuggestionAtSelection,
+  SuggestionKind,
+  SuggestionRefusal,
 } from '@lexical/mark';
 
 import {
+  $getSuggestionAtSelection,
+  $selectAdjacentSuggestion,
+  registerSuggestionAtSelectionListener,
+  SELECT_NEXT_SUGGESTION_COMMAND,
+  SELECT_PREVIOUS_SUGGESTION_COMMAND,
+  SuggestionMarkupExtension,
+  $acceptSuggestion,
+  $acceptSuggestions,
   $addMarkID,
+  $exportAcceptedJSON,
+  $exportSuggestionPreviewJSON,
+  $getAcceptedTextContent,
   $getMarkIDsAtSelection,
   $getMarkIDsByFlavor,
   $getNodeMarkIDs,
   $isInlineDecoratorNode,
   $migrateMarkNodesToMarkState,
+  $getSuggestionPreviewTextContent,
+  $rejectSuggestion,
+  $rejectSuggestions,
   $removeMarkID,
   DEFAULT_MARKABLE_NODES,
   defineMarkExtension,
+  getAcceptedJSON,
+  getSuggestionPreviewJSON,
+  SUGGESTED_DELETION_STATE_KEY,
+  SUGGESTED_INSERTION_STATE_KEY,
+  SuggestedDeletionExtension,
+  SuggestedInsertionExtension,
+  SUGGESTION_REFUSED_COMMAND,
+  SuggestionExtension,
   MARK_STATE_IDS_ATTRIBUTE,
   MARK_STATE_KEY,
   MarkBaseExtension,
@@ -144,5 +170,94 @@ export function flowMarkFlavors(
     ...at,
     ...own,
     ...(byFlavor.commentIds || []),
+  ];
+}
+
+export function flowSuggestions(
+  editor: LexicalEditor,
+  selection: BaseSelection,
+  node: LexicalNode,
+): Array<string> {
+  const Suggesting = configExtension(SuggestionExtension, {
+    author: 'ana',
+    createSuggestionID: (author: string) => author + ':1',
+    isOwnSuggestion: (id: string, author: string) => id.startsWith(author),
+    suggesting: true,
+  });
+  const Highlights = defineMarkExtension({
+    $getInsertedTextIDs: (context: MarkInsertedTextContext) =>
+      context.replacedIDs ?? context.defaultIDs,
+    name: '@app/Highlights',
+    stateKey: 'highlightIds',
+  });
+  const insertionKey: 'suggestedInsertionIds' =
+    SuggestedInsertionExtension.stateKey;
+  const deletionKey: 'suggestedDeletionIds' = SUGGESTED_DELETION_STATE_KEY;
+  const pending: Array<string> = $getNodeMarkIDs(
+    SuggestedDeletionExtension,
+    node,
+  );
+  const accepted: boolean = $acceptSuggestion('s1');
+  const rejected: boolean = $rejectSuggestion('s2');
+  const all: boolean = $acceptSuggestions(new Set(['s1', 's2']));
+  const none: boolean = $rejectSuggestions(['s3']);
+  const text: string = $getAcceptedTextContent(selection);
+  const preview: string = $getSuggestionPreviewTextContent(['s1'], selection);
+  const state = editor.getEditorState().toJSON();
+  const json = getSuggestionPreviewJSON(getAcceptedJSON(state), new Set(['s1']));
+  const active = $exportSuggestionPreviewJSON();
+  const unregister: () => void = editor.registerCommand(
+    SUGGESTION_REFUSED_COMMAND,
+    (refusal: SuggestionRefusal) => refusal.reason === 'formatting',
+    0,
+  );
+  unregister();
+  // $FlowExpectedError[incompatible-type] ids are strings
+  $acceptSuggestion(1);
+  return [
+    Suggesting[0].name,
+    Highlights.stateKey,
+    insertionKey,
+    deletionKey,
+    SUGGESTED_INSERTION_STATE_KEY,
+    text,
+    preview,
+    json.root.type,
+    active.root.type,
+    $exportAcceptedJSON().root.type,
+    String(accepted || rejected || all || none),
+    ...pending,
+  ];
+}
+
+export function flowSuggestionMarkup(editor: LexicalEditor): Array<string> {
+  const Markup = configExtension(SuggestionMarkupExtension, {
+    describe: (kind: SuggestionKind, ids: ReadonlyArray<string>) =>
+      kind === 'deletion' ? 'suggested deletion by ' + ids.join(', ') : null,
+    details: (ids: ReadonlyArray<string>) => 'card-' + ids[0],
+  });
+  const at: null | SuggestionAtSelection = $getSuggestionAtSelection();
+  const moved: boolean = $selectAdjacentSuggestion(true);
+  const handled: boolean =
+    editor.dispatchCommand(SELECT_NEXT_SUGGESTION_COMMAND, undefined) ||
+    editor.dispatchCommand(SELECT_PREVIOUS_SUGGESTION_COMMAND, undefined);
+  const unregister: () => void = registerSuggestionAtSelectionListener(
+    editor,
+    (suggestion: null | SuggestionAtSelection) => {
+      const kinds: ReadonlyArray<SuggestionKind> = suggestion
+        ? suggestion.kinds
+        : [];
+      return kinds;
+    },
+  );
+  unregister();
+  // $FlowExpectedError[incompatible-type] the kind is insertion or deletion
+  const wrong: SuggestionKind = 'replacement';
+  return [
+    Markup[0].name,
+    at ? at.text : '',
+    at ? at.suggestions.map(s => s.deletedText + s.insertedText).join() : '',
+    String(moved || handled),
+    wrong,
   ];
 }

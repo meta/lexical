@@ -1,0 +1,402 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bb3a1ae55..ed00996ae 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -785,10 +785,6 @@ This file also ships in the `lexical` package as
+ 
+   Verify: convert commented text between block types and lists, with the caret in it, and check that every character keeps its comment ids. A TextNode that code moves (rather than creates) into the middle of a marked run now keeps exactly its own ids instead of taking the run's.
+ 
+-- **@lexical/markdown, @lexical/mdast**: A code block imported from Markdown holds a `LineBreakNode` per line and a `TabNode` per tab, as one typed or pasted in the editor does, instead of one `TextNode` with `"\n"` in its text ([#9911](https://github.com/meta/lexical/pull/9911))
+-
+-  Verify: A code block imported with `$convertFromMarkdownString` (`@lexical/markdown` or `@lexical/mdast`) has the same text content and exports the same Markdown as before, but its children are now `TextNode`, `LineBreakNode` and `TabNode` siblings, so its serialized JSON differs, its HTML export has a `<br>` per line where it had a line feed inside one `<span>`, and a `"\r"` directly before a line feed is dropped. Code that read the whole block from `codeNode.getFirstChild().getTextContent()` should read `codeNode.getTextContent()`. Editor states serialized by earlier versions load unchanged, with their single text node. An editor with a code highlighter (`@lexical/code-prism`, `@lexical/code-shiki`) already replaced that node with these on import, and is unaffected.
+-
+ - **lexical, @lexical/markdown, @lexical/selection**: Markdown export keeps format markers balanced around a space whose formats differ from the text beside it ([#9420](https://github.com/meta/lexical/pull/9420))
+ 
+   Closing markers such as `**`, `*` or `~~` were dropped, repeated or placed after the space, so `**_a_ [b](u)**` exported as `***a* [**b**](u)`. `$convertSelectionToMarkdownString` also closes every marker when the selection ends inside formatted text. Empty inline code, such as inline code a selection only touches, is left out. Export stays linear in the length of a run of formatted spaces, and `$convertSelectionToMarkdownString` no longer works out the selection's nodes or range again for every node it exports. `LexicalNode.isSelected`, asked repeatedly of a selection that caches its nodes, looks the node up in a cached set of their keys instead of scanning them each time. `$sliceSelectedTextNodeContent` returns a node that no text point is in without working out the selection.
+@@ -1273,7 +1269,6 @@ This file also ships in the `lexical` package as
+ - [lexical-y][lexical-playground][lexical-website] Breaking change: replayUnsyncedEdits and recoverYOfflineEdits take a required leftovers and autoReplay, and write the blocks that are not replayed into the document ([#9924](https://github.com/meta/lexical/pull/9924)) Gerard Rovira
+ - [lexical-rich-text][lexical-markdown][lexical-mdast][lexical-y][lexical-yjs][lexical-playground][lexical-website] Feature: QuoteContainerNode, a quote that holds blocks and is stored as a container (experimental) ([#9913](https://github.com/meta/lexical/pull/9913)) Gerard Rovira
+ - [lexical-y][lexical-website] Bug Fix: A stored line that a node replacement builds as a class that cannot be stored as a line opens the document read only instead of losing edits silently ([#9912](https://github.com/meta/lexical/pull/9912)) Gerard Rovira
+-- [lexical-markdown][lexical-mdast] Bug Fix: A code block imported from Markdown holds LineBreakNodes and TabNodes, not one TextNode with line feeds ([#9911](https://github.com/meta/lexical/pull/9911)) Gerard Rovira
+ - [lexical-y] Chore: Test concurrent split, join and typing in every block type the catalog builds ([#9905](https://github.com/meta/lexical/pull/9905)) Emily Horsman
+ - [lexical][lexical-y] Bug Fix: The revert of recorded DOM changes runs no transforms when it joins an update made with skipTransforms, so a collaborator's read no longer pads a table in one editor ([#9907](https://github.com/meta/lexical/pull/9907)) Emily Horsman
+ - [lexical-y] Refactor: Write a seed once and relabel it to its derived client id ([#9909](https://github.com/meta/lexical/pull/9909)) Emily Horsman
+diff --git a/packages/lexical-markdown/src/MarkdownTransformers.ts b/packages/lexical-markdown/src/MarkdownTransformers.ts
+index 883c49671..44ea8c296 100644
+--- a/packages/lexical-markdown/src/MarkdownTransformers.ts
++++ b/packages/lexical-markdown/src/MarkdownTransformers.ts
+@@ -40,7 +40,6 @@ import {
+   $createParagraphNode,
+   $createTextNode,
+   $findMatchingParent,
+-  $generateNodesFromRawText,
+   $getState,
+   $isElementNode,
+   $isLineBreakNode,
+@@ -1227,12 +1226,8 @@ export const CODE: MultilineElementTransformer = {
+ 
+       $setState(codeBlockNode, codeFenceState, fence);
+ 
+-      // The shape the editor writes in a code block (CodeNode.insertNewAfter,
+-      // paste, HTML import, the highlighters): one TextNode per run of text,
+-      // a LineBreakNode per line feed and a TabNode per tab. Spliced as a
+-      // list, not spread: a block can hold more nodes than a call takes
+-      // arguments.
+-      codeBlockNode.splice(0, 0, $generateNodesFromRawText(code));
++      const textNode = $createTextNode(code);
++      codeBlockNode.append(textNode);
+       rootNode.append(codeBlockNode);
+     } else if (children) {
+       if (!isImport && $isUnreplaceableBlock(rootNode)) {
+diff --git a/packages/lexical-markdown/src/__tests__/size/LargeCodeBlockImport.test.ts b/packages/lexical-markdown/src/__tests__/size/LargeCodeBlockImport.test.ts
+deleted file mode 100644
+index 6952dca92..000000000
+--- a/packages/lexical-markdown/src/__tests__/size/LargeCodeBlockImport.test.ts
++++ /dev/null
+@@ -1,72 +0,0 @@
+-/**
+- * Copyright (c) Meta Platforms, Inc. and affiliates.
+- *
+- * This source code is licensed under the MIT license found in the
+- * LICENSE file in the root directory of this source tree.
+- *
+- */
+-
+-// @vitest-environment node
+-
+-// A fenced code block with more lines than a call can take as arguments,
+-// imported from Markdown. The importer builds the block's children as a
+-// TextNode per run of text and a LineBreakNode per line feed, so the block
+-// holds about twice as many children as lines. The `unit-size` project runs
+-// this file on a child process's main thread, whose argument limit
+-// (131,072 on Node) is the one production code runs under; spreading such a
+-// list into `append(...)` throws `RangeError: Maximum call stack size
+-// exceeded` there, and the whole import is discarded.
+-
+-import {$isCodeNode, CodeNode} from '@lexical/code-core';
+-import {createHeadlessEditor} from '@lexical/headless';
+-import {LinkNode} from '@lexical/link';
+-import {ListItemNode, ListNode} from '@lexical/list';
+-import {$convertFromMarkdownString, TRANSFORMERS} from '@lexical/markdown';
+-import {HeadingNode, QuoteNode} from '@lexical/rich-text';
+-import {$getRoot, $isLineBreakNode} from 'lexical';
+-import {expect, test} from 'vitest';
+-
+-/**
+- * The smallest power of two of arguments a spread into a call throws on in
+- * this runtime (Node's main thread: 131,072; a worker thread: 524,288).
+- */
+-function argumentLimit(): number {
+-  for (let n = 1 << 16; n <= 1 << 24; n *= 2) {
+-    const items = new Array<string>(n).fill('x');
+-    try {
+-      [].push(...(items as never[]));
+-    } catch {
+-      return n;
+-    }
+-  }
+-  throw new Error('no argument limit up to 2^24');
+-}
+-
+-/** Lines of the block: its children (a text and a line break per line) pass the limit. */
+-const LINES = Math.ceil(argumentLimit() / 2) + 2_048;
+-
+-test(`a fenced code block of ${LINES} lines imports, a LineBreakNode between lines`, () => {
+-  const editor = createHeadlessEditor({
+-    nodes: [CodeNode, HeadingNode, LinkNode, ListItemNode, ListNode, QuoteNode],
+-    onError: error => {
+-      throw error;
+-    },
+-  });
+-  const code = Array.from({length: LINES}, (_, i) => `line ${i}`).join('\n');
+-  editor.update(
+-    () => {
+-      $convertFromMarkdownString('```js\n' + code + '\n```', TRANSFORMERS);
+-    },
+-    {discrete: true},
+-  );
+-  editor.read(() => {
+-    const block = $getRoot().getFirstChild();
+-    expect($isCodeNode(block)).toBe(true);
+-    if (!$isCodeNode(block)) {
+-      return;
+-    }
+-    expect(block.getChildrenSize()).toBe(LINES * 2 - 1);
+-    expect($isLineBreakNode(block.getChildAtIndex(1))).toBe(true);
+-    expect(block.getTextContent()).toBe(code);
+-  });
+-});
+diff --git a/packages/lexical-markdown/src/__tests__/unit/CodeBlockLineBreaks.test.ts b/packages/lexical-markdown/src/__tests__/unit/CodeBlockLineBreaks.test.ts
+deleted file mode 100644
+index 0229429b0..000000000
+--- a/packages/lexical-markdown/src/__tests__/unit/CodeBlockLineBreaks.test.ts
++++ /dev/null
+@@ -1,122 +0,0 @@
+-/**
+- * Copyright (c) Meta Platforms, Inc. and affiliates.
+- *
+- * This source code is licensed under the MIT license found in the
+- * LICENSE file in the root directory of this source tree.
+- *
+- */
+-
+-// @vitest-environment node
+-
+-import {$isCodeNode} from '@lexical/code-core';
+-import {buildEditorFromExtensions} from '@lexical/extension';
+-import {
+-  $convertFromMarkdownString,
+-  $convertToMarkdownString,
+-  TRANSFORMERS,
+-} from '@lexical/markdown';
+-import {$getRoot} from 'lexical';
+-import {describe, expect, it} from 'vitest';
+-
+-import {MarkdownTestExtension} from '../utils';
+-
+-/** The code block's children as `[type, text]`, and its text content. */
+-function importCode(markdown: string): {
+-  children: [string, string][];
+-  text: string;
+-} {
+-  using editor = buildEditorFromExtensions([MarkdownTestExtension]);
+-  editor.update(
+-    () => {
+-      $convertFromMarkdownString(markdown, TRANSFORMERS);
+-    },
+-    {discrete: true},
+-  );
+-  return editor.read(() => {
+-    const code = $getRoot().getFirstChildOrThrow();
+-    if (!$isCodeNode(code)) {
+-      throw new Error('Expected a code block');
+-    }
+-    return {
+-      children: code
+-        .getChildren()
+-        .map(child => [child.getType(), child.getTextContent()]),
+-      text: code.getTextContent(),
+-    };
+-  });
+-}
+-
+-function roundTrip(markdown: string): string {
+-  using editor = buildEditorFromExtensions([MarkdownTestExtension]);
+-  editor.update(
+-    () => {
+-      $convertFromMarkdownString(markdown, TRANSFORMERS);
+-    },
+-    {discrete: true},
+-  );
+-  return editor.read(() => $convertToMarkdownString(TRANSFORMERS));
+-}
+-
+-describe('code block line breaks on import', () => {
+-  it('imports a line feed as a LineBreakNode, not as text', () => {
+-    expect(importCode('```js\nconst a = 1;\n\nconst b = 2;\n```')).toEqual({
+-      children: [
+-        ['text', 'const a = 1;'],
+-        ['linebreak', '\n'],
+-        ['linebreak', '\n'],
+-        ['text', 'const b = 2;'],
+-      ],
+-      text: 'const a = 1;\n\nconst b = 2;',
+-    });
+-  });
+-
+-  it('imports a tab as a TabNode', () => {
+-    expect(importCode('```\nif (a) {\n\treturn;\n}\n```')).toEqual({
+-      children: [
+-        ['text', 'if (a) {'],
+-        ['linebreak', '\n'],
+-        ['tab', '\t'],
+-        ['text', 'return;'],
+-        ['linebreak', '\n'],
+-        ['text', '}'],
+-      ],
+-      text: 'if (a) {\n\treturn;\n}',
+-    });
+-  });
+-
+-  it('imports an unclosed fence the same way', () => {
+-    expect(importCode('```js\na\nb').children).toEqual([
+-      ['text', 'a'],
+-      ['linebreak', '\n'],
+-      ['text', 'b'],
+-    ]);
+-  });
+-
+-  it('keeps a single line as one TextNode', () => {
+-    expect(importCode('```js\ncode\n```').children).toEqual([['text', 'code']]);
+-  });
+-
+-  it('gives an empty block no children', () => {
+-    expect(importCode('```js\n```')).toEqual({children: [], text: ''});
+-  });
+-
+-  it('exports the same Markdown as before', () => {
+-    for (const markdown of [
+-      '```js\nconst a = 1;\n\nconst b = 2;\n```',
+-      '```\nif (a) {\n\treturn;\n}\n```',
+-      '```js\n\ncode\n```',
+-    ]) {
+-      expect(roundTrip(markdown)).toBe(markdown);
+-    }
+-  });
+-
+-  it('imports a CRLF line ending as a LineBreakNode, dropping its "\\r"; the last line keeps its own, as before', () => {
+-    // @lexical/markdown splits its input on a line feed only: each line but
+-    // the block's last joins the next with its carriage return, as one CRLF.
+-    expect(importCode('```js\r\na\r\nb\r\n```').children).toEqual([
+-      ['text', 'a'],
+-      ['linebreak', '\n'],
+-      ['text', 'b\r'],
+-    ]);
+-  });
+-});
+diff --git a/packages/lexical-markdown/src/__tests__/unit/LexicalMarkdown.test.ts b/packages/lexical-markdown/src/__tests__/unit/LexicalMarkdown.test.ts
+index a096f13e5..718dc0bb4 100644
+--- a/packages/lexical-markdown/src/__tests__/unit/LexicalMarkdown.test.ts
++++ b/packages/lexical-markdown/src/__tests__/unit/LexicalMarkdown.test.ts
+@@ -705,7 +705,10 @@ describe('Markdown', () => {
+       skipExport: true,
+     },
+     {
+-      html: '<pre spellcheck="false" data-language="javascript"><span style="white-space: pre-wrap;">Incomplete multiline</span><br><br><span style="white-space: pre-wrap;">Tag</span></pre>',
++      html:
++        '<pre spellcheck="false" data-language="javascript"><span style="white-space: pre-wrap;">Incomplete multiline\n' +
++        '\n' +
++        'Tag</span></pre>',
+       md: '```javascript Incomplete multiline\n\nTag',
+       skipExport: true,
+     },
+@@ -783,7 +786,7 @@ describe('Markdown', () => {
+     {
+       customTransformers: [CODE_TAG_COUNTER_EXAMPLE],
+       // Ensure special ``` code block supports nested code blocks
+-      html: '<pre spellcheck="false" data-language="ts"><span style="white-space: pre-wrap;">Code</span><br><span style="white-space: pre-wrap;">```ts</span><br><span style="white-space: pre-wrap;">Sub Code</span><br><span style="white-space: pre-wrap;">```</span></pre>',
++      html: '<pre spellcheck="false" data-language="ts"><span style="white-space: pre-wrap;">Code\n```ts\nSub Code\n```</span></pre>',
+       md: '```ts\nCode\n```ts\nSub Code\n```\n```',
+       skipExport: true,
+     },
+diff --git a/packages/lexical-mdast/src/__tests__/unit/MdastCodeLineBreaks.test.ts b/packages/lexical-mdast/src/__tests__/unit/MdastCodeLineBreaks.test.ts
+deleted file mode 100644
+index a9f288eb1..000000000
+--- a/packages/lexical-mdast/src/__tests__/unit/MdastCodeLineBreaks.test.ts
++++ /dev/null
+@@ -1,91 +0,0 @@
+-/**
+- * Copyright (c) Meta Platforms, Inc. and affiliates.
+- *
+- * This source code is licensed under the MIT license found in the
+- * LICENSE file in the root directory of this source tree.
+- *
+- */
+-
+-// @vitest-environment node
+-
+-import {$isCodeNode} from '@lexical/code-core';
+-import {buildEditorFromExtensions} from '@lexical/extension';
+-import {$getRoot, defineExtension} from 'lexical';
+-import {describe, expect, it} from 'vitest';
+-
+-import {
+-  $convertFromMarkdownString,
+-  $convertToMarkdownString,
+-  MdastCommonMarkExtension,
+-  MdastExtension,
+-} from '../../index';
+-
+-const TestExtension = defineExtension({
+-  dependencies: [MdastCommonMarkExtension, MdastExtension],
+-  name: '[root]',
+-});
+-
+-/** The code block's children as `[type, text]`, and its text content. */
+-function importCode(markdown: string): {
+-  children: [string, string][];
+-  exported: string;
+-  text: string;
+-} {
+-  using editor = buildEditorFromExtensions(TestExtension);
+-  editor.update(
+-    () => {
+-      $convertFromMarkdownString(markdown);
+-    },
+-    {discrete: true},
+-  );
+-  return editor.read(() => {
+-    const code = $getRoot().getFirstChildOrThrow();
+-    if (!$isCodeNode(code)) {
+-      throw new Error('Expected a code block');
+-    }
+-    return {
+-      children: code
+-        .getChildren()
+-        .map(child => [child.getType(), child.getTextContent()]),
+-      exported: $convertToMarkdownString(),
+-      text: code.getTextContent(),
+-    };
+-  });
+-}
+-
+-describe('mdast code block line breaks on import', () => {
+-  it('imports a line feed as a LineBreakNode and a tab as a TabNode', () => {
+-    const markdown = '```js\nif (a) {\n\treturn;\n\n}\n```';
+-    expect(importCode(markdown)).toEqual({
+-      children: [
+-        ['text', 'if (a) {'],
+-        ['linebreak', '\n'],
+-        ['tab', '\t'],
+-        ['text', 'return;'],
+-        ['linebreak', '\n'],
+-        ['linebreak', '\n'],
+-        ['text', '}'],
+-      ],
+-      exported: markdown,
+-      text: 'if (a) {\n\treturn;\n\n}',
+-    });
+-  });
+-
+-  it('keeps a single line as one TextNode', () => {
+-    expect(importCode('```js\ncode\n```').children).toEqual([['text', 'code']]);
+-  });
+-
+-  it('gives an empty block no children', () => {
+-    expect(importCode('```js\n```').children).toEqual([]);
+-  });
+-
+-  it('imports a CRLF line ending as a LineBreakNode, dropping the "\\r"', () => {
+-    const {children, exported} = importCode('```js\r\na\r\nb\r\n```');
+-    expect(children).toEqual([
+-      ['text', 'a'],
+-      ['linebreak', '\n'],
+-      ['text', 'b'],
+-    ]);
+-    expect(exported).toBe('```js\na\nb\n```');
+-  });
+-});
+diff --git a/packages/lexical-mdast/src/handlers.ts b/packages/lexical-mdast/src/handlers.ts
+index bdc04e196..e675f1e90 100644
+--- a/packages/lexical-mdast/src/handlers.ts
++++ b/packages/lexical-mdast/src/handlers.ts
+@@ -55,7 +55,7 @@ import {
+ import {
+   $createLineBreakNode,
+   $createParagraphNode,
+-  $generateNodesFromRawText,
++  $createTextNode,
+   $getEditor,
+   $getState,
+   $isDecoratorNode,
+@@ -378,9 +378,7 @@ export const $importCode: MdastImportHandler<Code> = (node, ctx) => {
+     $setState(code, codeMetaState, node.meta);
+   }
+   if (node.value) {
+-    // The shape the editor writes in a code block: a LineBreakNode per line
+-    // feed and a TabNode per tab, between TextNodes.
+-    $append(code, $generateNodesFromRawText(node.value));
++    $append(code, [$createTextNode(node.value)]);
+   }
+   return code;
+ };

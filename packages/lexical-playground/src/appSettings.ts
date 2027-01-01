@@ -27,6 +27,7 @@ export const DEFAULT_SETTINGS = {
   isRichText: true,
   isShadowDOM: false,
   isVisibleNonPrinting: false,
+  listItemBlocks: false,
   listStrictIndent: false,
   measureTypingPerf: false,
   selectBlock: true,

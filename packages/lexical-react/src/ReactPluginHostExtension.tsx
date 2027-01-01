@@ -73,7 +73,8 @@ export function mountReactExtensionComponent<
         Component: React.ComponentType<infer OutputComponentProps>;
       },
     ]
-      ? /** The Props from the Extension output Component */ OutputComponentProps | null
+      ? | /** The Props from the Extension output Component */ OutputComponentProps
+        | null
       : never;
   } & Omit<MountPluginCommandArg, 'element'>,
 ): void {

@@ -15,7 +15,10 @@ browser DOM:
 - **With a virtual DOM** such as happy-dom or jsdom, for the features that
   create DOM nodes, like HTML import and export. `withDOM()` from
   `@lexical/headless/dom` runs a callback with a temporary happy-dom window,
-  for example to convert HTML on a server.
+  for example to convert HTML on a server. It also works in Cloudflare
+  Workers with Node.js compatibility, which is on by default from
+  compatibility date 2026-08-04 (earlier dates need the `nodejs_compat`
+  flag).
 
 ## Example: converting saved JSON to HTML on a server
 

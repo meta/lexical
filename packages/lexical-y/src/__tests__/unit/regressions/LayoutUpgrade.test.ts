@@ -208,7 +208,7 @@ describe('the handle', () => {
     expect(isYLayoutUpgradeHandle(handle)).toBe(true);
     expect(Object.isFrozen(handle)).toBe(true);
     expect(handle.handshake({generation: 'inc/-', material: true})).toEqual({
-      features: [],
+      features: ['owned-lines-v1'],
       generation: 'inc/-',
       layouts: [MIN_LAYOUT, LAYOUT_VERSION],
       material: true,
@@ -262,7 +262,7 @@ describe('the handle', () => {
     // requires a feature this release does not support turns it away (its
     // material handed off first).
     const built = handle.handshake({generation: null, material: false});
-    expect(built).toMatchObject({features: [], v: 1});
+    expect(built).toMatchObject({features: ['owned-lines-v1'], v: 1});
     const requiring = serverEntry.createYDoc(rawDoc(SEED_LAYOUT));
     requiring.get('lexical-y').setAttr('lexical-y-require:future', true);
     const fenced = serverEntry.describeYRoom(requiring, {

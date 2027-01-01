@@ -8,7 +8,8 @@
  */
 
 import type {Doc} from 'yjs';
-import type {Context} from 'react';
+
+import * as React from 'react';
 
 export type CollaborationContextType = {
   color: string,
@@ -17,8 +18,10 @@ export type CollaborationContextType = {
   yjsDocMap: Map<string, Doc>,
 };
 
-declare export var CollaborationContext: Context<CollaborationContextType | null>;
+declare export const CollaborationContext: React.Context<CollaborationContextType | null>;
+
 declare export function newContext(): CollaborationContextType;
+
 declare export hook useCollaborationContext(
   username?: string,
   color?: string,

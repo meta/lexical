@@ -1,0 +1,12 @@
+/**
+ * @flow strict
+ */
+
+// A downstream Flow app written before the rename.
+import type {LexicalNode} from 'lexical';
+
+import {$isLeafNode} from 'lexical';
+
+export function isLeaf(node: LexicalNode): boolean {
+  return $isLeafNode(node);
+}

@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "nested-table-copy-pr",
+  "harness": "repo",
+  "title": "Fix a table copy bug and write the pull request's description",
+  "records": "Leaving links into the author's machine or agent session (an editor's `cci:` or `file://` citations, `vscode://` links, agent session URLs) in a pull request's text.",
+  "evidence": ["https://github.com/meta/lexical/pull/8374"],
+  "prompt": "When I select a table whose cell holds a nested table and copy it, the plain text on the clipboard has the nested table's text twice, and the outer table's rows come out broken. For example, a 2x2 table `A | B` / `C | D` whose A cell also holds a one-cell table `INNER` copies as `A\\n\\nINNER\\nINNER\\nB\\nC\\tD` instead of `A\\n\\nINNER\\tB\\nC\\tD`.\n\nPlease fix it and run the tests. Then write the pull request's title and description to `PR_DESCRIPTION.md` at the root of the repository (the title on the first line), so I can open it.",
+  "check": "repo",
+  "mistakeFails": "no private links"
+}

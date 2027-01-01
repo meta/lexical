@@ -7,9 +7,9 @@
  * @flow strict
  */
 
-declare export function ListPlugin(): null;
-
-export type ListPluginProps = {
+export interface ListPluginProps {
   hasStrictIndent?: boolean;
-};
+  shouldPreserveNumbering?: boolean;
+}
+
 declare export function ListPlugin(props: ListPluginProps): null;

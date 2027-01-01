@@ -1,0 +1,49 @@
+diff --git a/packages/lexical-website/docs/react/faq.md b/packages/lexical-website/docs/react/faq.md
+index 90779e4f6..425595cf2 100644
+--- a/packages/lexical-website/docs/react/faq.md
++++ b/packages/lexical-website/docs/react/faq.md
+@@ -61,6 +61,44 @@ The most common root causes of this issue are:
+   why one copy is required, how to confirm you have more than one, and why a
+   library should declare Lexical in `peerDependencies`.
+ 
++## How do I open the editor with a document I saved earlier?
++
++Save the document with `JSON.stringify(editor.getEditorState())`, then pass
++the saved string as `editorState` in the composer's `initialConfig`. It is
++read once, when the editor is created, and the editor must register the same
++nodes as the one that saved it:
++
++```tsx
++import {LexicalComposer} from '@lexical/react/LexicalComposer';
++import {ContentEditable} from '@lexical/react/LexicalContentEditable';
++import {LexicalErrorBoundary} from '@lexical/react/LexicalErrorBoundary';
++import {RichTextPlugin} from '@lexical/react/LexicalRichTextPlugin';
++import {HeadingNode, QuoteNode} from '@lexical/rich-text';
++
++export function SavedDocumentEditor({savedJSON}: {savedJSON: string}) {
++  const initialConfig = {
++    editorState: savedJSON,
++    namespace: 'SavedDocumentEditor',
++    nodes: [HeadingNode, QuoteNode],
++    onError(error: Error) {
++      throw error;
++    },
++  };
++  return (
++    <LexicalComposer initialConfig={initialConfig}>
++      <RichTextPlugin
++        contentEditable={
++          <ContentEditable
++            placeholder={<div className="editor-placeholder">Start writing...</div>}
++          />
++        }
++        ErrorBoundary={LexicalErrorBoundary}
++      />
++    </LexicalComposer>
++  );
++}
++```
++
+ ## Hot Module Replacement (HMR)
+ 
+ During development, HMR re-executes modules on every code change. Because Lexical uses object identity for node class registration, command dispatch, and extension deduplication, a naive HMR cycle destroys the editor state and resets the document.

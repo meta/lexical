@@ -19,8 +19,8 @@ import {
   pasteFromClipboard,
   prettifyHTML,
   SAMPLE_IMAGE_URL,
-  sleepInsertImage,
   test,
+  waitForInsertedImages,
 } from '../../../utils/index.mjs';
 
 test.skip(({isPlainText}) => isPlainText, 'Requires rich text');
@@ -54,7 +54,7 @@ test.describe('HTML Image CopyAndPaste', () => {
       await page.keyboard.type('An image');
       await moveLeft(page, 'image'.length);
       await pasteFromClipboard(page, clipboard);
-      await sleepInsertImage();
+      await waitForInsertedImages(page);
       await page.keyboard.type(' inline ');
       const captionEditorStyle = `user-select: text; white-space: pre-wrap; word-break: break-word`;
 
@@ -141,7 +141,7 @@ test.describe('HTML Image CopyAndPaste', () => {
     await page.keyboard.type('An image');
     await moveLeft(page, 'image'.length);
     await pasteFromClipboard(page, clipboard);
-    await sleepInsertImage();
+    await waitForInsertedImages(page);
     await page.keyboard.type(' inline ');
 
     await assertHTML(
@@ -178,7 +178,7 @@ test.describe('HTML Image CopyAndPaste', () => {
       };
 
       await pasteFromClipboard(page, clipboard);
-      await sleepInsertImage(2);
+      await waitForInsertedImages(page, 2);
 
       await assertHTML(
         page,

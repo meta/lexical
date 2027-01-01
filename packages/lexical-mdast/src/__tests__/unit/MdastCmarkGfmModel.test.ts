@@ -11,6 +11,7 @@
 import type {MdastConfig} from '../../index';
 import type {
   Construct,
+  Event,
   Extension as MicromarkExtension,
   State,
 } from 'micromark-util-types';
@@ -27,9 +28,12 @@ import {
   configExtension,
   defineExtension,
   type LexicalEditor,
+  ParagraphNode,
   TextNode,
 } from 'lexical';
 import {attention} from 'micromark-core-commonmark';
+import {gfmAutolinkLiteral} from 'micromark-extension-gfm-autolink-literal';
+import {gfmTable} from 'micromark-extension-gfm-table';
 import {afterEach, describe, expect, it, onTestFinished, vi} from 'vitest';
 
 import {parseEvents, strictEmphasis} from '../../cjkFriendly';
@@ -37,6 +41,7 @@ import {
   CMARK_GFM_MODEL_FIXTURES,
   type CmarkGfmModel,
   createCmarkGfmModel,
+  isKnownSyntax,
   isModelConfiguration,
   keyConfiguration,
   type ModelSubject,
@@ -45,6 +50,7 @@ import {
 import {
   getStrictMicromarkExtensions,
   getStrikethroughSyntax,
+  isAsMarked,
   isReferenceAgnostic,
   isReferenceNeutral,
   referenceAgnostic,
@@ -52,10 +58,22 @@ import {
 } from '../../compile';
 import {
   $convertToMarkdownString,
+  MdastAutolinkLiteralExtension,
   MdastCommonMarkExtension,
   MdastExtension,
   MdastGfmExtension,
+  MdastStrikethroughExtension,
+  MdastTableExtension,
+  MdastTaskListExtension,
 } from '../../index';
+import {
+  checkLabelEnd,
+  createLabelLookups,
+  createLiteralReads,
+  readPieces,
+  recordLabelLookups,
+  recordLiteralReads,
+} from '../../labelLookups';
 import {probeCmarkGfmModel} from '../../MdastExport';
 
 declare module 'micromark-util-types' {
@@ -158,11 +176,20 @@ function exportWith(editor: LexicalEditor, markdown: string): string {
   return editor.read('latest', () => $convertToMarkdownString());
 }
 
+/** How many references `markdown` holds. */
+function countReferences(markdown: string): number {
+  return markdown.split('&#x').length - 1;
+}
+
 /** How often `editor` parses as it exports `markdown`. */
 function countParsesWith(editor: LexicalEditor, markdown: string): number {
+  return exportAndCountParses(editor, markdown).parses;
+}
+
+function exportAndCountParses(editor: LexicalEditor, markdown: string) {
   vi.mocked(parseEvents).mockClear();
-  exportWith(editor, markdown);
-  return vi.mocked(parseEvents).mock.calls.length;
+  const output = exportWith(editor, markdown);
+  return {output, parses: vi.mocked(parseEvents).mock.calls.length};
 }
 
 /**
@@ -175,8 +202,8 @@ function wrapModels(
 ): CmarkGfmModel[] {
   const original = vi.mocked(createCmarkGfmModel).getMockImplementation()!;
   const models: CmarkGfmModel[] = [];
-  vi.mocked(createCmarkGfmModel).mockImplementation((markdown, events) => {
-    const model = original(markdown, events);
+  vi.mocked(createCmarkGfmModel).mockImplementation((markdown, ...rest) => {
+    const model = original(markdown, ...rest);
     models.push(model);
     return wrap(model, markdown);
   });
@@ -283,11 +310,13 @@ function countMoves(fn: () => void): {filled: number; spliced: number} {
   return counts;
 }
 
-/** A `==mark==` syntax, unknown to the model. */
-function createMark(): Construct {
+/** A `==mark==` syntax, unknown to the model, with a resolver of its own. */
+function createMark(
+  resolver: 'resolveAll' | 'resolveTo' = 'resolveAll',
+): Construct {
   return {
     name: 'mark',
-    resolveAll: events => events,
+    [resolver]: (events: Event[]) => events,
     tokenize(effects, ok, nok) {
       const second: State = code => {
         if (code !== 61) {
@@ -343,8 +372,14 @@ function readModel(
   markdown: string,
   syntax: MicromarkExtension[],
   change: (events: ReturnType<typeof parseEvents>) => void = () => {},
+  readsLiterals = false,
 ): {model: CmarkGfmModel; subjects: ModelSubject[]} {
-  const events = parseEvents(markdown, syntax);
+  const literalReads = createLiteralReads(markdown.length);
+  const events = parseEvents(
+    markdown,
+    syntax,
+    readsLiterals ? recordLiteralReads(literalReads) : undefined,
+  );
   change(events);
   const subjects: ModelSubject[] = [];
   for (const [kind, token] of events) {
@@ -356,7 +391,14 @@ function readModel(
       });
     }
   }
-  return {model: createCmarkGfmModel(markdown, events), subjects};
+  return {
+    model: createCmarkGfmModel(markdown, events, {
+      hasStrikethrough: true,
+      judgesLabels: false,
+      literalReads: readsLiterals ? literalReads.reads : null,
+    }),
+    subjects,
+  };
 }
 
 /**
@@ -444,13 +486,17 @@ const COUNTEREXAMPLES = [
   '©*a**😀__._😀___',
 ];
 
-// Labels that a reference in them may make match a definition, where a
-// parse judges the edit.
+// Labels that a reference makes match a definition, or match none.
 const BRACKETED = [
   '[\\[©_a_]\n\n[\\[&#xA9;_a_]: /url',
   '[©_a_\\]]\n\n[&#xA9;_a_\\]]: /url',
   '> [©_a_\n> b]\n>\n> [&#xA9;_a_ b]: /url',
   '[©_a_' + ' '.repeat(1000) + 'b]\n\n[&#xA9;_a_ b]: /url',
+  '[x][©_a_]\n\n[&#xA9;_a_]: /url',
+  // The second label of a full reference, a resource link of its own,
+  // holds the edit; the first decides nothing, however long.
+  '[x][©_a_](u)\n\n[&#xA9;_a_]: /url',
+  '[' + 'x'.repeat(30) + '][©_a_](u)\n\n[&#xA9;_a_]: /url',
 ];
 
 /** The generated corpus: `count` short inputs over {@link ALPHABET}. */
@@ -546,28 +592,87 @@ describe('the model of the cmark-gfm pass', () => {
 
   describe('configuration', () => {
     const mark = createMark();
+    const long = Array(200).fill(SPLITS).join(' ');
 
     it.each<[string, () => LexicalEditor]>([
       ['without GFM strikethrough', () => createModelEditor(true, [])],
       [
-        'with a syntax that disables a construct',
+        'with a syntax that disables only constructs it does not read',
         () =>
           createModelEditor(true, [MdastGfmExtension], {
-            micromarkExtensions: [{disable: {null: ['codeIndented']}}],
+            micromarkExtensions: [
+              {
+                disable: {
+                  null: ['autolink', 'codeIndented', 'htmlFlow', 'htmlText'],
+                },
+              },
+            ],
+          }),
+      ],
+    ])('judges with the model %s', (_, create) => {
+      const editor = create();
+      expect(isModelConfiguration(getSyntax(editor))).toBe(true);
+      vi.mocked(createCmarkGfmModel).mockClear();
+      expect(exportWith(editor, '©_a_')).toBe('&#xA9;_a_');
+      expect(createCmarkGfmModel).toHaveBeenCalledTimes(1);
+      // The reading and the final check, however long the paragraph.
+      expect(countParsesWith(editor, long)).toBe(2);
+    });
+
+    it('reads `~` as text without GFM strikethrough', () => {
+      const editor = createModelEditor(true, []);
+      const parsing = createModelEditor(false, []);
+      // micromark pairs no `~`, and a `*` or `_` beside one reads it as a
+      // character: `~*a*~` and `a~_b_~` are emphasis, `~~_a_~~` too.
+      for (const markdown of [
+        SPLITS,
+        '~*a*~©_b_',
+        '©~_a_~',
+        '*~*a~~©_b_~~',
+        '~~_a_~~©',
+        'a~_b_~©*c*',
+      ]) {
+        expect(exportWith(editor, markdown)).toBe(
+          exportWith(parsing, markdown),
+        );
+      }
+      // A `*` or `_` run before a `~` reads it as punctuation.
+      expect(
+        probeCmarkGfmModel(['a**~aba*~b*~_', '*😀a**~'], [strictEmphasis()]),
+      ).toEqual([]);
+    });
+
+    it.each<[string, () => LexicalEditor]>([
+      [
+        'with a syntax that disables a construct it reads',
+        () =>
+          createModelEditor(true, [MdastGfmExtension], {
+            micromarkExtensions: [
+              {disable: {null: ['codeIndented', 'labelStartLink']}},
+            ],
           }),
       ],
       [
-        'with an unknown text construct',
+        'with a construct at a marker',
         () =>
           createModelEditor(true, [MdastGfmExtension], {
-            micromarkExtensions: [{text: {61: mark}}],
+            micromarkExtensions: [{text: {42: mark}}],
           }),
       ],
-    ])('judges by parsing %s', (_, create) => {
+      [
+        'with a construct at the `&` of a reference',
+        () =>
+          createModelEditor(true, [MdastGfmExtension], {
+            micromarkExtensions: [{text: {38: mark}}],
+          }),
+      ],
+    ])('skips the pass %s', (_, create) => {
+      // Syntax of your own: the export is written as micromark reads it.
       const editor = create();
-      expect(isModelConfiguration(getSyntax(editor))).toBe(false);
+      expect(isKnownSyntax(getSyntax(editor))).toBe(false);
       vi.mocked(createCmarkGfmModel).mockClear();
-      expect(exportWith(editor, '©_a_')).toBe('&#xA9;_a_');
+      expect(exportWith(editor, '©_a_')).toBe('©_a_');
+      expect(countParsesWith(editor, long)).toBe(0);
       expect(createCmarkGfmModel).not.toHaveBeenCalled();
     });
 
@@ -581,6 +686,281 @@ describe('the model of the cmark-gfm pass', () => {
     });
   });
 
+  describe('syntax of your own', () => {
+    // `$` up to the next `$` on its line as one token, like inline math.
+    const dollar: Construct = {
+      name: 'dollar',
+      tokenize(effects, ok, nok) {
+        const inside: State = code => {
+          if (code === null || code < -2) {
+            return nok(code);
+          }
+          effects.consume(code);
+          if (code === 36) {
+            effects.exit('markSequence');
+            return ok;
+          }
+          return inside;
+        };
+        return code => {
+          effects.enter('markSequence');
+          effects.consume(code);
+          return inside;
+        };
+      },
+    };
+    // A construct that matches nothing.
+    const unused = (): Construct => ({
+      name: 'unused',
+      tokenize: (_effects, _ok, nok) => nok,
+    });
+    // The syntax that lexical marked for `extension`, which it shares.
+    const getMarkedSyntax = (extension: {
+      dependencies?: readonly unknown[];
+    }) => {
+      const [, config] = extension.dependencies!.find(
+        dependency =>
+          Array.isArray(dependency) &&
+          'micromarkExtensions' in (dependency[1] as object),
+      ) as [unknown, {micromarkExtensions: MicromarkExtension[]}];
+      return config.micromarkExtensions[0];
+    };
+    /**
+     * Expects `editor` to export `markdown` as micromark reads it, with no
+     * cmark-gfm pass: as it is, with no parse and no model.
+     */
+    const expectSkipped = (editor: LexicalEditor, markdown: string) => {
+      expect(isKnownSyntax(getSyntax(editor))).toBe(false);
+      vi.mocked(createCmarkGfmModel).mockClear();
+      expect(countParsesWith(editor, markdown)).toBe(0);
+      expect(exportWith(editor, markdown)).toBe(markdown);
+      expect(createCmarkGfmModel).not.toHaveBeenCalled();
+    };
+    const createOwnEditor = (micromarkExtensions: MicromarkExtension[]) =>
+      createModelEditor(true, [MdastGfmExtension], {micromarkExtensions});
+
+    it.each<[string, () => MicromarkExtension[], string]>([
+      [
+        'a construct the export reads',
+        () => [{text: {36: dollar}}],
+        '$m$ ©_a_',
+      ],
+      [
+        'a construct the export never reads',
+        () => [{flow: {9731: unused()}}],
+        'x ©_a_',
+      ],
+      // GitHub reads tables, but this syntax is not the one lexical marked.
+      ['GFM tables put in directly', () => [gfmTable()], 'x ©_a_'],
+      [
+        'a construct of your own and disables the model reads beside',
+        () => [
+          {
+            disable: {
+              null: ['autolink', 'codeIndented', 'htmlFlow', 'htmlText'],
+            },
+          },
+          {text: {36: dollar}},
+        ],
+        'x ©_a_',
+      ],
+      [
+        'a copy of the syntax lexical has for the literals, with its marks',
+        () => {
+          const syntax = getMarkedSyntax(MdastAutolinkLiteralExtension);
+          return [
+            Object.create(
+              Object.getPrototypeOf(syntax),
+              Object.getOwnPropertyDescriptors(syntax),
+            ) as MicromarkExtension,
+          ];
+        },
+        'x ©_a_',
+      ],
+      [
+        'a copy of the syntax lexical has for strikethrough, with its marks',
+        () => {
+          const syntax = getMarkedSyntax(MdastStrikethroughExtension);
+          return [
+            Object.create(
+              Object.getPrototypeOf(syntax),
+              Object.getOwnPropertyDescriptors(syntax),
+            ) as MicromarkExtension,
+          ];
+        },
+        'x ©_a_',
+      ],
+    ])('skips the pass beside %s', (_, getExtensions, markdown) => {
+      expectSkipped(createOwnEditor(getExtensions()), markdown);
+      // The stock syntax repairs it.
+      expect(exportWith(createModelEditor(), markdown)).toBe(
+        markdown.replace('©', '&#xA9;'),
+      );
+    });
+
+    it('freezes the syntax lexical marked, so that a write to it throws', () => {
+      for (const extension of [
+        MdastAutolinkLiteralExtension,
+        MdastTaskListExtension,
+        MdastTableExtension,
+        MdastStrikethroughExtension,
+      ]) {
+        const syntax = getMarkedSyntax(extension);
+        expect(Object.isFrozen(syntax)).toBe(true);
+        expect(() => {
+          syntax.text = {};
+        }).toThrow(TypeError);
+        expect(() => {
+          Object.defineProperty(syntax, 'resolveAll', {value: 1});
+        }).toThrow(TypeError);
+        for (const record of Object.values(syntax)) {
+          expect(Object.isFrozen(record)).toBe(true);
+          expect(() => {
+            (record as Record<string, unknown>).x = null;
+          }).toThrow(TypeError);
+          for (const value of Object.values(record as object)) {
+            expect(Object.isFrozen(value)).toBe(true);
+            for (const construct of Array.isArray(value) ? value : [value]) {
+              expect(Object.isFrozen(construct)).toBe(true);
+              expect(() => {
+                (construct as Construct).tokenize = unused().tokenize;
+              }).toThrow(TypeError);
+              expect((construct as Construct).continuation).toBeUndefined();
+            }
+          }
+        }
+      }
+      // So is syntax that lexical marks for a factory of its own.
+      for (const syntax of [
+        referenceAgnostic(() => ({flow: {9731: [unused()]}})),
+        referenceNeutral(() => ({flow: {9731: unused()}})),
+        getStrikethroughSyntax(),
+      ]) {
+        expect(Object.isFrozen(syntax)).toBe(true);
+      }
+    });
+
+    it('does not modify the micromark extensions that lexical marks', () => {
+      // The syntax of the literals shares the map of its `text` hook, and the
+      // constructs in it, between every call of the factory.
+      const own = gfmAutolinkLiteral();
+      const marked = getMarkedSyntax(MdastAutolinkLiteralExtension);
+      expect(marked).not.toBe(own);
+      expect(marked.text).not.toBe(own.text);
+      expect(Object.isFrozen(own)).toBe(false);
+      expect(Object.isFrozen(own.text)).toBe(false);
+      expect(Reflect.ownKeys(own)).toEqual(['text']);
+      expect(Object.keys(own.text!)).toEqual(Object.keys(marked.text!));
+      expect(
+        Reflect.ownKeys(own.text!).filter(
+          key => typeof key === 'string' && key.startsWith('__lexical'),
+        ),
+      ).toEqual([]);
+      // Nor are the constructs in it frozen, or the syntax of tables.
+      for (const value of Object.values(own.text!)) {
+        for (const construct of Array.isArray(value) ? value : [value]) {
+          expect(Object.isFrozen(construct)).toBe(false);
+        }
+      }
+      expect(Object.isFrozen(gfmTable().flow!.null)).toBe(false);
+      expect(isReferenceAgnostic(own)).toBe(false);
+      expect(isReferenceAgnostic(marked)).toBe(true);
+      // What is written to the shared map is not in the one that was marked.
+      const text = own.text!;
+      text[37] = unused();
+      onTestFinished(() => {
+        Reflect.deleteProperty(text, 37);
+      });
+      expect(marked.text![37]).toBeUndefined();
+    });
+
+    it("skips the pass beside a copy of lexical's syntax that you made", () => {
+      for (const extension of [
+        MdastAutolinkLiteralExtension,
+        MdastTaskListExtension,
+        MdastTableExtension,
+        MdastStrikethroughExtension,
+      ]) {
+        const syntax = getMarkedSyntax(extension);
+        const copy: MicromarkExtension = {...syntax};
+        expect(isAsMarked(syntax)).toBe(true);
+        expect(isAsMarked(copy)).toBe(false);
+        expectSkipped(createOwnEditor([copy]), 'x ©_a_');
+      }
+    });
+
+    it("runs the pass, without calling it, where a construct of lexical's syntax had a getter when lexical marked it", () => {
+      const withGetter = unused();
+      Object.defineProperty(withGetter, Symbol('metadata'), {
+        get() {
+          throw new Error('metadata was read');
+        },
+      });
+      const exportWithConstruct = (construct: Construct) => {
+        const syntax = referenceNeutral(() => ({flow: {9731: construct}}));
+        expect(isKnownSyntax([syntax])).toBe(true);
+        return exportWith(createOwnEditor([syntax]), 'x ©_a_');
+      };
+      expect(exportWithConstruct(withGetter)).toBe(
+        exportWithConstruct(unused()),
+      );
+    });
+  });
+
+  describe('without a parse budget', () => {
+    const twenty = Array(20).fill(SPLITS).join(' ');
+
+    it('decides every candidate with parse verdicts alone', () => {
+      // Once guarded by 'stops parsing for verdicts once spent': now every
+      // proposal is parsed, and all twenty are repaired.
+      const editor = createModelEditor(false);
+      const out = exportWith(editor, twenty);
+      expect(countReferences(out)).toBe(20);
+      expect(out.replaceAll('&#x20AC;', '€')).toBe(twenty);
+    });
+
+    it('searches the cells of every table of an export', () => {
+      // Once 'is one for every table of an export'.
+      const editor = buildEditorFromExtensions(
+        defineExtension({
+          dependencies: [
+            MdastGfmExtension,
+            configExtension(MdastExtension, {
+              exportRules: [
+                {
+                  // A table with a cell that cmark-gfm needs a reference in.
+                  $export: () => ({
+                    align: [null],
+                    children: [['x'], [SPLITS]].map(([value]) => ({
+                      children: [
+                        {children: [{type: 'html', value}], type: 'tableCell'},
+                      ],
+                      type: 'tableRow',
+                    })),
+                    type: 'table',
+                  }),
+                  type: ParagraphNode,
+                },
+              ],
+            }),
+          ],
+          name: '[root]',
+        }),
+      );
+      onTestFinished(() => editor.dispose());
+      vi.mocked(isModelConfiguration).mockReturnValueOnce(false);
+      editor.update(
+        () =>
+          $getRoot()
+            .clear()
+            .append(...Array.from({length: 3}, () => $createParagraphNode())),
+        {discrete: true},
+      );
+      const out = editor.read('latest', () => $convertToMarkdownString());
+      expect(countReferences(out)).toBe(3);
+    });
+  });
+
   describe('counterexamples', () => {
     it.each(COUNTEREXAMPLES)('exports %j as with parse verdicts', markdown => {
       const withModel = createModelEditor();
@@ -591,21 +971,169 @@ describe('the model of the cmark-gfm pass', () => {
     });
 
     it.each(BRACKETED)(
-      'judges an edit in brackets by parsing with a definition: %j',
+      'judges an edit that makes a label match otherwise as changing the reading: %j',
       markdown => {
         const editor = createModelEditor();
-        const symbol = markdown.indexOf('©');
-        const verdicts = recordVerdicts(() => exportWith(editor, markdown));
-        for (const {proposed, verdict} of verdicts) {
-          if (proposed.includes(symbol)) {
-            expect(verdict).toBe(null);
-          }
-        }
+        // The reading alone: the brackets read otherwise, without a parse.
+        expect(countParsesWith(editor, markdown)).toBe(1);
         expect(exportWith(editor, markdown)).toBe(
           exportWith(createModelEditor(false), markdown),
         );
       },
     );
+
+    it('judges an edit in brackets with the model where no label changes what it matches', () => {
+      const editor = createModelEditor();
+      const parsing = createModelEditor(false);
+      for (const markdown of [
+        // A resource link, whose label micromark matches but does not use:
+        // a parse judges it, and keeps it.
+        '[©_a_](u)\n\n[©_a_]: /unused',
+        '[©_a_]\n\n[x]: /url',
+        '[©_a_][x]\n\n[x]: /url',
+        '[©_a_](u)\n\n[x]: /url',
+        `[${SPLITS}]\n\n[x]: /url`,
+        // Letters whose case micromark folds through the lower case: `İ`
+        // and `ϴ` (see `normalizeIdentifier`), beside a definition at
+        // least as long, so that the label is read.
+        `[İ ${SPLITS}]\n\n[${'x'.repeat(40)}]: /url`,
+        `[ϴ ${SPLITS}]\n\n[${'x'.repeat(40)}]: /url`,
+        // Whitespace at either end, which the identifier drops.
+        `[ ${SPLITS}]\n\n[${'x'.repeat(40)}]: /url`,
+        `[${SPLITS}\t]\n\n[${'x'.repeat(40)}]: /url`,
+      ]) {
+        expect(countParsesWith(editor, markdown)).toBeLessThanOrEqual(2);
+        expect(exportWith(editor, markdown)).toBe(
+          exportWith(parsing, markdown),
+        );
+      }
+      // However long the label: one longer than every definition matches
+      // none.
+      expect(
+        countParsesWith(
+          editor,
+          `[${Array(200).fill(SPLITS).join(' ')}]\n\n[x]: /url`,
+        ),
+      ).toBe(2);
+    });
+
+    it('judges each edit in brackets without a parse where a label decides nothing new', () => {
+      // A full reference's second label decides the first brackets, which
+      // the `©` makes match a definition of their own; the `€` makes the
+      // second brackets a shortcut link.
+      const markdown =
+        '[©_a_][x] [€_a_] '.repeat(32) +
+        '\n\n[&#xA9;_a_]: /other\n[x]: /url\n[&#x20AC;_a_]: /reject';
+      const editor = createModelEditor();
+      expect(exportWith(editor, markdown)).toBe(
+        exportWith(createModelEditor(false), markdown),
+      );
+      expect(countParsesWith(editor, markdown)).toBe(2);
+    });
+
+    it('reads a label with the edits it accepted', () => {
+      // Each reference alone matches no definition, both together one.
+      const markdown = '[©_a_ ©_b_]\n\n[&#xA9;_a_ &#xA9;_b_]: /url';
+      const editor = createModelEditor();
+      const out = exportWith(editor, markdown);
+      expect(out).toBe(exportWith(createModelEditor(false), markdown));
+      // The second reads otherwise with the first, without a parse.
+      expect(out).toBe('[&#xA9;_a_ ©_b_]\n\n[&#xA9;_a_ &#xA9;_b_]: /url');
+      expect(countParsesWith(editor, markdown)).toBe(2);
+    });
+
+    it('checks that what follows a `]` tells what micromark made of it', () => {
+      const label = {end: 5, isDefined: false, start: 1, text: '©_a_'};
+      const markdown = '[©_a_]';
+      // A shortcut whose label is defined nowhere makes no link.
+      expect(
+        checkLabelEnd(
+          markdown,
+          {isOk: false, label, reference: null},
+          new Set(),
+        ).pieces,
+      ).not.toBe(null);
+      expect(
+        checkLabelEnd(markdown, {isOk: true, label, reference: null}, new Set())
+          .pieces,
+      ).toBe(null);
+    });
+
+    it('reads a label from its source, and what follows its `]`', () => {
+      const syntax = getSyntax(createModelEditor());
+      const read = (markdown: string) => {
+        const labels = createLabelLookups();
+        parseEvents(markdown, syntax, recordLabelLookups(labels));
+        return labels.ends.map(end => {
+          const checked = checkLabelEnd(markdown, end, new Set());
+          return {
+            after: checked.after,
+            isReadable: checked.pieces !== null,
+            pieces: readPieces(markdown, end.label),
+          };
+        });
+      };
+      // A container's prefix before each later line.
+      expect(read('> [a\n> b]\n\n[x]: /u')[0].pieces).toEqual([
+        {offset: 3, text: 'A'},
+        {offset: -1, text: ' '},
+        {offset: 7, text: 'B'},
+      ]);
+      // A tab after the prefix, which micromark reads as spaces: the text
+      // is not the end of its line.
+      expect(read('> [a\n>\tb]\n\n[x]: /u')[0].pieces).toBe(null);
+      // A collapsed reference matches the label; a `[` that makes no full
+      // reference, no link.
+      expect(read('[a][]\n\n[x]: /u')[0].after).toBe('label');
+      expect(read('[a][b\n\n[x]: /u')[0].after).toBe('none');
+      // Which makes no link with the label defined either.
+      expect(read('[a][b\n\n[a]: /u')[0]).toMatchObject({
+        after: 'none',
+        isReadable: true,
+      });
+      // A carriage return, which the identifier collapses with the other
+      // whitespace.
+      expect(read('[a\rb]\n\n[x]: /u')[0].pieces).toEqual([
+        {offset: 1, text: 'A'},
+        {offset: -1, text: ' '},
+        {offset: 3, text: 'B'},
+      ]);
+      // A character outside the Basic Multilingual Plane is one piece.
+      expect(read('[😀b]\n\n[x]: /u')[0].pieces).toEqual([
+        {offset: 1, text: '😀'},
+        {offset: 3, text: 'B'},
+      ]);
+      // A label on one line that is not its source.
+      expect(
+        readPieces('[ab]', {end: 3, isDefined: false, start: 1, text: 'ax'}),
+      ).toBe(null);
+    });
+
+    it('judges with the model a label that an edit makes as long as a definition', () => {
+      // The label is shorter than the definition before the edit, which
+      // makes it match.
+      const editor = createModelEditor();
+      for (const markdown of [
+        '[xxxxxxxx©_a_]\n\n[xxxxxxxx&#xA9;_a_]: /url',
+        // Beside a definition shorter, and one longer than it may become.
+        '[©_a_]\n\n[x]: /x\n[&#xA9;_a_]: /url\n[' + 'x'.repeat(20) + ']: /long',
+      ]) {
+        expect(countParsesWith(editor, markdown)).toBe(1);
+        expect(exportWith(editor, markdown)).toBe(
+          exportWith(createModelEditor(false), markdown),
+        );
+      }
+    });
+
+    it('judges by parsing an edit in a label it cannot read', () => {
+      const editor = createModelEditor();
+      // As above, with a definition as long as any label it may match.
+      const markdown = `> [x\n>\t${SPLITS}]\n>\n> [${'x'.repeat(40)}]: /u`;
+      expect(countParsesWith(editor, markdown)).toBeGreaterThan(2);
+      expect(exportWith(editor, markdown)).toBe(
+        exportWith(createModelEditor(false), markdown),
+      );
+    });
 
     it('stays fast after an opener left over before a long paragraph', () => {
       // Every window may reach back to the opener: the window ends at the
@@ -1051,7 +1579,6 @@ describe('the model of the cmark-gfm pass', () => {
     it.each([
       ['ASCII punctuation', '\\©_a_ b', [0, 6], 1],
       ['whitespace', 'www.a \\©_a_ b', [5, 12], 7],
-      ['a literal run', 'www.ab \\©_a_ b', [4, 13], 8],
     ])(
       'keeps the parse guard after a later accepted text edit (%s)',
       (_name, markdown, accepted, proposed) => {
@@ -1063,6 +1590,198 @@ describe('the model of the cmark-gfm pass', () => {
         );
       },
     );
+
+    it('judges with the model after an accepted edit in another literal run', () => {
+      // The `a` of `www.ab` needs a parse, which keeps it; the literal reads
+      // its run alone, so the `©` of the next run is the model's again.
+      const syntax = getSyntax(createModelEditor());
+      const markdown = 'www.ab \\©_a_ b';
+      const {model, subjects} = readModel(markdown, syntax);
+      expect(model.judge(subjects[0], new Set(), [4])).toBe(null);
+      expect(model.judge(subjects[0], new Set([4]), [8])).not.toBe(null);
+    });
+
+    it('judges with the model after an accepted `&`', () => {
+      // The `&` needs a parse, which keeps it: it starts no reference, and
+      // the `©` after the next run is the model's again.
+      const syntax = getSyntax(createModelEditor());
+      const markdown = '&*a* ©_a_';
+      const {model, subjects} = readModel(markdown, syntax);
+      expect(model.judge(subjects[0], new Set(), [0])).toBe(null);
+      expect(
+        model.judge(subjects[0], new Set([0]), [markdown.indexOf('©')]),
+      ).not.toBe(null);
+    });
+
+    it('reads what a literal autolink read', () => {
+      const syntax = getSyntax(createModelEditor());
+      const readOf = (markdown: string) => {
+        const literalReads = createLiteralReads(markdown.length);
+        parseEvents(markdown, syntax, recordLiteralReads(literalReads));
+        expect(literalReads.isKnown).toBe(true);
+        return [...literalReads.reads]
+          .map((isRead, offset) => (isRead ? offset : -1))
+          .filter(offset => offset >= 0);
+      };
+      // The literal and the space after it, which ends its path.
+      expect(readOf('x www.a©b.c y')).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+      // A protocol that fails at the `y` it looked at.
+      expect(readOf('x http:/y')).toEqual([2, 3, 4, 5, 6, 7, 8]);
+      // A domain that fails at the `_` after the `b` it went back from.
+      expect(readOf('x www.é_b.c_d y')).toEqual([
+        2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+      ]);
+      // An email is in a word with `@`, where the search proposes only ASCII
+      // punctuation (see 'leaves a word with a link shape').
+      expect(readOf('©_a_ a@b.co')).toEqual([]);
+    });
+
+    it('reads what literal attempts inside each other read', () => {
+      // Named as GFM's `www.` literal, it tries itself at each `$` and
+      // succeeds at `!`: the inner attempt reads `$a!`, the outer `$$a!!`.
+      const nesting: Construct = {
+        name: 'wwwAutolink',
+        tokenize(effects, ok, nok) {
+          const {text} = this.parser.constructs;
+          const resume: State = code => {
+            effects.enter('markSequence');
+            return inside(code);
+          };
+          const inside: State = code => {
+            if (code === null) {
+              return nok(code);
+            }
+            if (code === 33) {
+              effects.consume(code);
+              effects.exit('markSequence');
+              return ok;
+            }
+            if (code === 36) {
+              effects.exit('markSequence');
+              return effects.attempt(text[36]!, resume, nok)(code);
+            }
+            effects.consume(code);
+            return inside;
+          };
+          return code => {
+            effects.enter('markSequence');
+            effects.consume(code);
+            return inside;
+          };
+        },
+      };
+      const markdown = '$$a!! ©_a_';
+      const literalReads = createLiteralReads(markdown.length);
+      parseEvents(
+        markdown,
+        [...getSyntax(createModelEditor()), {text: {36: nesting}}],
+        recordLiteralReads(literalReads),
+      );
+      expect(literalReads.ranges).toEqual([
+        [1, 5],
+        [0, 6],
+      ]);
+      expect([...literalReads.reads]).toEqual([1, 1, 1, 1, 1, 1, 0, 0, 0, 0]);
+    });
+
+    it('judges by parsing an edit where a literal read', () => {
+      const syntax = getSyntax(createModelEditor());
+      // The `©` is in the domain, which a reference ends.
+      const markdown = 'www.ab©_a_ b';
+      const {model, subjects} = readModel(markdown, syntax, undefined, true);
+      expect(model.judge(subjects[0], new Set(), [6])).toBe(null);
+      // The `©` after the space is the model's.
+      const after = 'www.ab ©_a_ b';
+      const read = readModel(after, syntax, undefined, true);
+      expect(read.model.judge(read.subjects[0], new Set(), [7])).not.toBe(null);
+    });
+
+    // A generated paragraph whose runs hold `www.a.b` and `a@b.co`: the
+    // literals read none of the characters its repairs replace.
+    const LITERAL_RUNS =
+      '\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac *`b`*~~a~~\u00a9~~a~~__x_\u00a9`c`a*`b`***&\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac)\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac[\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac \u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac \u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac. *`b`*~~a~~\u00a9~~a~~__x_\u00a9`c`a*`b`***\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac*`b`*~~a~~\u00a9~~a~~__x_\u00a9`c`a*`b`***+*`b`*~~a~~\u00a9~~a~~__x_\u00a9`c`a*`b`***\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac*`b`*~~a~~\u00a9~~a~~__x_\u00a9`c`a*`b`***www.a.b\u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac \u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20aca@b.co \u00a9_a_\u20ac\\*** )a_~~a~~a\\\u00ac_a___\\\u20ac#';
+
+    it('judges with the model an edit in a run that no literal read', () => {
+      // A literal elsewhere, and none in the run of the edits.
+      const editor = createModelEditor();
+      const markdown = `www.a.b ${Array(20).fill(SPLITS).join('')}`;
+      expect(countParsesWith(editor, markdown)).toBe(2);
+      const {output, parses} = exportAndCountParses(editor, LITERAL_RUNS);
+      expect(parses).toBe(2);
+      expect(output).toBe(exportWith(createModelEditor(false), LITERAL_RUNS));
+    });
+
+    it('reads the literals only where it knows them', () => {
+      const syntax = getSyntax(createModelEditor());
+      const isKnownWith = (extensions: MicromarkExtension[]) => {
+        const literalReads = createLiteralReads(9);
+        parseEvents('x www.a y', extensions, recordLiteralReads(literalReads));
+        return literalReads.isKnown;
+      };
+      expect(isKnownWith(syntax)).toBe(true);
+      // Without literals, which reads none.
+      expect(isKnownWith(getSyntax(createModelEditor(true, [])))).toBe(true);
+      // Beside another literal, or syntax where one starts.
+      const other = (name?: string): Construct => ({
+        name,
+        tokenize: (_effects, _ok, nok) => nok,
+      });
+      expect(isKnownWith([...syntax, {text: {120: other('xAutolink')}}])).toBe(
+        false,
+      );
+      expect(isKnownWith([...syntax, {text: {119: other()}}])).toBe(false);
+      expect(isKnownWith([...syntax, {text: {72: other('h')}}])).toBe(false);
+      expect(isKnownWith([...syntax, {text: {87: other('w')}}])).toBe(false);
+      // A name that is not a string, elsewhere, names no literal.
+      const symbol = {...other(), name: Symbol('name') as unknown as string};
+      expect(isKnownWith([...syntax, {text: {37: symbol}}])).toBe(true);
+      expect(isKnownWith([...syntax, {text: {104: other('H')}}])).toBe(false);
+      // With one of them named otherwise, as a later version may.
+      // (The marked syntax is frozen, so it is a copy that is renamed.)
+      const literals = syntax.find(isAutolinkLiteralSyntax)!;
+      const renamed: MicromarkExtension = {...literals, text: {}};
+      for (const [code, value] of Object.entries(literals.text!)) {
+        renamed.text![code] = (Array.isArray(value) ? value : [value]).map(
+          construct => ({
+            ...construct!,
+            name:
+              construct!.name === 'wwwAutolink'
+                ? 'literalwwwAutolink'
+                : construct!.name,
+          }),
+        );
+      }
+      expect(
+        isKnownWith(syntax.map(item => (item === literals ? renamed : item))),
+      ).toBe(false);
+    });
+
+    it('judges by parsing in a run that may hold a literal it does not know', () => {
+      // Beside the literals named otherwise, as a later version may name
+      // them, and marked as lexical marks its syntax: renamed after it
+      // marked them, they would be syntax of your own.
+      const literals = getSyntax(createModelEditor()).find(
+        isAutolinkLiteralSyntax,
+      )!;
+      const text: Record<string, Construct[]> = {};
+      for (const [code, value] of Object.entries(literals.text!)) {
+        text[code] = (Array.isArray(value) ? value : [value]).map(
+          construct => ({
+            ...construct!,
+            name: `literal${construct!.name}`,
+          }),
+        );
+      }
+      const renamed = referenceAgnostic(() => ({text}));
+      const editor = createModelEditor(true, [MdastGfmExtension], {
+        micromarkExtensions: [renamed],
+      });
+      expect(isKnownSyntax(getSyntax(editor))).toBe(true);
+      // Two parses where it knows them (above).
+      const {output, parses} = exportAndCountParses(editor, LITERAL_RUNS);
+      expect(parses).toBeGreaterThan(2);
+      expect(output).toBe(exportWith(createModelEditor(false), LITERAL_RUNS));
+    });
 
     it('reads an ASCII punctuation edit that joins the same set', () => {
       // The search takes in the first `©` that the model kept, then the `.`
@@ -1110,31 +1829,31 @@ describe('the model of the cmark-gfm pass', () => {
         },
       };
       const table = getSyntax(createModelEditor()).find(isReferenceNeutral)!;
-      const derived: MicromarkExtension = Object.assign(Object.create(table), {
-        flow: {8364: flow},
+      const derived: MicromarkExtension = Object.create(table, {
+        flow: {enumerable: true, value: {8364: flow}},
       });
       expect(isReferenceNeutral(derived)).toBe(false);
       // The same for the GFM literal syntax with a text construct replaced.
       const literals = getSyntax(createModelEditor()).find(
         isAutolinkLiteralSyntax,
       )!;
-      expect(
-        isModelConfiguration([
-          strictEmphasis(),
-          getStrikethroughSyntax(),
-          Object.assign(Object.create(literals), {text: {61: createMark()}}),
-        ]),
-      ).toBe(false);
       // A spread of the table syntax, which the mark does not reach, as it
       // is not enumerable.
       const spread: MicromarkExtension = {...table, flow: {8364: flow}};
-      for (const extension of [derived, spread]) {
-        const editor = createModelEditor(true, [MdastGfmExtension], {
-          micromarkExtensions: [extension],
-        });
-        expect(isModelConfiguration(getSyntax(editor))).toBe(false);
+      for (const extension of [
+        derived,
+        Object.create(literals, {
+          text: {enumerable: true, value: {61: createMark()}},
+        }),
+        spread,
+      ]) {
+        // Syntax of your own: no cmark-gfm pass.
+        expect(isKnownSyntax([extension])).toBe(false);
+        const config = {micromarkExtensions: [extension]};
+        const editor = createModelEditor(true, [MdastGfmExtension], config);
         vi.mocked(createCmarkGfmModel).mockClear();
-        expect(exportWith(editor, '€_a_')).toBe('€_a_');
+        expect(countParsesWith(editor, `€_a_ ${SPLITS}`)).toBe(0);
+        expect(exportWith(editor, `€_a_ ${SPLITS}`)).toBe(`€_a_ ${SPLITS}`);
         expect(createCmarkGfmModel).not.toHaveBeenCalled();
       }
     });
@@ -1340,8 +2059,11 @@ describe('the model of the cmark-gfm pass', () => {
 
     it('reads every construct of an extension it knows', () => {
       const mark = createMark();
-      const strikethrough = getStrikethroughSyntax();
-      strikethrough.text = {...strikethrough.text, 61: mark};
+      // The marked syntax is frozen: a copy holds a construct more.
+      const strikethrough: MicromarkExtension = {
+        ...getStrikethroughSyntax(),
+        text: {...getStrikethroughSyntax().text, 61: mark},
+      };
       const combined = (): MicromarkExtension => ({
         ...strictEmphasis(),
         text: {42: attention, 61: mark, 95: attention},
@@ -1356,31 +2078,19 @@ describe('the model of the cmark-gfm pass', () => {
       expect(isModelConfiguration([strictEmphasis(), strikethrough])).toBe(
         false,
       );
-      expect(
-        isModelConfiguration([
-          strictEmphasis(),
-          getStrikethroughSyntax(),
-          inherited,
-        ]),
-      ).toBe(false);
-      expect(
-        isModelConfiguration([
-          strictEmphasis(),
-          getStrikethroughSyntax(),
-          inheritedHook,
-        ]),
-      ).toBe(false);
-      const config = {micromarkExtensions: [combined()]};
-      const editor = createModelEditor(true, [MdastGfmExtension], config);
-      expect(isModelConfiguration(getSyntax(editor))).toBe(false);
-      vi.mocked(createCmarkGfmModel).mockClear();
-      expect(exportWith(editor, '*~*a==©b==')).toBe(
-        exportWith(
-          createModelEditor(false, [MdastGfmExtension], config),
-          '*~*a==©b==',
-        ),
-      );
-      expect(createCmarkGfmModel).not.toHaveBeenCalled();
+      // An inherited construct is one micromark reads too: syntax of your
+      // own, beside which the export runs no cmark-gfm pass, as beside one
+      // that holds the strict emphasis and more.
+      for (const extension of [inherited, inheritedHook, combined()]) {
+        expect(isKnownSyntax([extension])).toBe(false);
+        const editor = createModelEditor(true, [MdastGfmExtension], {
+          micromarkExtensions: [extension],
+        });
+        vi.mocked(createCmarkGfmModel).mockClear();
+        expect(countParsesWith(editor, '*~*a==©b==')).toBe(0);
+        expect(exportWith(editor, '*~*a==©b==')).toBe('*~*a==©b==');
+        expect(createCmarkGfmModel).not.toHaveBeenCalled();
+      }
     });
 
     it('reads an empty list or a falsy value as no construct', () => {
@@ -1418,7 +2128,7 @@ describe('the model of the cmark-gfm pass', () => {
       expect(parses).toBe(2);
     });
 
-    it('reads every hook of an extension it does not know as unknown', () => {
+    it('reads every hook of an extension it does not know as syntax of your own', () => {
       // A flow construct that a reference at the start of a line turns off.
       const flow: Construct = {
         name: 'euro',
@@ -1446,9 +2156,10 @@ describe('the model of the cmark-gfm pass', () => {
       };
       const config = {micromarkExtensions: [{flow: {8364: flow}}]};
       const editor = createModelEditor(true, [MdastGfmExtension], config);
-      expect(isModelConfiguration(getSyntax(editor))).toBe(false);
+      expect(isKnownSyntax(getSyntax(editor))).toBe(false);
+      // Syntax of your own, whatever hook holds it: no cmark-gfm pass.
       vi.mocked(createCmarkGfmModel).mockClear();
-      expect(exportWith(editor, '€_a_')).toBe('€_a_');
+      expect(exportWith(editor, '€_a_ ©_a_')).toBe('€_a_ ©_a_');
       expect(createCmarkGfmModel).not.toHaveBeenCalled();
       // The stock syntax, tables too, keeps the model.
       const stock = createModelEditor(true, [
@@ -1466,7 +2177,8 @@ describe('the model of the cmark-gfm pass', () => {
     it('turns the model off for any construct it does not read', () => {
       const mark = createMark();
       const strikethrough = (change: (syntax: MicromarkExtension) => void) => {
-        const syntax = getStrikethroughSyntax();
+        // A copy, as the marked syntax is frozen.
+        const syntax: MicromarkExtension = {...getStrikethroughSyntax()};
         change(syntax);
         return syntax;
       };
@@ -1520,6 +2232,8 @@ describe('the model of the cmark-gfm pass', () => {
           getStrikethroughSyntax(),
           referenceAgnostic(() => ({text: {126: mark}})),
         ],
+        // A construct at `_` that is not marked: a marker there too.
+        [strictEmphasis(), getStrikethroughSyntax(), {text: {95: other}}],
         // A construct disabled, even in syntax marked as one the model may
         // judge beside.
         [
@@ -1537,11 +2251,12 @@ describe('the model of the cmark-gfm pass', () => {
       ]) {
         expect(isModelConfiguration(extensions)).toBe(false);
       }
+      // The model is off beside such syntax of yours, and the pass too.
       const editor = createModelEditor(true, [MdastGfmExtension], {
         micromarkExtensions: [{attentionMarkers: {null: [64]}}],
       });
       vi.mocked(createCmarkGfmModel).mockClear();
-      expect(exportWith(editor, '©_a_')).toBe('&#xA9;_a_');
+      expect(exportWith(editor, '©_a_')).toBe('©_a_');
       expect(createCmarkGfmModel).not.toHaveBeenCalled();
     });
 

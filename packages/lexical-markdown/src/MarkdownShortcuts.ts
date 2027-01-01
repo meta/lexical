@@ -8,6 +8,7 @@
 
 import {$isCodeNode} from '@lexical/code-core';
 import invariant from '@lexical/internal/invariant';
+import {$isListItemHead} from '@lexical/list';
 import {
   $addUpdateTag,
   $createRangeSelection,
@@ -51,6 +52,10 @@ import {
   transformersByType,
 } from './utils';
 
+// A list item's head (the paragraph that holds the text of a list item that
+// holds blocks) is the item's line: block shortcuts do nothing there, as in a
+// list item that holds its text directly, whose parent (a list) holds no
+// blocks.
 function runElementTransformers(
   parentNode: ElementNode,
   anchorNode: TextNode,
@@ -62,7 +67,8 @@ function runElementTransformers(
 
   if (
     !$isBlockContainer(grandParentNode) ||
-    parentNode.getFirstChild() !== anchorNode
+    parentNode.getFirstChild() !== anchorNode ||
+    $isListItemHead(parentNode)
   ) {
     return false;
   }
@@ -116,7 +122,8 @@ function runMultilineElementTransformers(
 
   if (
     !$isBlockContainer(grandParentNode) ||
-    parentNode.getFirstChild() !== anchorNode
+    parentNode.getFirstChild() !== anchorNode ||
+    $isListItemHead(parentNode)
   ) {
     return false;
   }

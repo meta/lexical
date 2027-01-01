@@ -833,7 +833,7 @@ function formattedLeaves(
  */
 function groupEmphasis(leaves: readonly FormattedLeaf[]): PhrasingLike[] {
   const out: PhrasingLike[] = [];
-  for (let i = 0; i < leaves.length; ) {
+  for (let i = 0; i < leaves.length;) {
     let wrapper: string | null = null;
     let end = i + 1;
     for (const type of ['emphasis', 'strong']) {
@@ -880,7 +880,7 @@ function without(
  */
 function groupLeaves(leaves: readonly FormattedLeaf[]): PhrasingLike[] {
   const out: PhrasingLike[] = [];
-  for (let i = 0; i < leaves.length; ) {
+  for (let i = 0; i < leaves.length;) {
     const struck = leaves[i].formats.includes('delete');
     let end = i + 1;
     while (

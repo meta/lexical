@@ -993,7 +993,10 @@ describe('flat NodeState through a node replacement', () => {
     ).toThrow(/not configured to be used on the editor/);
   });
 
-  test('a replacement class cannot reuse the replaced type', () => {
+  test('a replacement class that keeps the replaced type takes its place, flat state included', () => {
+    // Registered under the replaced type, the replacement class is the one
+    // whose SharedNodeState writes the export and whose composed schema reads
+    // the import, so flat state round-trips here too.
     const editor = createEditor({
       namespace: '',
       nodes: [
@@ -1007,9 +1010,31 @@ describe('flat NodeState through a node replacement', () => {
         throw err;
       },
     });
-    expect(() =>
-      editor.update(() => void $createParagraphNode(), {discrete: true}),
-    ).toThrow(/does not match registered node ParagraphNode/);
+    editor.update(
+      () => {
+        const p = $createParagraphNode();
+        expect(p).toBeInstanceOf(SameTypeParagraph);
+        expect(p.getType()).toBe('paragraph');
+        $getRoot()
+          .clear()
+          .append(p.append($createTextNode('x')));
+        $setState(p, replacedFlatState, 'hello');
+      },
+      {discrete: true},
+    );
+    const json = editor.getEditorState().toJSON();
+    const exported = json.root.children[0];
+    expect(exported).toMatchObject({
+      replacedFlatKey: 'hello',
+      type: 'paragraph',
+    });
+    expect(exported[NODE_STATE_KEY]).toBeUndefined();
+    const reparsed = editor.parseEditorState(JSON.stringify(json));
+    reparsed.read(() => {
+      const p = $getRoot().getFirstChildOrThrow();
+      expect(p).toBeInstanceOf(SameTypeParagraph);
+      expect($getState(p, replacedFlatState)).toBe('hello');
+    });
   });
 });
 
