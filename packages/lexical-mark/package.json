@@ -8,10 +8,11 @@
     "mark"
   ],
   "license": "MIT",
-  "version": "0.53.0",
+  "version": "0.54.0",
   "main": "./dist/LexicalMark.js",
   "types": "./dist/typescript-too-old.d.ts",
   "dependencies": {
+    "@lexical/clipboard": "workspace:*",
     "@lexical/extension": "workspace:*",
     "@lexical/html": "workspace:*",
     "@lexical/internal": "workspace:*",

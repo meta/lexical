@@ -31,14 +31,16 @@ Note that the local server needs to be running in order to run the e2e tests.
 
 `pnpm run start` will start both the dev server and collab server. If you don't need collab, use `pnpm run dev` to start just the dev server. To try the experimental `@lexical/y` collaboration (`?isCollab=true&useCollabY=true`), use `pnpm run start:y`, which starts the dev server and its Yjs 14 collab server (`pnpm run collab:y`).
 
-If you're contributing to the website or documentation, you can run docusaurus
-with:
+If you're contributing to the website or documentation, you can run the
+[site](packages/lexical-website-astro/README.md) with:
 
 - `pnpm run start:website`
 
+The examples embedded in some guides appear after a full build.
+
 A full build of the website can be done with:
 
-- `pnpm -C packages/lexical-website run build`
+- `pnpm run build-docs`
 
 ## Changesets
 
@@ -88,6 +90,12 @@ or create the file by hand:
   Detect: calls to `.getCommonAncestor(` on nodes.
   ````
 
+- A change to published types that can make existing code stop type
+  checking (a new overload, a removed or added generic, a branded or
+  narrowed type) is `[breaking]`, even when it only deprecates something.
+  Its `Detect:` names the call shapes that stop compiling, including calls
+  that relied on an inferred type argument, and its `Migration:` gives the
+  replacement.
 - A `[deprecation]` entry must name the replacement (`Replacement:`) and say
   when removal is planned (`Removal:` with a version, `no earlier than v0.NN`,
   or `not scheduled`).
@@ -95,13 +103,18 @@ or create the file by hand:
   behavior) adds a `Verify:` paragraph saying what to test; it is then listed
   under "Behavior changes". Reviewers add it when it is missing.
 
-When a pull request changes a published package's source without a
-changeset, the Changesets workflow reports the file to add (for now as a
-warning). Changes with no effect on people who use Lexical (tests, the
-website, the playground, examples, tooling) need none; when CI asks for one
-anyway, a maintainer can add the `skip-changeset` label. Maintainers can
-also add the changeset for you.
-`pnpm run check-changesets` validates changesets locally, and
+The Changesets workflow fails if your pull request changes a published
+package's source, Flow types or consumer-facing `package.json` fields without
+naming that package in a changeset. The job summary links to a prefilled
+changeset on your branch. Edit the summary before committing it.
+
+Tests, the website, the playground, examples and tooling need no changeset.
+If the check flags a change that has no effect on users, ask a maintainer
+for the `skip-changeset` label. Maintainers can also add a changeset for you.
+
+`pnpm run check-changesets` validates changeset files locally. To check
+coverage for committed changes too, run
+`pnpm run check-changesets -- --base origin/main`.
 `pnpm run changelog` previews the next CHANGELOG.md entry. The full format is
 in [.changeset/README.md](./.changeset/README.md).
 

@@ -32,24 +32,33 @@
  */
 
 import type {
+  ChildCaret,
   CompactSerializedEditorState,
   EditorState,
   LexicalEditor,
   LexicalExtensionConfig,
   LexicalExtensionOutput,
   LexicalNode,
+  PointCaret,
   SerializedEditor,
   SerializedEditorState,
   SerializedElementNode,
   SerializedLexicalNode,
   SerializedPartial,
   SerializedPartialNode,
+  SiblingCaret,
+  StateConfig,
   TextNode,
+  TextPointCaret,
 } from 'lexical';
 
 import {
   $exportNodeJSON,
+  $getChildCaret,
+  $getChildCaretOrSelf,
+  $getSiblingCaret,
   $getState,
+  $getTextPointCaret,
   $setState,
   arraySetValue,
   createState,
@@ -300,3 +309,50 @@ export function flowArraySetValue(node: TextNode): ReadonlyArray<string> {
   const writable: Array<string> = $getState(node, tagsState);
   return [...tags, ...writable, ...$getState(node, kinds)];
 }
+
+// Caret constructors preserve non-null origins and concrete directions.
+export function flowCaretHelpers(
+  el: ElementNode,
+  maybeEl: null | ElementNode,
+  tn: TextNode,
+  pcNext: TextPointCaret<TextNode, 'next'>,
+  pcMaybeNext: null | PointCaret<'next'>,
+): unknown {
+  const child: ChildCaret<ElementNode, 'next'> = $getChildCaret(el, 'next');
+  // $FlowExpectedError[incompatible-type] null origin
+  const maybeChild = $getChildCaret(maybeEl, 'next');
+  const sibling: SiblingCaret<TextNode, 'previous'> = $getSiblingCaret(
+    tn,
+    'previous',
+  );
+  const textCaret: TextPointCaret<TextNode, 'next'> = $getTextPointCaret(
+    tn,
+    'next',
+    0,
+  );
+  const selfNext:
+    | TextPointCaret<TextNode, 'next'>
+    | ChildCaret<ElementNode, 'next'> = $getChildCaretOrSelf(pcNext);
+  const selfMaybe: null | PointCaret<'next'> | ChildCaret<ElementNode, 'next'> =
+    $getChildCaretOrSelf(pcMaybeNext);
+  const selfNull = $getChildCaretOrSelf(null);
+  // $FlowExpectedError[incompatible-type] wrong direction
+  const wrongDir: ChildCaret<ElementNode, 'previous'> = child;
+  return [
+    child,
+    maybeChild,
+    sibling,
+    textCaret,
+    selfNext,
+    selfMaybe,
+    selfNull,
+    wrongDir,
+  ];
+}
+
+// `createState` accepts symbol keys, matching `StateConfig` and TypeScript.
+declare const symKey: symbol;
+export const flowSymbolState: StateConfig<symbol, string> = createState(
+  symKey,
+  {parse: v => String(v)},
+);

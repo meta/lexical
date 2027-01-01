@@ -1,0 +1,18 @@
+.post-input {
+  min-height: 8rem;
+  padding: 0.5rem;
+  border: 1px solid #ccc;
+}
+
+.date-chip {
+  padding: 0 0.4em;
+  border-radius: 0.8em;
+  background: #e3efff;
+  color: #1650a8;
+  cursor: pointer;
+}
+
+.date-chip-past {
+  background: #eee;
+  color: #777;
+}

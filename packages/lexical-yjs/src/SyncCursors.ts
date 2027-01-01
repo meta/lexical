@@ -9,7 +9,6 @@
 import type {Provider, UserState} from '.';
 import type {CollabDecoratorNode} from './CollabDecoratorNode';
 import type {CollabLineBreakNode} from './CollabLineBreakNode';
-import type {CollabV2Mapping} from './CollabV2Mapping';
 
 import invariant from '@lexical/internal/invariant';
 import {createDOMRange, createRectsFromDOMRange} from '@lexical/selection';
@@ -21,6 +20,7 @@ import {
   $isRangeSelection,
   $isTextNode,
   type BaseSelection,
+  type ElementNode,
   getRootOwnerDocument,
   isDOMShadowRoot,
   type LexicalNode,
@@ -48,7 +48,51 @@ import {
 } from './Bindings';
 import {CollabElementNode} from './CollabElementNode';
 import {CollabTextNode} from './CollabTextNode';
+import {getHeadRule} from './HeadHolder';
 import {getPositionFromElementAndOffset} from './Utils';
+
+/** How many v2 shared children `nodes` take: a run of text nodes takes one. */
+function sharedLengthV2(nodes: LexicalNode[]): number {
+  let length = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    if ($isTextNode(nodes[i])) {
+      while (i + 1 < nodes.length && $isTextNode(nodes[i + 1])) {
+        i++;
+      }
+    }
+    length++;
+  }
+  return length;
+}
+
+/**
+ * Whether `node` is a v2 flat line (see HeadHolder.ts): a paragraph of a
+ * head holder whose content is stored among the holder's shared children.
+ */
+function isFlatLineV2(binding: BindingV2, node: LexicalNode): boolean {
+  return (
+    $isElementNode(node) &&
+    binding.mapping.isFlat(node.getKey()) &&
+    binding.mapping.getSharedType(node) === undefined
+  );
+}
+
+/** The v2 shared children the first `count` children of a holder take. */
+function holderSharedIndexV2(
+  binding: BindingV2,
+  holder: ElementNode,
+  count: number,
+): number {
+  let index = 0;
+  const children = holder.getChildren();
+  for (let i = 0; i < count && i < children.length; i++) {
+    const child = children[i];
+    index += isFlatLineV2(binding, child)
+      ? sharedLengthV2((child as ElementNode).getChildren())
+      : 1;
+  }
+  return index;
+}
 
 export type CursorSelection = {
   anchor: {
@@ -207,6 +251,14 @@ function createRelativePosition(
     offset = currentOffset + 1 + offset;
   } else if (
     collabNode instanceof CollabElementNode &&
+    point.type === 'element' &&
+    (collabNode._flat || collabNode.getHeadRule(binding) !== null)
+  ) {
+    // A flat line and its holder share one `_xmlText`, where a line's
+    // content takes its size, not one embed (see HeadHolder.ts).
+    offset = collabNode.getChildIndexOffset(offset);
+  } else if (
+    collabNode instanceof CollabElementNode &&
     point.type === 'element'
   ) {
     const parent = point.getNode();
@@ -237,6 +289,35 @@ function createRelativePositionV2(
   const {offset} = point;
   const node = point.getNode();
   const yType = mapping.getSharedType(node);
+  if (
+    point.type === 'element' &&
+    $isElementNode(node) &&
+    (yType === undefined
+      ? isFlatLineV2(binding, node)
+      : getHeadRule(binding, node.getType()) !== null)
+  ) {
+    // A flat line's content is among its holder's shared children, where a
+    // line takes as many children as its content (see HeadHolder.ts).
+    if (yType !== undefined) {
+      return createRelativePositionFromTypeIndex(
+        yType,
+        holderSharedIndexV2(binding, node, offset),
+        assoc,
+      );
+    }
+    const holder = node.getParent();
+    const holderType =
+      holder === null ? undefined : mapping.getSharedType(holder);
+    if (holder === null || holderType === undefined) {
+      return null;
+    }
+    return createRelativePositionFromTypeIndex(
+      holderType,
+      holderSharedIndexV2(binding, holder, node.getIndexWithinParent()) +
+        sharedLengthV2(node.getChildren().slice(0, offset)),
+      assoc,
+    );
+  }
   if (yType === undefined) {
     return null;
   }
@@ -776,14 +857,8 @@ export function $getAnchorAndFocusForUserState(
     };
   }
 
-  let [anchorNode, anchorOffset] = $getNodeAndOffsetV2(
-    binding.mapping,
-    anchorAbsPos,
-  );
-  let [focusNode, focusOffset] = $getNodeAndOffsetV2(
-    binding.mapping,
-    focusAbsPos,
-  );
+  let [anchorNode, anchorOffset] = $getNodeAndOffsetV2(binding, anchorAbsPos);
+  let [focusNode, focusOffset] = $getNodeAndOffsetV2(binding, focusAbsPos);
   // For a non-collapsed selection, if the start of the selection is as the end of a text node,
   // move it to the beginning of the next text node (if one exists).
   if (
@@ -903,6 +978,42 @@ function getCollabNodeAndOffset(
     return [null, 0];
   }
 
+  if (
+    collabNode instanceof CollabElementNode &&
+    collabNode.getHeadRule(binding) !== null
+  ) {
+    // A head holder's `_xmlText` also holds its flat lines' content: a
+    // position in a line's range is a position in that line.
+    let start = 0;
+    for (let i = 0; i < collabNode._children.length; i++) {
+      const child = collabNode._children[i];
+      const size = child.getSize();
+      if (
+        child instanceof CollabElementNode &&
+        child._flat &&
+        offset >= start &&
+        offset <= start + size
+      ) {
+        if (child._children.length === 0) {
+          return [child, 0];
+        }
+        const {node, offset: lineOffset} = getPositionFromElementAndOffset(
+          child,
+          offset - start,
+          true,
+        );
+        return node === null
+          ? [child, child._children.length]
+          : [node, lineOffset];
+      }
+      if (offset < start + size) {
+        return [collabNode, i];
+      }
+      start += size;
+    }
+    return [collabNode, collabNode._children.length];
+  }
+
   if (collabNode instanceof CollabElementNode) {
     const {node, offset: collabNodeOffset} = getPositionFromElementAndOffset(
       collabNode,
@@ -921,9 +1032,10 @@ function getCollabNodeAndOffset(
 }
 
 function $getNodeAndOffsetV2(
-  mapping: CollabV2Mapping,
+  binding: BindingV2,
   absolutePosition: AbsolutePosition,
 ): [null | LexicalNode, number] {
+  const {mapping} = binding;
   const yType = absolutePosition.type as XmlElement | XmlText;
   const yOffset = absolutePosition.index;
   if (yType instanceof XmlElement) {
@@ -933,6 +1045,41 @@ function $getNodeAndOffsetV2(
     }
     if (!$isElementNode(node)) {
       return [node, yOffset];
+    }
+    if (getHeadRule(binding, node.getType()) !== null) {
+      // A position in a flat line's range is a position in that line (see
+      // HeadHolder.ts).
+      let remaining = yOffset;
+      const holderChildren = node.getChildren();
+      for (let i = 0; i < holderChildren.length; i++) {
+        const child = holderChildren[i];
+        if (isFlatLineV2(binding, child)) {
+          const lineChildren = (child as ElementNode).getChildren();
+          const length = sharedLengthV2(lineChildren);
+          if (remaining <= length) {
+            let lexicalOffset = 0;
+            while (lexicalOffset < lineChildren.length && remaining > 0) {
+              remaining -= 1;
+              lexicalOffset += 1;
+              if ($isTextNode(lineChildren[lexicalOffset - 1])) {
+                while (
+                  lexicalOffset < lineChildren.length &&
+                  $isTextNode(lineChildren[lexicalOffset])
+                ) {
+                  lexicalOffset += 1;
+                }
+              }
+            }
+            return [child, lexicalOffset];
+          }
+          remaining -= length;
+        } else if (remaining === 0) {
+          return [node, i];
+        } else {
+          remaining -= 1;
+        }
+      }
+      return [node, holderChildren.length];
     }
     let remainingYOffset = yOffset;
     let lexicalOffset = 0;
@@ -1094,11 +1241,33 @@ export function syncLexicalSelectionToYjs(
   prevSelection: null | BaseSelection,
   nextSelection: null | BaseSelection,
 ): void {
+  const setLocalState = selectionAwarenessUpdate(
+    binding,
+    provider,
+    prevSelection,
+    nextSelection,
+  );
+  if (setLocalState !== null) {
+    setLocalState();
+  }
+}
+
+/**
+ * The awareness update syncLexicalSelectionToYjs makes, computed in the
+ * current read and returned to be applied after it: awareness listeners,
+ * which setLocalState calls synchronously, then run outside the read.
+ */
+export function selectionAwarenessUpdate(
+  binding: AnyBinding,
+  provider: Provider,
+  prevSelection: null | BaseSelection,
+  nextSelection: null | BaseSelection,
+): null | (() => void) {
   const awareness = provider.awareness;
   const localState = awareness.getLocalState();
 
   if (localState === null) {
-    return;
+    return null;
   }
 
   const {
@@ -1117,7 +1286,7 @@ export function syncLexicalSelectionToYjs(
     (currentAnchorPos !== null && !nextSelection.is(prevSelection))
   ) {
     if (prevSelection === null) {
-      return;
+      return null;
     }
   }
 
@@ -1163,14 +1332,16 @@ export function syncLexicalSelectionToYjs(
     shouldUpdatePosition(currentAnchorPos, anchorPos) ||
     shouldUpdatePosition(currentFocusPos, focusPos)
   ) {
-    awareness.setLocalState({
-      ...localState,
-      anchorPos,
-      awarenessData,
-      color,
-      focusPos,
-      focusing,
-      name,
-    });
+    return () =>
+      awareness.setLocalState({
+        ...localState,
+        anchorPos,
+        awarenessData,
+        color,
+        focusPos,
+        focusing,
+        name,
+      });
   }
+  return null;
 }

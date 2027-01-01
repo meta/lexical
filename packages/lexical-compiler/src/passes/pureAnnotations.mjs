@@ -356,7 +356,7 @@ function hasPureAnnotation(code, offset) {
  *   at a plain identifier
  */
 export function rootObjectName(callee) {
-  for (let node = callee; node; ) {
+  for (let node = callee; node;) {
     if (node.type === 'Identifier') {
       return node.name;
     } else if (node.type === 'MemberExpression') {

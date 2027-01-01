@@ -1,0 +1,208 @@
+diff --git a/.changeset/markdown-export-block-markers.md b/.changeset/markdown-export-block-markers.md
+new file mode 100644
+index 000000000..59de4aae7
+--- /dev/null
++++ b/.changeset/markdown-export-block-markers.md
+@@ -0,0 +1,7 @@
++---
++'@lexical/markdown': patch
++---
++
++[fix] Markdown export escapes a block marker at the start of a paragraph, so a paragraph whose text starts with `# `, `> `, `- `, `+ ` or `1. ` is read back as the paragraph instead of a heading, a quote or a list
++
++Verify: export a paragraph whose text starts with one of these markers: the marker is written escaped (`\# Hours`, `1\. a`), and importing the Markdown gives the paragraph back. The same holds for the paragraphs of a node passed to `$convertToMarkdownString(transformers, node)`, such as a table cell. Text where the marker is not followed by a space (`#hashtag`, `-1`) is written as before.
+diff --git a/packages/lexical-markdown/src/MarkdownExport.ts b/packages/lexical-markdown/src/MarkdownExport.ts
+index 76e9d6878..cf162340d 100644
+--- a/packages/lexical-markdown/src/MarkdownExport.ts
++++ b/packages/lexical-markdown/src/MarkdownExport.ts
+@@ -14,6 +14,7 @@ import {
+   $isDecoratorNode,
+   $isElementNode,
+   $isLineBreakNode,
++  $isParagraphNode,
+   $isRangeSelection,
+   $isTextNode,
+   type BaseSelection,
+@@ -81,6 +82,7 @@ export function createMarkdownExport(
+         byType.textMatch,
+         shouldPreserveNewLines,
+         isNewlineDelimited,
++        true,
+       );
+     });
+ }
+@@ -132,9 +134,9 @@ export function createSelectionMarkdownExport(
+ }
+ 
+ /**
+- * Exports a run of sibling blocks: the children of the root, or of a block
+- * that holds blocks (what an element transformer's `traverseBlocks` is
+- * given).
++ * Exports a run of sibling blocks: the children of the node being exported
++ * (`isTopLevel`), or of a block that holds blocks (what an element
++ * transformer's `traverseBlocks` is given).
+  */
+ function $exportBlocks(
+   children: LexicalNode[],
+@@ -143,6 +145,7 @@ function $exportBlocks(
+   textMatchTransformers: TextMatchTransformer[],
+   shouldPreserveNewLines: boolean,
+   isNewlineDelimited: boolean,
++  isTopLevel: boolean = false,
+ ): string {
+   const output = [];
+   for (let i = 0; i < children.length; i++) {
+@@ -153,6 +156,7 @@ function $exportBlocks(
+       textFormatTransformers,
+       textMatchTransformers,
+       shouldPreserveNewLines,
++      isTopLevel,
+     );
+ 
+     if (result != null) {
+@@ -439,6 +443,7 @@ function $exportTopLevelElements(
+   textTransformersIndex: TextFormatTransformer[],
+   textMatchTransformers: TextMatchTransformer[],
+   shouldPreserveNewLines: boolean,
++  isTopLevel: boolean,
+ ): string | null {
+   for (const transformer of elementTransformers) {
+     if (!transformer.export) {
+@@ -473,7 +478,7 @@ function $exportTopLevelElements(
+   }
+ 
+   if ($isElementNode(node)) {
+-    return $exportChildren(
++    const markdown = $exportChildren(
+       node,
+       textTransformersIndex,
+       textMatchTransformers,
+@@ -481,6 +486,12 @@ function $exportTopLevelElements(
+       undefined,
+       shouldPreserveNewLines,
+     );
++    // A paragraph inside a block that holds blocks (a quote container) is
++    // written behind that block's own marker, where the import reads its
++    // lines as text.
++    return isTopLevel && $isParagraphNode(node)
++      ? escapeBlockMarkers(markdown)
++      : markdown;
+   } else if ($isDecoratorNode(node)) {
+     return node.getTextContent();
+   } else {
+@@ -488,6 +499,18 @@ function $exportTopLevelElements(
+   }
+ }
+ 
++/**
++ * A paragraph of the exported node whose text starts with a block marker
++ * would be read back as that block, so the marker is escaped the way
++ * `$listExport` escapes `1.`. Only the markers the import recognizes are
++ * escaped: each needs whitespace after it.
++ */
++function escapeBlockMarkers(markdown: string): string {
++  return markdown
++    .replace(/^(#{1,6}|>|[-+])(?=\s)/, '\\$1')
++    .replace(/^(\d+)\.(?=\s)/, '$1\\.');
++}
++
+ function $exportChildren(
+   node: ElementNode,
+   textTransformersIndex: TextFormatTransformer[],
+diff --git a/packages/lexical-markdown/src/__tests__/unit/LexicalMarkdown.test.ts b/packages/lexical-markdown/src/__tests__/unit/LexicalMarkdown.test.ts
+index a096f13e5..b463edf54 100644
+--- a/packages/lexical-markdown/src/__tests__/unit/LexicalMarkdown.test.ts
++++ b/packages/lexical-markdown/src/__tests__/unit/LexicalMarkdown.test.ts
+@@ -48,6 +48,12 @@ import {
+   HeadingNode,
+   QuoteNode,
+ } from '@lexical/rich-text';
++import {
++  $createTableCellNode,
++  TableCellNode,
++  TableNode,
++  TableRowNode,
++} from '@lexical/table';
+ import {
+   $addUpdateTag,
+   $copyNode,
+@@ -6681,3 +6687,57 @@ describe('decimal character references that name no character', () => {
+     ).toEqual([{title: 't\uFFFD', url: 'https://example.com/\uFFFD'}]);
+   });
+ });
++
++describe('a paragraph line that starts like a block', () => {
++  // Reading a line that starts with `# `, `> `, `- `, `+ ` or `1. ` makes a
++  // heading, a quote or a list item, so a paragraph holding that text has to
++  // export it escaped to be read back as the paragraph it was (#9401).
++  it.each([
++    ['\\# Hours', '# Hours'],
++    ['\\> a', '> a'],
++    ['\\- a', '- a'],
++    ['\\+ a', '+ a'],
++    ['1\\. a', '1. a'],
++  ])('reads %j back as a paragraph', (md, text) => {
++    const importMarkdown = (source: string) => {
++      const editor = createTestEditor();
++      editor.update(() => $convertFromMarkdownString(source, TRANSFORMERS), {
++        discrete: true,
++      });
++      return editor;
++    };
++    const blocks = (editor: LexicalEditor) =>
++      editor.read('latest', () =>
++        $getRoot()
++          .getChildren()
++          .map(child => [child.getType(), child.getTextContent()]),
++      );
++
++    const exported = importMarkdown(md).read('latest', () =>
++      $convertToMarkdownString(TRANSFORMERS),
++    );
++
++    expect(blocks(importMarkdown(exported))).toEqual([['paragraph', text]]);
++    expect(exported).toBe(md);
++  });
++
++  it('escapes the paragraphs of the node it exports', () => {
++    // $convertToMarkdownString(transformers, node) writes node's children as
++    // the document's blocks, so a table cell's paragraph is read back by the
++    // import of that Markdown as any top-level paragraph is.
++    const editor = createTestEditor({
++      nodes: [TableCellNode, TableNode, TableRowNode],
++    });
++    let exported = '';
++    editor.update(
++      () => {
++        const cell = $createTableCellNode().append(
++          $createParagraphNode().append($createTextNode('# Hours')),
++        );
++        exported = $convertToMarkdownString(TRANSFORMERS, cell);
++      },
++      {discrete: true},
++    );
++    expect(exported).toBe('\\# Hours');
++  });
++});
+diff --git a/packages/lexical-markdown/src/__tests__/unit/MarkdownEscaping.test.ts b/packages/lexical-markdown/src/__tests__/unit/MarkdownEscaping.test.ts
+index 71a4146d0..b8a32e960 100644
+--- a/packages/lexical-markdown/src/__tests__/unit/MarkdownEscaping.test.ts
++++ b/packages/lexical-markdown/src/__tests__/unit/MarkdownEscaping.test.ts
+@@ -1726,12 +1726,12 @@ describe('brackets that cannot become Markdown syntax', () => {
+   });
+ 
+   it.each([
+-    ['- [x] done', '- [x&#93; done'],
+-    ['+ [ ] todo', '+ [ &#93; todo'],
++    ['- [x] done', '\\- [x&#93; done'],
++    ['+ [ ] todo', '\\+ [ &#93; todo'],
+     ['* [] todo', '\\* [] todo'],
+-    ['1. [x] done', '1. [x&#93; done'],
+-    ['> [a]: b', '> [a&#93;: b'],
+-    ['- [a]: b', '- [a&#93;: b'],
++    ['1. [x] done', '1\\. [x&#93; done'],
++    ['> [a]: b', '\\> [a&#93;: b'],
++    ['- [a]: b', '\\- [a&#93;: b'],
+     ['2) [a]: b', '2) [a&#93;: b'],
+   ])('escapes %j where a container marker precedes it', (text, expected) => {
+     using editor = buildEditorFromExtensions([MarkdownTestExtension]);

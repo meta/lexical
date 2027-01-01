@@ -7,23 +7,15 @@
  * @flow strict
  */
 
-import type {EditorState, LexicalEditor} from 'lexical';
-
-import {typeof LexicalErrorBoundary} from '@lexical/react/LexicalErrorBoundary';
+import type {ReactConfig} from '@lexical/react/ReactExtension';
 
 import * as React from 'react';
 
-type InitialEditorStateType =
-  | null
-  | string
-  | EditorState
-  | ((editor: LexicalEditor) => void);
-
-declare export function RichTextPlugin({
-  contentEditable: React.Node,
+declare export function RichTextPlugin(props: {
+  contentEditable: React.JSX.Element,
   placeholder?:
-  | ((isEditable: boolean) => null | React.Node)
-  | null
-  | React.Node;
-  ErrorBoundary: LexicalErrorBoundary,
-}): React.Node;
+    | ((isEditable: boolean) => null | React.JSX.Element)
+    | null
+    | React.JSX.Element,
+  ErrorBoundary: ReactConfig['ErrorBoundary'],
+}): React.JSX.Element;

@@ -1,24 +1,5 @@
 # DOMImportExtension
 
-:::warning Experimental
-
-`DOMImportExtension` and everything described on this page are marked
-`@experimental` and may change between any two Lexical releases —
-including breaking renames, signature changes, or behavior changes —
-until the API stabilizes. We track issues and proposals in the
-[GitHub repo](https://github.com/meta/lexical); breaking changes
-will be called out in release notes. Apps that depend on this
-pipeline should pin their Lexical version and treat upgrades as
-intentional.
-
-The legacy static `importDOM` machinery and `$generateNodesFromDOM`
-entry are unchanged and remain the supported default for production
-apps that don't want to track an experimental API.
-
-The DOMImportExtension API was introduced in Lexical v0.45.0
-
-:::
-
 The DOM import system in `@lexical/html` lets you convert any HTML or
 DOM tree into Lexical nodes. The legacy entry — the static
 `importDOM` declared on each node class — still works, but for new
@@ -338,9 +319,13 @@ are allowed in this position and how to package non-conforming runs:
 ```ts
 interface ChildSchema {
   $accepts(child: LexicalNode, parent: LexicalNode | null): boolean;
-  $packageRun?(rejected: LexicalNode[], ...): LexicalNode[];
+  $packageRun?(
+    rejected: LexicalNode[],
+    parent: LexicalNode | null,
+    domParent: Node | null,
+  ): LexicalNode[];
   onReject?: 'hoist' | 'drop';
-  $finalize?(children: LexicalNode[], ...): LexicalNode[];
+  $finalize?(children: LexicalNode[], parent: LexicalNode | null): LexicalNode[];
 }
 ```
 
@@ -366,7 +351,7 @@ Per-package schemas:
 | `TableRowSchema` (`@lexical/table`) | `TableCellNode` | Dropped |
 
 A rule typically passes a schema when it knows its children's
-allowed type — the legacy `wrapContinuousInlines` and
+allowed type — the legacy `$wrapContinuousInlines` and
 `ArtificialNode__DO_NOT_USE` cases are now `BlockSchema` and
 `NestedBlockSchema` respectively:
 
@@ -572,9 +557,10 @@ whitespace if its `nodeName` is `'PRE'` or its inline `style.whiteSpace`
 starts with `'pre'`; an element is inline if its inline `style.display`
 starts with `'inline'` or its tag name is in the standard inline-tag
 set used by lexical core's `isInlineDomNode` / `isBlockDomNode`
-helpers (`a`, `abbr`, `acronym`, `b`, `cite`, `code`, `del`, `em`,
-`i`, `ins`, `kbd`, `label`, `mark`, `output`, `q`, `ruby`, `s`,
-`samp`, `span`, `strong`, `sub`, `sup`, `time`, `u`, `tt`, `var`).
+helpers (`a`, `abbr`, `acronym`, `b`, `bdi`, `bdo`, `big`, `cite`,
+`code`, `data`, `del`, `dfn`, `em`, `font`, `i`, `ins`, `kbd`, `label`,
+`mark`, `nobr`, `output`, `q`, `ruby`, `s`, `samp`, `small`, `span`,
+`strike`, `strong`, `sub`, `sup`, `time`, `u`, `tt`, `var`).
 The canonical list lives in `packages/lexical/src/LexicalUtils.ts` —
 see the module-private `INLINE_TAG_RE` / `BLOCK_TAG_RE` constants if you
 want to inspect the defaults.
@@ -653,9 +639,10 @@ const CollectStyleSheetsRule = defineImportRule({
 
 const ConsumesStyleSheetsRule = defineImportRule({
   match: sel.tag('article'),
-  $import: (ctx, el) => {
+  $import: (ctx, el, $next) => {
     const sheets = ctx.session.get(Stylesheets);
     // ... use the collected stylesheet text however the app needs
+    return $next();
   },
 });
 ```
@@ -852,7 +839,7 @@ const allOverlays = defineOverlayRules([
   GitHubCodeTableOverlayRules,
   ExcelTableOverlayRules,
   // ...plus inline rules if you want them at this priority position:
-  defineImportRule({match: sel.tag('foo'), $import: …}),
+  defineImportRule({match: sel.tag('foo'), $import: () => []}),
 ]);
 
 ctx.$importChildren(el, {rules: allOverlays});
@@ -981,6 +968,13 @@ configExtension(ClipboardImportExtension, {
   priority: {'application/vnd.myapp+json': 5},
 })
 ```
+
+When a built-in handler fails to insert what it read, it logs the error and
+the next MIME type is tried, usually `text/plain`. If none is left, the error
+is thrown. The whole update is then discarded, so the selected text stays, and
+the editor's `onError` gets the error. Data that can't be read is only logged.
+A handler that throws, as the one of `ClipboardDOMImportExtension` does when it
+fails, ends the paste at once in the same way, without trying another type.
 
 ### Routing pastes through `DOMImportExtension`
 
@@ -1112,7 +1106,7 @@ const ExcelAwareTableRule = defineImportRule({
     if (transfer && transfer.types.includes('application/rtf')) {
       return $next();
     }
-    // …handle the table…
+    return $importExcelTable(ctx, el); // your own handling
   },
 });
 ```
@@ -1136,7 +1130,7 @@ ready to move a custom node, the translation is mechanical:
 | Numeric `priority` (0–4) | Position in the compiled `rules` list (earlier entry runs first; an extension's rules come ahead of its dependencies') plus `$next()` for deferring — see [Dispatch order](#dispatch-order) |
 | `forChild(node, parent)` | `ctx.$importChildren(el, {context: [...], $onChild})` |
 | `after(children)` | `ctx.$importChildren(el, {$after})` |
-| `wrapContinuousInlines` (block ancestor case) | `ctx.$importChildren(el, {schema: BlockSchema})` |
+| `$wrapContinuousInlines` (block ancestor case) | `ctx.$importChildren(el, {schema: BlockSchema})` |
 | `ArtificialNode__DO_NOT_USE` (nested block) | `ctx.$importChildren(el, {schema: NestedBlockSchema})` |
 | Cross-tag setup via shared state | `createImportState` + `ctx.get` (scoped) or `ctx.session.get/set` (flat) |
 | Mutating the DOM before walking | `DOMPreprocessFn` in `DOMImportConfig.preprocess` |
@@ -1152,7 +1146,7 @@ parent).
 ### Importing children is explicit
 
 The most consequential difference: the legacy `DOMConversion` pipeline
-walked an element's children for you (via `wrapContinuousInlines` /
+walked an element's children for you (via `$wrapContinuousInlines` /
 the post-conversion runner). In `DOMImportExtension`, a rule that
 wants its element's children must call `ctx.$importChildren(el)`
 itself.

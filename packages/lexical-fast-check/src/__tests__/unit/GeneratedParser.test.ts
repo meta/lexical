@@ -15,7 +15,7 @@ import {$expectSameParse} from 'lexical/src/__tests__/utils';
 import {describe, test} from 'vitest';
 
 describe('the generated TextNode parser', () => {
-  test('agrees with the schema-driven walk on everything the schema admits', () => {
+  test('agrees with the schema-driven walk on everything the schema admits', async () => {
     // The import direction is the untrusted-JSON boundary, so agreeing on a
     // handful of examples is not enough. `nodeArbitrary` builds values from the
     // very schema the walk parses — every legacy spelling, every enum member,
@@ -27,17 +27,19 @@ describe('the generated TextNode parser', () => {
         throw err;
       },
     });
-    editor.update(
-      () => {
-        $getRoot().clear();
-        fc.assert(
-          fc.property(nodeArbitrary(TextNode), json => {
+    // One update per value: `fc.assert` is awaited, and an update's function
+    // has to finish synchronously.
+    await fc.assert(
+      fc.property(nodeArbitrary(TextNode), json => {
+        editor.update(
+          () => {
+            $getRoot().clear();
             $expectSameParse(TextNode, json);
-          }),
-          {numRuns: 1000},
+          },
+          {discrete: true},
         );
-      },
-      {discrete: true},
+      }),
+      {numRuns: 1000},
     );
   });
 });

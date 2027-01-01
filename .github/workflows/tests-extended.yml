@@ -5,6 +5,7 @@ on:
     types: [labeled, synchronize, reopened]
     paths-ignore:
       - 'packages/lexical-website/**'
+      - 'packages/lexical-website-astro/**'
       - 'packages/*/README.md'
   pull_request_review:
     types: [submitted]

@@ -117,8 +117,7 @@ describe('PullQuoteNode atomic decorator host', () => {
     const pullquoteJson = json.root.children[0];
     expect(pullquoteJson.type).toBe('pullquote');
     const attribution = pullquoteJson.$slots?.attribution as
-      | SerializedElementNode
-      | undefined;
+      SerializedElementNode | undefined;
     assert(
       attribution !== undefined,
       'PullQuote JSON must carry the attribution slot',

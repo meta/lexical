@@ -23,6 +23,8 @@ import {
   $setSelection,
   type BaseSelection,
   defineExtension,
+  type LexicalEditor,
+  type LexicalNode,
   type RangeSelection,
   safeCast,
   shallowMergeConfig,
@@ -64,8 +66,6 @@ import {
  * the next MIME type). Return `$next()` to delegate. Return `false` if the
  * function decided not to handle the data after inspecting it (e.g. the
  * JSON namespace didn't match) so the next MIME type gets a chance.
- *
- * @experimental
  */
 export type ImportMimeTypeFunction = (
   data: string,
@@ -90,14 +90,11 @@ export type ImportMimeTypeFunction = (
  * To transform HTML before {@link ClipboardDOMImportExtension} handles it,
  * declare it as a dependency or optional peer dependency of the extension
  * providing the transform, so its configuration is merged first.
- *
- * @experimental
  */
 
 export type ImportMimeTypeConfig = {
   [key in keyof LexicalClipboardData | (string & {})]?:
-    | ImportMimeTypeFunction[]
-    | undefined;
+    ImportMimeTypeFunction[] | undefined;
 };
 
 /**
@@ -115,19 +112,14 @@ export type ImportMimeTypeConfig = {
  * the dataTransfer (regardless of whether it has an explicit weight) is
  * tried; MIME types with no explicit weight sort to the end, behind all
  * weighted ones, in lexical order.
- *
- * @experimental
  */
 export type ImportMimeTypePriority = {
   readonly [key in keyof LexicalClipboardData | (string & {})]?:
-    | number
-    | undefined;
+    number | undefined;
 };
 
 /**
  * Configuration for {@link ClipboardImportExtension}.
- *
- * @experimental
  */
 export interface ClipboardImportConfig {
   /**
@@ -160,8 +152,6 @@ export interface ClipboardImportConfig {
  * Gaps between weights let third-party MIME types slot in (e.g. weight
  * 5 to run between lexical and html). Apps can also override built-in
  * weights to demote them.
- *
- * @experimental
  */
 export const DEFAULT_IMPORT_MIME_TYPE_PRIORITY: ImportMimeTypePriority = {
   'application/x-lexical-editor': 0,
@@ -183,6 +173,35 @@ function trustHTML(html: string): string | TrustedHTML {
 }
 
 /**
+ * The import that is running, with the error of the last insert of a default
+ * handler that failed in it.
+ */
+let runningImport: null | {
+  readonly editor: LexicalEditor;
+  failed: null | {readonly error: unknown};
+} = null;
+
+/**
+ * Inserts the nodes a default handler made. An insert that throws may have
+ * deleted the selected content already, so its error is kept for $runImport,
+ * in case no other MIME type can be pasted instead.
+ */
+function $insertImportedNodes(
+  editor: LexicalEditor,
+  nodes: LexicalNode[],
+  selection: BaseSelection,
+): void {
+  try {
+    $insertGeneratedNodes(editor, nodes, selection);
+  } catch (error) {
+    if (runningImport !== null && runningImport.editor === editor) {
+      runningImport.failed = {error};
+    }
+    throw error;
+  }
+}
+
+/**
  * Default handler for `'application/x-lexical-editor'`: parse the JSON,
  * verify the namespace, and insert the serialized nodes.
  */
@@ -200,7 +219,7 @@ const $defaultLexicalEditorImporter: ImportMimeTypeFunction = (
       Array.isArray(payload.nodes)
     ) {
       const nodes = $generateNodesFromSerializedNodes(payload.nodes);
-      $insertGeneratedNodes(editor, nodes, selection);
+      $insertImportedNodes(editor, nodes, selection);
       return true;
     }
   } catch (error) {
@@ -226,7 +245,7 @@ const $defaultHtmlImporter: ImportMimeTypeFunction = (
     const parser = new DOMParser();
     const dom = parser.parseFromString(trustHTML(data) as string, 'text/html');
     const nodes = $generateNodesFromDOM(editor, dom);
-    $insertGeneratedNodes(editor, nodes, selection);
+    $insertImportedNodes(editor, nodes, selection);
     return true;
   } catch (error) {
     console.error(error);
@@ -277,8 +296,6 @@ const $defaultPlainTextImporter: ImportMimeTypeFunction = (data, selection) => {
  * The default per-MIME-type handler stacks reproducing the legacy
  * {@link $insertDataTransferForRichText} behavior exactly. Stacked
  * extensions append on top of these.
- *
- * @experimental
  */
 export const DEFAULT_IMPORT_MIME_TYPE: ImportMimeTypeConfig = {
   'application/x-lexical-editor': [$defaultLexicalEditorImporter],
@@ -296,14 +313,15 @@ export const DEFAULT_IMPORT_MIME_TYPE: ImportMimeTypeConfig = {
  * the entire paste-side iteration over the priority list. Apps look this
  * up via peer-dependency and call it directly; {@link
  * $insertDataTransferForRichText} delegates to it.
- *
- * @experimental
  */
 export interface ClipboardImportOutput extends ClipboardImportConfig {
   /**
    * Try every MIME type in `priority` order against the `DataTransfer`,
    * invoking the configured stack for the first one that has a non-empty
-   * payload. Returns `true` if any stack claimed the data.
+   * payload. Returns `true` if any stack claimed the data. Throws the error of
+   * a default handler's insert if that failed and no stack claimed the data.
+   * Called by a handler during another import in the same editor, it returns
+   * `false` instead.
    */
   $insertDataTransfer(
     dataTransfer: DataTransfer,
@@ -363,7 +381,7 @@ function orderedMimeTypes(config: ClipboardImportConfig): string[] {
   });
 }
 
-function $runImport(
+function $importMimeTypes(
   config: ClipboardImportConfig,
   dataTransfer: DataTransfer,
   selection: BaseSelection,
@@ -392,6 +410,39 @@ function $runImport(
     }
   }
   return false;
+}
+
+/**
+ * Runs $importMimeTypes. If it imports nothing after an insert failed, the
+ * selected content may be deleted: throws that insert's error, so that the
+ * update is discarded, which keeps the content and the selection.
+ */
+function $runImport(
+  config: ClipboardImportConfig,
+  dataTransfer: DataTransfer,
+  selection: BaseSelection,
+): boolean {
+  const outer = runningImport;
+  const running: NonNullable<typeof runningImport> = {
+    editor: $getEditor(),
+    failed: null,
+  };
+  runningImport = running;
+  let imported;
+  try {
+    imported = $importMimeTypes(config, dataTransfer, selection);
+  } finally {
+    runningImport = outer;
+  }
+  if (imported || running.failed === null) {
+    return imported;
+  }
+  if (outer !== null && outer.editor === running.editor) {
+    // Run by a handler of another import, which may have other data left.
+    outer.failed = running.failed;
+    return false;
+  }
+  throw running.failed.error;
 }
 
 const DEFAULT_OUTPUT: ClipboardImportOutput = {
@@ -424,8 +475,6 @@ export function $getImportOutput(): ClipboardImportOutput {
 }
 
 /**
- * @experimental
- *
  * Mirror of {@link GetClipboardDataExtension} for the import direction.
  * Holds a per-MIME-type stack of {@link ImportMimeTypeFunction}s.
  *
@@ -509,8 +558,6 @@ export const ClipboardImportExtension = defineExtension({
 });
 
 /**
- * @experimental
- *
  * Drop-in extension that routes `text/html` clipboard pastes and drops
  * through the {@link DOMImportExtension} pipeline (rules, schemas,
  * preprocessors, overlays) instead of the legacy

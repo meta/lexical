@@ -47,15 +47,19 @@ export function registerNodeStructure(editor: LexicalEditor): () => void {
 }
 
 /**
- * @experimental node-structure
+ * Enforces the structure that node classes declare in `$config()`.
  *
- * Enforces the structure node classes declare in `$config()`:
  * - `children`: a block in a node that holds inline content is lifted out
  *   and the node split around it (a plain paragraph becomes lines of the
  *   node instead), inline content in a node that holds blocks is wrapped in
  *   a paragraph, and a child a list of classes does not allow is wrapped in
  *   the first listed class;
  * - `mergeAdjacent`: equal adjacent siblings are merged.
+ *
+ * A class that declares `children: 'block'` is also a block container for
+ * the structural commands (see `$isBlockContainer` in `lexical`): they
+ * convert, wrap, split and insert blocks inside it, as in a shadow root,
+ * and never replace or split it.
  *
  * It runs in the same update as the change, after the other transforms of
  * each pass, from the root down along the nodes the update changed, so the
@@ -69,6 +73,8 @@ export function registerNodeStructure(editor: LexicalEditor): () => void {
  * that applies updates with `skipTransforms` calls the normalization itself.
  *
  * Opt-in: without it, the declarations change nothing at runtime.
+ *
+ * @experimental node-structure
  */
 export const NodeStructureExtension = defineExtension({
   build: (editor, config, state) => namedSignals(config),

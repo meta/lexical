@@ -12,7 +12,7 @@ import {Component, type ErrorInfo, type JSX, type ReactNode} from 'react';
  * Props for the {@link LexicalErrorBoundary} component.
  */
 export type LexicalErrorBoundaryProps = {
-  children: JSX.Element;
+  children: ReactNode;
   fallback?: ReactNode;
   onError: (error: Error, info: ErrorInfo) => void;
 };

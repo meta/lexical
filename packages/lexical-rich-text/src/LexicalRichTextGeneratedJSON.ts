@@ -67,13 +67,7 @@ export function afterCloneHeadingNode(
 export const GENERATED_HEADING: GeneratedJSONFactory = fields => {
   const HEADING_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const HEADING_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -81,13 +75,7 @@ export const GENERATED_HEADING: GeneratedJSONFactory = fields => {
   };
 
   const HEADING_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from HeadingNode's serialization schema. Do not edit by hand. */
   function exportHeadingNode(node: HeadingNode): {[key: string]: unknown} {
@@ -198,13 +186,7 @@ export const GENERATED_HEADING: GeneratedJSONFactory = fields => {
 export const GENERATED_QUOTE: GeneratedJSONFactory = fields => {
   const QUOTE_FORMAT_GETTER = getterTableOf(fields, 'format') as {
     readonly [key: string]:
-      | ''
-      | 'center'
-      | 'end'
-      | 'justify'
-      | 'left'
-      | 'right'
-      | 'start';
+      '' | 'center' | 'end' | 'justify' | 'left' | 'right' | 'start';
   };
 
   const QUOTE_FORMAT_SETTER = setterTableOf(fields, 'format') as {
@@ -212,13 +194,7 @@ export const GENERATED_QUOTE: GeneratedJSONFactory = fields => {
   };
 
   const QUOTE_FORMAT_SETTER_DEFAULT = setterDefaultOf(fields, 'format') as
-    | 0
-    | 1
-    | 2
-    | 3
-    | 4
-    | 5
-    | 6;
+    0 | 1 | 2 | 3 | 4 | 5 | 6;
 
   /** Generated from QuoteNode's serialization schema. Do not edit by hand. */
   function exportQuoteNode(node: QuoteNode): {[key: string]: unknown} {

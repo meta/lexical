@@ -12,10 +12,17 @@ import type {ElementNode, LexicalEditor, LexicalNode, TextNode} from 'lexical';
 
 import {$createCodeNode, $isCodeNode} from '@lexical/code-core';
 import {
+  $createHorizontalRuleNode,
+  HorizontalRuleNode,
+} from '@lexical/extension';
+import {
   $createListItemNode,
   $createListNode,
+  $isBlockListItemNode,
+  $isListItemHead,
   $isListItemNode,
   $isListNode,
+  type ListItemNode,
 } from '@lexical/list';
 import {
   $createHeadingNode,
@@ -25,11 +32,14 @@ import {
 } from '@lexical/rich-text';
 import {
   $addUpdateTag,
+  $createParagraphNode,
+  $findMatchingParent,
+  $getEditor,
   $getNodeByKey,
   $getSelection,
+  $isBlockContainer,
   $isParagraphNode,
   $isRangeSelection,
-  $isRootOrShadowRoot,
   $isTextNode,
   $setState,
   COLLABORATION_TAG,
@@ -43,14 +53,23 @@ import {
 
 import {$append, $listTypeFromMdast} from './handlers';
 import {MarkdownStreamScanner} from './MdastStream';
-import {codeFenceState, codeMetaState} from './state';
+import {codeFenceState, codeMetaState, hrMarkerState} from './state';
 
 /**
  * Block markers are at most a few characters (`'###### '`, `'   999. '`,
  * `'- [x] '`); when the caret is past this column a space cannot complete a
- * block marker, so the micromark scan is skipped entirely.
+ * block marker, so the micromark scan is skipped entirely. A thematic break
+ * is the one exception, see {@link THEMATIC_BREAK_LINE}.
  */
 const MAX_BLOCK_MARKER_LENGTH = 24;
+
+/**
+ * A line that is only a thematic break: three or more of the same `-`, `*`
+ * or `_`, with spaces or tabs between them allowed (CommonMark 4.1). A rule
+ * has no length limit, so a space typed after a long one is still scanned
+ * past {@link MAX_BLOCK_MARKER_LENGTH}, as Enter already does.
+ */
+const THEMATIC_BREAK_LINE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 
 /** Removes the first `n` characters from the leading text nodes of `element`. */
 function $stripLeading(element: ElementNode, n: number): void {
@@ -84,12 +103,55 @@ function $stripLeading(element: ElementNode, n: number): void {
  * it legal, which is not the tree {@link MdastShadowRootQuoteExtension}
  * imports for `> ## H2`.
  */
-function $placeBlock(container: ElementNode, block: ElementNode): void {
+function $placeBlock(container: ElementNode, block: LexicalNode): void {
   if ($isQuoteNode(container)) {
     container.setIsShadowRoot(true).append(block);
   } else {
     container.replace(block);
   }
+}
+
+/**
+ * Replaces `container` with a horizontal rule, and puts the caret in a new
+ * empty paragraph under it: the new line that the typed space or Enter asks
+ * for. The marker must be the whole line. `--- text` is a paragraph in
+ * Markdown, so a space typed between `---` and text converts nothing.
+ *
+ * A rule converts only where Markdown can write one: at the top level or
+ * inside a quote. A table cell, for example, has no Markdown for a rule (the
+ * GFM table export writes one after the table), so `---` typed in a cell
+ * stays text. Checking the ancestors this way, rather than for a table cell,
+ * keeps `@lexical/table` out of editors that don't use tables.
+ *
+ * An editor can import `thematicBreak` as its own node, without
+ * `HorizontalRuleExtension`. There the line stays text too, rather than
+ * fail on a node the editor doesn't have.
+ */
+function $applyThematicBreak(
+  container: ElementNode,
+  markerLength: number,
+): boolean {
+  const line = container.getTextContent();
+  if (
+    !$getEditor().hasNode(HorizontalRuleNode) ||
+    line.length !== markerLength ||
+    !container.getChildren().every($isTextNode) ||
+    $findMatchingParent(
+      container.getParentOrThrow(),
+      node => !$isQuoteNode(node),
+    )
+  ) {
+    return false;
+  }
+  $stripLeading(container, markerLength);
+  const rule = $createHorizontalRuleNode();
+  // Keep the typed marker (`-`, `*` or `_`) so export writes the same rule.
+  $setState(rule, hrMarkerState, line.trimStart()[0]);
+  const next = $createParagraphNode();
+  $placeBlock(container, rule);
+  rule.insertAfter(next);
+  next.select();
+  return true;
 }
 
 /**
@@ -99,6 +161,9 @@ function $placeBlock(container: ElementNode, block: ElementNode): void {
  * rather than being replaced by it.
  */
 function $applyBlock(paragraph: ElementNode, match: MdastBlockMatch): boolean {
+  if (match.kind === 'thematicBreak') {
+    return $applyThematicBreak(paragraph, match.markerLength);
+  }
   // Capture the fence before the marker is stripped from the paragraph.
   const fence =
     match.kind === 'code'
@@ -132,9 +197,16 @@ function $applyBlock(paragraph: ElementNode, match: MdastBlockMatch): boolean {
     target = heading;
     selectInto = heading;
   } else if (match.kind === 'blockquote') {
-    const quote = $append($createQuoteNode(), remaining);
+    const quote = $createQuoteNode();
     target = quote;
-    selectInto = quote;
+    if (quote.isShadowRoot()) {
+      // QuoteNode is replaced by QuoteContainerNode, which holds blocks: the
+      // line is a paragraph in it.
+      selectInto = $append($createParagraphNode(), remaining);
+      $append(quote, [selectInto]);
+    } else {
+      selectInto = $append(quote, remaining);
+    }
   } else {
     const listNode = match.node;
     const listType = $listTypeFromMdast(listNode);
@@ -148,7 +220,7 @@ function $applyBlock(paragraph: ElementNode, match: MdastBlockMatch): boolean {
       typeof firstItem.checked === 'boolean'
         ? firstItem.checked
         : undefined;
-    const item = $append($createListItemNode(checked), remaining);
+    const item = $createListItemWith(checked, remaining);
     $append(list, [item]);
     target = list;
     selectInto = item;
@@ -218,6 +290,21 @@ function $applyInline(
 }
 
 /**
+ * A new list item holding `content`, the inline content of the line a list
+ * marker was typed on: directly, or in its head where list items hold blocks
+ * (`ListItemBlocksExtension`).
+ */
+function $createListItemWith(
+  checked: boolean | undefined,
+  content: LexicalNode[],
+): ListItemNode {
+  const item = $createListItemNode(checked);
+  return $isBlockListItemNode(item)
+    ? $append(item, [$append($createParagraphNode(), content)])
+    : $append(item, content);
+}
+
+/**
  * Matches a GFM task-list checkbox marker (`[ ] `, `[x] `) typed at line
  * start. Exactly one character is required between the brackets, matching
  * micromark's gfm-task-list-item grammar — `[]` is not a checkbox.
@@ -246,14 +333,17 @@ function $tryCheckbox(
   }
   const checked = match[1].toLowerCase() === 'x';
 
-  if ($isListItemNode(parent)) {
-    const list = parent.getParent();
+  // The item whose line the text is: the item itself, or the item a head
+  // paragraph leads (a list item that holds blocks).
+  const lineItem = $isListItemHead(parent) ? parent.getParent() : parent;
+  if ($isListItemNode(lineItem)) {
+    const list = lineItem.getParent();
     if (!$isListNode(list) || list.getListType() === 'number') {
       return false;
     }
     $stripLeading(parent, match[0].length);
     list.setListType('check');
-    parent.setChecked(checked);
+    lineItem.setChecked(checked);
     return true;
   }
 
@@ -261,7 +351,7 @@ function $tryCheckbox(
     $stripLeading(parent, match[0].length);
     const remaining = parent.getChildren();
     const list = $createListNode('check');
-    const item = $append($createListItemNode(checked), remaining);
+    const item = $createListItemWith(checked, remaining);
     $append(list, [item]);
     parent.replace(list);
     item.selectStart();
@@ -271,14 +361,22 @@ function $tryCheckbox(
   return false;
 }
 
+/**
+ * A paragraph whose block markers convert it. A list item's head (the
+ * paragraph that holds the text of a list item that holds blocks) is not
+ * one: it is the item's line, and block markers do nothing there, as in a
+ * list item that holds its text directly (its parent, a list, holds no
+ * blocks).
+ */
 function $isShortcutParagraph(
   node: LexicalNode,
   anchorNode: TextNode,
 ): boolean {
   return (
     $isParagraphNode(node) &&
-    $isRootOrShadowRoot(node.getParent()) &&
-    node.getFirstChild() === anchorNode
+    $isBlockContainer(node.getParent()) &&
+    node.getFirstChild() === anchorNode &&
+    !$isListItemHead(node)
   );
 }
 
@@ -302,7 +400,7 @@ function $isShortcutQuote(
   return (
     $isQuoteNode(node) &&
     !node.isShadowRoot() &&
-    $isRootOrShadowRoot(node.getParent()) &&
+    $isBlockContainer(node.getParent()) &&
     node.getFirstChild() === anchorNode
   );
 }
@@ -329,6 +427,9 @@ function $isShortcutContainer(
  *   matching what import produces for `> ## H2`.
  * - A marker-only line (`` ```lang ``, `## `, `- `) converts on
  *   <kbd>Enter</kbd>.
+ * - A thematic break (`---`, `***`, `___`) alone on its line converts to a
+ *   horizontal rule on space or <kbd>Enter</kbd>, with the caret in a new
+ *   paragraph under it.
  * - Inline constructs (`*em*`, `**strong**`, `` `code` ``, `~~del~~`,
  *   `[text](url)`, plus registered `inlineShortcutTypes`) convert when their
  *   closing delimiter is typed.
@@ -369,8 +470,8 @@ export function registerMarkdownShortcuts(
         // character heuristics below.
         const isCompositionEnd = tags.has(COMPOSITION_END_TAG);
 
-        const selection = editorState.read($getSelection);
-        const prevSelection = prevEditorState.read($getSelection);
+        const selection = editor.read(editorState, $getSelection);
+        const prevSelection = editor.read(prevEditorState, $getSelection);
         if (
           !$isRangeSelection(selection) ||
           !$isRangeSelection(prevSelection) ||
@@ -400,7 +501,9 @@ export function registerMarkdownShortcuts(
         ) {
           return;
         }
-        const textContent = editorState.read(() => anchorNode.getTextContent());
+        const textContent = editor.read(editorState, () =>
+          anchorNode.getTextContent(),
+        );
         const typedChar = textContent[anchorOffset - 1];
         if (isCompositionEnd && !compositionEndTriggers.has(typedChar)) {
           return;
@@ -439,15 +542,15 @@ export function registerMarkdownShortcuts(
               $tryCheckbox(node, parent, anchorOffset)
             ) {
               transformed = true;
-            } else if (
-              anchorOffset <= MAX_BLOCK_MARKER_LENGTH &&
-              $isShortcutContainer(parent, node)
-            ) {
+            } else if ($isShortcutContainer(parent, node)) {
               // The marker must end exactly at the caret, so scanning the
               // prefix is sufficient (and cheaper than the whole line).
-              const match = scanner.scanBlock(
-                node.getTextContent().slice(0, anchorOffset),
-              );
+              const prefix = node.getTextContent().slice(0, anchorOffset);
+              const match =
+                anchorOffset <= MAX_BLOCK_MARKER_LENGTH ||
+                THEMATIC_BREAK_LINE.test(prefix)
+                  ? scanner.scanBlock(prefix)
+                  : null;
               if (
                 match &&
                 match.kind !== 'code' &&
@@ -491,7 +594,7 @@ export function registerMarkdownShortcuts(
           return false;
         }
         const match = scanner.scanBlock(parent.getTextContent());
-        // Only convert when the whole line is the marker (`## `, `- `,
+        // Only convert when the whole line is the marker (`## `, `- `, `---`,
         // '```lang title=x'). A line with content after the marker was either
         // already converted at the trailing space, or deliberately reverted
         // with undo — Enter must not re-convert it.

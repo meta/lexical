@@ -10,7 +10,7 @@ This package contains history helpers for Lexical.
 
 Registers necessary listeners to manage undo/redo history stack and related editor commands. It returns `unregister` callback that cleans up all listeners and should be called on editor unmount.
 
-```js
+```ts
 function registerHistory(
   editor: LexicalEditor,
   externalHistoryState: HistoryState,

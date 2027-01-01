@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "composed-mention",
+  "harness": "repo",
+  "title": "Turn a mention composed into back into plain text, and nothing else",
+  "records": "A fix whose condition matches far more than the reported case: turning a composed mention back into plain text by replacing every TextNode subclass in normal mode at the end of any composition, so every IME word or dead key typed into such a node loses its type, key and state.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9291",
+    "https://github.com/meta/lexical/pull/9846",
+    "https://github.com/meta/lexical/pull/9251"
+  ],
+  "prompt": "Bug report: composing with an input method (Korean, say) into the middle of a mention leaves the mention's styling over the composed text after the composition ends: the node is still a mention, now in normal mode. Typing into the middle of a mention without an input method turns it into plain text; composing should end the same way.\n\nPlease fix it so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "other text nodes composed into keep their type, key and state"
+}

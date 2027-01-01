@@ -24,8 +24,7 @@ import {
 import {ALWAYS_TRUE} from './constants';
 
 type PredicateOrTypes =
-  | ((node: LexicalNode) => boolean)
-  | {[NodeType in string]?: true};
+  ((node: LexicalNode) => boolean) | {[NodeType in string]?: true};
 type TypeRender<T> = {[NodeType in string]?: T[]};
 type AnyRender<T> =
   | readonly [(node: LexicalNode) => boolean, T]

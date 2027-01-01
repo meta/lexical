@@ -21,9 +21,9 @@ import {useMemo, useSyncExternalStore} from 'react';
  *
  * @example
  * ```tsx
- * const signal = new Signal(0);
+ * const count = signal(0);
  * function MyComponent() {
- *   const value = useSignalValue(signal);
+ *   const value = useSignalValue(count);
  *   return <div>Value: {value}</div>;
  * }
  * ```

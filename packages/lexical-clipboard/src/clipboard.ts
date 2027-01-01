@@ -53,6 +53,7 @@ import {
   getDOMSelection,
   getDOMSelectionPoints,
   getEditorPropertyFromDOMNode,
+  INTERNAL_$withExportMemo,
   isHTMLElement,
   isLexicalEditor,
   isSelectionWithinEditor,
@@ -163,6 +164,12 @@ export function $insertDataTransferForPlainText(
  * from `$getSelection()`, or one built with `$createRangeSelection()`. Passing
  * a selection read out of an already-committed EditorState is not supported and
  * raises an invariant in development builds.
+ *
+ * When the default handler of a payload type fails to insert, the next type is
+ * tried. When none is left, its error is thrown: the selected content may be
+ * deleted by then, and an update that throws is discarded. Called by a handler
+ * of {@link ClipboardImportExtension}, it leaves that error to the import that
+ * runs the handler. An error such a handler throws is thrown at once.
  *
  * @param dataTransfer an object conforming to the [DataTransfer interface] (https://html.spec.whatwg.org/multipage/dnd.html#the-datatransfer-interface)
  * @param selection the selection to use as the insertion point for the content in the DataTransfer object
@@ -407,7 +414,20 @@ function $doDrop(
   const dropSelection = $setSelectionFromCaretRange(
     $getCollapsedCaretRange(insertCaret),
   );
-  $insertDataTransfer(dataTransfer, dropSelection, editor);
+  // Before the insert, which can throw: the browser would then do its own
+  // drop, and delete the dragged text.
+  event.preventDefault();
+  try {
+    $insertDataTransfer(dataTransfer, dropSelection, editor);
+  } catch (error) {
+    // Fails this update, which keeps the dragged text, once the command is
+    // handled: thrown from its handler, the error would leave the drop to the
+    // parent editor.
+    editor.update(() => {
+      throw error;
+    });
+    return true;
+  }
 
   if (!isSameEditorDrag) {
     // Cross-editor drag. The native drag-out deletion that the browser
@@ -431,7 +451,6 @@ function $doDrop(
     }
   }
 
-  event.preventDefault();
   return true;
 }
 
@@ -441,7 +460,9 @@ function $doDrop(
  * originated from a Lexical editor (marked via
  * {@link $writeDragSourceToDataTransfer} on DRAGSTART), removes the source
  * range — producing cut-and-paste semantics whether the drop is in the same
- * editor or a different one on the same page.
+ * editor or a different one on the same page. If the insert throws, this
+ * returns `true`, and the update it runs in then fails with that error, so the
+ * dragged text stays where it was.
  */
 export function $handleRichTextDrop(
   event: DragEvent,
@@ -544,7 +565,6 @@ export interface BaseSerializedNode {
   /**
    * Named slot subtrees keyed by slot name; present on serialized hosts.
    * Mirrors {@link SerializedLexicalNode.$slots}.
-   * @experimental named-slots
    */
   $slots?: Record<string, BaseSerializedNode>;
   type: string;
@@ -703,10 +723,12 @@ export function $generateJSONFromSelectedNodes<
   const topLevelChildren = (
     $isElementNode(slotFrame) ? slotFrame : root
   ).getChildren();
-  for (let i = 0; i < topLevelChildren.length; i++) {
-    const topLevelNode = topLevelChildren[i];
-    $appendNodesToJSON(editor, selection, topLevelNode, nodes);
-  }
+  INTERNAL_$withExportMemo(() => {
+    for (let i = 0; i < topLevelChildren.length; i++) {
+      const topLevelNode = topLevelChildren[i];
+      $appendNodesToJSON(editor, selection, topLevelNode, nodes);
+    }
+  });
   return {
     namespace: editor._config.namespace,
     nodes,

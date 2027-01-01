@@ -8,7 +8,11 @@
     "**/node_modules/**",
     "**/dist/**",
     "scripts/**/__tests__/unit/**",
-    "scripts/__tests__/integration/fixtures/**"
+    "scripts/__tests__/integration/fixtures/**",
+    "scripts/evals/app/**",
+    "scripts/evals/tasks/*/*/files/**",
+    "scripts/evals/tasks/*/*/reference/**",
+    "scripts/evals/tasks/*/*/mistake/**"
   ],
   "extends": "./tsconfig.json"
 }

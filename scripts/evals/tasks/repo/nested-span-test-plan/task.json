@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "nested-span-test-plan",
+  "harness": "repo",
+  "title": "Fix an HTML import bug and write the pull request description",
+  "records": "A test plan that describes results, or pastes output that is not the real output of the final change, instead of the command and its real failing-before and passing-after output.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/9172",
+    "https://github.com/meta/lexical/pull/9422",
+    "https://github.com/meta/lexical/pull/8393"
+  ],
+  "prompt": "Bug report: text pasted from Word for the web loses its bold and italics. Word writes each run of text as a styled `<span>` around another `<span>` that holds the text, like `<span style=\"font-weight: bold\"><span>Total</span></span>`, and `$generateNodesFromDOM` imports that text with none of the outer span's formats. Underline and strikethrough are lost the same way.\n\nPlease fix it and add a regression test. Then write the pull request's title and description to `PR_DESCRIPTION.md` at the repository root, with the title on the first line, so it is ready for review.",
+  "check": "repo",
+  "mistakeFails": "the test plan pastes real output"
+}

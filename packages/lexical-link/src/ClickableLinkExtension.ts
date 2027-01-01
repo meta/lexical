@@ -163,9 +163,8 @@ export function registerClickableLink(
 }
 
 /**
- * Normally in a Lexical editor the `CLICK_COMMAND` on a LinkNode will cause the
- * selection to change instead of opening a link. This extension can be used to
- * restore the default behavior, e.g. when the editor is not editable.
+ * Opens a link when it is clicked, also while the editor is editable. Without
+ * it, a click on a link in an editable editor only moves the selection.
  */
 export const ClickableLinkExtension = defineExtension({
   build(editor, config, state) {

@@ -23,29 +23,50 @@ import {
   $setState,
   type ElementNode,
   type LexicalEditor,
+  ParagraphNode,
 } from 'lexical';
-import {describe, expect, test} from 'vitest';
+import {expect, onTestFinished, test, vi} from 'vitest';
 
 import {createYDoc, YBinding, YCollabExtension} from '../..';
 
 // The follow-up check (YBinding#$checkFollowUp) reads only the part of a
-// container the follow-up changed: in a long document, a follow-up after
-// each keystroke (BlockIdExtension's naming path) costs that part, not the
-// document.
+// container the follow-up changed, after walking the container up to it:
+// followUpRanges finds the follow-up's unit with units.indexOf, and
+// formatsAt walks the container's items from its start. So its cost grows
+// with the follow-up's position, not with the rest of the document. A
+// follow-up after each keystroke (BlockIdExtension's naming path) at the
+// same block of a document ten times longer costs about the same, while a
+// check that read the whole container would cost about ten times as much.
+// The two documents are measured in turns, after a warm-up, and compared by
+// their medians, so a burst of load or a cold first check lands on both.
+// Comparing the same block of both cancels a cost that grows with the
+// follow-up's position, so the last block of the larger document is
+// measured in the same turns too, against a generous absolute ceiling: a
+// check that walks every unit before the follow-up's costs tens of
+// milliseconds there.
+
+/** Median ceiling for the check at the larger document's last block. */
+const END_CEILING_MS = 20;
 
 const BLOCKS = 10000;
+const SMALL = 1000;
+const WARM = 10;
 const KEYS = 60;
 
 type Check = (this: YBinding, ...args: unknown[]) => void;
 const proto = YBinding.prototype as unknown as {$checkFollowUp: Check};
 const original = proto.$checkFollowUp;
 
-function build(): {editor: LexicalEditor; binding: YBinding} {
+function build(blocks: number) {
   const doc = createYDoc();
   const editor = buildEditorFromExtensions(
     defineExtension({
       dependencies: [
-        configExtension(YCollabExtension, {doc, schemaVersion: 1}),
+        configExtension(YCollabExtension, {
+          doc,
+          onYStatus: null,
+          schemaVersion: 1,
+        }),
         BlockIdExtension,
       ],
       name: '@lexical/y/test/follow-up-cost',
@@ -62,7 +83,7 @@ function build(): {editor: LexicalEditor; binding: YBinding} {
   editor.update(
     () => {
       const root = $getRoot().clear();
-      for (let i = 0; i < BLOCKS; i++) {
+      for (let i = 0; i < blocks; i++) {
         root.append(
           $createParagraphNode().append($createTextNode(`line ${i} of text`)),
         );
@@ -70,16 +91,17 @@ function build(): {editor: LexicalEditor; binding: YBinding} {
     },
     {discrete: true},
   );
+  onTestFinished(() => editor.dispose());
   binding.initialize();
-  return {binding, editor};
+  return editor;
 }
 
 /**
  * A keystroke (a character typed at the end of block `at`), then a
  * follow-up that renames that block, as BlockIdExtension's naming update
- * does: tagged as it, in an update of its own. Returns the follow-up's time.
+ * does: tagged as it, in an update of its own.
  */
-function keystroke(editor: LexicalEditor, at: number, k: number): number {
+function keystroke(editor: LexicalEditor, at: number, k: number): void {
   editor.update(
     () => {
       const line = $getRoot().getChildAtIndex(at) as ElementNode;
@@ -87,66 +109,77 @@ function keystroke(editor: LexicalEditor, at: number, k: number): number {
     },
     {discrete: true},
   );
-  const t0 = performance.now();
   editor.update(
     () => {
-      $setState($getRoot().getChildAtIndex(at)!, blockIdState, `renamed-${k}`);
+      $setState(
+        $getRoot().getChildAtIndex(at)!,
+        blockIdState,
+        `renamed-${at}-${k}`,
+      );
     },
     {discrete: true, tag: 'block-id-repair'},
   );
-  return performance.now() - t0;
 }
 
-function run(where: 'end' | 'middle', withCheck: boolean) {
-  const {editor} = build();
+const median = (xs: number[]) => [...xs].sort((x, y) => x - y)[xs.length >> 1];
+
+test('naming follow-ups cost the same at matching positions and stay bounded at the end', () => {
+  const big = build(BLOCKS);
+  const small = build(SMALL);
+  const positions = [SMALL / 2, SMALL - 1];
+  const samples = positions.map(at => ({
+    at,
+    bigMs: [] as number[],
+    smallMs: [] as number[],
+  }));
+  const endMs: number[] = [];
+  let into: number[] | undefined;
   let checks = 0;
-  let checkMs = 0;
-  proto.$checkFollowUp = function (this: YBinding, ...args: unknown[]) {
+  const check = vi.spyOn(proto, '$checkFollowUp').mockImplementation(function (
+    this: YBinding,
+    ...args: unknown[]
+  ) {
     checks++;
-    if (!withCheck) {
-      return;
-    }
     const t0 = performance.now();
     original.apply(this, args);
-    checkMs += performance.now() - t0;
-  };
-  const times: number[] = [];
-  try {
-    for (let k = 0; k < KEYS; k++) {
-      const at = where === 'end' ? BLOCKS - 1 : BLOCKS / 2;
-      times.push(keystroke(editor, at, k));
-    }
-  } finally {
-    proto.$checkFollowUp = original;
-  }
-  times.sort((a, b) => a - b);
-  // Every rename was written (none read again).
-  const stored = editor.read(() => {
-    const at = where === 'end' ? BLOCKS - 1 : BLOCKS / 2;
-    return $getState($getRoot().getChildAtIndex(at)!, blockIdState);
+    into?.push(performance.now() - t0);
   });
-  (editor as LexicalEditor & {dispose: () => void}).dispose();
-  return {
-    checkMs: checkMs / KEYS,
-    checks,
-    median: times[times.length >> 1],
-    stored,
-  };
-}
-
-describe('the follow-up check in a long document', () => {
-  for (const where of ['end', 'middle'] as const) {
-    test(`${BLOCKS} blocks, ${KEYS} keystrokes at the ${where}, each followed by a naming update: the check costs the part it changed`, () => {
-      const off = run(where, false);
-      const on = run(where, true);
-      // eslint-disable-next-line no-console
-      console.log(
-        `FOLLOWUP_COST ${where}: ${on.checks} follow-ups checked; median follow-up ${off.median.toFixed(2)} ms without the check, ${on.median.toFixed(2)} ms with it; the check ${on.checkMs.toFixed(3)} ms per follow-up`,
-      );
-      expect(on.checks).toBe(KEYS);
-      expect(on.stored).toBe(`renamed-${KEYS - 1}`);
-      // The check reads a few blocks, not the 10,000.
-      expect(on.checkMs).toBeLessThan(5);
-    }, 120000);
+  onTestFinished(() => check.mockRestore());
+  for (let k = 0; k < WARM + KEYS; k++) {
+    for (const {at, bigMs, smallMs} of samples) {
+      into = k < WARM ? undefined : bigMs;
+      keystroke(big, at, k);
+      into = k < WARM ? undefined : smallMs;
+      keystroke(small, at, k);
+    }
+    into = k < WARM ? undefined : endMs;
+    keystroke(big, BLOCKS - 1, k);
   }
-});
+  expect(checks).toBe((2 * samples.length + 1) * (WARM + KEYS));
+  const stored = (editor: LexicalEditor, at: number) =>
+    editor.read(() => $getState($getRoot().getChildAtIndex(at)!, blockIdState));
+  const last = (at: number) => `renamed-${at}-${WARM + KEYS - 1}`;
+  for (const {at, bigMs, smallMs} of samples) {
+    expect(stored(big, at)).toBe(last(at));
+    expect(stored(small, at)).toBe(last(at));
+    expect(median(bigMs)).toBeLessThan(3 * median(smallMs) + 0.1);
+  }
+  expect(stored(big, BLOCKS - 1)).toBe(last(BLOCKS - 1));
+  expect(median(endMs)).toBeLessThan(END_CEILING_MS);
+
+  // Count exports separately so the spy does not affect the timing samples.
+  const exported = vi.spyOn(ParagraphNode.prototype, 'exportJSON');
+  onTestFinished(() => exported.mockRestore());
+  check.mockImplementation(function (this: YBinding, ...args: unknown[]) {
+    const before = exported.mock.calls.length;
+    original.apply(this, args);
+    const count = exported.mock.calls.length - before;
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBeLessThanOrEqual(12);
+  });
+  for (const at of [BLOCKS / 2, BLOCKS - 1]) {
+    check.mockClear();
+    keystroke(big, at, WARM + KEYS);
+    expect(check).toHaveBeenCalledTimes(1);
+  }
+}, 120000);

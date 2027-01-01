@@ -1,26 +1,5 @@
 # DOMRenderExtension
 
-:::warning Experimental
-
-`DOMRenderExtension` and everything described on this page are marked
-`@experimental` and may change between any two Lexical releases —
-including breaking renames, signature changes, or behavior changes —
-until the API stabilizes. We track issues and proposals in the
-[GitHub repo](https://github.com/meta/lexical); breaking changes
-will be called out in release notes. Apps that depend on this
-extension should pin their Lexical version and treat upgrades as
-intentional.
-
-The legacy on-class `createDOM` / `updateDOM` / `exportDOM` and the
-default `$generateHtmlFromNodes` entry are unchanged and remain the
-supported default for production apps that don't want to track an
-experimental API.
-
-The DOMRenderExtension API was introduced in Lexical v0.44.0,
-with significant additions in v0.45.0
-
-:::
-
 `DOMRenderExtension` lets you override how Lexical nodes are rendered
 to the DOM during reconciliation (the `createDOM` / `updateDOM` /
 `decorateDOM` cycle) and how they're serialized to HTML for clipboard
@@ -148,10 +127,10 @@ an override only under certain conditions — see
 domOverride('*', { $decorateDOM(node, _, dom) { /* … */ } });
 
 // Apply to TextNode and its subclasses (the Klass form covers subclasses)
-domOverride([TextNode], { $createDOM(node, $next) { /* … */ } });
+domOverride([TextNode], { $createDOM(node, $next) { /* … */ return $next(); } });
 
 // Apply to a custom guard
-domOverride([$isQuoteNode], { $exportDOM(node, $next) { /* … */ } });
+domOverride([$isQuoteNode], { $exportDOM(node, $next) { /* … */ return $next(); } });
 ```
 
 :::tip
@@ -410,13 +389,15 @@ By default every override is always installed. Pass an optional third
 conditions, decided purely from the [render context](#render-context):
 
 ```ts
+// LineBreakWrapDisabled and TerseExport are render states of the app,
+// created in the examples below.
 domOverride(nodes, config, {
   // Install in the editor's render pipeline (reconciliation + the base for
   // export) only when this returns false. Default: always installed.
-  disabledForEditor?: (ctx) => boolean,
+  disabledForEditor: (ctx) => ctx.get(LineBreakWrapDisabled),
   // Participate in a single export/generate session only when this returns
   // false. Default: always participates.
-  disabledForSession?: (ctx) => boolean,
+  disabledForSession: (ctx) => !ctx.get(TerseExport),
 });
 ```
 

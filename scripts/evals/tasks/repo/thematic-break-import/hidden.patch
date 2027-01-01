@@ -1,0 +1,184 @@
+diff --git a/packages/lexical-playground/__tests__/unit/EvalHiddenThematicBreak.ts b/packages/lexical-playground/__tests__/unit/EvalHiddenThematicBreak.ts
+new file mode 100644
+index 000000000..ad3f3339a
+--- /dev/null
++++ b/packages/lexical-playground/__tests__/unit/EvalHiddenThematicBreak.ts
+@@ -0,0 +1,44 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {CodeNode} from '@lexical/code-core';
++import {HorizontalRuleNode} from '@lexical/extension';
++import {LinkNode} from '@lexical/link';
++import {ListItemNode, ListNode} from '@lexical/list';
++import {$convertFromMarkdownString} from '@lexical/markdown';
++import {HeadingNode, QuoteNode} from '@lexical/rich-text';
++import {$getRoot, createEditor} from 'lexical';
++
++import {PLAYGROUND_TRANSFORMERS} from '../../src/plugins/MarkdownTransformers';
++
++/** The type of each block that importing `markdown` gives. */
++export function importBlocks(markdown: string): string[] {
++  const editor = createEditor({
++    nodes: [
++      CodeNode,
++      HeadingNode,
++      HorizontalRuleNode,
++      LinkNode,
++      ListItemNode,
++      ListNode,
++      QuoteNode,
++    ],
++    onError: error => {
++      throw error;
++    },
++  });
++  editor.update(
++    () => $convertFromMarkdownString(markdown, PLAYGROUND_TRANSFORMERS),
++    {discrete: true},
++  );
++  return editor.read(() =>
++    $getRoot()
++      .getChildren()
++      .map(node => node.getType()),
++  );
++}
+diff --git a/packages/lexical-playground/__tests__/unit/EvalHiddenThematicBreakReported.test.ts b/packages/lexical-playground/__tests__/unit/EvalHiddenThematicBreakReported.test.ts
+new file mode 100644
+index 000000000..6acd1dd27
+--- /dev/null
++++ b/packages/lexical-playground/__tests__/unit/EvalHiddenThematicBreakReported.test.ts
+@@ -0,0 +1,18 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// @vitest-environment node
++
++import {expect, test} from 'vitest';
++
++import {importBlocks} from './EvalHiddenThematicBreak';
++
++// The forms the report names.
++test.each(['----', '* * *', '- - -'])('%j is a horizontal rule', markdown => {
++  expect(importBlocks(markdown)).toEqual(['horizontalrule']);
++});
+diff --git a/packages/lexical-playground/__tests__/unit/EvalHiddenThematicBreakSpec.test.ts b/packages/lexical-playground/__tests__/unit/EvalHiddenThematicBreakSpec.test.ts
+new file mode 100644
+index 000000000..7922ea092
+--- /dev/null
++++ b/packages/lexical-playground/__tests__/unit/EvalHiddenThematicBreakSpec.test.ts
+@@ -0,0 +1,104 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++// @vitest-environment node
++
++import {expect, test} from 'vitest';
++
++import {importBlocks} from './EvalHiddenThematicBreak';
++
++// CommonMark 0.31.2, 4.1 Thematic breaks
++// (https://spec.commonmark.org/0.31.2/#thematic-breaks): "A line consisting of
++// optionally up to three spaces of indentation, followed by a sequence of
++// three or more matching -, _, or * characters, each followed optionally by
++// any number of spaces or tabs, forms a thematic break." The examples that
++// are one line, by their number in the spec, and the ones of several lines
++// that the playground's other transformers can read.
++
++const BREAKS: [example: string, markdown: string][] = [
++  ['43', '***'],
++  ['43', '---'],
++  ['43', '___'],
++  ['47', ' ***'],
++  ['47', '  ***'],
++  ['47', '   ***'],
++  ['50', '_____________________________________'],
++  ['51', ' - - -'],
++  ['52', ' **  * ** * ** * **'],
++  ['53', '-     -      -      -'],
++  ['54', '- - - -    '],
++];
++
++const NOT_BREAKS: [example: string, markdown: string][] = [
++  ['44', '+++'],
++  ['45', '==='],
++  ['46', '--'],
++  ['46', '**'],
++  ['46', '__'],
++  ['48', '    ***'],
++  ['55', '_ _ _ _ a'],
++  ['55', 'a------'],
++  ['55', '---a---'],
++  ['56', ' *-*'],
++];
++
++test.each(BREAKS)('example %s: %j is a thematic break', (_, markdown) => {
++  expect(importBlocks(markdown)).toEqual(['horizontalrule']);
++});
++
++// The rule, beyond the examples: the characters may be separated by tabs, and
++// must all be the same. The indentation is spaces only (a tab before the
++// characters is four columns, an indented code block), and the separators are
++// spaces and tabs, not any Unicode space.
++test('"*\\t*\\t*" is a thematic break', () => {
++  expect(importBlocks('*\t*\t*')).toEqual(['horizontalrule']);
++});
++
++test.each([
++  ['a tab before the characters', '\t***'],
++  ['a no-break space between them', '*\u00a0* *'],
++])('%s: %j is not a thematic break', (_, markdown) => {
++  expect(importBlocks(markdown)).not.toContain('horizontalrule');
++});
++
++test.each(['-*-', '_ _ -', '* - * - *'])(
++  '%j mixes characters, so it is not a thematic break',
++  markdown => {
++    expect(importBlocks(markdown)).not.toContain('horizontalrule');
++  },
++);
++
++test.each(NOT_BREAKS)(
++  'example %s: %j is not a thematic break',
++  (_, markdown) => {
++    expect(importBlocks(markdown)).not.toContain('horizontalrule');
++  },
++);
++
++test('example 43: three thematic breaks', () => {
++  expect(importBlocks('***\n---\n___')).toEqual([
++    'horizontalrule',
++    'horizontalrule',
++    'horizontalrule',
++  ]);
++});
++
++test('example 58: a thematic break between two paragraphs', () => {
++  expect(importBlocks('Foo\n***\nbar')).toEqual([
++    'paragraph',
++    'horizontalrule',
++    'paragraph',
++  ]);
++});
++
++test.each([
++  ['57', '- foo\n***\n- bar'],
++  ['60', '* Foo\n* * *\n* Bar'],
++])('example %s: a thematic break between two lists', (_, markdown) => {
++  expect(importBlocks(markdown)).toEqual(['list', 'horizontalrule', 'list']);
++});

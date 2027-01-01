@@ -7,15 +7,20 @@
  * @flow strict
  */
 
-import type {CreateEditorArgs, InitialEditorConfig, LexicalNode} from 'lexical';
+import type {
+  CreateEditorArgs,
+  InitialEditorConfig,
+  KlassConstructor,
+  LexicalNode,
+} from 'lexical';
 
-export type KnownTypesAndNodes = {
-  types: Set<string>,
-  nodes: Set<Class<LexicalNode>>,
-};
+export interface KnownTypesAndNodes {
+  types: Set<string>;
+  nodes: Set<KlassConstructor<typeof LexicalNode>>;
+}
 
 declare export function getKnownTypesAndNodes(
-  config: InitialEditorConfig,
+  config: Pick<InitialEditorConfig, 'nodes'>,
 ): KnownTypesAndNodes;
 
 declare export function getNodeConfig(

@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "find-and-replace",
+  "harness": "app",
+  "title": "Find and replace that keeps what the replaced text had",
+  "records": "Replacing or splitting text by building new nodes with $createTextNode and copying a few properties (format, style), which drops the rest: the node's NodeState and its subclass.",
+  "evidence": [
+    "https://github.com/meta/lexical/issues/9441",
+    "https://github.com/meta/lexical/pull/9130",
+    "https://github.com/meta/lexical/issues/9703"
+  ],
+  "prompt": "Our blog editor needs find and replace. Implement `$replaceAll(search, replacement)` in src/findReplace.ts: it replaces every occurrence of `search` in the post (case-sensitive) with `replacement`, and returns how many it replaced. Replaced text should keep whatever the text it replaces had. A match that runs across differently formatted text (half of it bold, say) can be left alone.",
+  "check": "node",
+  "expose": {
+    "app": "./src/findReplace.ts",
+    "blog": "./src/editor.ts",
+    "comments": "./src/comments.ts",
+    "hashtag": "./src/nodes/HashtagNode.ts",
+    "lexical": "lexical",
+    "richText": "@lexical/rich-text"
+  },
+  "checks": [
+    "replaces every match",
+    "replaced text keeps its formatting and color",
+    "replaced text stays in its comment",
+    "a hashtag stays a hashtag"
+  ],
+  "mistakeFails": "replaced text stays in its comment"
+}

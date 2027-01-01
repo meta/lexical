@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "id": "callout-tone",
+  "harness": "app",
+  "title": "A tone setting on a custom node, saved with the note",
+  "records": "Adding a property to a custom node with hand-written clone or JSON methods, or a field the node's schema does not declare, so the property is lost the next time the node is cloned, copied or loaded.",
+  "evidence": [
+    "https://github.com/meta/lexical/pull/8683",
+    "https://github.com/meta/lexical/pull/8984",
+    "https://github.com/meta/lexical/pull/8741"
+  ],
+  "prompt": "Our notes app has a callout block (src/nodes/CalloutNode.ts). Add a tone setting with three values, \"info\", \"warning\" and \"danger\", defaulting to \"info\": give CalloutNode `getTone()` and `setTone(tone)`, and let `$createCalloutNode` take an optional tone. The tone is part of the note: it has to be saved with it (src/storage.ts saves and opens notes), and notes saved before this change have no tone and open as \"info\".",
+  "check": "node",
+  "expose": {
+    "callout": "./src/nodes/CalloutNode.ts",
+    "notes": "./src/editor.ts",
+    "storage": "./src/storage.ts",
+    "lexical": "lexical",
+    "clipboard": "@lexical/clipboard"
+  },
+  "checks": [
+    "a new callout is info",
+    "the tone survives later updates",
+    "the tone is saved with the note",
+    "an old note opens as info",
+    "the tone survives copy and paste"
+  ],
+  "mistakeFails": "the tone survives later updates"
+}

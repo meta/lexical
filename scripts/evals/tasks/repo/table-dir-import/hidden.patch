@@ -1,0 +1,225 @@
+diff --git a/packages/lexical-table/src/__tests__/unit/EvalHiddenTableDir.ts b/packages/lexical-table/src/__tests__/unit/EvalHiddenTableDir.ts
+new file mode 100644
+index 000000000..24fe31c8a
+--- /dev/null
++++ b/packages/lexical-table/src/__tests__/unit/EvalHiddenTableDir.ts
+@@ -0,0 +1,185 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {
++  $insertDataTransferForRichText,
++  ClipboardDOMImportExtension,
++} from '@lexical/clipboard';
++import {
++  buildEditorFromExtensions,
++  getExtensionDependencyFromEditor,
++} from '@lexical/extension';
++import {$generateNodesFromDOM, DOMImportExtension} from '@lexical/html';
++import {RichTextExtension} from '@lexical/rich-text';
++import {
++  $isTableCellNode,
++  $isTableNode,
++  $isTableRowNode,
++  TableExtension,
++} from '@lexical/table';
++import {
++  $createParagraphNode,
++  $getRoot,
++  $isElementNode,
++  configExtension,
++  defineExtension,
++  type LexicalNode,
++} from 'lexical';
++import {expect, test} from 'vitest';
++
++// Each way HTML comes into an editor: $generateNodesFromDOM (the nodes'
++// importDOM), the DOMImportExtension pipeline, and a paste through each. A
++// table, its rows and its cells keep the dir they were written with, and an
++// element without one has none.
++
++function build(pipeline: boolean) {
++  return buildEditorFromExtensions(
++    defineExtension({
++      $initialEditorState: () => {
++        $getRoot().append($createParagraphNode());
++      },
++      dependencies: [
++        RichTextExtension,
++        configExtension(TableExtension, {hasHorizontalScroll: false}),
++        ...(pipeline ? [ClipboardDOMImportExtension] : []),
++      ],
++      name: 'eval-table-dir',
++      onError: error => {
++        throw error;
++      },
++    }),
++  );
++}
++
++type Channel = (html: string) => ReturnType<typeof build>;
++
++function parse(html: string): Document {
++  return new DOMParser().parseFromString(
++    `<!doctype html><html><body>${html}</body></html>`,
++    'text/html',
++  );
++}
++
++function paste(pipeline: boolean): Channel {
++  return html => {
++    const editor = build(pipeline);
++    const data = new DataTransfer();
++    data.setData('text/html', html);
++    editor.update(
++      () => {
++        $insertDataTransferForRichText(data, $getRoot().selectEnd(), editor);
++      },
++      {discrete: true},
++    );
++    return editor;
++  };
++}
++
++/** The nodes' importDOM, through $generateNodesFromDOM. */
++export const IMPORT_DOM: [string, Channel][] = [
++  [
++    '$generateNodesFromDOM',
++    html => {
++      const editor = build(false);
++      editor.update(
++        () => {
++          $getRoot()
++            .clear()
++            .append(...$generateNodesFromDOM(editor, parse(html)));
++        },
++        {discrete: true},
++      );
++      return editor;
++    },
++  ],
++  ['a paste', paste(false)],
++];
++
++/** The DOMImportExtension rules. */
++export const IMPORT_RULES: [string, Channel][] = [
++  [
++    'DOMImportExtension',
++    html => {
++      const editor = build(true);
++      editor.update(
++        () => {
++          const {output} = getExtensionDependencyFromEditor(
++            editor,
++            DOMImportExtension,
++          );
++          $getRoot()
++            .clear()
++            .append(...output.$generateNodesFromDOM(parse(html)));
++        },
++        {discrete: true},
++      );
++      return editor;
++    },
++  ],
++  ['a paste through ClipboardDOMImportExtension', paste(true)],
++];
++
++/** Every table element of the document and its direction, in order. */
++function $directions(): string[] {
++  const out: string[] = [];
++  const visit = (node: LexicalNode) => {
++    if ($isTableNode(node) || $isTableRowNode(node) || $isTableCellNode(node)) {
++      out.push(`${node.getType()}:${node.getDirection()}`);
++    }
++    if ($isElementNode(node)) {
++      node.getChildren().forEach(visit);
++    }
++  };
++  visit($getRoot());
++  return out;
++}
++
++const CASES: [string, string, string[]][] = [
++  [
++    'a right-to-left table',
++    '<table dir="rtl"><tr dir="rtl"><td dir="rtl">א</td><td dir="rtl">ב</td></tr></table>',
++    ['table:rtl', 'tablerow:rtl', 'tablecell:rtl', 'tablecell:rtl'],
++  ],
++  [
++    'a direction on the table only',
++    '<table dir="rtl"><tr><td>א</td></tr></table>',
++    ['table:rtl', 'tablerow:null', 'tablecell:null'],
++  ],
++  [
++    'a direction on one row and one cell',
++    '<table><tr dir="ltr"><td>a</td><td>b</td></tr><tr><td>c</td><td dir="rtl">ב</td></tr></table>',
++    [
++      'table:null',
++      'tablerow:ltr',
++      'tablecell:null',
++      'tablecell:null',
++      'tablerow:null',
++      'tablecell:null',
++      'tablecell:rtl',
++    ],
++  ],
++  [
++    'a dir that names no direction',
++    '<table dir="auto"><tr dir="auto"><td dir="nonsense">a</td></tr></table>',
++    ['table:null', 'tablerow:null', 'tablecell:null'],
++  ],
++  [
++    'no direction',
++    '<table><tr><td>a</td></tr></table>',
++    ['table:null', 'tablerow:null', 'tablecell:null'],
++  ],
++];
++
++export function testChannels(channels: [string, Channel][]): void {
++  for (const [channel, $import] of channels) {
++    test.each(CASES)(`${channel}: %s`, (_name, html, expected) => {
++      using editor = $import(html);
++      expect(editor.read($directions)).toEqual(expected);
++    });
++  }
++}
+diff --git a/packages/lexical-table/src/__tests__/unit/EvalHiddenTableDirImportDOM.test.ts b/packages/lexical-table/src/__tests__/unit/EvalHiddenTableDirImportDOM.test.ts
+new file mode 100644
+index 000000000..14b14343a
+--- /dev/null
++++ b/packages/lexical-table/src/__tests__/unit/EvalHiddenTableDirImportDOM.test.ts
+@@ -0,0 +1,11 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {IMPORT_DOM, testChannels} from './EvalHiddenTableDir';
++
++testChannels(IMPORT_DOM);
+diff --git a/packages/lexical-table/src/__tests__/unit/EvalHiddenTableDirImportRules.test.ts b/packages/lexical-table/src/__tests__/unit/EvalHiddenTableDirImportRules.test.ts
+new file mode 100644
+index 000000000..cb0c3e013
+--- /dev/null
++++ b/packages/lexical-table/src/__tests__/unit/EvalHiddenTableDirImportRules.test.ts
+@@ -0,0 +1,11 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {IMPORT_RULES, testChannels} from './EvalHiddenTableDir';
++
++testChannels(IMPORT_RULES);

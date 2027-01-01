@@ -13,8 +13,10 @@ import {
   $isRangeSelection,
   $isTextNode,
   COMMAND_PRIORITY_BEFORE_EDITOR,
+  COMMAND_PRIORITY_BEFORE_LOW,
   COMMAND_PRIORITY_LOW,
   createCommand,
+  DELETE_CHARACTER_COMMAND,
   INSERT_PARAGRAPH_COMMAND,
   KEY_BACKSPACE_COMMAND,
   type LexicalCommand,
@@ -22,9 +24,16 @@ import {
   type LexicalNode,
   mergeRegister,
   type NodeKey,
+  type ParagraphNode,
+  type RangeSelection,
   TextNode,
 } from 'lexical';
 
+import {
+  $getListItemHead,
+  $isBlockListItemNode,
+  $isListItemHead,
+} from './blockListItem';
 import {
   $handleListInsertParagraph,
   $insertList,
@@ -50,6 +59,81 @@ export const REMOVE_LIST_COMMAND: LexicalCommand<void> = createCommand(
 
 export interface RegisterListOptions {
   restoreNumbering?: boolean;
+}
+
+/**
+ * The list item that a collapsed selection is at the very start of, reached
+ * from the anchor through first children only, or null.
+ */
+function $getListItemAtCollapsedStart(
+  selection: RangeSelection,
+): ListItemNode | null {
+  if (!selection.isCollapsed()) {
+    return null;
+  }
+  const {anchor} = selection;
+  if (anchor.offset !== 0) {
+    return null;
+  }
+  let current: LexicalNode = anchor.getNode();
+  while (!$isListItemNode(current)) {
+    if (current.getPreviousSibling() !== null) {
+      return null;
+    }
+    const parent = current.getParent();
+    if (parent === null) {
+      return null;
+    }
+    current = parent;
+  }
+  return current;
+}
+
+/**
+ * Whether a collapsed selection is at the very start of the block that
+ * follows the head of a list item that holds blocks.
+ */
+function $isAtStartOfBlockAfterHead(selection: RangeSelection): boolean {
+  if (!selection.isCollapsed() || selection.anchor.offset !== 0) {
+    return false;
+  }
+  let current: LexicalNode | null = selection.anchor.getNode();
+  while (current !== null) {
+    const parent: LexicalNode | null = current.getParent();
+    if ($isBlockListItemNode(parent)) {
+      return $isListItemHead(current.getPreviousSibling());
+    }
+    if (current.getPreviousSibling() !== null) {
+      return false;
+    }
+    current = parent;
+  }
+  return false;
+}
+
+/**
+ * A range can format the head without formatting its first run. Write the
+ * line's derived format to both nodes together, or the head transform will
+ * keep copying that range format back to the item.
+ */
+function $setLineFormat(
+  item: ListItemNode,
+  head: ParagraphNode | null,
+  format: number,
+  style: string,
+): void {
+  if (item.getTextStyle() !== style) {
+    item.setTextStyle(style);
+  }
+  if (item.getTextFormat() !== format) {
+    item.setTextFormat(format);
+  }
+  if (
+    head &&
+    (head.getTextFormat() !== format || head.getTextStyle() !== style)
+  ) {
+    head.setTextFormat(format).setTextStyle(style);
+  }
 }
 
 export function registerList(
@@ -105,29 +189,28 @@ export function registerList(
       },
       COMMAND_PRIORITY_LOW,
     ),
+    // Kept beside the DELETE_CHARACTER_COMMAND handler below: on iOS, rich
+    // text's Backspace handler returns false without preventing the keydown,
+    // and the beforeinput that follows removes the range across the items
+    // without dispatching DELETE_CHARACTER_COMMAND, so this handler is what
+    // collapses the item there.
     editor.registerCommand(
       KEY_BACKSPACE_COMMAND,
       event => {
         const selection = $getSelection();
-        if (!$isRangeSelection(selection) || !selection.isCollapsed()) {
+        if (!$isRangeSelection(selection)) {
           return false;
         }
-        const {anchor} = selection;
-        if (anchor.offset !== 0) {
-          return false;
+        const listItem = $getListItemAtCollapsedStart(selection);
+        if (listItem !== null && listItem.collapseAtStart(selection)) {
+          event.preventDefault();
+          return true;
         }
-        let current: LexicalNode = anchor.getNode();
-        while (!$isListItemNode(current)) {
-          if (current.getPreviousSibling() !== null) {
-            return false;
-          }
-          const parent = current.getParent();
-          if (parent === null) {
-            return false;
-          }
-          current = parent;
-        }
-        if ($isListItemNode(current) && current.collapseAtStart(selection)) {
+        // The start of the block after an item's head: joined to the head, or
+        // the caret moved (see RangeSelection.deleteCharacter), rather than
+        // by the native deletion that follows the key on iOS.
+        if ($isAtStartOfBlockAfterHead(selection)) {
+          selection.deleteCharacter(true);
           event.preventDefault();
           return true;
         }
@@ -135,36 +218,75 @@ export function registerList(
       },
       COMMAND_PRIORITY_BEFORE_EDITOR,
     ),
-    editor.registerNodeTransform(ListItemNode, node => {
-      const firstChild = node.getFirstChild();
-      if (firstChild) {
-        if ($isTextNode(firstChild)) {
-          const style = firstChild.getStyle();
-          const format = firstChild.getFormat();
-          if (node.getTextStyle() !== style) {
-            node.setTextStyle(style);
-          }
-          if (node.getTextFormat() !== format) {
-            node.setTextFormat(format);
-          }
+    // Deleting backward without a Backspace keydown (mac Ctrl+H, a
+    // beforeinput deleteContentBackward that Lexical dispatches, or app code)
+    // reaches this command directly, and RangeSelection.deleteCharacter would
+    // delete across the start of the item instead (merging it into the
+    // previous block, for example). Collapse it the way the Backspace handler
+    // above does. BEFORE_LOW rather than BEFORE_EDITOR because a LOW
+    // handler such as the one in useCharacterLimit performs the deletion
+    // itself and stops propagation; the key path already runs ahead of it.
+    editor.registerCommand(
+      DELETE_CHARACTER_COMMAND,
+      (isBackward, fromEditor) => {
+        // A nested editor's deletion propagates here before that editor's own
+        // EDITOR-priority handler runs; it is not about this editor's list.
+        if (!isBackward || fromEditor !== editor) {
+          return false;
         }
-      } else {
-        // If it's empty, check the selection
+        const selection = $getSelection();
+        if (!$isRangeSelection(selection)) {
+          return false;
+        }
+        const listItem = $getListItemAtCollapsedStart(selection);
+        return listItem !== null && listItem.collapseAtStart(selection);
+      },
+      COMMAND_PRIORITY_BEFORE_LOW,
+    ),
+    editor.registerNodeTransform(ListItemNode, node => {
+      // An item that holds blocks keeps its text in its head.
+      const head = $getListItemHead(node);
+      const firstChild = (head || node).getFirstChild();
+      if ($isTextNode(firstChild)) {
+        $setLineFormat(
+          node,
+          head,
+          firstChild.getFormat(),
+          firstChild.getStyle(),
+        );
+      } else if (firstChild === null) {
         const selection = $getSelection();
         if (
           $isRangeSelection(selection) &&
-          (selection.style !== node.getTextStyle() ||
-            selection.format !== node.getTextFormat()) &&
           selection.isCollapsed() &&
-          node.is(selection.anchor.getNode())
+          (node.is(selection.anchor.getNode()) ||
+            selection.anchor.getNode().is(head))
         ) {
-          node.setTextStyle(selection.style).setTextFormat(selection.format);
+          $setLineFormat(node, head, selection.format, selection.style);
         }
       }
     }),
     editor.registerNodeTransform(TextNode, node => {
-      const listItemParentNode = node.getParent();
+      const parent = node.getParent();
+      // The text of an item that holds blocks is in its head.
+      const listItemParentNode = $isListItemHead(parent)
+        ? parent.getParent()
+        : parent;
       if (
+        parent !== null &&
+        !parent.is(listItemParentNode) &&
+        $isListItemNode(listItemParentNode) &&
+        node.is(parent.getFirstChild())
+      ) {
+        const style = node.getStyle();
+        const format = node.getFormat();
+        if (
+          style !== listItemParentNode.getTextStyle() ||
+          format !== listItemParentNode.getTextFormat()
+        ) {
+          listItemParentNode.setTextStyle(style).setTextFormat(format);
+        }
+      } else if (
         $isListItemNode(listItemParentNode) &&
         node.is(listItemParentNode.getFirstChild())
       ) {

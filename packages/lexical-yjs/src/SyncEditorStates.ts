@@ -20,9 +20,12 @@ import {
   $isRangeSelection,
   $isTextNode,
   COLLABORATION_TAG,
+  COMMAND_PRIORITY_BEFORE_CRITICAL,
   type EditorState,
   HISTORIC_TAG,
+  type LexicalEditor,
   type NodeKey,
+  SELECTION_CHANGE_COMMAND,
   SKIP_SCROLL_INTO_VIEW_TAG,
 } from 'lexical';
 import {
@@ -43,8 +46,11 @@ import {
 import {CollabDecoratorNode} from './CollabDecoratorNode';
 import {CollabElementNode} from './CollabElementNode';
 import {CollabTextNode} from './CollabTextNode';
+import {LIST_ITEM_BLOCKS_ATTR} from './HeadHolder';
+import {registerListItemBlocksGate} from './HeadHolderGate';
 import {
   $syncLocalCursorPosition,
+  selectionAwarenessUpdate,
   syncCursorPositions,
   type SyncCursorPositionsFn,
   syncLexicalSelectionToYjs,
@@ -62,16 +68,14 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function $syncStateEvent(binding: Binding, event: YMapEvent<any>): boolean {
   const {target} = event;
-  if (
-    !(
-      target._item &&
-      target._item.parentSub === '__state' &&
-      getNodeTypeFromSharedType(target) === undefined &&
-      (target.parent instanceof XmlText ||
-        target.parent instanceof XmlElement ||
-        target.parent instanceof YMap)
-    )
-  ) {
+  if (!(
+    target._item &&
+    target._item.parentSub === '__state' &&
+    getNodeTypeFromSharedType(target) === undefined &&
+    (target.parent instanceof XmlText ||
+      target.parent instanceof XmlElement ||
+      target.parent instanceof YMap)
+  )) {
     // TODO there might be a case to handle in here when a YMap
     // is used as a value  of __state? It would probably be desirable
     // to mark the node as dirty when that happens.
@@ -192,6 +196,46 @@ function $syncEvent(binding: Binding, event: any): void {
   }
 }
 
+const quietEditors = new WeakSet<LexicalEditor>();
+const readStates = new WeakSet<EditorState>();
+const $skip = () => {};
+
+/**
+ * Keeps transforms off what this update reads. If it moved the selection,
+ * Lexical dispatches SELECTION_CHANGE_COMMAND in an update of its own as this
+ * one commits, which would run them all. An update nested in that one that
+ * skips them makes it skip them too. If another listener commits first, it is
+ * not needed any more, and is dropped so that nothing else joins it.
+ */
+function $skipTransformsOnSelectionChange(editor: LexicalEditor): void {
+  if (!quietEditors.has(editor)) {
+    quietEditors.add(editor);
+    editor.registerCommand(
+      SELECTION_CHANGE_COMMAND,
+      () => {
+        const pending = editor._pendingEditorState;
+        if (pending !== null && readStates.has(pending)) {
+          editor.update($skip, {skipTransforms: true});
+        }
+        return false;
+      },
+      COMMAND_PRIORITY_BEFORE_CRITICAL,
+    );
+    editor.registerUpdateListener(() => {
+      // In place: Lexical can be going through them.
+      const updates = editor._updates;
+      for (let i = updates.length - 1; i >= 0; i--) {
+        if (updates[i][0] === $skip) {
+          updates.splice(i, 1);
+        }
+      }
+    });
+  }
+  if (editor._pendingEditorState !== null) {
+    readStates.add(editor._pendingEditorState);
+  }
+}
+
 export function syncYjsChangesToLexical(
   binding: Binding,
   provider: Provider,
@@ -199,6 +243,13 @@ export function syncYjsChangesToLexical(
   isFromUndoManger: boolean,
   syncCursorPositionsFn: SyncCursorPositionsFn = syncCursorPositions,
 ): void {
+  registerListItemBlocksGate(binding);
+  if (isOnlyListItemBlocksMark(binding, events)) {
+    // Nothing for the editor to read: an update for it would only batch a
+    // local update made in the same tick into one tagged as remote, which
+    // is then not synced.
+    return;
+  }
   const editor = binding.editor;
   const currentEditorState = editor._editorState;
 
@@ -207,7 +258,9 @@ export function syncYjsChangesToLexical(
   // safely computed during the event call. If it is accessed after event
   // call it might result in unexpected behavior.
   // https://github.com/yjs/yjs/blob/00ef472d68545cb260abd35c2de4b3b78719c9e4/src/utils/YEvent.js#L132
-  events.forEach(event => event.delta);
+  // Outside a transaction (as during observer calls), each YTextEvent.delta read opens its own
+  // transaction, and Yjs cleans those up recursively: thousands of events overflow the stack.
+  binding.doc.transact(() => events.forEach(event => event.delta));
 
   editor.update(
     () => {
@@ -223,6 +276,7 @@ export function syncYjsChangesToLexical(
         // since the user might've intentionally scrolled somewhere else in the document.
         $addUpdateTag(SKIP_SCROLL_INTO_VIEW_TAG);
       }
+      $skipTransformsOnSelectionChange(editor);
     },
     {
       onUpdate: () => {
@@ -260,6 +314,35 @@ export function syncYjsChangesToLexical(
       }
     });
   }
+}
+
+/**
+ * Whether `events` only set the root's mark of a document whose list items
+ * may hold blocks (allowListItemBlocks__EXPERIMENTAL), which is not a node
+ * property.
+ */
+function isOnlyListItemBlocksMark(
+  binding: Binding,
+  events: YEvent<YText>[],
+): boolean {
+  const root = binding.root.getSharedType();
+  return (
+    events.length > 0 &&
+    events.every(event => {
+      if (event.target !== root || !(event instanceof YTextEvent)) {
+        return false;
+      }
+      // @ts-expect-error childListChanged is private
+      const {keysChanged, childListChanged} = event;
+      return (
+        !childListChanged &&
+        keysChanged.size > 0 &&
+        Array.from(keysChanged as Set<string>).every(
+          key => key === LIST_ITEM_BLOCKS_ATTR,
+        )
+      );
+    })
+  );
 }
 
 function $syncCursorFromYjs(
@@ -366,8 +449,9 @@ export function syncLexicalUpdateToYjs(
   normalizedNodes: Set<NodeKey>,
   tags: Set<string>,
 ): void {
+  registerListItemBlocksGate(binding);
   syncWithTransaction(binding, () => {
-    currEditorState.read(() => {
+    const setLocalState = binding.editor.read(currEditorState, () => {
       // We check if the update has come from a origin where the origin
       // was the collaboration binding previously. This can help us
       // prevent unnecessarily re-diffing and possible re-applying
@@ -380,7 +464,7 @@ export function syncLexicalUpdateToYjs(
           $handleNormalizationMergeConflicts(binding, normalizedNodes);
         }
 
-        return;
+        return null;
       }
 
       if (dirtyElements.has('root')) {
@@ -431,10 +515,17 @@ export function syncLexicalUpdateToYjs(
         }
       }
 
-      const selection = $getSelection();
-      const prevSelection = prevEditorState._selection;
-      syncLexicalSelectionToYjs(binding, provider, prevSelection, selection);
+      return selectionAwarenessUpdate(
+        binding,
+        provider,
+        prevEditorState._selection,
+        $getSelection(),
+      );
     });
+    // After the read, so awareness listeners do not run inside it.
+    if (setLocalState !== null) {
+      setLocalState();
+    }
   });
 }
 
@@ -493,6 +584,7 @@ export function syncYjsChangesToLexicalV2__EXPERIMENTAL(
   transaction: YTransaction,
   isFromUndoManger: boolean,
 ): void {
+  registerListItemBlocksGate(binding);
   const editor = binding.editor;
   const editorState = editor._editorState;
 
@@ -528,6 +620,7 @@ export function syncYjsChangesToLexicalV2__EXPERIMENTAL(
         // since the user might've intentionally scrolled somewhere else in the document.
         $addUpdateTag(SKIP_SCROLL_INTO_VIEW_TAG);
       }
+      $skipTransformsOnSelectionChange(editor);
     },
     {
       // Need any text node normalization to be synchronously updated back to Yjs, otherwise the
@@ -549,6 +642,7 @@ export function syncYjsStateToLexicalV2__EXPERIMENTAL(
   binding: BindingV2,
   provider: Provider,
 ) {
+  registerListItemBlocksGate(binding);
   binding.mapping.clear();
   const editor = binding.editor;
   editor.update(
@@ -556,6 +650,7 @@ export function syncYjsStateToLexicalV2__EXPERIMENTAL(
       $getRoot().clear();
       $createOrUpdateNodeFromYElement(binding.root, binding, null, true);
       $addUpdateTag(COLLABORATION_TAG);
+      $skipTransformsOnSelectionChange(editor);
     },
     {
       // Need any text node normalization to be synchronously updated back to Yjs, otherwise the
@@ -583,6 +678,7 @@ export function syncLexicalUpdateToYjsV2__EXPERIMENTAL(
   normalizedNodes: Set<NodeKey>,
   tags: Set<string>,
 ): void {
+  registerListItemBlocksGate(binding);
   const isFromYjs = tags.has(COLLABORATION_TAG) || tags.has(HISTORIC_TAG);
   if (isFromYjs && normalizedNodes.size === 0) {
     return;
@@ -595,7 +691,7 @@ export function syncLexicalUpdateToYjsV2__EXPERIMENTAL(
   });
 
   syncWithTransaction(binding, () => {
-    currEditorState.read(() => {
+    const setLocalState = binding.editor.read(currEditorState, () => {
       if (dirtyElements.has('root')) {
         const nextLexicalRoot = $getRoot();
         // A DecoratorNode slot value lands in dirtyLeaves (only ElementNodes
@@ -623,9 +719,16 @@ export function syncLexicalUpdateToYjsV2__EXPERIMENTAL(
         }
       }
 
-      const selection = $getSelection();
-      const prevSelection = prevEditorState._selection;
-      syncLexicalSelectionToYjs(binding, provider, prevSelection, selection);
+      return selectionAwarenessUpdate(
+        binding,
+        provider,
+        prevEditorState._selection,
+        $getSelection(),
+      );
     });
+    // After the read, so awareness listeners do not run inside it.
+    if (setLocalState !== null) {
+      setLocalState();
+    }
   });
 }

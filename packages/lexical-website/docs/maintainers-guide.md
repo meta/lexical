@@ -22,8 +22,11 @@ Some packages in the monorepo do not get published to npm, for example:
   sites
 * `packages/lexical-playground` - the
   [playground.lexical.dev](https://playground.lexical.dev/) demo site
-* `packages/lexical-website` - the [lexical.dev](https://lexical.dev/)
-  docusaurus website that you may even be reading right now
+* `packages/lexical-website-astro` - the [lexical.dev](https://lexical.dev/)
+  website, built with Astro, that you may even be reading right now
+* `packages/lexical-website` - its guides, images and components, and the
+  Docusaurus site it replaced
+
 Internal runtime code shared by more than one package lives in
 `packages/lexical-internal` (`@lexical/internal`). Unlike the others above
 it **is** published, but only so its source resolves through normal package
@@ -233,15 +236,25 @@ directly from that directory by `scripts/npm/release.mjs` so pnpm's
 automatic `workspace:*` rewriting and the `files` whitelist do the
 right thing without an intermediate `npm/` copy step.
 
-This will also update `scripts/error-codes/codes.json`, the mapping of
-production error codes to error messages. It's imperative to commit the
-result of this before tagging a release.
+It does not assign new production error codes. Errors whose message is in
+`scripts/error-codes/codes.json` are minified to their code; a message missing
+from codes.json stays as full text in the production build, so two builds of
+the same commit never number it differently. The publish workflows (npm and
+pkg.pr.new) rely on this, because they never commit codes.json; a `latest`
+release gets its codes from `pnpm run extract-codes` in the version bump (see
+`pnpm run increment-version`). Set `LEXICAL_EXTRACT_CODES=true` to also
+assign codes in this build, and commit the updated codes.json before tagging
+a release.
 
 ### pnpm run ci-check
 
-Check flow, TypeScript, prettier and eslint for issues. A good command to run
-after committing (which will auto-fix most prettier issues) and before pushing
-a PR.
+Run Flow, TypeScript, Prettier and ESLint, validate changeset files, type-check
+the examples in the READMEs, the guides and the doc comments, and check for
+public exports that were removed, differ between TypeScript and Flow, or are new
+and have no description in a doc comment. That last check compares with
+`upstream/main`, or `origin/main` if you have no `upstream` remote, so fetch it
+first.
+The [Changesets workflow](#changesets) checks coverage separately.
 
 ### pnpm run flow
 
@@ -379,8 +392,8 @@ it would cause conflicts between serial numbers.
 It's safe and probably advisable to do this more often, possibly any time a
 branch is merged to main.
 
-The codes.json file is also updated any time a release build is generated
-as a failsafe to ensure that these codes are up to date in a release.
+Release builds (`pnpm run build-release`) do not extract codes unless
+`LEXICAL_EXTRACT_CODES=true` is set (see `pnpm run prepare-release`).
 This command runs a development build to extract the codes which is much
 faster as it is not doing any optimization/minification steps.
 
@@ -599,7 +612,12 @@ rewritten to the same commit's pkg.pr.new URLs, so `@lexical/react` from a
 preview depends on `lexical` from that preview, not on an npm release.
 
 The bot's comment lists npm commands, and npm dedupes those dependencies by
-name and version, so `@9372` or `@main` URLs are fine. pnpm and yarn key URL
+name and version, so `@9372` or `@main` URLs install one copy of each
+package. `npm ls` still marks `lexical` (and any other package installed
+that way that Lexical packages depend on) `invalid` then, and exits with 1:
+the packages depend on each other through the 7-character commit URL
+(`…/lexical@4282a68`), not the one you installed. Install with the
+7-character commit URLs to keep that check clean. pnpm and yarn key URL
 dependencies by URL instead: install with the long commit URLs that the
 packages use for each other, or you get more than one copy of `lexical`. pnpm
 11+ also refuses URL dependencies of URL dependencies unless
@@ -646,24 +664,21 @@ from main in step 4).
 
 ### Changesets
 
-The Changesets workflow (`.github/workflows/changesets.yml`) reports a pull
-request that changes a published package's code without a changeset. It runs
-the checker from the pull request's base revision, so a pull request cannot
-loosen the rules it is checked by. Its `CHANGESET_COVERAGE` setting decides
-what happens:
+The Changesets workflow (`.github/workflows/changesets.yml`) runs the checker
+from the pull request's base revision. With `CHANGESET_COVERAGE: error`, the
+check fails if a pull request changes published code without a changeset
+naming each affected package. The job summary and annotation link to a
+prefilled changeset on the pull request's branch.
 
-- `warn` (the current setting): the missing changeset is written to the job
-  summary and as an annotation naming the file to add, with a link that opens
-  it prefilled on the pull request's branch; the check passes.
-- `error`: the check fails until a changeset is added or a maintainer adds
-  the `skip-changeset` label.
+If the change has no effect on users, a maintainer can add the
+`skip-changeset` label. Adding or removing the label reruns the check. The
+label skips only coverage: malformed files still fail `pnpm run ci-check`.
+The workflow skips release pull requests from this repository's
+`<version>__release` branches because they consume changesets. A branch in a
+fork with the same suffix is not exempt.
 
-It stays at `warn` until the `skip-changeset` label exists: contributors
-cannot skip the check themselves, so failing before then would block a
-drive-by contribution on a step only a maintainer can take. Once the label
-exists, flip it to `error`. Do not make the check required in branch
-protection until it has run cleanly for about a month. Malformed changeset
-files always fail `pnpm run ci-check`, whatever the setting.
+Do not make the check required in branch protection until it has run cleanly
+for about a month.
 
 When reviewing, add a `Verify:` paragraph to a fix's changeset if the fix
 changes observable output or behavior, so it is listed under "Behavior

@@ -1,0 +1,76 @@
+diff --git a/.changeset/typeahead-aria-label-empty-paragraph.md b/.changeset/typeahead-aria-label-empty-paragraph.md
+new file mode 100644
+index 000000000..e0f345a79
+--- /dev/null
++++ b/.changeset/typeahead-aria-label-empty-paragraph.md
+@@ -0,0 +1,6 @@
++---
++'lexical': patch
++'@lexical/react': patch
++---
++
++[feature] `LexicalTypeaheadMenuPlugin` takes an `ariaLabel` prop that names its menu for screen readers, and `lexical` exports `$isEmptyParagraph(node)`
+diff --git a/packages/lexical-react/src/LexicalTypeaheadMenuPlugin.tsx b/packages/lexical-react/src/LexicalTypeaheadMenuPlugin.tsx
+index 0b9161a1a..2bb291e9f 100644
+--- a/packages/lexical-react/src/LexicalTypeaheadMenuPlugin.tsx
++++ b/packages/lexical-react/src/LexicalTypeaheadMenuPlugin.tsx
+@@ -140,6 +140,8 @@ export type TypeaheadMenuPluginProps<TOption extends MenuOption> = {
+   parent?: HTMLElement;
+   preselectFirstItem?: boolean;
+   ignoreEntityBoundary?: boolean;
++  /** The accessible name of the menu, read by screen readers. */
++  ariaLabel?: string;
+ };
+ 
+ /**
+@@ -164,6 +166,7 @@ export function LexicalTypeaheadMenuPlugin<TOption extends MenuOption>({
+   parent,
+   preselectFirstItem = true,
+   ignoreEntityBoundary = false,
++  ariaLabel,
+ }: TypeaheadMenuPluginProps<TOption>): JSX.Element | null {
+   const [editor] = useLexicalComposerContext();
+   const [resolution, setResolution] = useState<MenuResolution | null>(null);
+@@ -229,6 +232,15 @@ export function LexicalTypeaheadMenuPlugin<TOption extends MenuOption>({
+     parent,
+   );
+ 
++  useEffect(() => {
++    const anchor = anchorElementRef.current;
++    if (anchor === null || ariaLabel === undefined) {
++      return;
++    }
++    anchor.setAttribute('aria-label', ariaLabel);
++    return () => anchor.removeAttribute('aria-label');
++  }, [anchorElementRef, ariaLabel, resolution]);
++
+   useEffect(() => {
+     const updateListener = () => {
+       editor.read('latest', () => {
+diff --git a/packages/lexical/src/index.ts b/packages/lexical/src/index.ts
+index 3b671c3b6..30b1b07cf 100644
+--- a/packages/lexical/src/index.ts
++++ b/packages/lexical/src/index.ts
+@@ -507,6 +507,7 @@ export {
+ export type {SerializedParagraphNode} from './nodes/LexicalParagraphNode';
+ export {
+   $createParagraphNode,
++  $isEmptyParagraph,
+   $isParagraphNode,
+   ParagraphNode,
+ } from './nodes/LexicalParagraphNode';
+diff --git a/packages/lexical/src/nodes/LexicalParagraphNode.ts b/packages/lexical/src/nodes/LexicalParagraphNode.ts
+index 301137d2c..213dcd5a9 100644
+--- a/packages/lexical/src/nodes/LexicalParagraphNode.ts
++++ b/packages/lexical/src/nodes/LexicalParagraphNode.ts
+@@ -234,3 +234,10 @@ export function $isParagraphNode(
+ ): node is ParagraphNode {
+   return node instanceof ParagraphNode;
+ }
++
++/** Returns true if the given node is a ParagraphNode with no text content. */
++export function $isEmptyParagraph(
++  node: LexicalNode | null | undefined,
++): boolean {
++  return $isParagraphNode(node) && node.getTextContent() === '';
++}

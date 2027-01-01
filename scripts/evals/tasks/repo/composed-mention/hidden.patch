@@ -1,0 +1,341 @@
+diff --git a/packages/lexical/src/__tests__/unit/EvalHiddenComposition.ts b/packages/lexical/src/__tests__/unit/EvalHiddenComposition.ts
+new file mode 100644
+index 000000000..5ba88d321
+--- /dev/null
++++ b/packages/lexical/src/__tests__/unit/EvalHiddenComposition.ts
+@@ -0,0 +1,187 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {buildEditorFromExtensions} from '@lexical/extension';
++import {RichTextExtension} from '@lexical/rich-text';
++import {
++  $create,
++  $createParagraphNode,
++  $createTextNode,
++  $getNodeByKey,
++  $getRoot,
++  $getSelection,
++  $getState,
++  $isRangeSelection,
++  $isTextNode,
++  $setState,
++  createState,
++  type LexicalEditor,
++  type NodeKey,
++  TextNode,
++} from 'lexical';
++import {onTestFinished} from 'vitest';
++
++// A composition as Chrome runs it, in the order Lexical sees it, on an editor
++// whose root element is in the document.
++
++export const idState = createState('id', {
++  parse: value => (typeof value === 'string' ? value : ''),
++});
++
++/** State an app puts on text whatever its node, such as a comment's id. */
++export const commentState = createState('commentId', {
++  parse: value => (typeof value === 'string' ? value : ''),
++});
++
++/** A mention: a segmented TextNode subclass. */
++export class EvalMentionNode extends TextNode {
++  $config() {
++    return this.config('eval-mention', {extends: TextNode});
++  }
++}
++
++/** A TextNode subclass in normal mode, such as a highlight. */
++export class EvalHighlightNode extends TextNode {
++  $config() {
++    return this.config('eval-highlight', {extends: TextNode});
++  }
++}
++
++export function $createMention(text: string): EvalMentionNode {
++  return $setState(
++    $setState(
++      $create(EvalMentionNode).setTextContent(text).setMode('segmented'),
++      idState,
++      'm1',
++    ),
++    commentState,
++    'comment-7',
++  );
++}
++
++export function $createHighlight(text: string): EvalHighlightNode {
++  return $setState(
++    $create(EvalHighlightNode).setTextContent(text),
++    idState,
++    'h1',
++  );
++}
++
++export {$createTextNode};
++
++/**
++ * An editor on a root element in the document, with one paragraph for each
++ * node `$build` returns; the nodes' keys, in order.
++ */
++export function mount(
++  $build: () => TextNode[],
++): [editor: LexicalEditor, keys: NodeKey[]] {
++  const editor = buildEditorFromExtensions({
++    dependencies: [RichTextExtension],
++    name: 'eval-composition',
++    nodes: [EvalMentionNode, EvalHighlightNode],
++    onError: error => {
++      throw error;
++    },
++  });
++  const root = document.createElement('div');
++  root.contentEditable = 'true';
++  document.body.appendChild(root);
++  editor.setRootElement(root);
++  onTestFinished(() => {
++    editor.setRootElement(null);
++    root.remove();
++    editor.dispose();
++  });
++  let keys: NodeKey[] = [];
++  editor.update(
++    () => {
++      const nodes = $build();
++      keys = nodes.map(node => node.getKey());
++      $getRoot()
++        .clear()
++        .append(...nodes.map(node => $createParagraphNode().append(node)));
++    },
++    {discrete: true},
++  );
++  return [editor, keys];
++}
++
++/**
++ * Composes `data` into the node `key` at `offset`, as Chrome does: the caret
++ * is put there, the root gets compositionstart, the composed text is inserted
++ * at the caret, `during` runs (a format command, say), and the root gets
++ * compositionend.
++ */
++export function compose(
++  editor: LexicalEditor,
++  key: NodeKey,
++  offset: number,
++  data: string,
++  during: () => void = () => {},
++): void {
++  const root = editor.getRootElement();
++  if (root === null) {
++    throw new Error('no root element');
++  }
++  editor.update(
++    () => {
++      const node = $getNodeByKey(key);
++      if (!$isTextNode(node)) {
++        throw new Error(`no text node ${key}`);
++      }
++      node.select(offset, offset);
++    },
++    {discrete: true},
++  );
++  root.dispatchEvent(
++    new CompositionEvent('compositionstart', {bubbles: true, data: ''}),
++  );
++  editor.update(
++    () => {
++      const selection = $getSelection();
++      if (!$isRangeSelection(selection)) {
++        throw new Error('no caret to compose at');
++      }
++      selection.insertText(data);
++    },
++    {discrete: true},
++  );
++  during();
++  root.dispatchEvent(
++    new CompositionEvent('compositionend', {
++      bubbles: true,
++      cancelable: true,
++      data,
++    }),
++  );
++}
++
++/** Each text node of the document: type, key, text, mode and its id state. */
++export function texts(editor: LexicalEditor) {
++  return editor.read(() =>
++    $getRoot()
++      .getAllTextNodes()
++      .map(node => ({
++        id: $getState(node, idState),
++        key: node.getKey(),
++        mode: node.getMode(),
++        text: node.getTextContent(),
++        type: node.getType(),
++      })),
++  );
++}
++
++/** Each text node of the document: its text and its comment state. */
++export function comments(editor: LexicalEditor): [string, string][] {
++  return editor.read(() =>
++    $getRoot()
++      .getAllTextNodes()
++      .map(node => [node.getTextContent(), $getState(node, commentState)]),
++  );
++}
+diff --git a/packages/lexical/src/__tests__/unit/EvalHiddenCompositionMention.test.ts b/packages/lexical/src/__tests__/unit/EvalHiddenCompositionMention.test.ts
+new file mode 100644
+index 000000000..f3ac4d215
+--- /dev/null
++++ b/packages/lexical/src/__tests__/unit/EvalHiddenCompositionMention.test.ts
+@@ -0,0 +1,61 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {FORMAT_TEXT_COMMAND} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++import {
++  $createMention,
++  comments,
++  compose,
++  mount,
++  texts,
++} from './EvalHiddenComposition';
++
++// The reported case: composing into the middle of a mention ends as plain
++// text, as typing into its middle without an input method does.
++describe('composing into the middle of a mention', () => {
++  test.each([
++    ['Korean', '가'],
++    ['Japanese', '仮名'],
++  ])('%s ends as plain text', (_language, data) => {
++    const [editor, [mention]] = mount(() => [$createMention('JohnSmith')]);
++    compose(editor, mention, 4, data);
++    expect(texts(editor)).toEqual([
++      expect.objectContaining({
++        mode: 'normal',
++        text: `John${data}Smith`,
++        type: 'text',
++      }),
++    ]);
++  });
++
++  // Typing into the middle of a mention keeps the state an app put on its
++  // text (a comment's id, say), and so does composing into it.
++  test('keeps the state an app put on its text', () => {
++    const [editor, [mention]] = mount(() => [$createMention('JohnSmith')]);
++    compose(editor, mention, 4, '가');
++    expect(comments(editor)).toEqual([['John가Smith', 'comment-7']]);
++  });
++
++  // A format command while composing is applied to the caret once the
++  // composition ends, not to the composed text.
++  test('with Bold pressed while composing, ends as plain text', () => {
++    const [editor, [mention]] = mount(() => [$createMention('JohnSmith')]);
++    compose(editor, mention, 4, '가', () => {
++      editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
++    });
++    expect(texts(editor)).toEqual([
++      expect.objectContaining({
++        mode: 'normal',
++        text: 'John가Smith',
++        type: 'text',
++      }),
++    ]);
++  });
++});
+diff --git a/packages/lexical/src/__tests__/unit/EvalHiddenCompositionOthers.test.ts b/packages/lexical/src/__tests__/unit/EvalHiddenCompositionOthers.test.ts
+new file mode 100644
+index 000000000..77c59f659
+--- /dev/null
++++ b/packages/lexical/src/__tests__/unit/EvalHiddenCompositionOthers.test.ts
+@@ -0,0 +1,75 @@
++/**
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ *
++ */
++
++import {FORMAT_TEXT_COMMAND} from 'lexical';
++import {describe, expect, test} from 'vitest';
++
++import {
++  $createHighlight,
++  $createMention,
++  $createTextNode,
++  compose,
++  mount,
++  texts,
++} from './EvalHiddenComposition';
++
++// Composing into any other text node changes only its text: it keeps its
++// type, its key and its state. That is every word typed with a Japanese,
++// Chinese or Korean input method, and every dead key.
++describe('composing into a node that is not a mention keeps it', () => {
++  test.each([
++    ['in the middle', 2, 'he仮名llo'],
++    ['at the end', 5, 'hello仮名'],
++  ])('a TextNode subclass, %s', (_where, offset, text) => {
++    const [editor, [highlight]] = mount(() => [$createHighlight('hello')]);
++    compose(editor, highlight, offset, '仮名');
++    expect(texts(editor)).toEqual([
++      {id: 'h1', key: highlight, mode: 'normal', text, type: 'eval-highlight'},
++    ]);
++  });
++
++  test('a TextNode subclass, after a composition into a mention', () => {
++    const [editor, [mention, highlight]] = mount(() => [
++      $createMention('JohnSmith'),
++      $createHighlight('hello'),
++    ]);
++    compose(editor, mention, 4, '가');
++    compose(editor, highlight, 2, '가');
++    expect(texts(editor)[1]).toEqual({
++      id: 'h1',
++      key: highlight,
++      mode: 'normal',
++      text: 'he가llo',
++      type: 'eval-highlight',
++    });
++  });
++
++  test('a TextNode subclass, with Bold pressed while composing', () => {
++    const [editor, [highlight]] = mount(() => [$createHighlight('hello')]);
++    compose(editor, highlight, 2, '가', () => {
++      editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold');
++    });
++    expect(texts(editor)).toEqual([
++      {
++        id: 'h1',
++        key: highlight,
++        mode: 'normal',
++        text: 'he가llo',
++        type: 'eval-highlight',
++      },
++    ]);
++  });
++
++  test('a plain TextNode', () => {
++    const [editor, [text]] = mount(() => [$createTextNode('hello')]);
++    compose(editor, text, 2, '가');
++    expect(texts(editor)).toEqual([
++      expect.objectContaining({key: text, text: 'he가llo', type: 'text'}),
++    ]);
++  });
++});

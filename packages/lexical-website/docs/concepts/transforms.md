@@ -132,7 +132,7 @@ editor.registerNodeTransform(TextNode, textNode => {
 })
 // App
 editor.registerUpdateListener(({editorState}) => {
-  const text = editorState.read(() => $getRoot().getTextContent());
+  const text = editorState.read(() => $getRoot().getTextContent(), {editor});
   // text === 're-modified'
 });
 ```
@@ -159,7 +159,9 @@ editor.registerNodeTransform(ParagraphNode, () => {});
 editor.registerNodeTransform(TextNode, () => {});
 editor.update(() => {
   const textNode = $getNodeByKey('3');
-  textNode.setTextContent('foo');
+  if ($isTextNode(textNode)) {
+    textNode.setTextContent('foo');
+  }
 });
 ```
 
@@ -174,7 +176,9 @@ editor.registerNodeTransform(ParagraphNode, paragraph => {
 });
 editor.update(() => {
   const paragraph = $getRoot().getFirstChild();
-  paragraph.append($createTextNode('foo'));
+  if ($isParagraphNode(paragraph)) {
+    paragraph.append($createTextNode('foo'));
+  }
 });
 ```
 
@@ -192,6 +196,12 @@ registerLexicalTextEntity<T extends TextNode>(
   createNode: (textNode: TextNode) => T,
 ): Array<() => void>;
 ```
+
+Known limit: a matcher that looks back into a run of repeated characters
+(such as `/(?<=\$AA)A/`, an `A` right after `$AA`) can drop the NodeState of
+one existing character when typing extends the run, because the edit is read
+as text inserted at the end of the run
+([#9725](https://github.com/meta/lexical/issues/9725)).
 
 ## Examples
 

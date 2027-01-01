@@ -8,11 +8,13 @@
 
 import type {Hidden} from './Hidden';
 
+import {blockIdState} from '@lexical/extension';
 import invariant from '@lexical/internal/invariant';
 import {
   ContentFormat,
   ContentString,
   ContentType,
+  findIndexSS,
   Item,
   iterateStructsByIdSet,
   Node as YNode,
@@ -20,11 +22,15 @@ import {
 } from '@y/y';
 import {
   $getNodeByKey,
+  $getRoot,
   $getSelection,
   $isElementNode,
+  $isLexicalNode,
+  $isLineBreakNode,
   $isParagraphNode,
   $isRangeSelection,
   $isTextNode,
+  type AnyStateConfig,
   type EditorState,
   type ElementNode,
   type LexicalNode,
@@ -34,32 +40,42 @@ import {
 
 import {pushAll} from './Arrays';
 import {$withoutLevelId, innerBlockIds, NO_IDS} from './BlockIds';
-import {Cursor, equalFormatValue, type Formats, isLiveContent} from './Cursor';
-import {groupKeySig, groupSig} from './Groups';
+import {Cursor, equalFormatValue, type Formats} from './Cursor';
+import {$ownContentOf, groupKeySig, groupSig, ownContentOf} from './Groups';
+import {$heldDecision, type HeldDecision, ownerTextKeys} from './HoldGuard';
+import {isShadowKey} from './Ident';
 import {
   $pushInline,
   Atoms,
-  countLive,
   type DesiredContext,
   diffAtoms,
-  diffStrings,
+  hasLoneSurrogate,
   PENDING_LINE_BREAK,
   readAtoms,
   type Run,
+  setTextStretches,
   snapToWords,
+  toWellFormed,
 } from './Inline';
+import {OWNED_LINES_KEY, OWNED_LINES_TYPE_PREFIX} from './Layouts';
+import {asOwner} from './Owned';
 import {
   $groupFields,
+  $isHeadLine,
+  $isHeadOf,
   $isInlineChild,
   $isWrapper,
   $levelItemFields,
   $lineAttrs,
   $nestedGroupOf,
   $nodeAttrs,
+  $rootFieldAttrs,
+  $rootStateAttrs,
   $stateAttrs,
   $textAttrs,
   type Attrs,
   BLOCK_PREFIX,
+  decodeFormatValue,
   eachOuterLevel,
   equalValue,
   FIELD_PREFIX,
@@ -71,8 +87,12 @@ import {
   groupItemFields,
   type GroupSpec,
   INLINE_PREFIX,
+  isHeadLineClass,
   isMergeableText,
+  isSetStateConfig,
+  isStringArray,
   isTextFieldKey,
+  isTextHoldingWrapperValue,
   KIND_KEY,
   klassOf,
   LEVEL_KEY,
@@ -85,7 +105,13 @@ import {
   ownsMarkerAttr,
   ownsMember,
   ownsNodeAttr,
+  type RootField,
+  rootFieldChanges,
+  rootFieldName,
+  rootStateEntries,
+  rootStateKeyOf,
   RUN_END,
+  SET_MEMBER_SEPARATOR,
   stableStringify,
   STATE_PREFIX,
   storedTypeOf,
@@ -96,14 +122,40 @@ import {
   WRAPPER_PREFIX,
   wrapperFieldsOf,
 } from './Schema';
+import {
+  attrOfIn,
+  attrsBeforeIn,
+  attrsOfIn,
+  copyStart,
+  deleteAttrIn,
+  deleteItemIn,
+  deletions,
+  Folder,
+  frontierOf,
+  noteFolded,
+  setAttrIn,
+  skipsProtected,
+  withProtected,
+} from './Seen';
+import {
+  $isLeftOutInline,
+  countShown,
+  isGoneIn,
+  isHeldInPart,
+  isShownEndIn,
+  type LeftOut,
+  prevShownEnd,
+  shownLengthIn,
+} from './Shown';
 import {$writeSlots} from './Slots';
 import {
   type CS,
   EMPTY_FORMATS,
+  HEAD_ID,
   isPartKey,
-  isShownEnd,
+  markerName,
   nameOf,
-  prevLiveEnd,
+  OWNER,
   type Roles,
   type State,
   typeOf,
@@ -111,19 +163,14 @@ import {
 } from './State';
 import {$isHeldInline} from './Structure';
 import {type Segment, type TextEditLog, TextReplay} from './TextEdits';
-import {
-  attrOf,
-  attrsBefore,
-  attrsOf,
-  deleteAttr,
-  deleteItem,
-  isGone,
-  setAttr,
-} from './Unread';
+import {type View} from './Unread';
 
 /** storedTypeOf, in the document the write sees (see Unread). */
-const storedType = (y: YNode): string =>
-  storedTypeOf({getAttr: (key: string) => attrOf(y, key), name: y.name});
+const storedType = (view: View | null, y: YNode): string =>
+  storedTypeOf({
+    getAttr: (key: string) => attrOfIn(view, y, key),
+    name: y.name,
+  });
 
 // Writer: the editor to Yjs, for one commit. $plan finds what the commit
 // changed (structure, inline content, lines, attributes); $run writes it
@@ -173,6 +220,11 @@ type Desired = {
    * inline children of `node` this part holds. Its key is a part key.
    */
   part?: LexicalNode[];
+  /**
+   * For a head line: its inline content as stored, its head's (see
+   * $headLineContent), computed when first needed.
+   */
+  content?: () => LexicalNode[];
 };
 
 /**
@@ -236,7 +288,7 @@ function $runsWithNeighbour(node: TextNode): boolean {
  * a delete empties the element (from the text removed). See
  * Writer#keepsStored.
  */
-function $holdsText(el: ElementNode): boolean {
+export function $holdsText(el: ElementNode): boolean {
   for (let c = el.getFirstChild(); c !== null; c = c.getNextSibling()) {
     if ($isTextNode(c) || ($isElementNode(c) && $holdsText(c))) {
       return true;
@@ -247,6 +299,10 @@ function $holdsText(el: ElementNode): boolean {
 
 /** Whether line `line` holds lines (see Writer#$pushLine). */
 export function $holdsLines(roles: Roles, line: ElementNode): boolean {
+  if ($isHeadLine(line)) {
+    // Its blocks are units beside it.
+    return false;
+  }
   for (let c = line.getFirstChild(); c !== null; c = c.getNextSibling()) {
     if ($isElementNode(c) && roles.$role(c) === 'line') {
       return true;
@@ -274,7 +330,53 @@ function $isJoinedParagraph(
 
 /** The inline children a desired line holds. */
 function $lineChildren(d: Desired): LexicalNode[] {
-  return d.part ?? (d.node as ElementNode).getChildren();
+  return (
+    d.part ??
+    (d.content ? d.content() : null) ??
+    (d.node as ElementNode).getChildren()
+  );
+}
+
+/**
+ * Whether head line `line`'s head holds fields a reader does not give it:
+ * its alignment, indent or direction, a text format or style other than the
+ * line's, NodeState other than a derived block id (D149).
+ */
+function $headHoldsOwnFields(line: ElementNode): boolean {
+  const head = line.getFirstChild();
+  if (!$isHeadOf(head) || !$isElementNode(head)) {
+    return false;
+  }
+  const h = head.getLatest();
+  const l = line.getLatest();
+  if (
+    h.__format !== 0 ||
+    h.__indent !== 0 ||
+    h.__dir !== null ||
+    h.__textFormat !== l.__textFormat ||
+    h.__textStyle !== l.__textStyle
+  ) {
+    return true;
+  }
+  const own = (h.exportJSON() as {$?: Record<string, unknown>}).$;
+  return (
+    own !== undefined && Object.keys(own).some(k => k !== blockIdState.key)
+  );
+}
+
+/** The first block of list item `line` stored beside it (D149), or null. */
+function $firstBlockOf(state: State, line: ElementNode): LexicalNode | null {
+  const own = $ownContentOf(state, line);
+  return own.length === 0
+    ? line.getFirstChild()
+    : own[own.length - 1].getNextSibling();
+}
+
+/** The content of head line `line` as it is stored (see ownContentOf). */
+function $headLineContent(state: State, line: ElementNode): LexicalNode[] {
+  return $ownContentOf(state, line).flatMap(node =>
+    $isHeadOf(node) ? (node as ElementNode).getChildren() : [node],
+  );
 }
 
 /**
@@ -338,9 +440,158 @@ export type WritePlan = {
    * holds paragraphs (stored nowhere).
    */
   unwritable?: Set<NodeKey>;
+  /**
+   * Every node Lexical marked dirty in this update (its dirty elements and
+   * leaves): what a structural write may have to change in a container (see
+   * Writer#$structureWindow). Null when not known.
+   */
+  dirty?: ReadonlySet<NodeKey> | null;
+  /**
+   * The keys of the root's NodeState this update changed (see
+   * rootStateChanges), or `'all'` (the initial content), written as the
+   * root type's `s:` attributes (see Writer#$writeRootState).
+   */
+  rootState?: ReadonlySet<string> | 'all';
+  /** The root's fields this update changed (see rootFieldChanges, D155). */
+  rootFields?: ReadonlySet<RootField>;
 };
 
+/**
+ * Whether a structural write may write only the part of its container the
+ * update changed (see Writer#$structureWindow). Tests turn it off to compare
+ * the bytes written with and without it.
+ */
+export const STRUCTURE_WINDOW = {enabled: true};
+
+/** A part of a container a structural write writes (see $structureWindow). */
+type StructureRange = {
+  /** Its first and last old units (inclusive). */
+  from: number;
+  to: number;
+  /** The desired units of the children between the units around it. */
+  desired: Desired[];
+  /** Its pairs of desired and old units. */
+  anchors: [number, number][];
+};
+
+/** The parts of a container a structural write writes. */
+type StructureWindow = {
+  /** In order, apart: clean units between each two. */
+  ranges: StructureRange[];
+};
+
+/**
+ * Before the name of a root NodeState value among a write's holes (see
+ * Writer#holed and YBinding#storedHoles): a value stored in another form
+ * than the editor holds (D142), read back as stored after the write.
+ */
+export const ROOT_HOLE = '\u0000root:';
+
+const hasOwn = (o: object, key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(o, key);
+
+/** Whether `v` is or holds `-0` (in an array or an object, at any depth). */
+function hasNegativeZero(v: unknown, depth = 0): boolean {
+  if (typeof v === 'number') {
+    return Object.is(v, -0);
+  }
+  if (v === null || typeof v !== 'object' || depth > 32) {
+    return false;
+  }
+  for (const x of Object.values(v as Attrs)) {
+    if (hasNegativeZero(x, depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * The keys of the root's NodeState that differ between `prev` and `now`,
+ * two versions of the root node. Each key is compared as `now`'s
+ * StateConfig for it reads it (a value `prev` holds unparsed, read since,
+ * is parsed the same way first): reading a key for the first time, which
+ * parses it, is no change, even where the parse gives the default (a value
+ * of another type, which NodeState#toJSON then leaves out), so that what is
+ * stored there stays (D10).
+ */
+export function rootStateChanges(
+  prev: LexicalNode | undefined,
+  now: LexicalNode,
+): Set<string> {
+  const changed = new Set<string>();
+  if (prev !== undefined && prev.__state === now.__state) {
+    return changed;
+  }
+  type Internal = [Record<string, unknown>, Map<AnyStateConfig, unknown>];
+  const internal = (node: LexicalNode | undefined): Internal => {
+    const state = node === undefined ? undefined : node.__state;
+    if (state === undefined) {
+      return [{}, new Map()];
+    }
+    const [unknown = {}, known] = state.getInternalState();
+    return [unknown, known as Map<AnyStateConfig, unknown>];
+  };
+  const before = internal(prev);
+  const after = internal(now);
+  const configs = new Map<string, AnyStateConfig>();
+  for (const [, known] of [after, before]) {
+    for (const config of known.keys()) {
+      if (!configs.has(config.key)) {
+        configs.set(config.key, config);
+      }
+    }
+  }
+  const keys = new Set([
+    ...Object.keys(before[0]),
+    ...Object.keys(after[0]),
+    ...configs.keys(),
+  ]);
+  const valueIn = (
+    [unknown, known]: Internal,
+    key: string,
+    config: AnyStateConfig | undefined,
+  ): unknown => {
+    for (const [c, v] of known) {
+      if (c.key === key) {
+        return v;
+      }
+    }
+    if (config === undefined) {
+      return hasOwn(unknown, key) ? unknown[key] : undefined;
+    }
+    return hasOwn(unknown, key)
+      ? config.parse(unknown[key])
+      : config.defaultValue;
+  };
+  for (const key of keys) {
+    const config = configs.get(key);
+    const a = valueIn(before, key, config);
+    const b = valueIn(after, key, config);
+    if (
+      (config !== undefined ? !config.isEqual(a, b) : !equalValue(a, b)) ||
+      // A -0 the update set (equal to 0 for most comparisons) is written
+      // as 0 and read back so (see $rootStateAttrs): looked for in the
+      // value as stored (its StateConfig's unparse), and only in a value
+      // the update replaced.
+      (!Object.is(a, b) &&
+        hasNegativeZero(config !== undefined ? config.unparse(b) : b) &&
+        !hasNegativeZero(config !== undefined ? config.unparse(a) : a))
+    ) {
+      changed.add(key);
+    }
+  }
+  return changed;
+}
+
 export class Writer {
+  /** What the write sees of the document now (see liveView). */
+  get view(): View | null {
+    return this.liveView();
+  }
+  /** The last format pass's fold (see $fixStartsAfter). */
+  private passFold: {clock: number; deletions: number; fold: PassFold} | null =
+    null;
   /** Containers fully written in this transaction. */
   readonly written = new Set<NodeKey>();
   /** Lines and runs whose content was written (for the self-check). */
@@ -368,7 +619,8 @@ export class Writer {
   /**
    * Containers where a follow-up's change was not written (see followUp),
    * or where the editor holds a block id that is not written (see
-   * $levelFields): read again.
+   * $levelFields) or shows a block in another item than readers do (see
+   * $showsInAnother): read again.
    */
   readonly refused = new Set<CS>();
   /**
@@ -376,7 +628,12 @@ export class Writer {
    * YBinding#flushRefresh).
    */
   readonly refreshGroups = new Set<NodeKey>();
-  /** Whether a group's fields left out an outer group's id (see $levelFields). */
+  /**
+   * Whether a desired unit holds what its stored form cannot, so that its
+   * container is read again to show what readers show: a group's fields
+   * that left out an outer group's id (see $levelFields), or a head line's
+   * head with fields of its own (see $lineDesired).
+   */
   private droppedOuterId = false;
 
   /** Old document order of the text nodes being rewritten (see originOf). */
@@ -424,7 +681,7 @@ export class Writer {
    * where it does not store the type as one (see wrapperFieldsOf).
    */
   readonly wrapperFields: (type: string) => OwnedFields | null;
-  /** Per item, the stored item found from it (see $groupReference). */
+  /** Per item, the stored item found from it (see $groupSource). */
   private readonly storedBefore = new Map<NodeKey, LexicalNode | null>();
   private readonly storedAfter = new Map<NodeKey, LexicalNode | null>();
   /**
@@ -442,7 +699,7 @@ export class Writer {
    */
   private readonly markersBefore = new Map<NodeKey, Attrs | null>();
   private readonly nodesBefore = new Map<NodeKey, [string, Attrs] | null>();
-  /** Per item, the item found from it (see $priorGroupItem). */
+  /** Per item, the item found from it as before (see $groupSource). */
   private readonly priorBefore = new Map<NodeKey, LexicalNode | null>();
   private readonly priorAfter = new Map<NodeKey, LexicalNode | null>();
   private readonly priorOfGroup = new Map<
@@ -455,6 +712,11 @@ export class Writer {
     readonly tr: Transaction,
     readonly prevState: EditorState,
     readonly plan: WritePlan,
+    /**
+     * The binding's view (see View), read at each step, as the reader's
+     * (see Reader#liveView).
+     */
+    private readonly liveView: () => View | null,
   ) {
     const editor = state.editor;
     this.wrapperFields = type => wrapperFieldsOf(editor, type);
@@ -477,6 +739,11 @@ export class Writer {
       structural: new Set(),
     };
     const prevMap = prevState._nodeMap;
+    const dirty = new Set<NodeKey>(dirtyLeaves);
+    for (const key of dirtyElements.keys()) {
+      dirty.add(key);
+    }
+    plan.dirty = dirty;
     for (const key of dirtyLeaves) {
       const prev = prevMap.get(key);
       if (prev !== undefined && $isTextNode(prev) && prev.__text !== '') {
@@ -521,6 +788,13 @@ export class Writer {
         );
       } else if (r === 'line') {
         plan.lines.add(parent.getKey());
+        if ($isHeadLine(parent)) {
+          if ($isHeadOf(node)) {
+            markOwner(node);
+          } else {
+            plan.structural.add(roles.$containerOf(parent).getKey());
+          }
+        }
       } else if (r === 'wrapper') {
         markOwner(node);
       } else {
@@ -568,6 +842,15 @@ export class Writer {
       if (role === 'root') {
         if (childrenChanged(node as ElementNode)) {
           plan.structural.add(key);
+        }
+        // Its NodeState, stored on the root type (D142).
+        const changed = rootStateChanges(prevMap.get(key), node.getLatest());
+        if (changed.size > 0) {
+          plan.rootState = changed;
+        }
+        const fields = rootFieldChanges(prevMap.get(key), node.getLatest());
+        if (fields.size > 0) {
+          plan.rootFields = fields;
         }
         continue;
       }
@@ -629,6 +912,9 @@ export class Writer {
         ) {
           plan.structural.add(roles.$containerOf(node).getKey());
         }
+        if ($isHeadLine(node) && childrenChanged(node as ElementNode)) {
+          plan.structural.add(roles.$containerOf(node).getKey());
+        }
       } else if (role === 'group' || role === 'level') {
         plan.structural.add(roles.$containerOf(node).getKey());
       } else if (role === 'wrapper') {
@@ -656,6 +942,91 @@ export class Writer {
   }
 
   $run(): void {
+    const hidden = this.state.hidden;
+    let held: Set<YNode> | null = null;
+    if (hidden !== null) {
+      // Not decided before it runs (a recovered write): decided now.
+      this.heldDecided ??= $heldDecision(
+        this.state,
+        hidden,
+        this.prevState,
+        this.remoteUnread,
+      );
+      if (this.heldDecided.quiet) {
+        // The line composed in, which a transform re-typed (see
+        // $heldDecision), is not written as a line; the binding reads it
+        // again. What the update changed on its characters that kept their
+        // type is written (see $writeSkippedLine).
+        this.plan.lines.delete(hidden.ownerKey);
+        this.skippedLine = hidden.ownerKey;
+      }
+      held = this.heldTypes(hidden);
+      for (const key of this.heldDecided.allow) {
+        const y = this.state.yByKey.get(key);
+        if (y !== undefined) {
+          held.delete(y);
+        }
+      }
+    }
+    asOwner(this.state, () =>
+      withProtected(
+        held,
+        this.skipProtected
+          ? 'skip'
+          : this.neverStop ||
+              (this.heldDecided !== null && this.heldDecided.inserts),
+        () => {
+          this.$runWrites();
+          if (this.skippedLine !== null) {
+            this.$writeSkippedLine(this.skippedLine);
+          }
+        },
+        hidden === null ? null : item => isHeldInPart(item, hidden),
+      ),
+    );
+  }
+
+  /**
+   * The shared nodes that hold what `hidden` holds back (its items' and its
+   * kept items' parents, up to the root): deleting or replacing one would
+   * delete what the composition holds back (see withProtected).
+   */
+  private heldTypes(hidden: Hidden): Set<YNode> {
+    const out = new Set<YNode>();
+    const root = this.state.root;
+    const note = (item: Item) => {
+      for (
+        let y: YNode | null = item.parent instanceof YNode ? item.parent : null;
+        y !== null && y !== root && !out.has(y);
+        y = y._item === null ? null : (y._item.parent as YNode)
+      ) {
+        out.add(y);
+      }
+    };
+    const doc = this.tr.doc;
+    hidden.forEachRange((client, start, end) => {
+      const structs = doc.store.clients.get(client);
+      if (structs === undefined) {
+        return;
+      }
+      for (
+        let i = findIndexSS(structs, start);
+        i < structs.length && structs[i].id.clock < end;
+        i++
+      ) {
+        const it = structs[i];
+        if (it instanceof Item) {
+          note(it);
+        }
+      }
+    });
+    for (const it of hidden.keptItems()) {
+      note(it);
+    }
+    return out;
+  }
+
+  private $runWrites(): void {
     const {state, plan} = this;
     // A line without a unit (it holds lines, see $pushLine, or is one of
     // them) is written with its container's structure.
@@ -705,7 +1076,7 @@ export class Writer {
         unit === undefined ||
         !$isElementNode(node) ||
         this.written.has(unit.cs.key) ||
-        (unit.end !== null && isGone(unit.end))
+        (unit.end !== null && isGoneIn(this.view, unit.end))
       ) {
         continue;
       }
@@ -751,11 +1122,26 @@ export class Writer {
         unit.sig = d.sig;
         this.touched.push({d, unit});
       }
+      if (
+        unit.sig === d.sig &&
+        unit.first === d.first &&
+        unit.last === d.last
+      ) {
+        // Settled as a structural write would leave it (see State#unsettled).
+        const unsettled = state.unsettled.get(unit.cs.key);
+        if (unsettled !== undefined) {
+          unsettled.delete(key);
+        }
+      }
     }
     for (const key of plan.attrs) {
       const y = state.yByKey.get(key);
       const node = $getNodeByKey(key);
-      if (y === undefined || node === null || (y._item && isGone(y._item))) {
+      if (
+        y === undefined ||
+        node === null ||
+        (y._item && isGoneIn(this.view, y._item))
+      ) {
         continue;
       }
       this.$writeNodeAttrs(y, node);
@@ -779,7 +1165,94 @@ export class Writer {
         }
       }
     }
+    if (plan.rootState !== undefined) {
+      this.$writeRootState(plan.rootState);
+    }
+    if (plan.rootFields !== undefined) {
+      this.$writeRootFields(plan.rootFields);
+    }
     this.unmapDeleted();
+    this.checkHeldKept();
+  }
+
+  /**
+   * Write the root's NodeState keys `keys` (`'all'`: every key) on the root
+   * type, one `s:<key>` attribute per key and one `s:<key>\u001f<member>`
+   * entry per member of a set-valued state (see $rootStateAttrs), in this
+   * write's transaction (one undo step with the rest of the update). Only
+   * what differs from what the write sees stored (see Unread) is set, and
+   * only entries of those keys are deleted: a key or member the update did
+   * not change keeps what is stored, a collaborator's included (D142).
+   */
+  $writeRootState(keys: ReadonlySet<string> | 'all'): void {
+    const root = this.state.root;
+    const holes: string[] = [];
+    // Only the keys this update changed are encoded: another client's value
+    // this editor cannot encode is no concern of this write.
+    const desired = $rootStateAttrs($getRoot(), true, holes, keys);
+    const current = rootStateEntries(attrsOfIn(this.view, root) as Attrs);
+    const changed = (name: string): boolean => {
+      if (keys === 'all') {
+        return true;
+      }
+      const {key, set, member} = rootStateKeyOf(name);
+      if (set === null) {
+        return keys.has(key);
+      }
+      if (
+        member === undefined &&
+        desired[name] !== true &&
+        current[name] !== true
+      ) {
+        // A name with U+001F in it holding another value than `true` (a
+        // raw writer's) is not a member entry: readers read it as a key of
+        // its own (see rootStateFromAttrs), which this update may change.
+        return keys.has(key);
+      }
+      // A member of a changed set (see rootStateName and
+      // rootStateMemberName), set to `true`: another value under such a name
+      // is a raw writer's, kept (D10).
+      return (
+        keys.has(set) && (desired[name] === true || current[name] === true)
+      );
+    };
+    for (const name of holes) {
+      if (changed(name)) {
+        // Read back as stored once written (see YBinding#storedHoles).
+        this.holed.add(ROOT_HOLE + name);
+      }
+    }
+    for (const k of Object.keys(desired)) {
+      if (changed(k) && !equalValue(current[k], desired[k])) {
+        setAttrIn(this.view, root, k, desired[k], this.tr);
+      }
+    }
+    for (const k of Object.keys(current)) {
+      if (!hasOwn(desired, k) && changed(k)) {
+        deleteAttrIn(this.view, root, k, this.tr);
+      }
+    }
+  }
+
+  /**
+   * Write the root's fields `fields` on the root type (D155), as a stored
+   * node's are written: a field the update did not change keeps what is
+   * stored, one at its default has no attribute.
+   */
+  $writeRootFields(fields: ReadonlySet<RootField>): void {
+    const root = this.state.root;
+    const desired = $rootFieldAttrs($getRoot());
+    const current = attrsOfIn(this.view, root) as Attrs;
+    for (const field of fields) {
+      const name = rootFieldName(field);
+      if (!hasOwn(desired, name)) {
+        if (hasOwn(current, name)) {
+          deleteAttrIn(this.view, root, name, this.tr);
+        }
+      } else if (!equalValue(current[name], desired[name])) {
+        setAttrIn(this.view, root, name, desired[name], this.tr);
+      }
+    }
   }
 
   /**
@@ -814,7 +1287,7 @@ export class Writer {
     this.setOriginOrder(oldOrigins);
     const ctx = this.$ctx(true);
     $pushInline(atoms, node.getChildren(), ctx);
-    if (ctx.flattened === true) {
+    if (ctx.flattened === true || ctx.unpaired === true) {
       this.refused.add(cs);
     }
     this.$writeSeq(
@@ -842,7 +1315,7 @@ export class Writer {
       if (node === undefined || !$isElementNode(node)) {
         return;
       }
-      for (let c = node.__first; c !== null; ) {
+      for (let c = node.__first; c !== null;) {
         const child = map.get(c);
         if (child === undefined) {
           break;
@@ -866,6 +1339,24 @@ export class Writer {
         c = child.__next;
       }
     };
+    // A head line's stored content is its head's (see $headLineContent).
+    const visitLine = (key: NodeKey) => {
+      const node = map.get(key);
+      if (node === undefined || !isHeadLineClass(klassOf(node))) {
+        visit(key);
+        return;
+      }
+      for (const own of ownContentOf(this.state, node as ElementNode, k =>
+        map.get(k),
+      )) {
+        if ($isParagraphNode(own)) {
+          visit(own.__key);
+        } else {
+          nodeAtoms.set(own.__key, pos);
+          pos += 1;
+        }
+      }
+    };
     for (const u of units) {
       if (
         u.key === null ||
@@ -874,7 +1365,7 @@ export class Writer {
       ) {
         return null;
       }
-      visit(u.key);
+      visitLine(u.key);
       if (u.end !== null) {
         pos += 1;
       }
@@ -898,7 +1389,7 @@ export class Writer {
       if (node === undefined || !$isElementNode(node)) {
         return;
       }
-      for (let c = node.__first; c !== null; ) {
+      for (let c = node.__first; c !== null;) {
         const child = map.get(c);
         if (child === undefined) {
           break;
@@ -1006,13 +1497,14 @@ export class Writer {
       this.replay = editor._recordTextEdits
         ? new TextReplay(
             this.plan.textEdits ?? null,
-            this.prevState._nodeMap,
+            this.prevState,
             $isRangeSelection(selection) &&
               selection.isCollapsed() &&
               selection.anchor.type === 'text'
               ? {key: selection.anchor.key, offset: selection.anchor.offset}
               : null,
             editor._compositionKey !== null,
+            editor,
           )
         : null;
     }
@@ -1639,6 +2131,7 @@ export class Writer {
     }
     const state = this.state;
     return {
+      compositionKey: state.editor._compositionKey,
       cursor,
       cursorAt: -1,
       originOf: withOrigins ? node => this.originOf(node) : null,
@@ -1652,7 +2145,11 @@ export class Writer {
   // -------------------------------------------------------------------------
   // Desired units
 
-  $desiredUnits(container: ElementNode): Desired[] {
+  $desiredUnits(
+    container: ElementNode,
+    from: LexicalNode | null = container.getFirstChild(),
+    stop: NodeKey | null = null,
+  ): Desired[] {
     const out: Desired[] = [];
     let run: LexicalNode[] = [];
     const flush = () => {
@@ -1672,18 +2169,14 @@ export class Writer {
       }
     };
     for (
-      let child = container.getFirstChild();
-      child !== null;
+      let child = from;
+      child !== null && child.getKey() !== stop;
       child = child.getNextSibling()
     ) {
       const role = this.roles.$role(child);
       if (role === 'line') {
         flush();
-        if (this.$someLineHoldsLines()) {
-          this.$pushLine(out, this.$lineDesired(child as ElementNode));
-        } else {
-          out.push(this.$lineDesired(child as ElementNode));
-        }
+        this.$pushLines(out, this.$lineDesired(child as ElementNode));
       } else if (role === 'group') {
         flush();
         this.$flattenGroup(child as ElementNode, 0, child.getKey(), out);
@@ -1707,6 +2200,67 @@ export class Writer {
     }
     flush();
     return out;
+  }
+
+  /**
+   * Push desired line `d`: a list item that holds blocks as its own unit,
+   * then a unit for each block after its head, beside it (D149). So a block
+   * keeps its unit, and its marker, when it moves in or out of an item.
+   */
+  private $pushLines(out: Desired[], d: Desired): void {
+    const line = d.node as ElementNode;
+    if ($isHeadLine(line)) {
+      const shown = this.$isShownItem(d);
+      if (!shown) {
+        out.push(d);
+      }
+      for (const block of this.$desiredUnits(
+        line,
+        shown ? line.getLastChild() : $firstBlockOf(this.state, line),
+      )) {
+        block.first = block.last = d.first;
+        out.push(block);
+      }
+    } else if (this.$someLineHoldsLines()) {
+      this.$pushLine(out, d);
+    } else {
+      out.push(d);
+    }
+  }
+
+  /**
+   * Whether desired line `d` is an item a reader made around a block that
+   * names no item (see Reader#$itemAround), as it made it: every reader shows
+   * it, so it is not stored. Two clients that both did would add two items.
+   * Only in a list stored as a node, where readers show such an item.
+   */
+  private $isShownItem(d: Desired): boolean {
+    const {dangling, unitByKey, yByKey} = this.state;
+    if (
+      dangling.size === 0 ||
+      unitByKey.has(d.key!) ||
+      (d.ctx !== null && d.ctx.gattrs !== undefined)
+    ) {
+      return false;
+    }
+    const line = d.node as ElementNode;
+    const block = line.getLastChild();
+    const marker = this.$marker(d);
+    return (
+      block !== null &&
+      dangling.has(block.getKey()) &&
+      yByKey.has(block.getKey()) &&
+      (line.getChildrenSize() === 1 ||
+        (line.getChildrenSize() === 2 &&
+          $isHeadOf(line.getFirstChild()) &&
+          (line.getFirstChild() as ElementNode).isEmpty())) &&
+      Object.keys(marker).every(
+        k =>
+          k === TYPE_KEY ||
+          k === STATE_PREFIX + blockIdState.key ||
+          marker[k] === false,
+      )
+    );
   }
 
   private $flattenGroup(
@@ -1753,11 +2307,7 @@ export class Writer {
           gsig,
           outer,
         );
-        if (this.$someLineHoldsLines()) {
-          this.$pushLine(out, d);
-        } else {
-          out.push(d);
-        }
+        this.$pushLines(out, d);
       }
     }
   }
@@ -1945,7 +2495,7 @@ export class Writer {
             level || 0,
           );
     const key = line.getKey();
-    return {
+    const d: Desired = {
       ctx: {derived, gattrs, level, outer},
       first: top || key,
       key,
@@ -1956,6 +2506,16 @@ export class Writer {
       nodes: [],
       sig,
     };
+    if ($isHeadLine(line)) {
+      if ($headHoldsOwnFields(line)) {
+        // Stored nowhere (the line owns them, D151; the list's transform
+        // moves them to it): every reader shows a default head.
+        this.droppedOuterId = true;
+      }
+      let content: LexicalNode[] | null = null;
+      d.content = () => (content ??= $headLineContent(this.state, line));
+    }
+    return d;
   }
 
   /** The marker attributes of a desired line (computed when needed). */
@@ -1980,11 +2540,575 @@ export class Writer {
 
   private $writeStructure(cs: CS, container: ElementNode): void {
     this.droppedOuterId = false;
-    const desired = this.$desiredUnits(container);
+    const win = this.$structureWindow(cs, container);
+    if (win === null) {
+      this.droppedOuterId = false;
+    }
+    const desired =
+      win !== null
+        ? []
+        : this.$inStoredOrder(
+            container,
+            this.$desiredUnits(container),
+            cs.units,
+          );
     if (this.droppedOuterId) {
       this.refused.add(cs);
     }
     const old = cs.units;
+    // The old units written: all of them, or each window's (the units
+    // between are anchors this write leaves as they are), in order.
+    const ranges: StructureRange[] =
+      win === null
+        ? [
+            {
+              anchors: this.$structureAnchors(container, desired, old),
+              desired,
+              from: 0,
+              to: old.length - 1,
+            },
+          ]
+        : win.ranges;
+    const used = new Set<Unit>();
+    const written: Unit[][] = [];
+    for (const range of ranges) {
+      written.push(this.$writeStructureRange(cs, old, range, used));
+    }
+    for (const range of ranges) {
+      for (let i = range.from; i <= range.to; i++) {
+        const u = old[i];
+        if (!used.has(u)) {
+          this.noteEnd(u);
+          this.state.dropUnit(u);
+        }
+      }
+    }
+    for (const newUnits of written) {
+      for (const u of newUnits) {
+        const was =
+          u.key === null ? undefined : this.state.unitByKey.get(u.key);
+        if (was !== undefined && was !== u) {
+          this.noteEnd(was);
+        }
+        this.state.setUnit(u);
+      }
+    }
+    if (win === null) {
+      cs.units = written[0];
+      this.$freeDangling(cs);
+      this.$recomputeStarts(cs);
+      this.state.unsettled.delete(cs.key);
+      this.state.wholeNext.delete(cs.key);
+      return;
+    }
+    let units: Unit[] = [];
+    let at = 0;
+    const starts: [number, number][] = [];
+    ranges.forEach((range, k) => {
+      units = units.concat(old.slice(at, range.from));
+      starts.push([units.length, units.length + written[k].length]);
+      units = units.concat(written[k]);
+      at = range.to + 1;
+    });
+    cs.units = units.concat(old.slice(at));
+    this.$freeDangling(cs);
+    for (const [first, end] of starts) {
+      this.$recomputeStartsFrom(cs, first, end);
+    }
+    this.state.unsettled.delete(cs.key);
+  }
+
+  /**
+   * `desired` with the blocks of list items where they are stored, where one
+   * is displaced (see State#displaced). Readers find a block's item by its
+   * name, also past other items, and moving it back would delete and write
+   * it again: a collaborator's typing in it would be lost, and two clients
+   * that both do would show it twice.
+   *
+   * What a reader needs is that items are in order, that each block is after
+   * its item and the blocks before it, and that no other unit is between.
+   * So each unit goes by its stored index where that keeps its order (items
+   * among items, an item's blocks among themselves), what this update moved
+   * giving way to what it did not. Any other block goes right after the one
+   * before it, and any other item right before the next one kept.
+   */
+  private $inStoredOrder(
+    container: ElementNode,
+    desired: Desired[],
+    old: Unit[],
+  ): Desired[] {
+    const {displaced} = this.state;
+    if (displaced.size === 0) {
+      return desired;
+    }
+    // Those of this container are found again below.
+    for (const {key} of old) {
+      if (key !== null) {
+        displaced.delete(key);
+      }
+    }
+    const oldAt = new Map<NodeKey, number>();
+    old.forEach((u, i) => {
+      if (u.key !== null) {
+        oldAt.set(u.key, i);
+      }
+    });
+    const moved = this.plan.moved ?? new Set<NodeKey>();
+    const stored = new Set(desired.map(d => d.key));
+    /** The item `d` is a block of; none for a block in no stored item. */
+    const $holderOf = (d: Desired): NodeKey | null => {
+      const item = $itemOf(d);
+      return stored.has(item) ? item : null;
+    };
+    /** The indexes in `chain` of the units kept, with where each is stored. */
+    const keptIn = (chain: Desired[]): Map<number, number> => {
+      const unmoved: [number, number][] = [];
+      const others: [number, number][] = [];
+      chain.forEach((d, k) => {
+        const at = this.$storedIndex(d, oldAt);
+        if (at !== undefined) {
+          ($movedUnit(d, container, moved) ? others : unmoved).push([k, at]);
+        }
+      });
+      const one = () => 1;
+      return new Map(addInOrder(longestIncreasing(unmoved, one), others, one));
+    };
+    const out: Desired[] = [];
+    // One run of items and their blocks, with no other unit between.
+    let items: Desired[] = [];
+    let blocks = new Map<NodeKey, Desired[]>();
+    const flush = () => {
+      const place = new Map<Desired, number>();
+      const kept = keptIn(items);
+      let next = Infinity;
+      for (let k = items.length - 1; k >= 0; k--) {
+        const at = kept.get(k);
+        next = at ?? next;
+        place.set(items[k], at ?? next - 0.5);
+      }
+      const run: Desired[] = [];
+      for (const item of items) {
+        run.push(item);
+        const own = blocks.get(item.key!) ?? [];
+        const from = place.get(item)!;
+        const keptBlocks = keptIn(
+          own.filter(d => (this.$storedIndex(d, oldAt) ?? Infinity) > from),
+        );
+        let last = from;
+        let k = 0;
+        for (const d of own) {
+          run.push(d);
+          if ((this.$storedIndex(d, oldAt) ?? Infinity) > from) {
+            last = keptBlocks.get(k++) ?? last;
+          }
+          place.set(d, last);
+        }
+      }
+      const order = new Map(run.map((d, k) => [d, k]));
+      run.sort(
+        (a, b) =>
+          (place.get(a) === place.get(b) ? 0 : place.get(a)! - place.get(b)!) ||
+          order.get(a)! - order.get(b)!,
+      );
+      let shown: NodeKey | null = null;
+      for (const d of run) {
+        const item = $holderOf(d);
+        if (item === null) {
+          shown = d.key;
+        } else if (item !== shown) {
+          displaced.add(d.key!);
+        }
+      }
+      pushAll(out, run);
+      items = [];
+      blocks = new Map();
+    };
+    for (const d of desired) {
+      const item = $holderOf(d);
+      if (item !== null) {
+        const own = blocks.get(item);
+        if (own === undefined) {
+          blocks.set(item, [d]);
+        } else {
+          own.push(d);
+        }
+      } else if ($isHeadLine(d.node) || $itemOf(d) !== null) {
+        items.push(d);
+      } else {
+        flush();
+        out.push(d);
+      }
+    }
+    flush();
+    return out;
+  }
+
+  /**
+   * Where the text of `d` is stored, as an index of the old units (`oldAt`,
+   * by key). An item's first paragraph is stored as the item: one that
+   * became a block (a join) is where its item was, and an item made of a
+   * block is where that block was. A node that took the content of another
+   * (Enter at the start of a heading replaces it) is where that one was.
+   */
+  private $storedIndex(
+    d: Desired,
+    oldAt: ReadonlyMap<NodeKey, number>,
+  ): number | undefined {
+    if (d.key === null) {
+      return undefined;
+    }
+    const at = oldAt.get(d.key);
+    if (at !== undefined) {
+      return at;
+    }
+    const first = $isElementNode(d.node) ? d.node.getFirstChild() : null;
+    if ($isHeadLine(d.node)) {
+      return first === null ? undefined : oldAt.get(first.getKey());
+    }
+    const prevMap = this.prevState._nodeMap;
+    const parentOf = (key: NodeKey) => {
+      const node = prevMap.get(key);
+      return node === undefined || node.__parent === null
+        ? undefined
+        : prevMap.get(node.__parent);
+    };
+    if (prevMap.has(d.key)) {
+      const holder = parentOf(d.key);
+      return holder !== undefined &&
+        isHeadLineClass(klassOf(holder)) &&
+        (holder as ElementNode).__first === d.key
+        ? oldAt.get(holder.__key)
+        : undefined;
+    }
+    // Of several, one that was in the same item: the block it replaced.
+    const parent = d.node === null ? null : d.node.getLatest().__parent;
+    let found: number | undefined;
+    for (let child = first; child !== null; child = child.getNextSibling()) {
+      const was = parentOf(child.getKey());
+      const wasAt = was === undefined ? undefined : oldAt.get(was.__key);
+      if (was !== undefined && wasAt !== undefined) {
+        if (was.__parent === parent) {
+          return wasAt;
+        }
+        found = found ?? wasAt;
+      }
+    }
+    return found;
+  }
+
+  /**
+   * A block of its own can still name an item (see State#dangling), so that
+   * an undo which restores the item gets it back. Where this write brings
+   * the two into one list, readers would put it in the item while the author
+   * sees it outside: it lets go of the name.
+   */
+  private $freeDangling(cs: CS): void {
+    const {dangling} = this.state;
+    if (dangling.size === 0) {
+      return;
+    }
+    const names = new Set<unknown>();
+    for (const u of cs.units) {
+      if (u.end === null || u.key === null) {
+        names.clear();
+        continue;
+      }
+      const y = typeOf(u.end);
+      const owner = attrOfIn(this.view, y, OWNER);
+      if (typeof owner === 'string' && names.has(owner)) {
+        if (dangling.delete(u.key)) {
+          deleteAttrIn(this.view, y, OWNER, this.tr);
+          // It ends the list before it, but not one stored as a node, where
+          // it shows as an item: a block after it can name the same item.
+          if (!$inList(u.key)) {
+            names.clear();
+          }
+        }
+      } else if (u.sig === '' && !$inList(u.key)) {
+        names.clear();
+      } else {
+        const id = attrOfIn(this.view, y, HEAD_ID);
+        names.add(typeof id === 'string' ? id : markerName(u.end));
+      }
+    }
+  }
+
+  /**
+   * Record that the document needs a reader of blocks that name their item
+   * (D149), for items of `type`, before the first one is written: any other
+   * opens it read only.
+   */
+  private requireOwnedLines(type: string): void {
+    const root = this.state.root;
+    if (root.getAttr(OWNED_LINES_TYPE_PREFIX + type) !== true) {
+      setAttrIn(this.view, root, OWNED_LINES_TYPE_PREFIX + type, true, this.tr);
+    }
+    if (root.getAttr(OWNED_LINES_KEY) !== true) {
+      setAttrIn(this.view, root, OWNED_LINES_KEY, true, this.tr);
+    }
+  }
+
+  /**
+   * Write one range of a structural write (see $writeStructure): the old
+   * units `range.from` to `range.to` of `cs` as its desired units, its
+   * anchors kept. Returns its new units, in order.
+   */
+  private $writeStructureRange(
+    cs: CS,
+    old: Unit[],
+    range: StructureRange,
+    used: Set<Unit>,
+  ): Unit[] {
+    const {anchors, desired, from, to} = range;
+    // Before the diff gives a marker to another line (a join of an item's
+    // first paragraph and its first block).
+    const names = this.$itemNames(desired);
+    const n = anchors.length;
+    // Changed line anchors join a neighbouring gap (the following one first)
+    // so that a split or join diffs their characters with it.
+    const gapNonEmpty = (k: number) => {
+      const [pd, po] = k > 0 ? anchors[k - 1] : [-1, from - 1];
+      const [nd, no] = k < n ? anchors[k] : [desired.length, to + 1];
+      return nd - pd > 1 || no - po > 1;
+    };
+    // A line without a marker that this update did not change, and right
+    // after which it writes nothing (the end of the container, or the block
+    // node it runs up to, kept as it is), stays without one (see
+    // $implicitChanged); any other is given one. Why nothing right after it:
+    // a segment written there starts at the end of the unit before it, which
+    // is a marker only when one ends this line (with none, it started at the
+    // container's start, and deleted everything before).
+    const keepsImplicit = (k: number) => {
+      const [di, oi] = anchors[k];
+      return (
+        old[oi].kind === 'implicit' &&
+        !gapNonEmpty(k + 1) &&
+        !this.$implicitChanged(desired[di].key!)
+      );
+    };
+    const changed = (k: number) => {
+      const [di, oi] = anchors[k];
+      const d = desired[di];
+      const o = old[oi];
+      return (
+        d.kind === 'line' &&
+        (o.kind === 'implicit'
+          ? !keepsImplicit(k)
+          : d.part !== undefined ||
+            (this.plan.lines.has(d.key!) && this.$contentChanged(d.key!)))
+      );
+    };
+    const attach: ('alone' | 'next' | 'prev')[] = [];
+    for (let k = 0; k < n; k++) {
+      attach.push(
+        !changed(k)
+          ? 'alone'
+          : gapNonEmpty(k + 1)
+            ? 'next'
+            : gapNonEmpty(k)
+              ? 'prev'
+              : 'alone',
+      );
+    }
+    const newUnits: Unit[] = [];
+    let lastEnd: Item | null = from > 0 ? old[from - 1].end : null;
+    for (let k = 0; k <= n; k++) {
+      const [pd, po] = k > 0 ? anchors[k - 1] : [-1, from - 1];
+      const [nd, no] = k < n ? anchors[k] : [desired.length, to + 1];
+      if (gapNonEmpty(k)) {
+        const oldSeg: number[] = [];
+        const newSeg: number[] = [];
+        if (k > 0 && attach[k - 1] === 'next') {
+          oldSeg.push(po);
+          newSeg.push(pd);
+        }
+        for (let i = po + 1; i < no; i++) {
+          oldSeg.push(i);
+        }
+        for (let i = pd + 1; i < nd; i++) {
+          newSeg.push(i);
+        }
+        if (k < n && attach[k] === 'prev') {
+          oldSeg.push(no);
+          newSeg.push(nd);
+        }
+        lastEnd = this.$writeSegment(
+          cs,
+          old,
+          oldSeg,
+          desired,
+          newSeg,
+          lastEnd,
+          newUnits,
+          used,
+        );
+      }
+      if (k < n && attach[k] === 'alone') {
+        const [di, oi] = anchors[k];
+        const d = desired[di];
+        const u = old[oi];
+        used.add(u);
+        if (d.kind === 'line') {
+          if (u.kind === 'implicit' ? !keepsImplicit(k) : this.$changed(d)) {
+            this.$writeLineAlone(u, d);
+          } else if (u.kind === 'implicit') {
+            // Left without a marker.
+          } else if (u.sig !== d.sig || this.plan.lines.has(d.key!)) {
+            // Only its attributes (or a derived field) may have changed.
+            this.$writeMarker(u.end!, d);
+            u.sig = d.sig;
+            this.touched.push({d, unit: u});
+          }
+        }
+        u.first = d.first;
+        u.last = d.last;
+        u.sig = d.sig;
+        newUnits.push(u);
+        lastEnd = u.end;
+      }
+    }
+    this.$writeItemNames(newUnits, names);
+    return newUnits;
+  }
+
+  /**
+   * The names of the items in `desired`, as stored, and of those that come
+   * to hold blocks. This and $writeItemNames are apart from
+   * $writeStructureRange, which runs again for each container inside a
+   * container: what it keeps on the stack is there once per level.
+   */
+  private $itemNames(desired: Desired[]): Map<NodeKey, string> {
+    const names = new Map<NodeKey, string>();
+    for (const d of desired) {
+      if (!$isHeadLine(d.node)) {
+        continue;
+      }
+      const holds = $firstBlockOf(this.state, d.node) !== null;
+      if (holds) {
+        this.requireOwnedLines(d.node.getType());
+      }
+      const unit = this.state.unitByKey.get(d.node.getKey());
+      if (unit !== undefined && unit.end !== null) {
+        const id = attrOfIn(this.view, typeOf(unit.end), HEAD_ID);
+        if (typeof id === 'string') {
+          names.set(d.node.getKey(), id);
+        } else if (holds) {
+          names.set(d.node.getKey(), markerName(unit.end));
+        }
+      }
+    }
+    return names;
+  }
+
+  /**
+   * The names on the new units: an item's once blocks name it, so that
+   * another marker can take its place, and on each block its item's.
+   */
+  private $writeItemNames(newUnits: Unit[], names: Map<NodeKey, string>): void {
+    for (const u of newUnits) {
+      const node =
+        u.end === null || u.key === null || isPartKey(u.key)
+          ? null
+          : $getNodeByKey(u.key);
+      if (u.end === null || node === null) {
+        continue;
+      }
+      const y = typeOf(u.end);
+      const put = (key: string, value: string | undefined) => {
+        if (attrOfIn(this.view, y, key) === value) {
+          return;
+        }
+        if (value === undefined) {
+          deleteAttrIn(this.view, y, key, this.tr);
+        } else {
+          setAttrIn(this.view, y, key, value, this.tr);
+        }
+      };
+      const key = node.getKey();
+      const isItem = $isHeadLine(node);
+      if (
+        isItem &&
+        $firstBlockOf(this.state, node) !== null &&
+        !names.has(key)
+      ) {
+        names.set(key, markerName(u.end));
+      }
+      put(HEAD_ID, names.get(key));
+      const parent = node.getParent();
+      const owner = $isHeadLine(parent)
+        ? names.get(parent.getKey())
+        : undefined;
+      // A block that names an item no reader finds (State#dangling) keeps
+      // the name while it stays where it is: an undo may restore the item.
+      const before = this.prevState._nodeMap.get(key);
+      const stays =
+        before !== undefined &&
+        before.__parent !== null &&
+        before.__parent === node.getLatest().__parent;
+      if (owner !== undefined || isItem) {
+        this.state.dangling.delete(key);
+      } else if (
+        this.state.blockIds !== null &&
+        $isHeadLine(parent) &&
+        this.state.inlineRunStart.get(parent.getKey()) !== u.end
+      ) {
+        // The item a reader shows around it (see $isShownItem) derives its
+        // block id from the node, written again here: read as readers do.
+        this.refused.add(u.cs);
+      }
+      if (owner !== undefined || !stays || isItem) {
+        put(OWNER, owner);
+      }
+    }
+    if (this.$showsInAnother(newUnits, names)) {
+      // Read again, so that its author sees what every reader does.
+      this.refused.add(newUnits[0].cs);
+    }
+  }
+
+  /**
+   * Whether a block among the new units shows in another item than readers
+   * show it in. They give it to the last item that states its name (as those
+   * in `names` do) stored before it (D150), and of two copies of an item, made
+   * by two people who moved it at once, one can come to be stored between the
+   * other and its block. The block is not moved back: written again, it would
+   * lose or repeat what is typed in it at once.
+   */
+  private $showsInAnother(
+    newUnits: Unit[],
+    names: Map<NodeKey, string>,
+  ): boolean {
+    if (this.state.displaced.size === 0) {
+      return false;
+    }
+    /** The last item so far of each name. */
+    const items = new Map<string, NodeKey>();
+    for (const {key} of newUnits) {
+      const node = key === null || isPartKey(key) ? null : $getNodeByKey(key);
+      const item = $isHeadLine(node) || node === null ? node : node.getParent();
+      const name = item === null ? undefined : names.get(item.getKey());
+      if (item === null || name === undefined) {
+        continue;
+      }
+      if (item === node) {
+        items.set(name, item.getKey());
+      } else if (items.get(name) !== item.getKey()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * The units of a structural write that keep their items (see
+   * $writeStructure): pairs of a desired unit and an old unit of the same
+   * line or block node, in order in both.
+   */
+  private $structureAnchors(
+    container: ElementNode,
+    desired: Desired[],
+    old: Unit[],
+  ): [number, number][] {
     const oldIndex = new Map<NodeKey, number>();
     old.forEach((u, i) => {
       if (u.key !== null) {
@@ -2007,7 +3131,7 @@ export class Writer {
           o.kind === 'node' &&
           o.end !== null &&
           nameOf(o.end).startsWith(BLOCK_PREFIX) &&
-          storedType(typeOf(o.end)) === d.node!.getType())
+          storedType(this.view, typeOf(o.end)) === d.node!.getType())
       ) {
         matches.push([di, oi]);
       }
@@ -2061,142 +3185,344 @@ export class Writer {
       movedMatches,
       weight,
     );
-    const n = anchors.length;
-    // Changed line anchors join a neighbouring gap (the following one first)
-    // so that a split or join diffs their characters with it.
-    const gapNonEmpty = (k: number) => {
-      const [pd, po] = k > 0 ? anchors[k - 1] : [-1, -1];
-      const [nd, no] = k < n ? anchors[k] : [desired.length, old.length];
-      return nd - pd > 1 || no - po > 1;
-    };
-    // A line without a marker that this update did not change, and that
-    // nothing follows, stays without one (see $implicitChanged); any other
-    // is given one. Nothing may follow it before the update either: the
-    // block node it ran up to, and what came after, are deleted by the
-    // segment after it, which starts at its content's end only when a marker
-    // ends it (with none, it started at the container's start, and deleted
-    // everything before).
-    const keepsImplicit = (k: number) => {
-      const [di, oi] = anchors[k];
-      return (
-        old[oi].kind === 'implicit' &&
-        di === desired.length - 1 &&
-        oi === old.length - 1 &&
-        !this.$implicitChanged(desired[di].key!)
-      );
-    };
-    const changed = (k: number) => {
-      const [di, oi] = anchors[k];
-      const d = desired[di];
-      const o = old[oi];
-      return (
-        d.kind === 'line' &&
-        (o.kind === 'implicit'
-          ? !keepsImplicit(k)
-          : d.part !== undefined ||
-            (this.plan.lines.has(d.key!) && this.$contentChanged(d.key!)))
-      );
-    };
-    const attach: ('alone' | 'next' | 'prev')[] = [];
-    for (let k = 0; k < n; k++) {
-      attach.push(
-        !changed(k)
-          ? 'alone'
-          : gapNonEmpty(k + 1)
-            ? 'next'
-            : gapNonEmpty(k)
-              ? 'prev'
-              : 'alone',
-      );
+    return anchors;
+  }
+
+  /**
+   * The parts of `container` a structural write must write, when the rest
+   * provably writes nothing, or null (write it all). Their old units are
+   * those of the container's children that hold a node this update changed,
+   * or one an earlier update changed or a read set in this container (see
+   * State#unsettled), now or in the previous state, widened to whole groups
+   * and runs and past a line without a marker before them; their desired
+   * units are those of the children between the clean units around them,
+   * found from their links. Why: a structural edit (Enter, a join, a paste)
+   * made the write walk, describe and pair every child of the container, so
+   * its cost grew with the document. It writes the same: a settled child
+   * keeps its links, content and fields, and its units what the writer last
+   * wrote for it, so the units around the ranges are the same lines and
+   * nodes, in the same order, with the same signatures, and would be
+   * anchors left as they are (they pair in order with every other pair).
+   * Only where each range's own pairs are all in order and none was moved,
+   * so that every pair is an anchor whatever their weights, as the whole
+   * write would find.
+   */
+  private $structureWindow(
+    cs: CS,
+    container: ElementNode,
+  ): StructureWindow | null {
+    const dirty = this.plan.dirty;
+    const old = cs.units;
+    if (
+      !STRUCTURE_WINDOW.enabled ||
+      dirty === undefined ||
+      dirty === null ||
+      old.length === 0 ||
+      this.rewriteAll ||
+      this.followUp ||
+      this.state.hidden !== null ||
+      this.state.displaced.size > 0 ||
+      this.state.wholeNext.has(cs.key) ||
+      this.$someLineHoldsLines()
+    ) {
+      return null;
     }
-    const newUnits: Unit[] = [];
-    let lastEnd: Item | null = null;
-    const used = new Set<Unit>();
-    for (let k = 0; k <= n; k++) {
-      const [pd, po] = k > 0 ? anchors[k - 1] : [-1, -1];
-      const [nd, no] = k < n ? anchors[k] : [desired.length, old.length];
-      if (gapNonEmpty(k)) {
-        const oldSeg: number[] = [];
-        const newSeg: number[] = [];
-        if (k > 0 && attach[k - 1] === 'next') {
-          oldSeg.push(po);
-          newSeg.push(pd);
-        }
-        for (let i = po + 1; i < no; i++) {
-          oldSeg.push(i);
-        }
-        for (let i = pd + 1; i < nd; i++) {
-          newSeg.push(i);
-        }
-        if (k < n && attach[k] === 'prev') {
-          oldSeg.push(no);
-          newSeg.push(nd);
-        }
-        lastEnd = this.$writeSegment(
-          cs,
-          old,
-          oldSeg,
-          desired,
-          newSeg,
-          lastEnd,
-          newUnits,
-          used,
-        );
+    const state = this.state;
+    const containerKey = container.getKey();
+    const prevMap = this.prevState._nodeMap;
+    // The container's children (now or before) that hold a node this
+    // update changed, or one an earlier update or a read left unsettled in
+    // this container (see State#unsettled).
+    const tops = new Set<NodeKey>();
+    const keys = new Set(dirty);
+    for (const key of state.unsettled.get(cs.key) ?? []) {
+      keys.add(key);
+    }
+    for (const key of keys) {
+      if (key === containerKey) {
+        continue;
       }
-      if (k < n && attach[k] === 'alone') {
-        const [di, oi] = anchors[k];
-        const d = desired[di];
-        const u = old[oi];
-        used.add(u);
-        if (d.kind === 'line') {
-          if (u.kind === 'implicit' ? !keepsImplicit(k) : this.$changed(d)) {
-            this.$writeLineAlone(u, d);
-          } else if (u.kind === 'implicit') {
-            // Left without a marker.
-          } else if (u.sig !== d.sig || this.plan.lines.has(d.key!)) {
-            // Only its attributes (or a derived field) may have changed.
-            this.$writeMarker(u.end!, d);
-            u.sig = d.sig;
-            this.touched.push({d, unit: u});
+      for (let n = $getNodeByKey(key); n !== null;) {
+        const parent: LexicalNode | null = n.getParent();
+        if (parent !== null && parent.getKey() === containerKey) {
+          tops.add(n.getKey());
+          break;
+        }
+        n = parent;
+      }
+      for (let p = prevMap.get(key); p !== undefined;) {
+        const parentKey: NodeKey | null = p.__parent;
+        if (parentKey === containerKey) {
+          tops.add(p.__key);
+          break;
+        }
+        p = parentKey === null ? undefined : prevMap.get(parentKey);
+      }
+      if (tops.size * 2 > old.length) {
+        return null;
+      }
+    }
+    if (tops.size === 0) {
+      return null;
+    }
+    // Their old units, as ranges of whole groups and runs, with no line
+    // without a marker right before one (whether it stays without one
+    // depends on what is written after it).
+    const spans: [number, number][] = [];
+    for (const top of tops) {
+      const prev = prevMap.get(top);
+      if (prev === undefined || prev.__parent !== containerKey) {
+        // New in this container: between children whose links changed.
+        continue;
+      }
+      const u = this.unitOfTop(cs, top);
+      if (u === null) {
+        return null;
+      }
+      let lo = u.at !== undefined && old[u.at] === u ? u.at : old.indexOf(u);
+      if (lo < 0) {
+        return null;
+      }
+      let hi = lo;
+      while (
+        lo > 0 &&
+        (old[lo - 1].first === old[lo].first ||
+          old[lo - 1].kind === 'implicit' ||
+          old[lo - 1].kind === 'run' ||
+          old[lo - 1].end === null)
+      ) {
+        lo--;
+      }
+      while (
+        hi + 1 < old.length &&
+        (old[hi + 1].first === old[hi].first || old[hi + 1].kind === 'run')
+      ) {
+        hi++;
+      }
+      spans.push([lo, hi]);
+    }
+    if (spans.length === 0) {
+      return null;
+    }
+    spans.sort((x, y) => x[0] - y[0]);
+    // Merged where they touch: a range is followed by a clean unit.
+    const merged: [number, number][] = [];
+    for (const [lo, hi] of spans) {
+      const last = merged[merged.length - 1];
+      if (last !== undefined && lo <= last[1] + 1) {
+        last[1] = Math.max(last[1], hi);
+      } else {
+        merged.push([lo, hi]);
+      }
+    }
+    const clean = (key: NodeKey | null): LexicalNode | null => {
+      const node = key === null ? null : $getNodeByKey(key);
+      if (
+        node === null ||
+        keys.has(key!) ||
+        prevMap.get(key!) !== node.getLatest() ||
+        node.getLatest().__parent !== containerKey
+      ) {
+        return null;
+      }
+      return node;
+    };
+    const moved = this.plan.moved ?? null;
+    const ranges: StructureRange[] = [];
+    for (const [from, to] of merged) {
+      let start: LexicalNode | null;
+      if (from === 0) {
+        start = container.getFirstChild();
+      } else {
+        const before = clean(old[from - 1].last);
+        if (before === null) {
+          return null;
+        }
+        start = before.getNextSibling();
+      }
+      let stop: NodeKey | null = null;
+      if (to + 1 < old.length) {
+        stop = old[to + 1].first;
+        if (clean(stop) === null) {
+          return null;
+        }
+      }
+      for (let c = start; ; c = c.getNextSibling()) {
+        if (c === null) {
+          if (stop !== null) {
+            return null;
           }
+          break;
         }
-        u.first = d.first;
-        u.last = d.last;
-        u.sig = d.sig;
-        newUnits.push(u);
-        lastEnd = u.end;
+        if (c.getKey() === stop) {
+          break;
+        }
+      }
+      const desired = this.$desiredUnits(container, start, stop);
+      const oldIndex = new Map<NodeKey, number>();
+      for (let i = from; i <= to; i++) {
+        const k = old[i].key;
+        if (k !== null) {
+          oldIndex.set(k, i);
+        }
+      }
+      const anchors: [number, number][] = [];
+      for (let di = 0; di < desired.length; di++) {
+        const d = desired[di];
+        if (d.key === null) {
+          continue;
+        }
+        const oi = oldIndex.get(d.key);
+        if (oi === undefined) {
+          // Stored in this container outside the range: it would pair there.
+          const line = state.unitByKey.get(d.key);
+          if (line !== undefined && line.cs === cs) {
+            return null;
+          }
+          const y = state.yByKey.get(d.key);
+          const item = y === undefined ? null : y._item;
+          const unit = item === null ? undefined : state.unitByEnd.get(item);
+          if (unit !== undefined && unit.cs === cs) {
+            return null;
+          }
+          continue;
+        }
+        const o = old[oi];
+        if (
+          (d.kind === 'line' && (o.kind === 'line' || o.kind === 'implicit')) ||
+          (d.kind === 'node' &&
+            o.kind === 'node' &&
+            o.end !== null &&
+            nameOf(o.end).startsWith(BLOCK_PREFIX) &&
+            storedType(this.view, typeOf(o.end)) === d.node!.getType())
+        ) {
+          if (
+            (anchors.length > 0 && anchors[anchors.length - 1][1] >= oi) ||
+            (moved !== null &&
+              moved.size > 0 &&
+              $movedUnit(d, container, moved))
+          ) {
+            return null;
+          }
+          anchors.push([di, oi]);
+        }
+      }
+      ranges.push({anchors, desired, from, to});
+    }
+    return {ranges};
+  }
+
+  /**
+   * An old unit of container `cs` that covers its child `top` as the
+   * previous state had it (a line, a block node, or a line of a group), or
+   * null.
+   */
+  private unitOfTop(cs: CS, top: NodeKey): Unit | null {
+    const state = this.state;
+    const prevMap = this.prevState._nodeMap;
+    const y = state.yByKey.get(top);
+    if (y !== undefined && y._item !== null) {
+      const u = state.unitByEnd.get(y._item);
+      if (u !== undefined && u.cs === cs && u.first === top) {
+        return u;
       }
     }
-    for (const u of old) {
-      if (!used.has(u)) {
-        this.noteEnd(u);
-        this.state.dropUnit(u);
+    for (let p = prevMap.get(top); p !== undefined;) {
+      const u = state.unitByKey.get(p.__key);
+      if (u !== undefined) {
+        return u.cs === cs && u.first === top ? u : null;
+      }
+      const first: NodeKey | null = $isElementNode(p) ? p.__first : null;
+      p = first === null ? undefined : prevMap.get(first);
+    }
+    return null;
+  }
+
+  /**
+   * $recomputeStarts from unit `from` on, after a write of a window of
+   * units (see $structureWindow) that ends before unit `end`: the units
+   * before it keep their starts (nothing before their ends was written),
+   * and it stops at the first unit from `end` on whose start agrees, as the
+   * units after it then start the same.
+   */
+  private $recomputeStartsFrom(cs: CS, from: number, end: number): void {
+    const units = cs.units;
+    const view = this.view;
+    let formats: Map<string, unknown>;
+    let folder: Folder;
+    let it: Item | null;
+    let after: Item | null = null;
+    if (from === 0) {
+      formats = new Map();
+      folder = new Folder(formats, view, 'stored', null, null);
+      it = cs.y._start;
+    } else {
+      const before = units[from - 1];
+      const left = prevShownEnd(view, before.end!, null);
+      formats = new Map(before.start || EMPTY_FORMATS);
+      folder = new Folder(
+        formats,
+        view,
+        'stored',
+        null,
+        null,
+        frontierOf(view, before.start, left, cs.y, null),
+      );
+      for (it = left === null ? cs.y._start : left.right; it !== null;) {
+        folder.step(it);
+        const was = it;
+        it = it.right;
+        if (was === before.end) {
+          after = was;
+          break;
+        }
       }
     }
-    for (const u of newUnits) {
-      const was = u.key === null ? undefined : this.state.unitByKey.get(u.key);
-      if (was !== undefined && was !== u) {
-        this.noteEnd(was);
+    for (let i = from; i < units.length; i++) {
+      const u = units[i];
+      if (i >= end && sameFormatMaps(u.start, formats)) {
+        return;
       }
-      this.state.setUnit(u);
+      u.start = formats.size > 0 ? new Map(formats) : null;
+      folder.note(u.start, after);
+      if (u.end === null) {
+        break;
+      }
+      for (; it !== null;) {
+        folder.step(it);
+        const was = it;
+        it = it.right;
+        if (was === u.end) {
+          after = was;
+          break;
+        }
+      }
     }
-    cs.units = newUnits;
-    this.$recomputeStarts(cs);
   }
 
   /**
    * Set every unit's start formats (the formats in effect where it starts)
-   * from the shared items: deletes and inserts start from them, and a stale
-   * value would leave a format open or close one early. A locally split
-   * unit still covered by a hold keeps its shown start until release, with
-   * the stored start recorded separately (see Hidden#starts).
+   * from the shared items as they are stored (a held insertion counts, a
+   * kept deletion does not, see isStoredIn): deletes and inserts start from
+   * them, and a stale value would leave a format open or close one early. A
+   * locally split unit still covered by a hold keeps its shown start until
+   * release, with the stored start recorded separately (see Hidden#starts).
    */
   private $recomputeStarts(cs: CS): void {
     const formats = new Map<string, unknown>();
+    const folder = new Folder(
+      formats,
+      this.view,
+      'stored',
+      this.state.hidden,
+      null,
+    );
     let it: Item | null = cs.y._start;
+    let after: Item | null = null;
     for (const u of cs.units) {
-      u.start = formats.size > 0 ? new Map(formats) : null;
       const hidden = this.state.hidden;
+      u.start = formats.size > 0 ? new Map(formats) : null;
+      folder.note(u.start, after);
       const held = hidden === null ? undefined : hidden.starts.get(u);
       if (held !== undefined) {
         held.stored = u.start;
@@ -2206,15 +3532,9 @@ export class Writer {
         break;
       }
       for (; it !== null; it = it.right) {
-        if (!isGone(it) && it.content instanceof ContentFormat) {
-          const {key, value} = it.content;
-          if (value === null) {
-            formats.delete(key);
-          } else {
-            formats.set(key, value);
-          }
-        }
+        folder.step(it);
         if (it === u.end) {
+          after = it;
           it = it.right;
           break;
         }
@@ -2222,44 +3542,103 @@ export class Writer {
     }
   }
 
-  /** After a line's own write, the start formats of the units after it. */
+  /**
+   * After a line's own write, the start formats of the units after it, folded
+   * from the items as they are stored (see isStoredIn).
+   */
   private $fixStartsAfter(u: Unit): void {
+    // The binding's view, once: these folds write nothing.
+    const view = this.view;
     let unit: Unit | undefined = u;
     // Stops where the next unit's start already agrees (usually at once).
     while (unit !== undefined) {
-      if (unit.end === null || isGone(unit.end)) {
+      if (unit.end === null || isGoneIn(view, unit.end)) {
         return;
       }
-      const left = prevLiveEnd(unit.end, this.state.hidden);
-      const formats = new Map(unit.start || EMPTY_FORMATS);
-      for (
-        let it: Item | null = left === null ? unit.cs.y._start : left.right;
-        it !== null;
-        it = it.right
-      ) {
-        if (!isGone(it) && it.content instanceof ContentFormat) {
-          const {key, value} = it.content;
-          if (value === null) {
-            formats.delete(key);
-          } else {
-            formats.set(key, value);
-          }
-        }
-        if (it === unit.end) {
-          break;
-        }
-      }
+      // The next unit first: without one, the fold below would
+      // set nothing.
       let next: Item | null = unit.end.right;
-      while (next !== null && !isShownEnd(next, this.state.hidden)) {
+      while (next !== null && !isShownEndIn(view, next, this.state.hidden)) {
         next = next.right;
       }
       const nextUnit: Unit | undefined =
         next === null ? undefined : this.state.unitByEnd.get(next);
-      if (nextUnit === undefined || sameFormatMaps(nextUnit.start, formats)) {
+      if (nextUnit === undefined) {
         return;
       }
-      nextUnit.start = formats.size > 0 ? formats : null;
+      const left = prevShownEnd(view, unit.end, this.state.hidden);
+      // From the unit's stored start (a split half of the line being
+      // composed shows another, see Hidden#starts). (Before the copy: a
+      // stale start is folded again, see frontierOf.)
+      const start = this.storedStart(unit);
+      let folded = frontierOf(view, start, left, unit.cs.y, null);
+      let formats = new Map(start || EMPTY_FORMATS);
+      let from: Item | null = left === null ? unit.cs.y._start : left.right;
+      // The format pass's fold of this line, where nothing was written since:
+      // go on from where it stopped.
+      const pf = this.passFold;
+      if (
+        pf !== null &&
+        this.state.hidden === null &&
+        pf.deletions === deletions &&
+        pf.clock === this.tr.doc.store.getClock(this.tr.doc.clientID) &&
+        pf.fold.start === from &&
+        pf.fold.startFormats === (start || EMPTY_FORMATS) &&
+        pf.fold.frontier === folded &&
+        pf.fold.stop !== null &&
+        reaches(pf.fold.stop, unit.end)
+      ) {
+        formats = new Map(pf.fold.after);
+        folded = pf.fold.folded;
+        from = pf.fold.stop;
+      }
+      const folder = new Folder(
+        formats,
+        view,
+        'stored',
+        this.state.hidden,
+        null,
+        folded,
+      );
+      for (let it: Item | null = from; it !== null; it = it.right) {
+        folder.step(it);
+        if (it === unit.end) {
+          break;
+        }
+      }
+      if (sameFormatMaps(this.storedStart(nextUnit), formats)) {
+        return;
+      }
+      this.setStoredStart(nextUnit, formats, unit.end);
       unit = nextUnit;
+    }
+  }
+
+  /**
+   * Unit `u`'s stored start formats: its start, or, for a half of the line
+   * being composed that a local split made (see Hidden#starts), the stored
+   * one kept beside the start it shows.
+   */
+  private storedStart(u: Unit): Formats | null {
+    const hidden = this.state.hidden;
+    const split = hidden === null ? undefined : hidden.starts.get(u);
+    return split === undefined ? u.start : split.stored;
+  }
+
+  /**
+   * Set unit `u`'s stored start formats to `formats`, folded up to `at`
+   * (see storedStart): a split half of the line being composed keeps the
+   * start it shows.
+   */
+  private setStoredStart(u: Unit, formats: Formats, at: Item | null): void {
+    const hidden = this.state.hidden;
+    const start = formats.size > 0 ? formats : null;
+    noteFolded(start, at, 'stored', hidden);
+    const split = hidden === null ? undefined : hidden.starts.get(u);
+    if (split === undefined) {
+      u.start = start;
+    } else {
+      split.stored = start;
     }
   }
 
@@ -2281,7 +3660,39 @@ export class Writer {
    * it stays in place: its attributes are written on their own (plan.attrs).
    */
   $contentChanged(key: NodeKey): boolean {
-    return this.rewriteAll || !this.$sameContent(key, true);
+    if (this.rewriteAll) {
+      return true;
+    }
+    const node = $getNodeByKey(key);
+    if ($isHeadLine(node)) {
+      return !this.$sameHeadLineContent(node);
+    }
+    return !this.$sameContent(key, true);
+  }
+
+  /**
+   * Whether head line `line`'s stored content (see $headLineContent) is
+   * unchanged since the previous state: the same head, holding the same
+   * content. The blocks after it are units of their own: one deleted is not
+   * a join, and leaves the item an anchor of the diff.
+   */
+  private $sameHeadLineContent(line: ElementNode): boolean {
+    const before = this.prevState._nodeMap.get(line.getKey());
+    if (before === undefined || !$isElementNode(before)) {
+      return false;
+    }
+    const prevMap = this.prevState._nodeMap;
+    const own = $ownContentOf(this.state, line);
+    const was = ownContentOf(this.state, before, k => prevMap.get(k));
+    return (
+      own.length > 0 &&
+      own.length === was.length &&
+      own.every(
+        (node, i) =>
+          node.__key === was[i].__key &&
+          this.$sameContent(node.__key, $isHeadOf(node)),
+      )
+    );
   }
 
   /**
@@ -2335,7 +3746,7 @@ export class Writer {
       return false;
     }
     let a = before.__first;
-    for (let b = now.getLatest().__first; b !== null; ) {
+    for (let b = now.getLatest().__first; b !== null;) {
       while (a !== null && a !== b) {
         if (!this.$removedFromDocument(a)) {
           return false;
@@ -2374,7 +3785,7 @@ export class Writer {
       }
       const prev = prevMap.get(k);
       if ($isElementNode(prev)) {
-        for (let c = prev.__first; c !== null; ) {
+        for (let c = prev.__first; c !== null;) {
           stack.push(c);
           const pc = prevMap.get(c);
           c = pc === undefined ? null : pc.__next;
@@ -2454,22 +3865,24 @@ export class Writer {
    * write computes the format items it writes from the formats it starts
    * from; from the start of a unit after a deleted block node (inside a
    * format run around that node), a delete, which then removed the format
-   * items it found redundant (see Cursor#collapseGap), removed the opener
-   * of a run that goes on after the deleted content, and every reader
-   * showed that text without the format while the author kept it (also on
-   * a follow-up's delete).
+   * items it found redundant (before deletes kept them, see Cursor#delete),
+   * removed the opener of a run that goes on after the deleted content, and
+   * every reader showed that text without the format while the author
+   * kept it (also on a follow-up's delete).
    */
   private $deleteUnit(old: Unit[], idx: number): void {
     const u = old[idx];
     if (u.kind === 'node') {
-      if (u.end !== null && !isGone(u.end)) {
-        deleteItem(u.end, this.tr);
+      if (u.end !== null && !isGoneIn(this.view, u.end)) {
+        deleteItemIn(this.view, u.end, this.tr);
       }
     } else {
-      const left = unitLeft(old, idx, this.state.hidden);
+      const left = unitLeft(this.view, old, idx, this.state.hidden);
       const stop = unitStop(old, idx);
       const startItem = left === null ? u.cs.y._start : left.right;
+      this.frontier = frontierOf(this.view, u.start, left, u.cs.y, null);
       const cursor = this.cursor(u.cs.y, left, u.start || EMPTY_FORMATS);
+      this.frontier = null;
       // Its own content starts at its first item, right after the end item
       // of the unit before it, also once this write deleted that one (a line
       // without a marker always follows one, see parseRange): live text
@@ -2479,12 +3892,25 @@ export class Writer {
       const own = idx > 0 ? old[idx - 1].end : null;
       const from = own !== null && own !== left ? own.right : startItem;
       if (from !== startItem) {
-        cursor.advance(countLive(startItem, from, this.state.hidden));
+        cursor.advance(
+          countShown(
+            this.view,
+            startItem,
+            from,
+            this.state.hidden,
+            this.leftOut,
+          ),
+        );
       }
-      cursor.delete(countLive(from, stop, this.state.hidden));
+      // Sized as the cursor moves: without what readers leave out (see
+      // leftOut), which it does not count (and deletes with the line, see
+      // Cursor#delete).
+      cursor.delete(
+        countShown(this.view, from, stop, this.state.hidden, this.leftOut),
+      );
     }
     if (idx + 1 < old.length) {
-      old[idx + 1].start = u.start;
+      old[idx + 1].start = copyStart(u.start);
     }
   }
 
@@ -2538,6 +3964,12 @@ export class Writer {
         ? startFormats
         : inherited.stored || EMPTY_FORMATS;
     const startItem = left === null ? cs.y._start : left.right;
+    // Where the start formats were folded up to, when past `left` (see
+    // Seen.frontierOf): node units this write deleted before the first
+    // remaining one, or a gone or held end before it.
+    const frontier =
+      frontierOf(this.view, storedStartFormats, left, cs.y, null) ??
+      frontierOf(this.view, startFormats, left, cs.y, null);
     const lineItems = new Map<number, Item>();
     if (remaining.length > 0 || lines.length > 0) {
       const oldStop =
@@ -2574,21 +4006,34 @@ export class Writer {
           }
         }
       });
-      if (ctx.flattened === true) {
+      if (ctx.flattened === true || ctx.unpaired === true) {
         this.refused.add(cs);
       }
-      const items = this.$writeSeq(
-        cs.y,
-        left,
-        startFormats,
-        oldStop,
-        atoms,
-        ctx.cursorAt,
-        oldOrigins,
-      );
+      this.frontier = frontier;
+      let items: Map<number, Item>;
+      try {
+        items = this.$writeSeq(
+          cs.y,
+          left,
+          startFormats,
+          oldStop,
+          atoms,
+          ctx.cursorAt,
+          oldOrigins,
+        );
+      } finally {
+        this.frontier = null;
+      }
       if (openTail) {
+        this.frontier = frontier;
         const c = this.cursor(cs.y, left, startFormats);
+        this.frontier = null;
         c.advance(atoms.length);
+        // The old content's elements no editor shows after its last unit go
+        // (as a rewrite of the line deleted them): left there, they would
+        // follow the end item, as a line of their own the editor does not
+        // have.
+        c.deleteLeftOutBefore(oldStop);
         const lastD = desired[lines[lines.length - 1]];
         items.set(
           atoms.length,
@@ -2613,6 +4058,13 @@ export class Writer {
     for (const di of newSeg) {
       const d = desired[di];
       let end: Item;
+      if (
+        d.kind === 'node' &&
+        skipsProtected(this.state.yByKey.get(d.node!.getKey()))
+      ) {
+        // Left where it is stored (see skipsProtected): no copy here.
+        continue;
+      }
       if (d.kind === 'node') {
         const cursor = this.cursor(cs.y, after, EMPTY_FORMATS);
         const y = new YNode(BLOCK_PREFIX + d.node!.getType());
@@ -2657,6 +4109,8 @@ export class Writer {
       }
       after = end;
     }
+    // The binding's view, once for the folds below: they write nothing.
+    const view = this.view;
     // Formats in effect at each unit start (a format can span a marker).
     // New halves of the held line inherit the shown lane, not evidence that
     // they already rendered a held opener in an earlier half.
@@ -2672,33 +4126,50 @@ export class Writer {
       const shown = new Map(startFormats);
       let pendingStart: Formats = new Map(current);
       let pendingShown: Formats = new Map(shown);
+      // Where the pending starts were folded up to (see Seen.noteFolded).
+      let pendingAt: Item | null = frontier ?? left;
       let k = 0;
+      // Stored (a held insertion counts, a kept deletion does not) and
+      // shown (the reverse): the halves of the held line show the shown
+      // lane, what they hand on is stored (see isStoredIn).
+      const stored = new Folder(
+        current,
+        view,
+        'stored',
+        hidden,
+        null,
+        frontier,
+      );
+      const showing = new Folder(shown, view, 'shown', hidden, null, frontier);
       for (
         let it = startItem;
         it !== null && k < segUnits.length;
         it = it.right
       ) {
-        if (isGone(it)) {
-          continue;
-        }
-        if (it.content instanceof ContentFormat) {
-          applyFormat(current, it.content);
-          if (hidden === null || !hidden.hides(it)) {
-            applyFormat(shown, it.content);
-          }
+        stored.step(it);
+        showing.step(it);
+        if (isGoneIn(view, it) || it.content instanceof ContentFormat) {
           continue;
         }
         const u = byEnd.get(it);
         if (u !== undefined) {
           u.start = pendingStart.size > 0 ? pendingStart : null;
+          stored.note(u.start, pendingAt);
           if (heldSegment && !sameFormatMaps(pendingStart, pendingShown)) {
+            const shownStart = pendingShown.size > 0 ? pendingShown : null;
+            showing.note(shownStart, pendingAt);
             hidden!.starts.set(u, {
-              shown: pendingShown.size > 0 ? pendingShown : null,
+              shown: shownStart,
               stored: u.start,
             });
+            u.start = shownStart;
+          } else if (hidden !== null && hidden.starts.has(u)) {
+            // A half the hold already shows: its starts agree now.
+            hidden.starts.set(u, {shown: u.start, stored: u.start});
           }
           pendingStart = new Map(current);
           pendingShown = new Map(shown);
+          pendingAt = it;
           k++;
         }
       }
@@ -2713,10 +4184,16 @@ export class Writer {
     const formats = new Map(storedStartFormats);
     let it: Item | null = startItem;
     if (after !== left) {
+      const folder = new Folder(
+        formats,
+        view,
+        'stored',
+        this.state.hidden,
+        null,
+        frontier,
+      );
       for (; it !== null; it = it.right) {
-        if (!isGone(it) && it.content instanceof ContentFormat) {
-          applyFormat(formats, it.content);
-        }
+        folder.step(it);
         if (it === after) {
           it = it.right;
           break;
@@ -2724,14 +4201,14 @@ export class Writer {
       }
     }
     for (; it !== null; it = it.right) {
-      if (isShownEnd(it, this.state.hidden)) {
+      if (isShownEndIn(view, it, this.state.hidden)) {
         const next = this.state.unitByEnd.get(it);
         if (
           next !== undefined &&
           !used.has(next) &&
-          !sameFormatMaps(next.start, formats)
+          !sameFormatMaps(this.storedStart(next), formats)
         ) {
-          next.start = formats.size > 0 ? formats : null;
+          this.setStoredStart(next, formats, after);
           this.$fixStartsAfter(next);
         }
         break;
@@ -2740,12 +4217,50 @@ export class Writer {
     return after;
   }
 
+  /**
+   * Where the start formats the running write seeds its folds and cursors
+   * with were folded up to, when that is past their `left` (see
+   * Seen.frontierOf); null otherwise. Set around the calls that use it.
+   */
+  private frontier: Item | null = null;
+
   /** A write cursor after `left` that skips content the editor hides. */
   private cursor(y: YNode, left: Item | null, formats: Formats): Cursor {
-    const c = new Cursor(this.tr, y, left, new Map(formats));
+    const c = new Cursor(
+      this.tr,
+      y,
+      left,
+      new Map(formats),
+      this.frontier,
+      this.view,
+    );
     c.hidden = this.state.hidden;
+    c.leftOut = this.leftOut;
     return c;
   }
+
+  /**
+   * Whether live item `it` is a stored inline element the editor does not
+   * show (see $isLeftOutInline): one this write did not make. Invariant: the
+   * writer counts exactly what the reader counts: it does not count such an
+   * element, and deletes one only where a delete meets it before its last
+   * unit (see Cursor#delete) or past the end of content it ends (see
+   * Cursor#deleteLeftOutBefore). Why: text
+   * written beside such an element was placed by positions that counted it
+   * while the editor's did not. The self-check reads with it too (see
+   * $checkWrite).
+   */
+  readonly leftOut = (it: Item): boolean =>
+    $isLeftOutInline(
+      this.view,
+      it,
+      this.state.keyByY,
+      this.prevState._nodeMap,
+      this.made,
+    );
+
+  /** Whether this write inserted `it` (never left out, see leftOut). */
+  private readonly made = (it: Item): boolean => this.tr.insertSet.hasId(it.id);
 
   /** Formats in effect right after `item` (an end item, or null). */
   private formatsAfter(item: Item | null): Formats {
@@ -2753,14 +4268,28 @@ export class Writer {
       return EMPTY_FORMATS;
     }
     const unit = this.state.unitByEnd.get(item);
-    const start = prevLiveEnd(item, this.state.hidden);
+    const start = prevShownEnd(this.view, item, this.state.hidden);
     const atoms = new Atoms();
+    // The stored formats after it (see readAtoms), from the unit's stored
+    // start (see storedStart).
+    const stored = unit === undefined ? null : this.storedStart(unit);
     return readAtoms(
+      this.view,
       start === null ? (item.parent as YNode)._start : start.right,
       item.right,
       unit !== undefined && unit.start !== null ? unit.start : EMPTY_FORMATS,
       atoms,
       this.state.hidden,
+      frontierOf(this.view, stored, start, item.parent, null) ??
+        frontierOf(
+          this.view,
+          unit !== undefined ? unit.start : null,
+          start,
+          item.parent,
+          null,
+        ),
+      null,
+      stored || EMPTY_FORMATS,
     );
   }
 
@@ -2783,7 +4312,11 @@ export class Writer {
    */
   private $writeFollowUp(cs: CS, container: ElementNode): void {
     this.droppedOuterId = false;
-    const desired = this.$desiredUnits(container);
+    const desired = this.$inStoredOrder(
+      container,
+      this.$desiredUnits(container),
+      cs.units,
+    );
     if (this.droppedOuterId) {
       this.refused.add(cs);
     }
@@ -2824,7 +4357,7 @@ export class Writer {
         }
         continue;
       }
-      if (isGone(unit.end)) {
+      if (isGoneIn(this.view, unit.end)) {
         continue;
       }
       if (this.$changed(d)) {
@@ -2906,7 +4439,7 @@ export class Writer {
   /** Whether every inline node of a run left the document. */
   private $runRemoved(u: Unit): boolean {
     const prevMap = this.prevState._nodeMap;
-    for (let k = u.first; k !== null; ) {
+    for (let k = u.first; k !== null;) {
       if (!this.$removedFromDocument(k)) {
         return false;
       }
@@ -2933,7 +4466,7 @@ export class Writer {
         o.kind === 'node' &&
         o.end !== null &&
         nameOf(o.end).startsWith(BLOCK_PREFIX) &&
-        storedType(typeOf(o.end)) === d.node!.getType()
+        storedType(this.view, typeOf(o.end)) === d.node!.getType()
       );
     }
     // A run: the same inline children as before, unchanged.
@@ -2952,28 +4485,193 @@ export class Writer {
     return k === null;
   }
 
+  /**
+   * The line composed in, left out of the write because a transform re-typed
+   * its text (see skippedLine): of what the update changed there, only what
+   * it changed on the nodes it kept (and the parts split off one) is written,
+   * as formats of their characters: a NodeState value or a format the user or
+   * the app set on an existing token in the update that ends the composition.
+   * The characters in nodes the update made (the transform's tokens) keep
+   * what is stored, as do the line's marker and its text, which the update
+   * did not change. Nothing is written where the line's content does not
+   * match what is stored (its characters, inline nodes and line breaks, in
+   * order).
+   */
+  private $writeSkippedLine(key: NodeKey): void {
+    const unit = this.state.unitByKey.get(key);
+    const node = $getNodeByKey(key);
+    if (
+      unit === undefined ||
+      unit.end === null ||
+      isGoneIn(this.view, unit.end) ||
+      !$isElementNode(node) ||
+      !node.isAttached() ||
+      this.roles.$role(node) !== 'line'
+    ) {
+      return;
+    }
+    const atoms = new Atoms();
+    $pushInline(atoms, $lineChildren(this.$lineDesired(node)), this.$ctx(true));
+    const left = prevShownEnd(this.view, unit.end, this.state.hidden);
+    const startFormats = unit.start || EMPTY_FORMATS;
+    const frontier = frontierOf(this.view, unit.start, left, unit.cs.y, null);
+    const old = new Atoms();
+    const ids: string[] = [];
+    old.ids = ids;
+    readAtoms(
+      this.view,
+      left === null ? unit.cs.y._start : left.right,
+      unit.end,
+      startFormats,
+      old,
+      this.state.hidden,
+      frontier,
+      // Without what readers leave out, as the desired atoms and the
+      // format pass (see leftOut).
+      null,
+      startFormats,
+      this.leftOut,
+    );
+    if (old.text !== atoms.text) {
+      return;
+    }
+    // The line's characters, by their stored ids: once the hold ends, the
+    // line is read as stored and its transforms run again (see heldIds).
+    for (const id of ids) {
+      if (id !== undefined) {
+        this.heldIds.add(id);
+      }
+    }
+    // The nodes holding the line's atoms that the update kept (or split off
+    // one it kept), with their type: what changed on them is the update's
+    // own. The transform's tokens are nodes it made.
+    const prevMap = this.prevState._nodeMap;
+    const splits = this.plan.splits;
+    const kept = (k: NodeKey): boolean => {
+      const now = $getNodeByKey(k);
+      const from =
+        prevMap.get(k) ??
+        (splits === undefined || splits === null
+          ? undefined
+          : (() => {
+              const split = splits.get(k);
+              return split === undefined ? undefined : prevMap.get(split[0]);
+            })());
+      return (
+        now !== null && from !== undefined && from.getType() === now.getType()
+      );
+    };
+    const ranges: [number, number, boolean][] = [];
+    for (const [a, b, k] of atoms.textNodes) {
+      ranges.push([a, b, kept(k)]);
+    }
+    for (const [at, k] of atoms.nodes) {
+      ranges.push([at, at + 1, kept(k)]);
+    }
+    ranges.sort((x, y) => x[0] - y[0]);
+    // How the class of the type of `attrs` stores a NodeState key: flat (at
+    // the top level of its JSON, stored as a field `p:<key>`, see
+    // $textAttrs; another field of the same name is an ordinary one), and
+    // with what StateConfig.
+    const nodes = this.state.editor._nodes;
+    const infoOf = (attrs: Attrs) => {
+      const type = attrs[TYPE_KEY];
+      return nodes.get(typeof type === 'string' ? type : 'text');
+    };
+    const layout: StateLayout = {
+      config: (attrs, k) => {
+        const info = infoOf(attrs);
+        return info === undefined
+          ? undefined
+          : info.sharedNodeState.sharedConfigMap.get(k);
+      },
+      flat: (attrs, k) => {
+        const info = infoOf(attrs);
+        return info !== undefined && info.sharedNodeState.flatKeys.has(k);
+      },
+    };
+    // The NodeState and formats of each character of the line in the editor
+    // before this update (the line held the same atoms then): on the nodes
+    // the transform made, a value that changed in this update is the
+    // update's own (a value the user or the app set, which a tokenizer
+    // carried onto its tokens), see keepMadeAsStored. In the atoms' terms
+    // (see $pushInline): a text node's text, a line break's newline, a
+    // wrapper's content, one atom for any other node (an inline decorator).
+    const before = this.state.editor.read(this.prevState, () => {
+      const prev = $getNodeByKey(key);
+      if (!$isElementNode(prev)) {
+        return null;
+      }
+      const runs: Run[] = [];
+      let text = '';
+      const visit = (children: readonly LexicalNode[]) => {
+        for (const n of children) {
+          if ($isTextNode(n)) {
+            const shown = toWellFormed(n.getTextContent());
+            if (shown.length > 0) {
+              runs.push({
+                attrs: carriedState($textAttrs(n, null), layout),
+                end: text.length + shown.length,
+                start: text.length,
+              });
+              text += shown;
+            }
+          } else if ($isLineBreakNode(n)) {
+            text += '\n';
+          } else if ($isWrapper(n)) {
+            visit((n as ElementNode).getChildren());
+          } else {
+            text += '\ufffc';
+          }
+        }
+      };
+      visit(prev.getChildren());
+      return {runs, text};
+    });
+    atoms.runs = keepMadeAsStored(
+      atoms.runs,
+      old.runs,
+      ranges,
+      atoms.length,
+      before !== null && before.text === atoms.text ? before.runs : null,
+      layout,
+    );
+    this.frontier = frontier;
+    try {
+      this.$formatPass(unit.cs.y, left, startFormats, atoms);
+    } finally {
+      this.frontier = null;
+    }
+  }
+
   /** Rewrite one line (its content and marker) on its own. */
   $writeLineAlone(u: Unit, d: Desired): void {
-    if (this.$writeTextEdit(u, d)) {
+    // A rewrite after a failed write diffs the line against the document:
+    // the edits Lexical recorded may be stored already (the failed write
+    // stored part of its change), and writing them again would repeat them.
+    if (!this.rewriteAll && this.$writeTextEdit(u, d)) {
       return;
     }
     const old = u.cs.units;
     let left: Item | null;
     let stop: Item | null;
+    let frontier: Item | null;
     if (u.end !== null) {
-      left = prevLiveEnd(u.end, this.state.hidden);
+      left = prevShownEnd(this.view, u.end, this.state.hidden);
       stop = u.end.right;
+      frontier = frontierOf(this.view, u.start, left, u.cs.y, null);
     } else {
       const idx = old.indexOf(u);
-      left = unitLeft(old, idx, this.state.hidden);
+      left = unitLeft(this.view, old, idx, this.state.hidden);
       stop = unitStop(old, idx);
+      frontier = frontierOf(this.view, u.start, left, u.cs.y, null);
     }
     const atoms = new Atoms();
     const oldOrigins = this.oldOrigins([u]);
     this.setOriginOrder(oldOrigins);
     const ctx = this.$ctx(true);
     $pushInline(atoms, $lineChildren(d), ctx);
-    if (ctx.flattened === true) {
+    if (ctx.flattened === true || ctx.unpaired === true) {
       this.refused.add(u.cs);
     }
     const at = atoms.length;
@@ -2982,30 +4680,43 @@ export class Writer {
       // Text without a marker (left by a concurrent edit): diff the content
       // alone (a trailing marker would defeat the common suffix), then end
       // it with a marker.
-      this.$writeSeq(
-        u.cs.y,
-        left,
-        u.start || EMPTY_FORMATS,
-        stop,
-        atoms,
-        ctx.cursorAt,
-        oldOrigins,
-      );
-      const c = this.cursor(u.cs.y, left, u.start || EMPTY_FORMATS);
-      c.advance(at);
-      end = c.insertPlain(new ContentType(new YNode(MARKER)));
+      this.frontier = frontier;
+      try {
+        this.$writeSeq(
+          u.cs.y,
+          left,
+          u.start || EMPTY_FORMATS,
+          stop,
+          atoms,
+          ctx.cursorAt,
+          oldOrigins,
+        );
+        const c = this.cursor(u.cs.y, left, u.start || EMPTY_FORMATS);
+        c.advance(at);
+        // As for a sequence's open tail: the elements no editor shows after
+        // the content's last unit go, or they would follow the marker.
+        c.deleteLeftOutBefore(stop);
+        end = c.insertPlain(new ContentType(new YNode(MARKER)));
+      } finally {
+        this.frontier = null;
+      }
     } else {
       atoms.pushSpecial({kind: 'marker', ref: d}, null);
-      const items = this.$writeSeq(
-        u.cs.y,
-        left,
-        u.start || EMPTY_FORMATS,
-        stop,
-        atoms,
-        ctx.cursorAt,
-        oldOrigins,
-      );
-      end = items.get(at)!;
+      this.frontier = frontier;
+      try {
+        const items = this.$writeSeq(
+          u.cs.y,
+          left,
+          u.start || EMPTY_FORMATS,
+          stop,
+          atoms,
+          ctx.cursorAt,
+          oldOrigins,
+        );
+        end = items.get(at)!;
+      } finally {
+        this.frontier = null;
+      }
     }
     if (end !== u.end) {
       this.noteEnd(u);
@@ -3026,14 +4737,17 @@ export class Writer {
    * not change. Its edits, as Lexical recorded them (see exactEdits), or a
    * diff of its old and new text where the record does not explain them,
    * are written at its offset, so the cost is in the line's items and the
-   * changed text, not in the line's length.
+   * changed text, not in the line's length. Not for text holding a
+   * surrogate half without its pair, which the line's write stores as U+FFFD
+   * and reads again (see DesiredContext.unpaired).
    */
   private $writeTextEdit(u: Unit, d: Desired): boolean {
     if (
       u.kind !== 'line' ||
       u.end === null ||
-      isGone(u.end) ||
-      d.part !== undefined
+      isGoneIn(this.view, u.end) ||
+      d.part !== undefined ||
+      d.content !== undefined
     ) {
       return false;
     }
@@ -3043,8 +4757,9 @@ export class Writer {
     if (before === undefined || !$isElementNode(before)) {
       return false;
     }
-    let changed: TextNode | null = null;
-    let changedBefore: TextNode | null = null;
+    // The changed text nodes, each with its old version and the atom its
+    // old text starts at.
+    const changes: [TextNode, TextNode, number][] = [];
     let offset = 0;
     let a: NodeKey | null = before.__first;
     let b: LexicalNode | null = line.getFirstChild();
@@ -3059,7 +4774,6 @@ export class Writer {
       }
       if (prev !== now) {
         if (
-          changed !== null ||
           !$isTextNode(prev) ||
           !$isTextNode(now) ||
           prev.__type !== now.__type ||
@@ -3072,93 +4786,69 @@ export class Writer {
         ) {
           return false;
         }
-        changed = now;
-        changedBefore = prev;
+        changes.push([now, prev, offset]);
+        offset += prev.__text.length;
       } else {
         // An element child (a link) is the same object when only its
         // children changed: its subtree must be unchanged too.
         if ($isElementNode(now) && !sameSubtree(now, prevMap)) {
           return false;
         }
-        if (changed === null) {
-          offset += $atomSize(now);
-        }
+        offset += $atomSize(now);
       }
       a = prev.__next;
       b = b.getNextSibling();
     }
+    // Several changed nodes only where text edits are not recorded (the
+    // record's own path writes those as it did, through the line).
     if (
-      changed === null ||
-      changedBefore === null ||
-      $runsWithNeighbour(changed)
+      changes.length === 0 ||
+      (changes.length > 1 && this.state.editor._recordTextEdits) ||
+      changes.some(
+        ([changed]) =>
+          $runsWithNeighbour(changed) || hasLoneSurrogate(changed.__text),
+      )
     ) {
       return false;
     }
-    const oldText = changedBefore.__text;
-    const newText = changed.__text;
-    // The node's segment key as stored: one read without a key (a code
-    // highlight a client stored without one) keeps none, or the text
-    // inserted here would be stored, and read, as a node of its own.
-    const segment = isMergeableText(changed)
-      ? null
-      : (this.state.segments.get(changed.getKey()) ?? null);
-    // The edits Lexical recorded, exactly where they were made (see
-    // TextReplay), and as made: a replacement is not widened to whole
-    // words (see snapToWords), which a diff's guess at shared letters
-    // needs, and a record does not. A diff where the record does not
-    // explain the line; the line written whole where the node holds
-    // characters of another.
-    const edits = this.exactEdits(changed, oldText.length);
-    if (edits === false) {
-      return false;
-    }
-    if (edits !== null) {
+    // Every node's edits first (nothing is written where one cannot be),
+    // then written in one pass from the first node to the last, with one
+    // cursor (each node starts at its old offset moved by the edits written
+    // before it).
+    const writes: [TextNode, TextNode, number, [number, number, string][]][] =
+      [];
+    for (const [changed, changedBefore, at] of changes) {
+      const edits = this.$textEdits(changed, changedBefore);
+      if (edits === false) {
+        return false;
+      }
       if (edits.length > 0) {
-        this.$writeEdits(
-          u,
-          offset,
-          edits,
-          oldText,
-          newText,
-          $textAttrs(changed, segment),
-        );
+        writes.push([changed, changedBefore, at, edits]);
       }
-    } else {
-      const selection = $getSelection();
-      let cursor = -1;
-      if ($isRangeSelection(selection) && selection.isCollapsed()) {
-        if (selection.anchor.key === changed.getKey()) {
-          cursor = selection.anchor.offset;
-        } else {
-          // A caret right before or after the changed node (in a link
-          // ending there) anchors the diff at that edge.
-          const at = selection.anchor.getNode();
-          if (at.isBefore(changed)) {
-            cursor = 0;
-          } else if (changed.isBefore(at)) {
-            cursor = newText.length;
-          }
-        }
-      }
-      const diff = diffStrings(oldText, newText, cursor);
-      const {prefix, suffix} = snapToWords(
-        oldText,
-        newText,
-        diff.prefix,
-        diff.suffix,
-        this.state.editor._compositionKey !== null,
-      );
-      const del = oldText.length - prefix - suffix;
-      const to = newText.length - suffix;
-      if (del > 0 || to > prefix) {
-        this.$writeEdits(
-          u,
-          offset,
-          [[prefix, del, newText.slice(prefix, to)]],
-          oldText,
-          newText,
-          $textAttrs(changed, segment),
-        );
+    }
+    if (writes.length > 0) {
+      const left = prevShownEnd(this.view, u.end!, this.state.hidden);
+      this.frontier = frontierOf(this.view, u.start, left, u.cs.y, null);
+      const c = this.cursor(u.cs.y, left, u.start || EMPTY_FORMATS);
+      this.frontier = null;
+      // Where the cursor stands, in atoms of the line as written so far,
+      // and how far the edits written so far moved what comes after them.
+      let pos = 0;
+      let moved = 0;
+      for (const [changed, changedBefore, at, edits] of writes) {
+        // The node's segment key as stored: one read without a key (a code
+        // highlight a client stored without one) keeps none, or the text
+        // inserted here would be stored, and read, as a node of its own.
+        const segment = isMergeableText(changed)
+          ? null
+          : (this.state.segments.get(changed.getKey()) ?? null);
+        const start = at + moved;
+        c.advance(start - pos);
+        const old = changedBefore.__text;
+        const now = changed.__text;
+        const attrs = $textAttrs(changed, segment);
+        pos = start + this.$writeEdits(c, edits, old, now, attrs);
+        moved += now.length - old.length;
       }
     }
     this.$writeMarker(u.end, d);
@@ -3168,31 +4858,81 @@ export class Writer {
   }
 
   /**
+   * The edits that make text node `changed` of its old version
+   * `changedBefore`: as Lexical recorded them, exactly where they were made
+   * (see TextReplay), and as made: a replacement is not widened to whole
+   * words (see snapToWords), which a diff's guess at shared letters needs,
+   * and a record does not. Else a diff (see setTextStretches): its common
+   * start and end, anchored at the caret, and every run of unchanged words
+   * between its changes. False where the node holds characters of another
+   * (the line is written whole).
+   */
+  private $textEdits(
+    changed: TextNode,
+    changedBefore: TextNode,
+  ): [number, number, string][] | false {
+    const oldText = changedBefore.__text;
+    const newText = changed.__text;
+    const edits = this.exactEdits(changed, oldText.length);
+    if (edits !== null) {
+      return edits;
+    }
+    const selection = $getSelection();
+    let cursor = -1;
+    if ($isRangeSelection(selection) && selection.isCollapsed()) {
+      if (selection.anchor.key === changed.getKey()) {
+        cursor = selection.anchor.offset;
+      } else {
+        // A caret right before or after the changed node (in a link
+        // ending there) anchors the diff at that edge.
+        const at = selection.anchor.getNode();
+        if (at.isBefore(changed)) {
+          cursor = 0;
+        } else if (changed.isBefore(at)) {
+          cursor = newText.length;
+        }
+      }
+    }
+    // What it keeps of the old text, and the edits between.
+    const kept = setTextStretches(
+      oldText,
+      newText,
+      cursor,
+      this.state.editor._compositionKey !== null,
+    );
+    const diff: [number, number, string][] = [];
+    let lastA = 0;
+    let lastB = 0;
+    for (const [x0, x1, dx] of kept) {
+      if (x0 + dx > lastA || x0 > lastB) {
+        diff.push([lastA, x0 + dx - lastA, newText.slice(lastB, x0)]);
+      }
+      lastA = x1 + dx;
+      lastB = x1;
+    }
+    return diff;
+  }
+
+  /**
    * Write a text node's edits (see exactEdits), which make its text `now`
-   * of its old text `old`, in line `u`, where the node starts at atom
-   * `offset`, with the node's attributes `attrs`.
+   * of its old text `old`, with the cursor at the node's start and the
+   * node's attributes `attrs`. Returns how far past the node's start the
+   * cursor ends, in atoms of its new text.
    */
   private $writeEdits(
-    u: Unit,
-    offset: number,
+    c: Cursor,
     edits: [number, number, string][],
     old: string,
     now: string,
     attrs: Attrs,
-  ): void {
-    const c = this.cursor(
-      u.cs.y,
-      prevLiveEnd(u.end!, this.state.hidden),
-      u.start || EMPTY_FORMATS,
-    );
-    c.advance(offset);
+  ): number {
     const hunks: Hunk[] = [];
     let shift = 0;
     for (const [at, del, ins] of edits) {
       hunks.push([at, del, at + shift, at + shift + ins.length]);
       shift += ins.length - del;
     }
-    this.$writeHunks(c, old, now, hunks, (cursor, from, to) => {
+    return this.$writeHunks(c, old, now, hunks, (cursor, from, to) => {
       cursor.insert(
         new ContentString(now.slice(from, to)),
         this.inheritUnknown(cursor, attrs),
@@ -3212,7 +4952,8 @@ export class Writer {
    * U+FFFD under their ids (and a lone half reads as U+FFFD), so the
    * author's editor showed `😀` while every reader showed `��` (a splice of
    * one half; a pair kept by two islands, stepped over one atom at a
-   * time).
+   * time). Returns where the cursor ends: the desired atom after the last
+   * hunk.
    */
   private $writeHunks(
     c: Cursor,
@@ -3220,8 +4961,10 @@ export class Writer {
     now: string,
     hunks: readonly Hunk[],
     insert: (cursor: Cursor, from: number, to: number) => void,
-  ): void {
+    oldStop?: Item | null,
+  ): number {
     let pos = 0;
+    let end = 0;
     for (const [at, del, from, to] of codePointHunks(hunks, old, now)) {
       if (__DEV__) {
         invariant(
@@ -3235,16 +4978,328 @@ export class Writer {
       c.advance(at - pos);
       if (del > 0) {
         c.delete(del);
+        if (oldStop !== undefined && at + del === old.length) {
+          // A delete that reaches the end of the old content (a line
+          // without a marker, before a block node) takes the elements no
+          // editor shows after its last unit, up to that end, along: no end
+          // item follows for it to meet (see Cursor#delete).
+          c.deleteLeftOutBefore(oldStop);
+        }
       }
       if (to > from) {
         insert(c, from, to);
       }
       pos = at + del;
+      end = to;
     }
+    return end;
   }
 
   // -------------------------------------------------------------------------
   // Sequences
+
+  /**
+   * Which old line markers a desired line may keep, where a sequence holds
+   * more than one marker on either side (one line written on its own keeps
+   * its marker): null where there is no choice. Invariant: an old marker is
+   * kept only by the line that continues the line it ended (see D118), the
+   * first of:
+   * - the line whose last atom is the old line's last atom (a character, or
+   *   an inline node kept), by Lexical's record of text edits (`record`, see
+   *   $exactAtoms): the tail of a split (Enter in the middle of a line: the
+   *   new line keeps the marker after the tail and the old line, holding the
+   *   head, gets a new one, so no character moves), or the line a join or a
+   *   range delete across lines ends with the joined text (it keeps the
+   *   marker after that text, and its own goes);
+   * - where the old line stays: the one new line after it ending with what
+   *   it lost from its end (a split the record does not explain: app code
+   *   that sets the head's text and adds a line holding the tail); else, where
+   *   a new line follows it, any line by position, as before (lines pasted at
+   *   its end, Enter or a paste over a selection reaching its end); else that
+   *   line itself;
+   * - where it is gone: the lines holding a node it held before this update
+   *   (a line Lexical replaced, `$setBlocksType`, or one joined into another),
+   *   else the one line ending with all of its text (with several, any line
+   *   by position);
+   * - else, where no line continues it, any line, by position as before.
+   * Why: a marker matched any marker, so where a collaborator replaced a
+   * line and added another after it, the common suffix gave the old marker
+   * to the new line; every reader keys a line by its marker, so the old
+   * line's node, and a composition in it, moved to the new line (and the
+   * composer's highlighter re-tokenized it, or its typing landed there).
+   */
+  private $markerContinues(
+    old: Atoms,
+    atoms: Atoms,
+    record: {of: Int32Array; kept: Int32Array} | null,
+  ): {
+    match: (i: number, j: number) => boolean;
+    anchored: Set<number>;
+  } | null {
+    const oldAt: number[] = [];
+    const newAt: number[] = [];
+    old.specials.forEach((sp, i) => {
+      if (sp.kind === 'marker') {
+        oldAt.push(i);
+      }
+    });
+    atoms.specials.forEach((sp, j) => {
+      if (sp.kind === 'marker') {
+        newAt.push(j);
+      }
+    });
+    if (oldAt.length <= 1 && newAt.length <= 1) {
+      return null;
+    }
+    oldAt.sort((x, y) => x - y);
+    newAt.sort((x, y) => x - y);
+    const prevMap = this.prevState._nodeMap;
+    // The text of the line ending at the `k`th marker (from the one before),
+    // and the atom before that marker where it is in that line (else -1).
+    const textOf = (a: Atoms, at: number[], k: number) =>
+      a.text.slice(k === 0 ? 0 : at[k - 1] + 1, at[k]);
+    const lastOf = (at: number[], k: number) =>
+      at[k] - 1 >= (k === 0 ? 0 : at[k - 1] + 1) ? at[k] - 1 : -1;
+    const newLines = newAt.map((j, k) => {
+      const d = (atoms.specials.get(j) as {ref: unknown}).ref as Desired;
+      const to = d.key === null ? null : lineOfUnit(d.key);
+      return {
+        isNew: to !== null && !prevMap.has(to),
+        j,
+        now: textOf(atoms, newAt, k),
+        to,
+      };
+    });
+    // The desired lines (or parts of one, see $pushLine) of each line key.
+    const lines = new Map<NodeKey, number[]>();
+    // The last desired line new in this update (-1: none).
+    let lastNew = -1;
+    newLines.forEach((n, k) => {
+      if (n.isNew) {
+        lastNew = k;
+      }
+    });
+    // Which desired lines hold each node.
+    const holders = new Map<NodeKey, number[]>();
+    const add = <K>(m: Map<K, number[]>, k: K, v: number) => {
+      const l = m.get(k);
+      if (l === undefined) {
+        m.set(k, [v]);
+      } else if (l[l.length - 1] !== v) {
+        l.push(v);
+      }
+    };
+    newLines.forEach((n, k) => {
+      if (n.to !== null) {
+        add(lines, n.to, k);
+      }
+    });
+    // The desired line whose last character Lexical's record says is old
+    // atom `i`.
+    const recorded = new Map<number, number>();
+    if (record !== null) {
+      newAt.forEach((_, k) => {
+        const nj = lastOf(newAt, k);
+        if (nj >= 0 && record.of[nj] >= 0) {
+          recorded.set(record.of[nj], k);
+        }
+      });
+    }
+    // Built when a line that is gone is looked for (see below).
+    let indexed = false;
+    const $indexHolders = () => {
+      indexed = true;
+      newLines.forEach((n, k) => {
+        const d = (atoms.specials.get(n.j) as {ref: unknown}).ref as Desired;
+        const stack: (LexicalNode | null | undefined)[] = [...$lineChildren(d)];
+        while (stack.length > 0) {
+          const node = stack.pop();
+          if (!$isLexicalNode(node)) {
+            continue;
+          }
+          add(holders, node.getKey(), k);
+          if ($isElementNode(node)) {
+            pushAll(stack, node.getChildren());
+          }
+        }
+      });
+    };
+    const $heldBefore = (line: NodeKey): NodeKey[] => {
+      const out: NodeKey[] = [];
+      const stack = [line];
+      while (stack.length > 0) {
+        const n = prevMap.get(stack.pop()!);
+        if (n !== undefined && $isElementNode(n)) {
+          let c = n.__first;
+          while (c !== null) {
+            out.push(c);
+            stack.push(c);
+            const next = prevMap.get(c);
+            c = next === undefined ? null : next.__next;
+          }
+        }
+      }
+      return out;
+    };
+    // The desired lines ending with `text` (all of it): their texts reversed
+    // and sorted, so the lines ending with a text are those whose reversed
+    // text starts with it reversed, a range found by binary search (the cost
+    // does not grow with how many lines share an ending).
+    let reversed: [string, number][] | null = null;
+    const reverse = (x: string) => {
+      let out = '';
+      for (let i = x.length - 1; i >= 0; i--) {
+        out += x[i];
+      }
+      return out;
+    };
+    const endingWith = (text: string, limit = Infinity): number[] => {
+      if (reversed === null) {
+        reversed = newLines.map((n, k): [string, number] => [
+          reverse(n.now),
+          k,
+        ]);
+        reversed.sort((x, y) =>
+          x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1],
+        );
+      }
+      const r = reverse(text);
+      let lo = 0;
+      let hi = reversed.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (reversed[mid][0] < r) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      const out: number[] = [];
+      for (
+        let i = lo;
+        i < reversed.length &&
+        out.length < limit &&
+        reversed[i][0].startsWith(r);
+        i++
+      ) {
+        out.push(reversed[i][1]);
+      }
+      return out.sort((x, y) => x - y);
+    };
+    const ANY = null;
+    // Lines without a key: kept as before by a marker no line claims.
+    // The desired lines with the strongest claim on each old marker (ANY:
+    // every line, where the marker's line is not known), see the rules
+    // above. A line that stays keeps its marker unless the record gives its
+    // last character to another line (the tail of a split).
+    const best = new Map<number, Set<number> | null>();
+    // Old markers the record gives a line (see withMarkerIslands).
+    const anchored = new Set<number>();
+    oldAt.forEach((i, ki) => {
+      const owner = this.ownerBefore(
+        (old.specials.get(i) as {ref: unknown}).ref as Item,
+      );
+      if (owner === null) {
+        best.set(i, ANY);
+        return;
+      }
+      const oi = lastOf(oldAt, ki);
+      // A character, or an inline node kept (an equation the line ends
+      // with), see $exactAtoms.
+      const lastSpecial = oi < 0 ? undefined : old.specials.get(oi);
+      const lastKind =
+        oi < 0
+          ? null
+          : lastSpecial === undefined
+            ? undefined
+            : lastSpecial.kind;
+      const byRecord =
+        oi >= 0 && (lastKind === undefined || lastKind === 'oldNode')
+          ? recorded.get(oi)
+          : undefined;
+      const from = lineOfUnit(owner);
+      let set = new Set<number>();
+      if (byRecord !== undefined) {
+        set.add(byRecord);
+        anchored.add(i);
+      } else if (lines.has(from)) {
+        // The line stays: it keeps its marker, unless a new line ends with
+        // what it lost from its end (a split the record does not explain,
+        // app code that sets the head's text and adds a line holding the
+        // tail), which keeps the marker after that text.
+        const own = lines.get(from)!;
+        const was = textOf(old, oldAt, ki);
+        const head = newLines[own[0]].now;
+        let n = 0;
+        while (n < was.length && n < head.length && was[n] === head[n]) {
+          n++;
+        }
+        const tail = was.slice(n);
+        const tails =
+          tail.length > 0 && head.length < was.length
+            ? endingWith(tail).filter(
+                // A split's tail comes after its head.
+                k => newLines[k].isNew && k > own[own.length - 1],
+              )
+            : [];
+        set = new Set(tails.length === 1 ? tails : own);
+        if (tails.length !== 1 && lastNew > own[own.length - 1]) {
+          // With a new line after it and no line holding its old end (lines
+          // pasted at its end, Enter or a paste over a selection that reaches
+          // its end, app code that adds a line after it): by position, as
+          // before (the last new line keeps the marker, which the common
+          // suffix gives it). Kept by that line alone, the marker could not
+          // stay (only the common prefix or suffix keeps such a marker), so
+          // it was deleted: a composition there lost its line, and a
+          // collaborator's concurrent change of the line, or a Delete at its
+          // end, was dropped.
+          set = new Set();
+        }
+      } else {
+        if (!indexed) {
+          $indexHolders();
+        }
+        for (const key of $heldBefore(from)) {
+          for (const k of holders.get(key) ?? []) {
+            set.add(k);
+          }
+        }
+        if (set.size === 0) {
+          const was = textOf(old, oldAt, ki);
+          if (was.length > 0) {
+            // Only where one line does: several lines ending with it (lines
+            // remade as they were, many alike) are kept by position, as
+            // before, so a claim is never a set of many lines.
+            const ends = endingWith(was, 2);
+            set = new Set(ends.length === 1 ? ends : []);
+          }
+        }
+      }
+      // A marker no line continues (its line is gone, and no line holds
+      // what it held or ends with its text) is kept by position, as before,
+      // by any line. Why: deleted with its line, text a collaborator typed
+      // into that line at the same time lost the marker after it and joined
+      // the next line's text or showed as a line of its own; and a client
+      // composing in that line had its composition moved into the line the
+      // deletion joined it with (the line after it) instead of the line
+      // that took its marker.
+      best.set(i, set.size > 0 ? set : ANY);
+    });
+    // The desired marker positions each old marker may go to (none: any).
+    const at = new Map<number, Set<number>>();
+    best.forEach((set, i) => {
+      if (set !== ANY) {
+        at.set(i, new Set([...set].map(k => newLines[k].j)));
+      }
+    });
+    return {
+      anchored,
+      match: (i, j) => {
+        const set = at.get(i);
+        return set === undefined || set.has(j);
+      },
+    };
+  }
 
   /**
    * Make the items after `left` up to `oldStop` (exclusive) hold `atoms`:
@@ -3264,7 +5319,18 @@ export class Writer {
   ): Map<number, Item> {
     const startItem = left === null ? y._start : left.right;
     const old = new Atoms();
-    readAtoms(startItem, oldStop, startFormats, old, this.state.hidden);
+    readAtoms(
+      this.view,
+      startItem,
+      oldStop,
+      startFormats,
+      old,
+      this.state.hidden,
+      this.frontier,
+      null,
+      startFormats,
+      this.leftOut,
+    );
     const state = this.state;
     // Types of the new inline nodes (those without a shared node yet): a
     // replaced node of one of these types is kept by the new node of its own
@@ -3276,10 +5342,24 @@ export class Writer {
         newTypes.add(sp.node.getType());
       }
     });
+    // Lexical's record of which old atom each desired atom is (see
+    // $exactAtoms), where it explains the whole content.
+    const record =
+      oldOrigins !== null &&
+      (atoms.origins.length > 0 || atoms.nodes.length > 0) &&
+      oldOrigins[oldOrigins.length - 1][1] === old.length
+        ? this.$exactAtoms(oldOrigins, atoms, old)
+        : null;
+    const continues = this.$markerContinues(old, atoms, record);
     const matchSpecial = (i: number, j: number): boolean => {
       const a = old.specials.get(i)!;
       const b = atoms.specials.get(j)!;
-      if (a.kind === 'marker' || a.kind === 'runEnd') {
+      if (a.kind === 'marker') {
+        return (
+          b.kind === 'marker' && (continues === null || continues.match(i, j))
+        );
+      }
+      if (a.kind === 'runEnd') {
         return a.kind === b.kind;
       }
       if (a.kind === 'oldNode' && b.kind === 'inline') {
@@ -3289,7 +5369,7 @@ export class Writer {
         const oy = typeOf(a.item);
         const oldKey = state.keyByY.get(oy);
         if (oldKey === b.key) {
-          return storedType(oy) === b.node.getType();
+          return storedType(this.view, oy) === b.node.getType();
         }
         // A node Lexical replaced in place by a new one ($setBlocksType, a
         // split that recreates it): keep the shared node (and its content,
@@ -3301,15 +5381,17 @@ export class Writer {
         }
         const cs = state.containers.get(oy);
         if (
-          storedType(oy) !== b.node.getType() &&
-          newTypes.has(storedType(oy))
+          storedType(this.view, oy) !== b.node.getType() &&
+          newTypes.has(storedType(this.view, oy))
         ) {
           return false;
         }
         if ($isElementNode(b.node)) {
           return cs !== undefined && cs.kind === this.roles.$kind(b.node);
         }
-        return cs === undefined && storedType(oy) === b.node.getType();
+        return (
+          cs === undefined && storedType(this.view, oy) === b.node.getType()
+        );
       }
       return false;
     };
@@ -3327,7 +5409,7 @@ export class Writer {
     ) {
       const total = oldOrigins[oldOrigins.length - 1][1];
       if (total === old.length) {
-        exact = this.$exactAtoms(oldOrigins, atoms, old);
+        exact = record;
         const oldKey = keysAt(oldOrigins, old.length);
         const newKey = this.$sameTextLineage(old, atoms, oldOrigins)
           ? oldKey
@@ -3429,13 +5511,40 @@ export class Writer {
     // characters it says are kept between the edits (see islands).
     let kept: [number, number][] = [];
     const composing = this.state.editor._compositionKey !== null;
-    const anchors =
+    // Invariant: a shared node whose key is in the old atoms and the desired
+    // ones, in the same order among such nodes, is kept (its item stays),
+    // with or without a record of text edits. Why: without one (an app's
+    // edit inside a read, a recovered write, a follow-up) the range from the
+    // first change to the last was one rewrite, which deleted a shared node
+    // between two edits and made it again from what the editor shows:
+    // everything in it the editor does not show (a peer's concurrent edit,
+    // what a composition holds back) was lost.
+    const keyed = keyedIslands(
+      old,
+      atoms,
+      prefix,
+      suffix,
+      i => {
+        const a = old.specials.get(i);
+        return a !== undefined && a.kind === 'oldNode'
+          ? state.keyByY.get(typeOf(a.item))
+          : undefined;
+      },
+      matchSpecial,
+    );
+    const anchors = withKeyed(
       exact === null
         ? []
-        : islands(exact, old, atoms, prefix, suffix, matchSpecial);
+        : islands(exact, old, atoms, prefix, suffix, matchSpecial),
+      keyed,
+    );
     if (exact !== null && exactRange(exact, prefix, atoms.length - suffix)) {
       kept = anchors;
-    } else if (anchors.length > 0 && keeps !== null) {
+    } else if (anchors.length > 0) {
+      keeps ??= (i, j) =>
+        !old.specials.has(i) &&
+        !atoms.specials.has(j) &&
+        old.text.charCodeAt(i) === atoms.text.charCodeAt(j);
       // Where the record says which atoms some are and not others (a node
       // the record does not cover, text a node new in this update was made
       // with next to a removed node, see $exactAtoms), the atoms it says
@@ -3471,7 +5580,43 @@ export class Writer {
         }
       }
     }
+    // A marker the record gives the line that continues its line (see
+    // $markerContinues: the line ending with its line's last character),
+    // where that line is between the prefix and the suffix (a join or a split
+    // with a line added after it): kept as an island where it falls between
+    // the atoms kept there, in order. Only these: a client that joins the
+    // same lines concurrently keeps the same marker (the one after the joined
+    // text); a line's own marker, or one a replaced line's holder claims, may
+    // be deleted by a concurrent join on another client, which would leave
+    // the line without a boundary (a new marker is safe). Why:
+    // only the prefix and the suffix kept markers, so a marker whose line
+    // was not at either end was deleted and written again, and a
+    // collaborator's concurrent change of the line's attributes was lost.
+    if (continues !== null && continues.anchored.size > 0) {
+      kept = this.withMarkerIslands(
+        kept,
+        old,
+        atoms,
+        prefix,
+        suffix,
+        (i, j) => continues.anchored.has(i) && matchSpecial(i, j),
+      );
+    }
     const items = new Map<number, Item>();
+    for (const [ki, kj] of kept) {
+      const it = old.items.get(ki);
+      const a = old.specials.get(ki);
+      const b = atoms.specials.get(kj);
+      if (
+        it !== undefined &&
+        a !== undefined &&
+        a.kind === 'marker' &&
+        b !== undefined &&
+        b.kind === 'marker'
+      ) {
+        items.set(kj, it);
+      }
+    }
     for (let i = 0; i < prefix; i++) {
       const it = old.items.get(i);
       if (it !== undefined && atoms.specials.has(i)) {
@@ -3515,9 +5660,97 @@ export class Writer {
       atoms.text,
       hunks,
       (cursor, from, to) => this.$insertAtoms(cursor, atoms, from, to, items),
+      oldStop,
     );
     this.$formatPass(y, left, startFormats, atoms);
     return items;
+  }
+
+  /**
+   * `kept` (old and desired atoms kept between the prefix and the suffix,
+   * in order) with the markers `matchSpecial` keeps for a line there added
+   * where each falls between two kept atoms on both sides.
+   */
+  private withMarkerIslands(
+    kept: [number, number][],
+    old: Atoms,
+    atoms: Atoms,
+    prefix: number,
+    suffix: number,
+    matchSpecial: (i: number, j: number) => boolean,
+  ): [number, number][] {
+    const oldEnd = old.length - suffix;
+    const newEnd = atoms.length - suffix;
+    const newMarkers: number[] = [];
+    atoms.specials.forEach((sp, j) => {
+      if (sp.kind === 'marker' && j >= prefix && j < newEnd) {
+        newMarkers.push(j);
+      }
+    });
+    if (newMarkers.length === 0) {
+      return kept;
+    }
+    newMarkers.sort((x, y) => x - y);
+    const oldMarkers: number[] = [];
+    old.specials.forEach((sp, i) => {
+      if (sp.kind === 'marker' && i >= prefix && i < oldEnd) {
+        oldMarkers.push(i);
+      }
+    });
+    oldMarkers.sort((x, y) => x - y);
+    const used = new Set<number>();
+    for (const [, kj] of kept) {
+      used.add(kj);
+    }
+    // One pass over the old markers and the kept atoms, in order.
+    const added: [number, number][] = [];
+    let at = 0;
+    let last = prefix - 1;
+    for (const i of oldMarkers) {
+      while (at < kept.length && kept[at][0] < i) {
+        at++;
+      }
+      if (at < kept.length && kept[at][0] === i) {
+        continue;
+      }
+      const lo = Math.max(at === 0 ? prefix - 1 : kept[at - 1][1], last);
+      const hi = at === kept.length ? newEnd : kept[at][1];
+      // The first desired marker after `lo` (binary search).
+      let l = 0;
+      let h = newMarkers.length;
+      while (l < h) {
+        const m = (l + h) >> 1;
+        if (newMarkers[m] <= lo) {
+          l = m + 1;
+        } else {
+          h = m;
+        }
+      }
+      for (let k = l; k < newMarkers.length && newMarkers[k] < hi; k++) {
+        const j = newMarkers[k];
+        if (!used.has(j) && matchSpecial(i, j)) {
+          added.push([i, j]);
+          used.add(j);
+          last = j;
+          break;
+        }
+      }
+    }
+    if (added.length === 0) {
+      return kept;
+    }
+    const out: [number, number][] = [];
+    let x = 0;
+    for (const pair of added) {
+      while (x < kept.length && kept[x][0] < pair[0]) {
+        out.push(kept[x++]);
+      }
+      out.push(pair);
+    }
+    while (x < kept.length) {
+      out.push(kept[x++]);
+    }
+    return out;
   }
 
   /**
@@ -3572,12 +5805,22 @@ export class Writer {
             ? undefined
             : nodeAtoms.get(s.key);
         for (let t = s.start; t < s.end; t++, at++) {
-          const i =
+          let i =
             r !== undefined && t < r[1] - r[0]
               ? r[0] + t
               : atom !== undefined && this.sameAtom(old, atom, atoms, at)
                 ? atom
                 : -1;
+          // A character stored otherwise than it was (a surrogate half
+          // without its pair, written as U+FFFD: DesiredContext.unpaired)
+          // is new text.
+          if (
+            i >= 0 &&
+            !node &&
+            atoms.text.charCodeAt(at) !== old.text.charCodeAt(i)
+          ) {
+            i = -1;
+          }
           if (at >= j + n || (i >= 0 && kept[i] !== -1)) {
             return false;
           }
@@ -3623,7 +5866,8 @@ export class Writer {
     }
     const oy = typeOf(a.item);
     return (
-      this.state.keyByY.get(oy) === b.key && storedType(oy) === b.node.getType()
+      this.state.keyByY.get(oy) === b.key &&
+      storedType(this.view, oy) === b.node.getType()
     );
   }
 
@@ -3736,7 +5980,16 @@ export class Writer {
     ) {
       return value;
     }
-    const owns = (m: string) => ownsMember(m, fields);
+    // A wrapper that holds text writes no text fields (Lexical does not
+    // serialize them), and does not remove ones stored there either: when a
+    // wrapper with no text that stores them gets text (a line break in a
+    // link, then text appended), its value is not written again over the
+    // content it kept, over a collaborator's concurrent removal or change
+    // of it (see $wrapperAttrs).
+    const keepsText = isTextHoldingWrapperValue(value);
+    const owns = (m: string) =>
+      ownsMember(m, fields) &&
+      !(keepsText && (m === 'textFormat' || m === 'textStyle'));
     if (same) {
       const a = value as Attrs;
       const b = stored as Attrs;
@@ -3775,6 +6028,9 @@ export class Writer {
       attrs[TYPE_KEY],
     );
     cursor.formats.forEach((v, k) => {
+      if (isShadowKey(k)) {
+        return;
+      }
       let value = v;
       if (k in attrs) {
         value = this.formatAsStored(k, attrs[k], v, true);
@@ -3817,6 +6073,11 @@ export class Writer {
         if (special.kind === 'marker' || special.kind === 'runEnd') {
           const y = new YNode(special.kind === 'marker' ? MARKER : RUN_END);
           items.set(i, cursor.insertPlain(new ContentType(y)));
+        } else if (
+          special.kind === 'inline' &&
+          skipsProtected(this.state.yByKey.get(special.node.getKey()))
+        ) {
+          // Left where it is stored (see skipsProtected): no copy here.
         } else if (special.kind === 'inline') {
           const y = new YNode(INLINE_PREFIX + special.node.getType());
           cursor.insert(
@@ -3839,12 +6100,136 @@ export class Writer {
           break;
         }
       }
+      const attrs = run ? run.attrs : {};
+      // While a composition holds changes back: text of a node new in this
+      // update (see freshTextNode), written apart from the text around it.
+      let fresh = false;
+      if (this.state.hidden !== null) {
+        const nodes = atoms.textNodes;
+        let k = textNodeAfter(nodes, i);
+        if (k < nodes.length && nodes[k][0] <= i) {
+          // The node `i` is in: fresh text stops where it ends.
+          fresh = this.freshTextNode(atoms, k);
+          if (fresh) {
+            j = Math.min(j, nodes[k][1]);
+          }
+          k++;
+        }
+        // Then up to the first node after `i` that is not as fresh (only the
+        // nodes that start before `j`).
+        for (; k < nodes.length && nodes[k][0] < j; k++) {
+          if (this.freshTextNode(atoms, k) !== fresh) {
+            j = nodes[k][0];
+            break;
+          }
+        }
+      }
       cursor.insert(
         new ContentString(atoms.text.slice(i, j)),
-        this.inheritUnknown(cursor, run ? run.attrs : {}),
+        this.inheritUnknown(cursor, attrs),
+        fresh,
       );
       i = j;
     }
+  }
+
+  /**
+   * The characters of text this update removed or cut from text nodes that
+   * existed before it (see freshTextNode): the whole old text of each one it
+   * removed; of each one it kept, the ranges its record of text edits says
+   * were deleted, and its whole old text where that is not all of it (its
+   * old text no longer in it in order). Computed once per write, while a
+   * composition holds changes back only. Conservative by construction: what
+   * may have been removed is counted.
+   */
+  private removedChars: Set<string> | null = null;
+
+  private $removedChars(): Set<string> {
+    if (this.removedChars === null) {
+      const out = new Set<string>();
+      const add = (text: string) => {
+        for (const ch of text) {
+          out.add(ch);
+        }
+      };
+      for (const e of this.plan.textEdits ?? []) {
+        if (e[0] === 'splice' && e[3] > 0) {
+          add(e[5].slice(e[2], e[2] + e[3]));
+        } else if (e[0] === 'set' && e[2] !== '' && e[2] !== e[3]) {
+          add(e[2]);
+        } else if (e[0] === 'move') {
+          add(e[4].slice(0, e[3]));
+        }
+      }
+      for (const [key, prev] of this.prevState._nodeMap) {
+        if (!$isTextNode(prev) || prev.__text === '') {
+          continue;
+        }
+        const old = prev.__text;
+        const now = $getNodeByKey(key);
+        if (now === null || !now.isAttached() || !$isTextNode(now)) {
+          add(old);
+        } else if (!isSubsequence(old, now.getTextContent())) {
+          add(old);
+        }
+      }
+      this.removedChars = out;
+    }
+    return this.removedChars;
+  }
+
+  /**
+   * Whether text node `k` of desired atoms `atoms` (its entry in
+   * atoms.textNodes) is a node new in this update that carries no old text
+   * on: not a node that existed (merged into or not), not a part split off
+   * one, and sharing no character with text the update removed or cut (see
+   * removedChars), so a node replaced by one with a new key, a copy, a
+   * split's tail, text cut out into a node of its own, an app's re-keying in
+   * a read are never fresh, whatever text they add. When in doubt, not
+   * fresh: written as before.
+   */
+  private freshTextNode(atoms: Atoms, k: number): boolean {
+    const [a, b, key] = atoms.textNodes[k];
+    const splits = this.plan.splits;
+    if (
+      this.prevState._nodeMap.has(key) ||
+      (splits !== undefined && splits !== null && splits.has(key)) ||
+      this.splitPart(key)
+    ) {
+      return false;
+    }
+    const removed = this.$removedChars();
+    for (const ch of atoms.text.slice(a, b)) {
+      if (removed.has(ch)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /**
+   * The nodes the update's record of text edits says were split off (each
+   * part of a split but the node split), computed once per write, while a
+   * composition holds changes back only (see freshTextNode).
+   */
+  private splitParts: Set<NodeKey> | null = null;
+
+  /** Whether the update's record of text edits says `key` was split off. */
+  private splitPart(key: NodeKey): boolean {
+    if (this.splitParts === null) {
+      const out = new Set<NodeKey>();
+      for (const e of this.plan.textEdits ?? []) {
+        if (e[0] === 'split') {
+          for (const part of e[2]) {
+            if (part !== e[1]) {
+              out.add(part);
+            }
+          }
+        }
+      }
+      this.splitParts = out;
+    }
+    return this.splitParts.has(key);
   }
 
   /** Format the atoms after `left` whose owned formats differ. */
@@ -3856,13 +6241,25 @@ export class Writer {
   ): void {
     const startItem = left === null ? y._start : left.right;
     const actual = new Atoms();
-    readAtomsLimited(
+    const fold = readAtomsLimited(
+      this.view,
+      this.frontier,
       startItem,
       startFormats,
       atoms.length,
       actual,
       this.state.hidden,
+      this.leftOut,
     );
+    // Kept for $fixStartsAfter while nothing is written.
+    this.passFold =
+      this.state.hidden === null
+        ? {
+            clock: this.tr.doc.store.getClock(this.tr.doc.clientID),
+            deletions,
+            fold,
+          }
+        : null;
     const ops: {start: number; end: number; formats: Attrs; sig: string}[] = [];
     // A line break carries wrapper formats and its own NodeState; a child
     // node carries wrapper formats only. Of those, what this editor owns
@@ -4018,7 +6415,7 @@ export class Writer {
       }
     }
     const y = typeOf(item);
-    const current = attrsOf(y) as Attrs;
+    const current = attrsOfIn(this.view, y) as Attrs;
     const storedText = $isElementNode(line) && !$holdsText(line);
     // A marker this write made, or one another line had that a diff of their
     // container gave this line: where this line had a marker of its own,
@@ -4043,7 +6440,7 @@ export class Writer {
         !equalValue(current[k], want[k]) &&
         !this.keepsStored(k, current[k], want[k], storedText)
       ) {
-        setAttr(y, k, want[k], this.tr);
+        setAttrIn(this.view, y, k, want[k], this.tr);
         changed = true;
       }
     }
@@ -4053,7 +6450,7 @@ export class Writer {
         (taken || ownsMarkerAttr(k, owners.fields, owners.groupFields)) &&
         !this.keepsStored(k, current[k], undefined, storedText)
       ) {
-        deleteAttr(y, k, this.tr);
+        deleteAttrIn(this.view, y, k, this.tr);
         changed = true;
       }
     }
@@ -4158,9 +6555,8 @@ export class Writer {
    * `owners`): the members of the outer levels (OUTER_KEY) it does not own
    * kept as stored, and, for an item new to its group (`line`), the group's
    * fields it does not own taken from another item of the group, as every
-   * item stores them (see $groupReference), or, where none kept its
-   * marker, as an item of the group stored them before this write (see
-   * $priorGroupItem). Where this write made the marker anew for a line that
+   * item stores them, or as an item of the group stored them before this
+   * write (see $groupSource). Where this write made the marker anew for a line that
    * had one (`before`, what that one stored, see $markerBefore), the line's
    * fields it does not own are those, and its group's are found as for an
    * item new to its group.
@@ -4207,13 +6603,7 @@ export class Writer {
       GROUP_KEY in desired &&
       (before !== null || current[GROUP_KEY] === undefined)
     ) {
-      const gtype = desired[GROUP_KEY];
-      const item = this.$groupReference(line, gtype);
-      const ref = item === null ? null : this.storedItemAttrs(item, gtype);
-      const source =
-        item !== null && ref !== null
-          ? {asBefore: false, attrs: ref, key: item.getKey()}
-          : this.$priorGroupItem(line, gtype);
+      const source = this.$groupSource(line, desired[GROUP_KEY]);
       if (source !== null) {
         // Owned as at the other item, whose group has the item's type.
         const of = this.markerOwners(desired, source.attrs);
@@ -4306,7 +6696,7 @@ export class Writer {
    */
   private $outerLevels(line: LexicalNode): OuterLevel[] {
     const levels: OuterLevel[] = [];
-    for (let g = line.getParent(); g !== null; ) {
+    for (let g = line.getParent(); g !== null;) {
       const levelItem = g.getParent();
       if (levelItem === null || this.roles.$role(levelItem) !== 'level') {
         break;
@@ -4333,7 +6723,7 @@ export class Writer {
     const parentOf = (n: LexicalNode) =>
       n.__parent === null ? undefined : map.get(n.__parent);
     const levels: OuterLevel[] = [];
-    for (let g = parentOf(node); g !== undefined; ) {
+    for (let g = parentOf(node); g !== undefined;) {
       const levelItem = parentOf(g) as ElementNode | undefined;
       const outer = levelItem === undefined ? undefined : parentOf(levelItem);
       const spec = outer === undefined ? null : getGroupSpec(klassOf(outer));
@@ -4355,38 +6745,43 @@ export class Writer {
   }
 
   /**
-   * The item of `line`'s group (of type `gtype`) nearest before it, else
-   * after it, that was in the group before this update and whose stored
-   * marker this write did not make (see storedItemAttrs), or null. Its
-   * neighbor, not any item: a client that does not own a group field shows
-   * one group where another client shows two that differ in it, and the
-   * item goes into the one it is next to.
+   * Where item `line`, new to its group (of type `gtype`) or with a marker
+   * this write made anew, takes the group's fields it does not own from: the
+   * first of these, in this order, with what it stores (`asBefore`: what it
+   * stored before this write), or null.
+   *
+   * 1. The item of the group nearest before it, else after it, that was in
+   *    the group before this update and whose stored marker this write did
+   *    not make (see storedItemAttrs). Its neighbor, not any item: a client
+   *    that does not own a group field shows one group where another client
+   *    shows two that differ in it, and the item goes into the one it is
+   *    next to.
+   * 2. Where no item kept its marker, an item of the group whose marker
+   *    before this write held the group's fields: `line` itself where it
+   *    was in the same group then (its group moved with it),
+   * 3. else the item nearest before it, else after it, that was (the group
+   *    moved, and `line` is new to it),
+   * 4. else the first item the group had then whose marker held them (its
+   *    items replaced).
+   *
+   * Null where none was (a group new in this write). The order matters: a
+   * nearest-item rule alone takes another source where a group moves or
+   * its items are replaced, and stores other values of the fields.
    */
-  private $groupReference(
+  private $groupSource(
     line: LexicalNode,
     gtype: unknown,
-  ): LexicalNode | null {
-    return this.$nearestItem(
+  ): {asBefore: boolean; attrs: Attrs; key: NodeKey} | null {
+    const stored = this.$nearestItem(
       line,
       c => this.$inGroupBefore(c) && this.storedItemAttrs(c, gtype) !== null,
       this.storedBefore,
       this.storedAfter,
     );
-  }
-
-  /**
-   * Where no other item of `line`'s group kept its marker (see
-   * $groupReference), an item of the group whose marker before this write
-   * held the group's fields, with what it stored then: `line` itself where
-   * it was in the same group then (its group moved with it), else the item
-   * nearest before it, else after it, that was (the group moved, and `line`
-   * is new to it), else any item the group had then (its items replaced).
-   * Null where none was (a group new in this write).
-   */
-  private $priorGroupItem(
-    line: LexicalNode,
-    gtype: unknown,
-  ): {asBefore: boolean; attrs: Attrs; key: NodeKey} | null {
+    const ref = stored === null ? null : this.storedItemAttrs(stored, gtype);
+    if (stored !== null && ref !== null) {
+      return {asBefore: false, attrs: ref, key: stored.getKey()};
+    }
     const own = this.$priorItemAttrs(line, gtype);
     if (own !== null) {
       return {asBefore: true, attrs: own, key: line.getKey()};
@@ -4546,7 +6941,7 @@ export class Writer {
   /**
    * The attributes of the marker unit `key` (a line's, or a part's of line
    * `whole` that holds lines, see $pushLine) ended with before this write,
-   * as they were then (see attrsBefore): for a part that had none, the
+   * as they were then (see attrsBeforeIn): for a part that had none, the
    * marker of the whole line. Null where neither had one.
    */
   private $markerBefore(key: NodeKey, whole: NodeKey): Attrs | null {
@@ -4563,7 +6958,7 @@ export class Writer {
         this.tr.insertSet.hasId(end.id) ||
         this.ownerBefore(end) !== key
           ? null
-          : attrsBefore(typeOf(end), this.tr);
+          : attrsBeforeIn(this.view, typeOf(end), this.tr);
       if (attrs === null && key !== whole) {
         attrs = this.$markerBefore(whole, whole);
       }
@@ -4574,7 +6969,7 @@ export class Writer {
 
   /**
    * The type and attributes the shared node of node `key` had before this
-   * write, as they were then (see attrsBefore), or null where it had none:
+   * write, as they were then (see attrsBeforeIn), or null where it had none:
    * read the first time this write gives the node new storage (see
    * $fillNode), from the one it had then.
    */
@@ -4582,7 +6977,8 @@ export class Writer {
     let found = this.nodesBefore.get(key);
     if (found === undefined) {
       const y = this.state.yByKey.get(key);
-      found = y === undefined ? null : nodeBeforeTransaction(y, this.tr);
+      found =
+        y === undefined ? null : nodeBeforeTransaction(this.view, y, this.tr);
       this.nodesBefore.set(key, found);
     }
     return found;
@@ -4596,12 +6992,16 @@ export class Writer {
   private storedItemAttrs(item: LexicalNode, gtype: unknown): Attrs | null {
     const unit = this.state.unitByKey.get(item.getKey());
     const end = unit === undefined ? null : unit.end;
-    if (end === null || isGone(end) || this.tr.insertSet.hasId(end.id)) {
+    if (
+      end === null ||
+      isGoneIn(this.view, end) ||
+      this.tr.insertSet.hasId(end.id)
+    ) {
       return null;
     }
     const marker = typeOf(end);
-    return attrOf(marker, GROUP_KEY) === gtype
-      ? (attrsOf(marker) as Attrs)
+    return attrOfIn(this.view, marker, GROUP_KEY) === gtype
+      ? (attrsOfIn(this.view, marker) as Attrs)
       : null;
   }
 
@@ -4611,19 +7011,19 @@ export class Writer {
     if (holes.length > 0) {
       this.holed.add(node.getKey());
     }
-    const current = attrsOf(y) as Attrs;
+    const current = attrsOfIn(this.view, y) as Attrs;
     // The fields this editor owns here (see ownsNodeAttr): its classes' of
     // the type stored and of the node's.
     const fields = ownedFields(
       this.state.editor,
-      storedType(y),
+      storedType(this.view, y),
       node.getType(),
       true,
     );
     if (String(y.name).slice(2) !== node.getType()) {
       desired[TYPE_KEY] = node.getType();
     } else if (TYPE_KEY in current) {
-      deleteAttr(y, TYPE_KEY, this.tr);
+      deleteAttrIn(this.view, y, TYPE_KEY, this.tr);
     }
     const storedText = $isElementNode(node) && !$holdsText(node);
     for (const k in desired) {
@@ -4631,7 +7031,7 @@ export class Writer {
         !equalValue(current[k], desired[k]) &&
         !this.keepsStored(k, current[k], desired[k], storedText)
       ) {
-        setAttr(y, k, desired[k], this.tr);
+        setAttrIn(this.view, y, k, desired[k], this.tr);
       }
     }
     for (const k in current) {
@@ -4640,7 +7040,7 @@ export class Writer {
         ownsNodeAttr(k, fields) &&
         !this.keepsStored(k, current[k], undefined, storedText)
       ) {
-        deleteAttr(y, k, this.tr);
+        deleteAttrIn(this.view, y, k, this.tr);
       }
     }
     $writeSlots(this, y, node, current, followUpWarning);
@@ -4668,11 +7068,156 @@ export class Writer {
   }
 
   /**
+   * Before the write runs, while a composition's hold holds a collaborator's
+   * change: whether the update is refused, as one that would delete or
+   * write anew a shared node around it and changes no text (see
+   * $heldDecision). Such a write is refused before it changes anything (see
+   * YBinding#$runWriter): the editor reads the document again, the local
+   * change undone.
+   */
+  $endangersHeld(): boolean {
+    const hidden = this.state.hidden;
+    if (hidden === null) {
+      return false;
+    }
+    const decision = $heldDecision(
+      this.state,
+      hidden,
+      this.prevState,
+      this.remoteUnread,
+      this.heldLog,
+    );
+    this.heldDecided = decision;
+    return decision.refuse;
+  }
+
+  /**
+   * What the preflight decided for this write while a hold is on (see
+   * $heldDecision): the shared nodes it may delete or write anew though
+   * they hold what the hold keeps, and whether it inserts characters.
+   */
+  private heldDecided: HeldDecision | null = null;
+
+  /** The decision this write was taken under, if a hold was on. */
+  get heldDecision(): HeldDecision | null {
+    return this.heldDecided;
+  }
+
+  /**
+   * The line composed in, where the hold shows it as a block its shared
+   * counterpart no longer is and the update only re-typed its text (see
+   * $heldDecision): not written, so that what a transform made of the shown
+   * line does not land on what is stored there. The binding reads it again,
+   * ends the hold, and runs its transforms again on what is stored (see
+   * heldIds).
+   */
+  skippedLine: NodeKey | null = null;
+
+  /**
+   * The characters of the skipped line (see skippedLine), by their stored
+   * ids (see Atoms.ids), where its content matches what is stored: once the
+   * hold ends, the line is read as stored and its transforms run again, as
+   * the author's own edit (see YBinding#heldIds).
+   */
+  readonly heldIds = new Set<string>();
+
+  /**
+   * Decide as `decision` (the recovery of a write taken under it): an update
+   * that inserts no character stays one, whatever the failed write left.
+   */
+  decideAs(decision: HeldDecision): void {
+    this.heldDecided = decision;
+  }
+
+  /**
+   * Whether a remote change is not read yet as this write runs (deferred,
+   * or unread): what the editor showed before is then not what is stored
+   * (see $heldDecision).
+   */
+  remoteUnread: boolean | ReadonlySet<YNode> = false;
+
+  /**
+   * The recovery of a write that failed part way: never stopped by the
+   * hold's guard (see withProtected), which only reports, so that the
+   * change is written whole and nothing it made is lost to a re-read of
+   * what the failed write left.
+   */
+  neverStop = false;
+
+  /**
+   * The recovery of an update that inserts no character, after a write the
+   * guard stopped part way: what the hold keeps is skipped, never deleted
+   * (see withProtected), and the rest of the change written.
+   */
+  skipProtected = false;
+
+  /** The update's text edits, evidence for the hold's decision. */
+  heldLog: TextEditLog | null = null;
+
+  /**
    * Write a new stored node: attributes, and its container. Where the node
    * had a shared node before (a node moved, or written again), the fields
    * that one stored that this editor does not own (see ownsNodeAttr) go
    * into the new one.
    */
+
+  /**
+   * After the write, while a composition's hold is on: no item the hold hides
+   * was deleted by this write, but where it deleted the node composed in
+   * with its text (I4, see $endangersHeld). Where one
+   * was, the hold ends (the editor reads what is stored), and development
+   * builds warn: a collaborator's text was lost without the composer seeing
+   * it.
+   */
+  private checkHeldKept(): void {
+    const hidden = this.state.hidden;
+    if (hidden === null) {
+      return;
+    }
+    const doc = this.tr.doc;
+    let lost = false;
+    hidden.forEachRange((client, start, end) => {
+      const structs = doc.store.clients.get(client);
+      if (lost || structs === undefined) {
+        return;
+      }
+      for (
+        let i = findIndexSS(structs, start);
+        i < structs.length && structs[i].id.clock < end;
+        i++
+      ) {
+        const it = structs[i];
+        if (
+          it instanceof Item &&
+          it.deleted &&
+          this.tr.deleteSet.hasId(it.id)
+        ) {
+          lost = true;
+          return;
+        }
+      }
+    });
+    if (!lost) {
+      return;
+    }
+    // The node composed in deleted with its text: its held items go with it.
+    const owner = $getNodeByKey(hidden.ownerKey);
+    const textKept =
+      (owner !== null && owner.isAttached()) ||
+      ownerTextKeys(this.state.editor, this.prevState, hidden.ownerKey).some(
+        key => {
+          const text = $getNodeByKey(key);
+          return text !== null && text.isAttached();
+        },
+      );
+    hidden.missed = true;
+    if (__DEV__ && textKept) {
+      console.warn(
+        '@lexical/y: a write deleted text a collaborator wrote while a composition held it back; the hold ends.',
+      );
+    }
+  }
+
   $fillNode(y: YNode, node: LexicalNode): void {
     const key = node.getKey();
     const holes: string[] = [];
@@ -4695,12 +7240,12 @@ export class Writer {
       }
     }
     for (const k in attrs) {
-      setAttr(y, k, attrs[k], this.tr);
+      setAttrIn(this.view, y, k, attrs[k], this.tr);
     }
     this.state.mapNode(key, y);
     if ($isElementNode(node)) {
       const kind = this.roles.$kind(node);
-      setAttr(y, KIND_KEY, kind, this.tr);
+      setAttrIn(this.view, y, KIND_KEY, kind, this.tr);
       const cs = this.state.newCS(y, key, kind);
       this.written.add(key);
       if (kind === 'i') {
@@ -4852,7 +7397,7 @@ function codePointHunks(
     return out;
   };
   let out = join(hunks.slice());
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false;
     out = out.map(([at, del, from, to], k) => {
       // The kept atoms around the hunk: up to the hunks before and after.
@@ -4898,17 +7443,18 @@ function wrapperOnly(attrs: Attrs): Attrs {
 
 /** The live end item before an old unit (after earlier deletions too). */
 function unitLeft(
+  view: View | null,
   units: Unit[],
   idx: number,
   hidden: Hidden | null,
 ): Item | null {
   const u = units[idx];
   if (u.end !== null) {
-    return prevLiveEnd(u.end, hidden);
+    return prevShownEnd(view, u.end, hidden);
   }
   let e = idx > 0 ? units[idx - 1].end : null;
-  while (e !== null && isGone(e)) {
-    e = prevLiveEnd(e, hidden);
+  while (e !== null && isGoneIn(view, e)) {
+    e = prevShownEnd(view, e, hidden);
   }
   return e;
 }
@@ -4927,22 +7473,80 @@ function unitStop(units: Unit[], idx: number): Item | null {
 
 /** Read exactly `limit` atoms from `start`. */
 function readAtomsLimited(
+  view: View | null,
+  frontier: Item | null,
   start: Item | null,
   formats: Formats,
   limit: number,
   out: Atoms,
   hidden: Hidden | null,
-): void {
+  leftOut: LeftOut = null,
+): PassFold {
   let stop: Item | null = start;
   let n = 0;
   while (stop !== null && n < limit) {
-    if (isLiveContent(stop)) {
-      n += hidden === null ? stop.length : hidden.shownLength(stop);
-    }
+    n += shownLengthIn(view, stop, hidden, leftOut);
     stop = stop.right;
   }
-  readAtoms(start, stop, formats, out, hidden);
+  const end = {folded: frontier};
+  const after = readAtoms(
+    view,
+    start,
+    stop,
+    formats,
+    out,
+    hidden,
+    frontier,
+    end,
+    formats,
+    leftOut,
+  );
+  return {
+    after,
+    folded: end.folded,
+    frontier,
+    start,
+    startFormats: formats,
+    stop,
+  };
 }
+
+/**
+ * Whether `end` is `from` or lies after it, walking right. Walks right from
+ * both items in step: where `from` lies after `end`, the walk from `end`
+ * meets it, so the answer costs about twice the distance between them, not
+ * a walk to the end of the container (a document's root holds every deleted
+ * item a long history left between its lines). Never more than twice the
+ * items the walk from `from` alone reads. Exported for its tests.
+ */
+export function reaches(from: Item, end: Item): boolean {
+  let a: Item | null = from;
+  let b: Item | null = end;
+  while (a !== null) {
+    if (a === end) {
+      return true;
+    }
+    if (b !== null) {
+      // `from` lies after `end`: the walk from `from` never meets it.
+      if (b === from) {
+        return false;
+      }
+      b = b.right;
+    }
+    a = a.right;
+  }
+  return false;
+}
+
+/** What a format pass folded (see Writer#$fixStartsAfter). */
+type PassFold = {
+  start: Item | null;
+  startFormats: Formats;
+  frontier: Item | null;
+  stop: Item | null;
+  after: Formats;
+  folded: Item | null;
+};
 
 /** The origin key at each atom position (undefined outside text). */
 function keysAt(
@@ -4963,16 +7567,17 @@ function keysAt(
 
 /**
  * The type and attributes shared node `y` had before transaction `tr` (see
- * attrsBefore), or null where `tr` made it.
+ * attrsBeforeIn), or null where `tr` made it.
  */
 function nodeBeforeTransaction(
+  view: View | null,
   y: YNode,
   tr: Transaction,
 ): [string, Attrs] | null {
   if (y._item !== null && tr.insertSet.hasId(y._item.id)) {
     return null;
   }
-  const attrs = attrsBefore(y, tr);
+  const attrs = attrsBeforeIn(view, y, tr);
   return [storedTypeOf({getAttr: k => attrs[k], name: y.name}), attrs];
 }
 
@@ -5021,6 +7626,18 @@ function unitCost(d: Desired): number {
     }
   }
   return n;
+}
+
+/** Whether node `key` is a list item that holds blocks, or a block of one. */
+function $inList(key: NodeKey): boolean {
+  const node = $getNodeByKey(key);
+  return $isHeadLine(node) || (node !== null && $isHeadLine(node.getParent()));
+}
+
+/** The key of the list item desired unit `d` is a block of, or null. */
+function $itemOf(d: Desired): NodeKey | null {
+  const parent = d.node === null ? null : d.node.getParent();
+  return $isHeadLine(parent) && !$isHeadLine(d.node) ? parent.getKey() : null;
 }
 
 /**
@@ -5190,6 +7807,108 @@ function islands(
 }
 
 /**
+ * The shared nodes kept between `prefix` and the `suffix` by their key (see
+ * Writer#$writeSeq): pairs of an old atom whose shared node's key
+ * (`oldKey`) a desired inline atom has, as the same node (`matchSpecial`),
+ * in order; of those, the longest run in order in both (a node moved past
+ * another is not kept).
+ */
+function keyedIslands(
+  old: Atoms,
+  atoms: Atoms,
+  prefix: number,
+  suffix: number,
+  oldKey: (i: number) => NodeKey | undefined,
+  matchSpecial: (i: number, j: number) => boolean,
+): [number, number][] {
+  const oldAt = new Map<NodeKey, number>();
+  old.specials.forEach((_sp, i) => {
+    if (i >= prefix && i < old.length - suffix) {
+      const key = oldKey(i);
+      if (key !== undefined) {
+        oldAt.set(key, i);
+      }
+    }
+  });
+  if (oldAt.size === 0) {
+    return [];
+  }
+  const pairs: [number, number][] = [];
+  atoms.specials.forEach((sp, j) => {
+    if (j < prefix || j >= atoms.length - suffix || sp.kind !== 'inline') {
+      return;
+    }
+    const i = oldAt.get(sp.key);
+    if (i !== undefined && matchSpecial(i, j)) {
+      pairs.push([i, j]);
+    }
+  });
+  pairs.sort((x, y) => x[1] - y[1]);
+  return longestInOrder(pairs);
+}
+
+/** Of `pairs` (in order of their second), the longest run in order of both. */
+function longestInOrder(pairs: [number, number][]): [number, number][] {
+  const tails: number[] = [];
+  const back: number[] = [];
+  for (let k = 0; k < pairs.length; k++) {
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (pairs[tails[mid]][0] < pairs[k][0]) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    back[k] = lo > 0 ? tails[lo - 1] : -1;
+    tails[lo] = k;
+  }
+  const out: [number, number][] = [];
+  for (
+    let k = tails.length > 0 ? tails[tails.length - 1] : -1;
+    k !== -1;
+    k = back[k]
+  ) {
+    out.push(pairs[k]);
+  }
+  return out.reverse();
+}
+
+/**
+ * The shared nodes kept by key (`keyed`), with the `anchors` the record
+ * keeps that fit between them in order of both. A shared node kept by key
+ * wins over an anchor of the record that does not fit: text that moved
+ * around a shared node (two text nodes beside it swapped) is written anew,
+ * never the shared node.
+ */
+function withKeyed(
+  anchors: [number, number][],
+  keyed: [number, number][],
+): [number, number][] {
+  if (keyed.length === 0) {
+    return anchors;
+  }
+  const out = [...keyed];
+  for (const [i, j] of anchors) {
+    let at = 0;
+    while (at < out.length && out[at][1] < j) {
+      at++;
+    }
+    const before = at > 0 ? out[at - 1] : null;
+    const after = at < out.length ? out[at] : null;
+    if (
+      (after === null || (after[1] > j && after[0] > i)) &&
+      (before === null || (before[0] < i && before[1] < j))
+    ) {
+      out.splice(at, 0, [i, j]);
+    }
+  }
+  return out;
+}
+
+/**
  * The old atoms kept between `prefix` and the `suffix` where the record of
  * text edits says which some of them are (see Writer#$writeSeq): the
  * `anchors` it keeps (see islands), and in each gap between them, the
@@ -5269,14 +7988,6 @@ function exactRange(
   return true;
 }
 
-function applyFormat(formats: Map<string, unknown>, f: ContentFormat): void {
-  if (f.value === null) {
-    formats.delete(f.key);
-  } else {
-    formats.set(f.key, f.value);
-  }
-}
-
 /**
  * A follow-up update (see Writer#followUp) inserted or rewrote content or
  * structure: the change is not written, and the binding reads that content
@@ -5289,4 +8000,370 @@ function followUpWarning(what: string, node: LexicalNode): void {
       `@lexical/y: a follow-up update changed ${what} a ${node.getType()} node; follow-ups (the binding's refresh, BlockIdExtension's naming, the update that runs a newly registered transform over the document) may only set attributes or delete, so this change is not written and the editor reads that content again.`,
     );
   }
+}
+
+/**
+ * The index of the first of the text nodes of desired atoms (in order and
+ * apart, see Atoms#textNodes) that ends after atom `i`: the node `i` is in,
+ * or else the first node after it.
+ */
+function textNodeAfter(
+  nodes: readonly (readonly [number, number, NodeKey])[],
+  i: number,
+): number {
+  let lo = 0;
+  let hi = nodes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (nodes[mid][1] <= i) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/** Whether `a`'s characters are in `b`, in order (not necessarily together). */
+function isSubsequence(a: string, b: string): boolean {
+  let j = 0;
+  for (let i = 0; i < b.length && j < a.length; i++) {
+    if (b[i] === a[j]) {
+      j++;
+    }
+  }
+  return j === a.length;
+}
+
+/**
+ * Whether a character in `[from, to)` had value `value` for key `key` before
+ * the update (`before`: the runs of the characters' NodeState entries).
+ */
+function hadValue(
+  before: readonly Run[],
+  from: number,
+  to: number,
+  key: string,
+  value: unknown,
+): boolean {
+  // The first run that ends after `from` (the runs are in order).
+  let lo = 0;
+  let hi = before.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (before[mid].end <= from) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  let covered = from;
+  for (let i = lo; i < before.length && before[i].start < to; i++) {
+    const run = before[i];
+    if (run.start > covered) {
+      // Characters no run holds (none here before): no value.
+      if (value === null || value === undefined) {
+        return true;
+      }
+    }
+    covered = Math.max(covered, run.end);
+    if (equalFormatValue(run.attrs[key] ?? null, value)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** How text classes store NodeState keys (see scalarState). */
+interface StateLayout {
+  /** The StateConfig the class of the type of `attrs` has for `key`. */
+  config(attrs: Attrs, key: string): AnyStateConfig | undefined;
+  /** Whether the class of the type of `attrs` reads `key` flat (a field). */
+  flat(attrs: Attrs, key: string): boolean;
+}
+
+/**
+ * The scalar NodeState values of a text node's attributes (see $textAttrs),
+ * whatever the layout its class stores them in, as `s:<key>` = value: a key
+ * its class reads flat (`p:<key>`, see StateLayout) included, and a key
+ * whose name holds U+001F that is registered whole. A set-valued state (one
+ * entry per member, `s:<key>\u001f<member>`, see setMemberEntry, or an
+ * array) and an object are left out: they are not written onto a node the
+ * update made (see keepMadeAsStored). Its ordinary fields are not NodeState.
+ */
+function scalarState(attrs: Attrs, layout: StateLayout): Attrs {
+  const state: Attrs = {};
+  for (const k in attrs) {
+    let key: string;
+    if (k.startsWith(STATE_PREFIX)) {
+      key = k.slice(STATE_PREFIX.length);
+    } else if (
+      k.startsWith(FIELD_PREFIX) &&
+      layout.flat(attrs, k.slice(FIELD_PREFIX.length))
+    ) {
+      key = k.slice(FIELD_PREFIX.length);
+    } else {
+      continue;
+    }
+    const value = attrs[k];
+    if (k.startsWith(STATE_PREFIX) && isSetMember(attrs, key, layout)) {
+      continue;
+    }
+    const plain = decodeFormatValue(value);
+    if (typeof plain === 'object' && plain !== null) {
+      continue;
+    }
+    state[STATE_PREFIX + key] = value;
+  }
+  return state;
+}
+
+/**
+ * What of a text node's attributes (see $textAttrs) a node a transform made
+ * can carry onto what is stored (see keepMadeAsStored): its scalar NodeState
+ * values (see scalarState) and its format bits (`f:<name>` = true).
+ */
+function carriedState(attrs: Attrs, layout: StateLayout): Attrs {
+  const state = scalarState(attrs, layout);
+  for (const k in attrs) {
+    if (k.startsWith(TEXT_FORMAT_PREFIX) && attrs[k] === true) {
+      state[k] = true;
+    }
+  }
+  return state;
+}
+
+/**
+ * Whether nested entry `key` of `attrs` is a member of a set-valued state,
+ * read as joinSetMembers reads it (see namesSetMember).
+ */
+function isSetMember(attrs: Attrs, key: string, layout: StateLayout): boolean {
+  return (
+    attrs[STATE_PREFIX + key] === true && namesSetMember(attrs, key, layout)
+  );
+}
+
+/**
+ * Whether the class of the type of `attrs` reads `true` under nested name
+ * `key` as a member of a set-valued state, as joinSetMembers does: a name
+ * holding U+001F that no StateConfig of the class has whole, after the key of
+ * a set its class has (or, with no StateConfig for that key, one that is no
+ * other value).
+ */
+function namesSetMember(
+  attrs: Attrs,
+  key: string,
+  layout: StateLayout,
+): boolean {
+  const i = key.indexOf(SET_MEMBER_SEPARATOR);
+  if (i < 0 || layout.config(attrs, key) !== undefined) {
+    return false;
+  }
+  const base = key.slice(0, i);
+  const config = layout.config(attrs, base);
+  if (config !== undefined) {
+    return isSetStateConfig(config);
+  }
+  const whole = attrs[STATE_PREFIX + base];
+  return whole === undefined || isStringArray(decodeFormatValue(whole));
+}
+
+/**
+ * Whether the class of the stored type of `attrs` would read scalar `value`
+ * under NodeState `key` as part of a set-valued state instead: `key` is a set
+ * there, the entries stored under it include members it reads of a set no
+ * StateConfig of the class knows (see isSetMember: which a value of another
+ * kind would end), or `value` is `true` under a name it reads as a set's
+ * member (see namesSetMember). Such a value cannot be written there without
+ * changing the set, and stays as stored.
+ */
+function readsAsSet(
+  attrs: Attrs,
+  key: string,
+  value: unknown,
+  layout: StateLayout,
+): boolean {
+  const config = layout.config(attrs, key);
+  if (config !== undefined) {
+    return isSetStateConfig(config);
+  }
+  if (key.indexOf(SET_MEMBER_SEPARATOR) < 0) {
+    // A member's set is its name up to the first U+001F, so only a key
+    // without one holds members.
+    const prefix = STATE_PREFIX + key + SET_MEMBER_SEPARATOR;
+    for (const n in attrs) {
+      if (
+        n.startsWith(prefix) &&
+        isSetMember(attrs, n.slice(STATE_PREFIX.length), layout)
+      ) {
+        return true;
+      }
+    }
+  }
+  return value === true && namesSetMember(attrs, key, layout);
+}
+
+/**
+ * Write in `attrs` (a stored run's attributes, of its type's class) the
+ * scalar value `value` of NodeState `key`, which an update set on a node it
+ * made, as the stored type's class reads the key: a field where it reads
+ * the key flat, its nested entry removed; else the nested entry. A field of
+ * the same name the class does not read flat is an ordinary one, and stays.
+ */
+function putScalarAsStored(
+  attrs: Attrs,
+  key: string,
+  value: unknown,
+  layout: StateLayout,
+): void {
+  if (layout.flat(attrs, key)) {
+    attrs[FIELD_PREFIX + key] = value;
+    delete attrs[STATE_PREFIX + key];
+  } else {
+    attrs[STATE_PREFIX + key] = value;
+  }
+}
+
+/**
+ * Runs of desired atoms (`runs`) where the atoms of each node the update made
+ * (`ranges`: the atom range of each node holding the line's atoms, and
+ * whether the update kept it, see Writer#$writeSkippedLine) take the stored
+ * attributes instead (`stored`, the same atoms as stored): what a transform
+ * made of the line is left as stored, and what changed on the nodes the
+ * update kept is written. On a node the update made, a scalar NodeState
+ * value that is not a default and that none of its characters had before
+ * the update, and a format bit its characters did not have before it
+ * (`before`, their NodeState entries and format bits, or null where not
+ * known), are written too: what the user or the app set in this update,
+ * which the tokenizer carried onto its tokens; a format bit the node no
+ * longer has stays as stored. A value is compared
+ * whatever layout each class stores it in (see scalarState: flat or nested),
+ * and written as the stored type's class reads it (see putScalarAsStored). A
+ * set-valued or object value stays as stored there, as does a value the
+ * stored type's class would read as part of a set (see readsAsSet) and an
+ * ordinary field (a node's style, a property of its JSON), which is never
+ * taken for NodeState.
+ */
+function keepMadeAsStored(
+  runs: readonly Run[],
+  stored: readonly Run[],
+  ranges: readonly [number, number, boolean][],
+  length: number,
+  before: readonly Run[] | null,
+  layout: StateLayout,
+): Run[] {
+  const cuts = new Set<number>([0, length]);
+  for (const list of before === null
+    ? [runs, stored]
+    : [runs, stored, before]) {
+    for (const r of list) {
+      cuts.add(r.start);
+      cuts.add(r.end);
+    }
+  }
+  for (const [a, b] of ranges) {
+    cuts.add(a);
+    cuts.add(b);
+  }
+  const sorted = [...cuts].filter(c => c <= length).sort((x, y) => x - y);
+  const out: Run[] = [];
+  let a = 0;
+  let b = 0;
+  let r = 0;
+  let hadRange = -1;
+  const had = new Map<string, boolean>();
+  // What each run's attributes can carry, once (see carriedState).
+  const scalars = new Map<Attrs, Attrs>();
+  const scalarsOf = (of: Attrs): Attrs => {
+    let found = scalars.get(of);
+    if (found === undefined) {
+      found = carriedState(of, layout);
+      scalars.set(of, found);
+    }
+    return found;
+  };
+  for (let c = 0; c < sorted.length - 1; c++) {
+    const start = sorted[c];
+    const end = sorted[c + 1];
+    while (a < runs.length && runs[a].end <= start) {
+      a++;
+    }
+    while (b < stored.length && stored[b].end <= start) {
+      b++;
+    }
+    while (r < ranges.length && ranges[r][1] <= start) {
+      r++;
+    }
+    const run = a < runs.length && runs[a].start <= start ? runs[a] : null;
+    if (run === null) {
+      // No desired run (a special atom without attributes): none written.
+      continue;
+    }
+    const was =
+      b < stored.length && stored[b].start <= start ? stored[b] : null;
+    const made = r < ranges.length && ranges[r][0] <= start && !ranges[r][2];
+    let attrs = made && was !== null ? was.attrs : run.attrs;
+    if (made && was !== null && before !== null) {
+      // On a node the transform made: what is stored, but for each scalar
+      // NodeState value (not a default, which JSON leaves out) that no
+      // character of that node had before this update, and each format bit
+      // these characters did not have before it: set in this update, by the
+      // user or the app, and carried by the tokenizer. A value some of its
+      // characters had before may have been spread over the others by the
+      // transform (a token made of several nodes), and is left as stored, as
+      // is a set-valued or object value, and a format bit the node no longer
+      // has. The node's type and style stay as stored (the highlighter's).
+      const [ra, rb] = ranges[r];
+      // Once per node, entry and value: a node the transform made of many
+      // nodes is cut at each of their ends.
+      if (r !== hadRange) {
+        hadRange = r;
+        had.clear();
+      }
+      const desired = scalarsOf(run.attrs);
+      const kept = scalarsOf(was.attrs);
+      for (const name in desired) {
+        const value = desired[name];
+        if (name in kept && equalFormatValue(kept[name], value)) {
+          continue;
+        }
+        if (name.startsWith(TEXT_FORMAT_PREFIX)) {
+          // A format bit these characters did not have before this update:
+          // set in it, by the user or the app (a transform's token keeps the
+          // format of the text it replaces, or has none, as a code
+          // highlighter's does). Judged per character, as main writes it.
+          if (!hadValue(before, start, end, name, value)) {
+            if (attrs === was.attrs) {
+              attrs = {...was.attrs};
+            }
+            attrs[name] = true;
+          }
+          continue;
+        }
+        const id = name + '\u0000' + JSON.stringify(value);
+        let wasThere = had.get(id);
+        if (wasThere === undefined) {
+          wasThere = hadValue(before, ra, rb, name, value);
+          had.set(id, wasThere);
+        }
+        if (wasThere) {
+          continue;
+        }
+        const key = name.slice(STATE_PREFIX.length);
+        if (!readsAsSet(was.attrs, key, value, layout)) {
+          if (attrs === was.attrs) {
+            attrs = {...was.attrs};
+          }
+          putScalarAsStored(attrs, key, value, layout);
+        }
+      }
+    }
+    const last = out[out.length - 1];
+    if (last !== undefined && last.end === start && last.attrs === attrs) {
+      last.end = end;
+    } else {
+      out.push({attrs, end, start});
+    }
+  }
+  return out;
 }

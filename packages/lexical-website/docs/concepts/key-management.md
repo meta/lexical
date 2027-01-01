@@ -19,6 +19,8 @@ Keys should ONLY be used in two specific situations:
 1. **In Node Constructors**
 ```typescript
 class MyCustomNode extends ElementNode {
+  __someData: string;
+
   constructor(someData: string, key?: NodeKey) {
     super(key); // Correctly passing key to parent constructor
     this.__someData = someData;
@@ -160,12 +162,16 @@ Keys are used internally by Lexical to:
    ```typescript
    // ❌ Never do this - missing key in constructor
    class MyCustomNode extends ElementNode {
+     __someData: string;
+
      constructor(someData: string) {
        super(); // Missing key parameter
        this.__someData = someData;
      }
    }
+   ```
 
+   ```typescript
    // ✅ Correct implementation
    class MyCustomNode extends ElementNode {
      __someData: string;
@@ -199,7 +205,9 @@ Keys are used internally by Lexical to:
        }
      ]
    };
+   ```
 
+   ```typescript
    // ✅ Correct: Use node replacement configuration
    const editorConfig = {
      nodes: [

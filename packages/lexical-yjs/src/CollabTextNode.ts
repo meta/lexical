@@ -141,6 +141,32 @@ export class CollabTextNode {
     }
   }
 
+  /**
+   * Map this collab node to `nextLexicalNode`, a text node that took the
+   * place of `prevLexicalNode` (the one it mapped to) in the same line: its
+   * fields and text are diffed in place rather than its shared content
+   * deleted and re-created, so typing a peer did in it concurrently is kept.
+   */
+  retarget(
+    binding: Binding,
+    nextLexicalNode: TextNode,
+    prevLexicalNode: TextNode,
+  ): void {
+    syncPropertiesFromLexical(
+      binding,
+      this._map,
+      prevLexicalNode,
+      nextLexicalNode,
+    );
+    const prevText = this._text;
+    const nextText = nextLexicalNode.__text;
+    this._key = nextLexicalNode.__key;
+    if (prevText !== nextText) {
+      $diffTextContentAndApplyDelta(this, this._key, prevText, nextText);
+      this._text = nextText;
+    }
+  }
+
   syncPropertiesAndTextFromYjs(
     binding: Binding,
     keysChanged: null | Set<string>,

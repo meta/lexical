@@ -1,0 +1,40 @@
+{
+  "name": "notes-app",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "vite build",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@lexical/clipboard": "local",
+    "@lexical/code": "local",
+    "@lexical/extension": "local",
+    "@lexical/headless": "local",
+    "@lexical/history": "local",
+    "@lexical/html": "local",
+    "@lexical/link": "local",
+    "@lexical/list": "local",
+    "@lexical/markdown": "local",
+    "@lexical/plain-text": "local",
+    "@lexical/react": "local",
+    "@lexical/rich-text": "local",
+    "@lexical/selection": "local",
+    "@lexical/utils": "local",
+    "lexical": "local",
+    "react": "19.2.5",
+    "react-dom": "19.2.5"
+  },
+  "devDependencies": {
+    "@lexical/eslint-plugin": "local",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "@vitejs/plugin-react": "6.1.1",
+    "eslint": "10.11.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.70.1",
+    "vite": "8.3.3"
+  }
+}

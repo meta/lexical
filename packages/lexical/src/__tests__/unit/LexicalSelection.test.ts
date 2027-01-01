@@ -24,10 +24,11 @@ import {
   type ListItemNode,
   type ListNode,
 } from '@lexical/list';
-import {$createQuoteNode, QuoteNode} from '@lexical/rich-text';
+import {$createQuoteNode, $isQuoteNode, QuoteNode} from '@lexical/rich-text';
 import {
   $caretRangeFromSelection,
   $comparePointCaretNext,
+  $create,
   $createLineBreakNode,
   $createParagraphNode,
   $createRangeSelection,
@@ -36,6 +37,7 @@ import {
   $getCaretInDirection,
   $getRoot,
   $getSelection,
+  $getState,
   $isDecoratorNode,
   $isParagraphNode,
   $isRangeSelection,
@@ -43,14 +45,16 @@ import {
   $selectAll,
   $setCompositionKey,
   $setSelection,
+  $setState,
   $setTextFormat,
+  createState,
   ElementNode,
   getDOMSelection,
   IS_BOLD,
   type LexicalNode,
   type ParagraphNode,
   type RangeSelection,
-  type TextNode,
+  TextNode,
 } from 'lexical';
 import {
   afterEach,
@@ -69,6 +73,7 @@ import {
   $createTestInlineElementNode,
   $createTestShadowRootNode,
   $isTestShadowRootNode,
+  createTestEditor,
   TestDecoratorNode,
   TestInlineElementNode,
   TestShadowRootNode,
@@ -877,6 +882,121 @@ describe('Segmented node composition (#5065)', () => {
     );
   });
 
+  test('insertText without composition keeps the NodeState and detail of the segmented node', () => {
+    const note = createState('note', {
+      parse: v => (typeof v === 'string' ? v : ''),
+    });
+    using editor = buildEditorFromExtensions(selectionTestExtension);
+    editor.update(
+      () => {
+        const segmented = $setState(
+          $createTextNode('JohnSmith').setMode('segmented').toggleUnmergeable(),
+          note,
+          'c1',
+        );
+        $getRoot().clear().append($createParagraphNode().append(segmented));
+
+        segmented.select(4, 4).insertText('X');
+
+        const allText = $getRoot().getAllTextNodes();
+        expect(allText).toHaveLength(1);
+        expect(allText[0].isSegmented()).toBe(false);
+        expect(allText[0].getTextContent()).toBe('JohnXSmith');
+        expect($getState(allText[0], note)).toBe('c1');
+        expect(allText[0].isUnmergeable()).toBe(true);
+      },
+      {discrete: true},
+    );
+  });
+
+  test('a TextNode replacement keeps the NodeState it sets, and takes the rest', () => {
+    const note = createState('note', {
+      parse: v => (typeof v === 'string' ? v : ''),
+    });
+    const other = createState('other', {
+      parse: v => (typeof v === 'string' ? v : ''),
+    });
+    class ReplacementTextNode extends TextNode {
+      $config() {
+        return this.config('test-replacement-text', {extends: TextNode});
+      }
+    }
+    const editor = createTestEditor({
+      nodes: [
+        ReplacementTextNode,
+        {
+          replace: TextNode,
+          with: (node: TextNode) =>
+            $setState(
+              $create(ReplacementTextNode).setTextContent(
+                node.getTextContent(),
+              ),
+              note,
+              'replacement',
+            ),
+          withKlass: ReplacementTextNode,
+        },
+      ],
+    });
+    editor.update(
+      () => {
+        const segmented = $setState(
+          $setState(
+            $create(ReplacementTextNode)
+              .setTextContent('JohnSmith')
+              .setMode('segmented'),
+            note,
+            'c1',
+          ),
+          other,
+          'o1',
+        );
+        $getRoot().clear().append($createParagraphNode().append(segmented));
+        segmented.select(4, 4).insertText('X');
+        const [text] = $getRoot().getAllTextNodes();
+        expect(text.getTextContent()).toBe('JohnXSmith');
+        expect($getState(text, note)).toBe('replacement');
+        expect($getState(text, other)).toBe('o1');
+      },
+      {discrete: true},
+    );
+  });
+
+  test('removing text from inside a segmented node to the next block keeps its NodeState and detail', () => {
+    const note = createState('note', {
+      parse: v => (typeof v === 'string' ? v : ''),
+    });
+    using editor = buildEditorFromExtensions(selectionTestExtension);
+    editor.update(
+      () => {
+        const segmented = $setState(
+          $createTextNode('$AB').setMode('segmented').toggleUnmergeable(),
+          note,
+          'c1',
+        );
+        const next = $createTextNode('z');
+        $getRoot()
+          .clear()
+          .append(
+            $createParagraphNode().append(segmented),
+            $createParagraphNode().append(next),
+          );
+        const selection = $createRangeSelection();
+        selection.anchor.set(segmented.getKey(), 2, 'text');
+        selection.focus.set(next.getKey(), 0, 'text');
+        $setSelection(selection);
+        selection.removeText();
+        const nodes = $getRoot().getAllTextNodes();
+        expect($getRoot().getTextContent()).toBe('$Az');
+        const kept = nodes.find(n => n.getTextContent().startsWith('$A'));
+        expect(kept).toBeDefined();
+        expect($getState(kept!, note)).toBe('c1');
+        expect(kept!.isUnmergeable()).toBe(true);
+      },
+      {discrete: true},
+    );
+  });
+
   test('insertText during composition preserves format and style', () => {
     using editor = buildEditorFromExtensions(selectionTestExtension);
     editor.update(
@@ -1297,6 +1417,360 @@ describe('Regression tests for #8075', () => {
       expect(shadow.getChildrenSize()).toBe(1);
       expect(shadow.getTextContent()).toBe('');
       expect(children[1].getTextContent()).toBe('next');
+    });
+  });
+});
+
+describe('Deleting an empty block next to a block of another type', () => {
+  // The empty block is removed by deleting from just outside it, so the
+  // selection used to collapse onto the parent between the two remaining
+  // blocks (an element point on the root). Typing there created a new
+  // paragraph instead of writing into the block that kept its type.
+  const emptyBlockTestExtension = defineExtension({
+    dependencies: [selectionTestExtension],
+    name: '@test/selection-empty-block',
+    nodes: [QuoteNode],
+  });
+
+  test.each([
+    {direction: 'forward', isBackward: false},
+    {direction: 'backward', isBackward: true},
+  ])(
+    '$direction delete leaves the caret in the neighbouring block',
+    ({isBackward}) => {
+      using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+      editor.update(
+        () => {
+          const empty = $createParagraphNode();
+          $getRoot()
+            .clear()
+            .append(
+              $createQuoteNode().append(
+                $createTextNode(isBackward ? 'quote' : 'other'),
+              ),
+              empty,
+              $createQuoteNode().append(
+                $createTextNode(isBackward ? 'other' : 'quote'),
+              ),
+            );
+          empty.selectStart();
+        },
+        {discrete: true},
+      );
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.deleteCharacter(isBackward);
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        expect(selection.isCollapsed()).toBe(true);
+        expect(selection.anchor.type).toBe('text');
+        expect(selection.anchor.getNode().getTextContent()).toBe('quote');
+        expect(selection.anchor.offset).toBe(isBackward ? 5 : 0);
+      });
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.insertText('x');
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        expect(
+          $getRoot()
+            .getChildren()
+            .map(child => `${child.getType()} ${child.getTextContent()}`),
+        ).toEqual(
+          isBackward
+            ? ['quote quotex', 'quote other']
+            : ['quote other', 'quote xquote'],
+        );
+      });
+    },
+  );
+
+  test.each([
+    {direction: 'forward', isBackward: false},
+    {direction: 'backward', isBackward: true},
+  ])(
+    '$direction delete keeps the caret outside a link at the neighbouring edge',
+    ({isBackward}) => {
+      using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+      let neighbourKey = '';
+      editor.update(
+        () => {
+          const empty = $createParagraphNode();
+          const link = $createLinkNode('https://example.com').append(
+            $createTextNode('link'),
+          );
+          const neighbour = isBackward
+            ? $createParagraphNode().append($createTextNode('one '), link)
+            : $createParagraphNode().append(link, $createTextNode(' two'));
+          neighbourKey = neighbour.getKey();
+          $getRoot()
+            .clear()
+            .append(
+              ...(isBackward
+                ? [neighbour, empty, $createParagraphNode()]
+                : [$createParagraphNode(), empty, neighbour]),
+            );
+          empty.selectStart();
+        },
+        {discrete: true},
+      );
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.deleteCharacter(isBackward);
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        // Beside the link: before it going forward, after it going back.
+        expect(selection.anchor.type).toBe('element');
+        expect(selection.anchor.key).toBe(neighbourKey);
+        expect(selection.anchor.offset).toBe(isBackward ? 2 : 0);
+      });
+
+      editor.update(
+        () => {
+          const selection = $getSelection();
+          assert($isRangeSelection(selection), 'Expected RangeSelection');
+          selection.insertText('x');
+        },
+        {discrete: true},
+      );
+
+      editor.read(() => {
+        const link = $getRoot()
+          .getAllTextNodes()
+          .map(node => node.getParent())
+          .find($isLinkNode);
+        assert(link !== undefined, 'Expected a LinkNode');
+        expect(link.getTextContent()).toBe('link');
+      });
+    },
+  );
+
+  test('forward delete in an empty list item leaves the caret in the next item', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createListItemNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append(
+              $createListItemNode().append($createTextNode('one')),
+              empty,
+              $createListItemNode().append($createTextNode('two')),
+            ),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(false);
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const list = $assertNodeType($getRoot().getFirstChild(), $isListNode);
+      expect(
+        list
+          .getChildren()
+          .map(child => `${child.getType()} ${child.getTextContent()}`),
+      ).toEqual(['listitem one', 'listitem xtwo']);
+    });
+  });
+
+  test('forward delete moves the caret into a shadow root that opens the next block', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createParagraphNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createQuoteNode().append($createTextNode('other')),
+            empty,
+            $createQuoteNode().append(
+              $createTestShadowRootNode().append(
+                $createParagraphNode().append($createTextNode('inside')),
+              ),
+            ),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(false);
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const quote = $assertNodeType($getRoot().getLastChild(), $isQuoteNode);
+      expect(quote.getChildrenSize()).toBe(1);
+      const shadow = $assertNodeType(
+        quote.getFirstChild(),
+        $isTestShadowRootNode,
+      );
+      expect(shadow.getTextContent()).toBe('xinside');
+    });
+  });
+
+  test('backward delete moves the caret into a shadow root that closes the previous block', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createParagraphNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createQuoteNode().append(
+              $createTextNode('before'),
+              $createTestShadowRootNode().append(
+                $createParagraphNode().append($createTextNode('inside')),
+              ),
+            ),
+            empty,
+            $createQuoteNode().append($createTextNode('other')),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(true);
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const quote = $assertNodeType($getRoot().getFirstChild(), $isQuoteNode);
+      expect(quote.getChildrenSize()).toBe(2);
+      const shadow = $assertNodeType(
+        quote.getLastChild(),
+        $isTestShadowRootNode,
+      );
+      expect(shadow.getTextContent()).toBe('insidex');
+    });
+  });
+
+  test('forward delete takes the format and style of the next block', () => {
+    using editor = buildEditorFromExtensions(emptyBlockTestExtension);
+    editor.update(
+      () => {
+        const empty = $createParagraphNode();
+        $getRoot()
+          .clear()
+          .append(
+            $createQuoteNode().append($createTextNode('other')),
+            empty,
+            $createQuoteNode().append(
+              $createTextNode('quote')
+                .toggleFormat('bold')
+                .setStyle('color: red'),
+            ),
+          );
+        empty.selectStart();
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.deleteCharacter(false);
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const selection = $getSelection();
+      assert($isRangeSelection(selection), 'Expected RangeSelection');
+      expect(selection.format).toBe(IS_BOLD);
+      expect(selection.style).toBe('color: red');
+    });
+
+    editor.update(
+      () => {
+        const selection = $getSelection();
+        assert($isRangeSelection(selection), 'Expected RangeSelection');
+        selection.insertText('x');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const children = $assertNodeType(
+        $getRoot().getLastChildOrThrow(),
+        $isQuoteNode,
+      ).getChildren();
+      expect(children).toHaveLength(1);
+      const text = $assertNodeType(children[0], $isTextNode);
+      expect(text.getTextContent()).toBe('xquote');
+      expect(text.getFormat()).toBe(IS_BOLD);
+      expect(text.getStyle()).toBe('color: red');
     });
   });
 });
@@ -2368,6 +2842,91 @@ describe('insertText formatDiffers on empty text node', () => {
         expect(empty.getLatest().getTextContent()).toBe('typed');
         expect(empty.getLatest().hasFormat('bold')).toBe(true);
         expect(paragraph.getChildrenSize()).toBe(1);
+      },
+      {discrete: true},
+    );
+  });
+});
+
+describe('insertText respects canInsertTextBefore/After of inline elements', () => {
+  // Keeps ElementNode's defaults, including canInsertTextBefore/After() and
+  // canBeEmpty() returning true, so text at its boundaries stays inside it.
+  class AllowTextInlineNode extends ElementNode {
+    $config() {
+      return this.config('test_allow_text_inline', {extends: ElementNode});
+    }
+    createDOM() {
+      return document.createElement('span');
+    }
+    updateDOM() {
+      return false;
+    }
+    isInline() {
+      return true;
+    }
+  }
+  const inlineTestExtension = defineExtension({
+    dependencies: [selectionTestExtension],
+    name: '@test/inline-insert-text',
+    nodes: [AllowTextInlineNode],
+  });
+  const cases: [string, number, number, string][] = [
+    ['collapsed at the end', 2, 2, 'abY'],
+    ['collapsed at the start', 0, 0, 'Yab'],
+    ['replacing the last character', 1, 2, 'aY'],
+    ['replacing the first character', 0, 1, 'Yb'],
+    ['replacing all of the text', 0, 2, 'Y'],
+  ];
+  for (const [name, anchorOffset, focusOffset, expected] of cases) {
+    test(`keeps text inside an inline element that allows it when ${name}`, () => {
+      using editor = buildEditorFromExtensions(inlineTestExtension);
+      editor.update(
+        () => {
+          const text = $createTextNode('ab');
+          const inline = new AllowTextInlineNode().append(text);
+          const paragraph = $createParagraphNode().append(inline);
+          $getRoot().clear().append(paragraph);
+          text.select(anchorOffset, focusOffset).insertText('Y');
+          expect(paragraph.getChildren()).toEqual([inline.getLatest()]);
+          expect(inline.getTextContent()).toBe(expected);
+        },
+        {discrete: true},
+      );
+    });
+  }
+
+  test('keeps differently formatted text inside an inline element that allows it', () => {
+    using editor = buildEditorFromExtensions(inlineTestExtension);
+    editor.update(
+      () => {
+        const text = $createTextNode('ab');
+        const inline = new AllowTextInlineNode().append(text);
+        const paragraph = $createParagraphNode().append(inline);
+        $getRoot().clear().append(paragraph);
+        const selection = text.select(2, 2);
+        selection.format = IS_BOLD;
+        selection.insertText('Y');
+        expect(paragraph.getChildren()).toEqual([inline.getLatest()]);
+        expect(inline.getTextContent()).toBe('abY');
+        const last = $assertNodeType(inline.getLastChild(), $isTextNode);
+        expect(last.getTextContent()).toBe('Y');
+        expect(last.hasFormat('bold')).toBe(true);
+      },
+      {discrete: true},
+    );
+  });
+
+  test('moves replacement text out of an inline element that refuses it', () => {
+    using editor = buildEditorFromExtensions(selectionTestExtension);
+    editor.update(
+      () => {
+        const text = $createTextNode('ab');
+        const link = $createLinkNode('https://').append(text);
+        const paragraph = $createParagraphNode().append(link);
+        $getRoot().clear().append(paragraph);
+        text.select(1, 2).insertText('Y');
+        expect(link.getTextContent()).toBe('a');
+        expect(paragraph.getTextContent()).toBe('aY');
       },
       {discrete: true},
     );

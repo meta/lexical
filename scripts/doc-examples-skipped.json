@@ -1,0 +1,197 @@
+[
+  {
+    "file": "packages/lexical-compiler/README.md",
+    "id": "38ac97e00c6d",
+    "starts": "export const MarkExtension = defineExtension({name: '@lexica"
+  },
+  {
+    "file": "packages/lexical-history/README.md",
+    "id": "89ed6801a30a",
+    "starts": "function registerHistory("
+  },
+  {
+    "file": "packages/lexical-mdast/src/MdastHtmlExtension.ts",
+    "id": "0e821b8c3d19",
+    "starts": "const $exportCollapsible: MdastExportHandler = (node, ctx) ="
+  },
+  {
+    "file": "packages/lexical-react/src/LexicalNestedComposer.tsx",
+    "id": "34961c52e1c4",
+    "starts": "// This is normally in the implementation of a LexicalNode t"
+  },
+  {
+    "file": "packages/lexical-rich-text/src/LexicalRichTextExtension.ts",
+    "id": "82f2e63485a3",
+    "starts": "{"
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/react.md",
+    "id": "d2512fc70f63",
+    "starts": "import { useCallback } from 'react';"
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/react.md",
+    "id": "6082c4960f2c",
+    "starts": "// Dev-testing only, do not use in real-world cases."
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/y.md",
+    "id": "354c19c5a6d4",
+    "starts": "const loaded = await loadYOffline({epoch: serverEpoch, key, "
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/y.md",
+    "id": "4d611fb97110",
+    "starts": "autoReplay: {maxBaseAge: 3 * 24 * 3600 * 1000}, // merge cop"
+  },
+  {
+    "file": "packages/lexical-website/docs/collaboration/y.md",
+    "id": "f333c6fd1f70",
+    "starts": "leftovers: {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/key-management.md",
+    "id": "df653cc263d5",
+    "starts": "class MyCustomNode extends ElementNode {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/key-management.md",
+    "id": "e206eb370a7d",
+    "starts": "// Internal node structure (not for direct usage)"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/node-state.md",
+    "id": "0190225690ed",
+    "starts": "$config() {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/node-state.md",
+    "id": "4360f0442a5a",
+    "starts": "$setState(node, tagsState, (prev) => [...prev, 'c']);"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/nodes.mdx",
+    "id": "8ee4f0aa4ff0",
+    "starts": "import {"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/transforms.md",
+    "id": "c0e506cdadab",
+    "starts": "editor.registerNodeTransform<T extends LexicalNode>(klass: K"
+  },
+  {
+    "file": "packages/lexical-website/docs/concepts/transforms.md",
+    "id": "b2315eeff1b6",
+    "starts": "registerLexicalTextEntity<T extends TextNode>("
+  },
+  {
+    "file": "packages/lexical-website/docs/faq.md",
+    "id": "37305043c405",
+    "starts": "// Mid 2020 API"
+  },
+  {
+    "file": "packages/lexical-website/docs/faq.md",
+    "id": "1d09af404349",
+    "starts": "editor.update(() => ...);"
+  },
+  {
+    "file": "packages/lexical-website/docs/react/plugins.md",
+    "id": "e07a23f44e0b",
+    "starts": "<LexicalAutoEmbedPlugin"
+  },
+  {
+    "file": "packages/lexical-website/docs/react/plugins.md",
+    "id": "903898b1465d",
+    "starts": "import {LexicalCollaboration} from '@lexical/react/LexicalCo"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "8f4485e20840",
+    "starts": "exportDOM(editor: LexicalEditor): DOMExportOutput"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "f02b3cac7690",
+    "starts": "static importDOM(): DOMConversionMap | null;"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "8dfd5656b577",
+    "starts": "class CodeNode extends ElementNode {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "34f2238e7236",
+    "starts": "export type SerializedLexicalNode = {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "791459217ee0",
+    "starts": "export type SerializedHeadingNode = Spread<"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "1fe671b909ef",
+    "starts": "export type SerializedLexicalNode = {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "dfffbe9531f2",
+    "starts": "static importJSON(serializedNode: SerializedHeadingNode): He"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/legacy.md",
+    "id": "e68c315d9f58",
+    "starts": "const serializedNode: SerializedTextNode = { /* ... */ };"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/serialization.md",
+    "id": "63c6131f0619",
+    "starts": "textFormat: withAccessors(numberValue(), {"
+  },
+  {
+    "file": "packages/lexical-website/docs/serialization/serialization.md",
+    "id": "a42d8694fd18",
+    "starts": "const calloutSchema = nodeSchema<CalloutNode>()({"
+  },
+  {
+    "file": "packages/lexical-y/src/internal/OfflineLeftovers.ts",
+    "id": "757aa282b43a",
+    "starts": "recoverYOfflineEdits({"
+  },
+  {
+    "file": "packages/lexical/src/LexicalNode.ts",
+    "id": "78a70e6697fd",
+    "starts": "class MyTextNode extends TextNode {"
+  },
+  {
+    "file": "packages/lexical/src/LexicalNodeState.ts",
+    "id": "38a3cd0ccd73",
+    "starts": "const fooState = createState(\"foo\", { parse: ... });"
+  },
+  {
+    "file": "packages/lexical/src/LexicalSchema.ts",
+    "id": "91ed11113f44",
+    "starts": "const codeNodeSchema = nodeSchema<CodeNode>()({"
+  },
+  {
+    "file": "packages/lexical/src/LexicalSerializedExport.ts",
+    "id": "4d68828120c9",
+    "starts": "getSerializedThumbnail(): string | undefined {"
+  },
+  {
+    "file": "packages/lexical/src/LexicalWarning.ts",
+    "id": "40f039b43a34",
+    "starts": "onWarn(error) {"
+  },
+  {
+    "file": "packages/lexical/src/extension-core/types.ts",
+    "id": "428a8367b11a",
+    "starts": "const extension = defineExtension({"
+  },
+  {
+    "file": "packages/lexical/src/utils/mergeRegister.ts",
+    "id": "1b0f12eba62f",
+    "starts": "useEffect(() => {"
+  }
+]

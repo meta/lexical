@@ -11,6 +11,7 @@
       "!@lexical/devtools",
       "!@lexical/eslint-plugin-internal",
       "!@lexical/website",
+      "!@lexical/website-astro",
       "!@lexical/dev-*"
     ]
   ],
@@ -20,6 +21,7 @@
     "@lexical/devtools",
     "@lexical/eslint-plugin-internal",
     "@lexical/website",
+    "@lexical/website-astro",
     "@lexical/dev-*"
   ],
   "linked": [],

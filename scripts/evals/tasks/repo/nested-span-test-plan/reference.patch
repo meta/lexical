@@ -1,0 +1,198 @@
+diff --git a/.changeset/html-import-nested-span-formats.md b/.changeset/html-import-nested-span-formats.md
+new file mode 100644
+index 0000000..de4cc0b
+--- /dev/null
++++ b/.changeset/html-import-nested-span-formats.md
+@@ -0,0 +1,7 @@
++---
++'@lexical/html': patch
++---
++
++[fix] `$generateNodesFromDOM` keeps the bold, italic, underline and strikethrough of a `<span>` around another `<span>`, as Word for the web writes every run
++
++Verify: import `<span style="font-weight: bold"><span>x</span></span>` with `$generateNodesFromDOM`; `x` is bold. An inner element still adds formats without removing the outer ones, as across different tags: `<span style="font-weight: bold"><span style="font-weight: normal">x</span></span>` now gives a bold `x`, like `<b><span style="font-weight: normal">x</span></b>` already did. Every tag's `forChild` now runs for the children of a nested element with the same tag, outermost first, as the legacy import docs describe, so check an application's own `importDOM` conversions whose `forChild` is not idempotent, such as one that toggles bold without checking `hasFormat`.
+diff --git a/PR_DESCRIPTION.md b/PR_DESCRIPTION.md
+new file mode 100644
+index 0000000..8a74b28
+--- /dev/null
++++ b/PR_DESCRIPTION.md
+@@ -0,0 +1,50 @@
++[lexical-html] Bug Fix: Keep the formats of a <span> around another <span> in $generateNodesFromDOM
++
++## Description
++
++Word for the web writes every run of text as a styled `<span>` around another `<span>` that holds the text, such as `<span style="font-weight: bold"><span>Total</span></span>`. `$generateNodesFromDOM` imported that text with none of the outer span's formats, so pasted bold, italic, underlined or struck-through text came in plain.
++
++`$createNodesFromDOM` keeps the `forChild` conversions of the enclosing elements in a map keyed by tag name. The inner `<span>` replaced the outer one's entry, so the outer span's formats never reached the text. Now an element whose tag is already in the map chains its `forChild` after the enclosing one, outermost first, so an inner span adds its formats to the outer span's instead of replacing them, as already happens across different tags (`<b><span>x</span></b>`).
++
++## Changeset
++
++`.changeset/html-import-nested-span-formats.md`
++
++## Test plan
++
++New cases in `packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts`.
++
++### Before
++
++With the change to `packages/lexical-html/src/index.ts` undone:
++
++```
++$ pnpm run test-unit packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts
++
++ ❯ |unit| packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts (34 tests | 7 failed) 107ms
++     × $generateNodesFromDOM keeps font-weight: bold from a <span> around another <span> 4ms
++     × $generateNodesFromDOM keeps font-style: italic from a <span> around another <span> 2ms
++     × $generateNodesFromDOM keeps text-decoration: underline from a <span> around another <span> 2ms
++     × $generateNodesFromDOM keeps text-decoration: line-through from a <span> around another <span> 2ms
++     × $generateNodesFromDOM combines the formats of nested <span>s 2ms
++     × $generateNodesFromDOM with nested <span>s: an inner font-weight: normal keeps the outer bold 1ms
++     × $generateNodesFromDOM with nested <span>s: the next span does not take the bold 1ms
++
++AssertionError: expected [ [ 'a b c', false ] ] to deeply equal [ Array(3) ]
++
++ Test Files  1 failed (1)
++      Tests  7 failed | 27 passed (34)
++```
++
++### After
++
++```
++$ pnpm run test-unit packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts
++
++ ✓ |unit| packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts (34 tests) 108ms
++
++ Test Files  1 passed (1)
++      Tests  34 passed (34)
++```
++
++Not run: the E2E copy and paste specs, and pasting from Word for the web in a browser.
+diff --git a/packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts b/packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts
+index c6b2ab2..df82d22 100644
+--- a/packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts
++++ b/packages/lexical-html/src/__tests__/unit/LexicalHtml.test.ts
+@@ -421,6 +421,98 @@ describe('HTML', () => {
+     );
+   });
+ 
++  // Word for the web writes each run as a styled <span> around another
++  // <span> holding the text.
++  test.each([
++    ['font-weight: bold', 'bold'],
++    ['font-style: italic', 'italic'],
++    ['text-decoration: underline', 'underline'],
++    ['text-decoration: line-through', 'strikethrough'],
++  ] as const)(
++    '$generateNodesFromDOM keeps %s from a <span> around another <span>',
++    (style, format) => {
++      const editor = createHeadlessEditor();
++      const dom = new DOMParser().parseFromString(
++        `<p>a <span style="${style}"><span class="run">b</span></span> c</p>`,
++        'text/html',
++      );
++      editor.update(
++        () => {
++          const nodes = $generateNodesFromDOM(editor, dom);
++          $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
++        },
++        {discrete: true},
++      );
++      expect(
++        editor.read(() =>
++          $getRoot()
++            .getAllTextNodes()
++            .map(node => [node.getTextContent(), node.hasFormat(format)]),
++        ),
++      ).toEqual([
++        ['a ', false],
++        ['b', true],
++        [' c', false],
++      ]);
++    },
++  );
++
++  test('$generateNodesFromDOM combines the formats of nested <span>s', () => {
++    const editor = createHeadlessEditor();
++    const dom = new DOMParser().parseFromString(
++      '<p><span style="font-style: italic"><span style="font-weight: bold">b</span></span></p>',
++      'text/html',
++    );
++    editor.update(
++      () => {
++        const nodes = $generateNodesFromDOM(editor, dom);
++        $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
++      },
++      {discrete: true},
++    );
++    expect(
++      editor.read(() => {
++        const [text] = $getRoot().getAllTextNodes();
++        return [text.hasFormat('italic'), text.hasFormat('bold')];
++      }),
++    ).toEqual([true, true]);
++  });
++
++  // An inner element only adds formats, as it does across different tags,
++  // and the formats of one span do not reach the span next to it.
++  test.each([
++    [
++      'an inner font-weight: normal keeps the outer bold',
++      '<span style="font-weight: bold"><span style="font-weight: normal">x</span></span>',
++      [['x', true]],
++    ],
++    [
++      'the next span does not take the bold',
++      '<span style="font-weight: bold"><span>a</span></span><span><span>b</span></span>',
++      [
++        ['a', true],
++        ['b', false],
++      ],
++    ],
++  ])('$generateNodesFromDOM with nested <span>s: %s', (_, html, expected) => {
++    const editor = createHeadlessEditor();
++    const dom = new DOMParser().parseFromString(`<p>${html}</p>`, 'text/html');
++    editor.update(
++      () => {
++        const nodes = $generateNodesFromDOM(editor, dom);
++        $insertGeneratedNodes(editor, nodes, $getRoot().select(0));
++      },
++      {discrete: true},
++    );
++    expect(
++      editor.read(() =>
++        $getRoot()
++          .getAllTextNodes()
++          .map(node => [node.getTextContent(), node.hasFormat('bold')]),
++      ),
++    ).toEqual(expected);
++  });
++
+   describe('importDOM preserves dir attribute', () => {
+     function importAndGetDirection(html: string): string | null {
+       const editor = createHeadlessEditor({
+diff --git a/packages/lexical-html/src/index.ts b/packages/lexical-html/src/index.ts
+index c2f0a87..e9b07f4 100644
+--- a/packages/lexical-html/src/index.ts
++++ b/packages/lexical-html/src/index.ts
+@@ -533,7 +533,20 @@ function $createNodesFromDOM(
+     }
+ 
+     if (transformOutput.forChild != null) {
+-      forChildMap.set(node.nodeName, transformOutput.forChild);
++      // Keep the conversions of every enclosing element. Keyed by tag name,
++      // a <span> inside a <span> would otherwise replace its parent's, and
++      // the text would lose the formats the outer span set.
++      const forChild = transformOutput.forChild;
++      const enclosingForChild = forChildMap.get(node.nodeName);
++      forChildMap.set(
++        node.nodeName,
++        enclosingForChild
++          ? (lexicalNode, parentNode) => {
++              const result = enclosingForChild(lexicalNode, parentNode);
++              return result ? forChild(result, parentNode) : result;
++            }
++          : forChild,
++      );
+     }
+   }
+ 

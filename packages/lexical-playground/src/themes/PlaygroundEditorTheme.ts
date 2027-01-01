@@ -71,6 +71,7 @@ const theme: EditorThemeClasses = {
   list: {
     checklist: 'PlaygroundEditorTheme__checklist',
     listitem: 'PlaygroundEditorTheme__listItem',
+    listitemCheckbox: 'PlaygroundEditorTheme__listItemCheckbox',
     listitemChecked: 'PlaygroundEditorTheme__listItemChecked',
     listitemUnchecked: 'PlaygroundEditorTheme__listItemUnchecked',
     nested: {

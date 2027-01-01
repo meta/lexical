@@ -1,0 +1,650 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index bb3a1ae..baba69a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -2785,7 +2785,6 @@ This file also ships in the `lexical` package as
+ - lexicallexical-historylexical-rich-textlexical-plain-text Feature Snapshot history before cutpaste operations (#8649) Bob Ippolito
+ - examples Chore Replace node-state-style with the dev-examples version (#8647) Bob Ippolito
+ - lexical-yjslexical-react Feature Render collab cursors via CSS custom Highlight API (#8550) Hamza Khuswan
+-- lexical-code-corelexical-playground Feature Create paragraph around the code node when navigating with the arrow keys (#8393) Sergey Gorbachev
+ - lexical Extend the config() protocol with accessor-based nominal typing (#8645) Bob Ippolito
+ -  Chore require all changes to be backwards compatible (#8634) Sherry
+ - lexical-playground Chore Remove localhost1235 validation server code from ActionsPlugin (#8639) Bob Ippolito
+diff --git a/packages/lexical-code-core/src/CodeIndentation.ts b/packages/lexical-code-core/src/CodeIndentation.ts
+index 0526c1f..9ccdcb1 100644
+--- a/packages/lexical-code-core/src/CodeIndentation.ts
++++ b/packages/lexical-code-core/src/CodeIndentation.ts
+@@ -8,7 +8,6 @@
+ 
+ import {effect, namedSignals} from '@lexical/extension';
+ import invariant from '@lexical/internal/invariant';
+-import {$onEscapeDown, $onEscapeUp} from '@lexical/utils';
+ import {
+   $createLineBreakNode,
+   $createPoint,
+@@ -30,8 +29,6 @@ import {
+   INDENT_CONTENT_COMMAND,
+   INSERT_TAB_COMMAND,
+   KEY_ARROW_DOWN_COMMAND,
+-  KEY_ARROW_LEFT_COMMAND,
+-  KEY_ARROW_RIGHT_COMMAND,
+   KEY_ARROW_UP_COMMAND,
+   KEY_TAB_COMMAND,
+   type LexicalCommand,
+@@ -545,36 +542,8 @@ function $handleMoveTo(
+ export function registerCodeIndentation(
+   editor: LexicalEditor,
+   tabSize?: number,
+-  escapeWithArrows?: boolean,
+ ): () => void {
+   return mergeRegister(
+-    // When node is the last child pressing down/right or up/let arrow will insert paragraph
+-    // below it to allow adding more content.
+-    // These handlers must be executed before $handleShiftLines
+-    ...(escapeWithArrows
+-      ? [
+-          editor.registerCommand(
+-            KEY_ARROW_DOWN_COMMAND,
+-            event => (event.altKey ? false : $onEscapeDown($isCodeNode, event)),
+-            COMMAND_PRIORITY_LOW,
+-          ),
+-          editor.registerCommand(
+-            KEY_ARROW_RIGHT_COMMAND,
+-            event => $onEscapeDown($isCodeNode, event),
+-            COMMAND_PRIORITY_LOW,
+-          ),
+-          editor.registerCommand(
+-            KEY_ARROW_UP_COMMAND,
+-            event => (event.altKey ? false : $onEscapeUp($isCodeNode, event)),
+-            COMMAND_PRIORITY_LOW,
+-          ),
+-          editor.registerCommand(
+-            KEY_ARROW_LEFT_COMMAND,
+-            event => $onEscapeUp($isCodeNode, event),
+-            COMMAND_PRIORITY_LOW,
+-          ),
+-        ]
+-      : []),
+     editor.registerCommand(
+       KEY_TAB_COMMAND,
+       event => {
+@@ -695,15 +664,6 @@ export interface CodeIndentConfig {
+    * this option.
+    */
+   tabSize: number | undefined;
+-  /**
+-   * When `true`, this enables the ability to exit a code block
+-   * that has no adjacent elements using the ArrowLeft/ArrowUp keys
+-   * if the cursor is at the beginning, or the ArrowRight/ArrowDown keys
+-   * if the cursor is at the end.
+-   * When `false` (default), pressing the arrow keys will not move the cursor
+-   * if there are no adjacent elements around the code block
+-   */
+-  escapeWithArrows: boolean;
+ }
+ 
+ /**
+@@ -721,7 +681,6 @@ export const CodeIndentExtension = defineExtension({
+   build: (editor, config) => namedSignals(config),
+   config: safeCast<CodeIndentConfig>({
+     disabled: false,
+-    escapeWithArrows: false,
+     tabSize: undefined,
+   }),
+   dependencies: [CodeExtension],
+@@ -732,11 +691,7 @@ export const CodeIndentExtension = defineExtension({
+       if (stores.disabled.value) {
+         return;
+       }
+-      return registerCodeIndentation(
+-        editor,
+-        stores.tabSize.value,
+-        stores.escapeWithArrows.value,
+-      );
++      return registerCodeIndentation(editor, stores.tabSize.value);
+     });
+   },
+ });
+diff --git a/packages/lexical-code-core/src/__tests__/unit/CodeIndentation.test.ts b/packages/lexical-code-core/src/__tests__/unit/CodeIndentation.test.ts
+index 8c5b047..a485982 100644
+--- a/packages/lexical-code-core/src/__tests__/unit/CodeIndentation.test.ts
++++ b/packages/lexical-code-core/src/__tests__/unit/CodeIndentation.test.ts
+@@ -15,369 +15,15 @@ import {buildEditorFromExtensions} from '@lexical/extension';
+ import {RichTextExtension} from '@lexical/rich-text';
+ import {
+   $createLineBreakNode,
+-  $createParagraphNode,
+   $getRoot,
+-  $isParagraphNode,
+-  configExtension,
+   defineExtension,
+   KEY_ARROW_DOWN_COMMAND,
+-  KEY_ARROW_LEFT_COMMAND,
+-  KEY_ARROW_RIGHT_COMMAND,
+   KEY_ARROW_UP_COMMAND,
+   type LexicalCommand,
+ } from 'lexical';
+ import {describe, expect, it} from 'vitest';
+ 
+ describe('CodeIndentExtension', () => {
+-  describe('escapeWithArrows', () => {
+-    it.each([
+-      ['ArrowDown', KEY_ARROW_DOWN_COMMAND],
+-      ['ArrowRight', KEY_ARROW_RIGHT_COMMAND],
+-    ])(
+-      'should escape code block to a new paragraph by %s when cursor is at the end',
+-      (key, command) => {
+-        const ext = defineExtension({
+-          $initialEditorState: () => {
+-            const codeNode = $createCodeNode('javascript');
+-            const text = $createCodeHighlightNode('hello world');
+-            codeNode.append(text);
+-            $getRoot().append(codeNode);
+-            text.selectEnd();
+-          },
+-          dependencies: [
+-            configExtension(CodeIndentExtension, {escapeWithArrows: true}),
+-            RichTextExtension,
+-          ],
+-          name: '[root-middle]',
+-        });
+-        using editor = buildEditorFromExtensions(ext);
+-
+-        editor.dispatchCommand(command, new KeyboardEvent('keydown', {key}));
+-
+-        editor.update(
+-          () => {
+-            const root = $getRoot();
+-            expect(root.getChildrenSize()).toBe(2);
+-            const paragraph = root.getLastChildOrThrow();
+-            expect($isParagraphNode(paragraph)).toBe(true);
+-          },
+-          {discrete: true},
+-        );
+-      },
+-    );
+-
+-    it.each([
+-      ['ArrowDown', KEY_ARROW_DOWN_COMMAND],
+-      ['ArrowRight', KEY_ARROW_RIGHT_COMMAND],
+-    ])(
+-      'should not escape code block to a new paragraph by %s when cursor is not at the end',
+-      (key, command) => {
+-        const ext = defineExtension({
+-          $initialEditorState: () => {
+-            const codeNode = $createCodeNode('javascript');
+-            const text = $createCodeHighlightNode('hello world');
+-            codeNode.append(text);
+-            $getRoot().append(codeNode);
+-            const length = text.getTextContentSize();
+-            text.select(length - 1, length - 1);
+-          },
+-          dependencies: [
+-            configExtension(CodeIndentExtension, {escapeWithArrows: true}),
+-            RichTextExtension,
+-          ],
+-          name: '[root-middle]',
+-        });
+-        using editor = buildEditorFromExtensions(ext);
+-
+-        editor.dispatchCommand(command, new KeyboardEvent('keydown', {key}));
+-
+-        editor.update(
+-          () => {
+-            const root = $getRoot();
+-            expect(root.getChildrenSize()).toBe(1);
+-            expect($isCodeNode(root.getFirstChildOrThrow())).toBe(true);
+-          },
+-          {discrete: true},
+-        );
+-      },
+-    );
+-
+-    it.each([
+-      ['ArrowDown', KEY_ARROW_DOWN_COMMAND],
+-      ['ArrowRight', KEY_ARROW_RIGHT_COMMAND],
+-    ])(
+-      'should not escape code block to a new paragraph by %s when cursor is at the end and code block has next sibling',
+-      (key, command) => {
+-        const ext = defineExtension({
+-          $initialEditorState: () => {
+-            const codeNode = $createCodeNode('javascript');
+-            const text = $createCodeHighlightNode('hello world');
+-            codeNode.append(text);
+-            $getRoot().append(codeNode, $createParagraphNode());
+-            text.selectEnd();
+-          },
+-          dependencies: [
+-            configExtension(CodeIndentExtension, {escapeWithArrows: true}),
+-            RichTextExtension,
+-          ],
+-          name: '[root-middle]',
+-        });
+-        using editor = buildEditorFromExtensions(ext);
+-
+-        editor.dispatchCommand(command, new KeyboardEvent('keydown', {key}));
+-
+-        editor.update(
+-          () => {
+-            const root = $getRoot();
+-            expect(root.getChildrenSize()).toBe(2);
+-            expect($isCodeNode(root.getFirstChildOrThrow())).toBe(true);
+-            expect($isParagraphNode(root.getLastChildOrThrow())).toBe(true);
+-          },
+-          {discrete: true},
+-        );
+-      },
+-    );
+-
+-    it.each([
+-      ['ArrowUp', KEY_ARROW_UP_COMMAND],
+-      ['ArrowLeft', KEY_ARROW_LEFT_COMMAND],
+-    ])(
+-      'should escape code block to a new paragraph by %s when cursor is at the beginning',
+-      (key, command) => {
+-        const ext = defineExtension({
+-          $initialEditorState: () => {
+-            const codeNode = $createCodeNode('javascript');
+-            const text = $createCodeHighlightNode('hello world');
+-            codeNode.append(text);
+-            $getRoot().append(codeNode);
+-            text.selectStart();
+-          },
+-          dependencies: [
+-            configExtension(CodeIndentExtension, {escapeWithArrows: true}),
+-            RichTextExtension,
+-          ],
+-          name: '[root-middle]',
+-        });
+-        using editor = buildEditorFromExtensions(ext);
+-
+-        editor.dispatchCommand(command, new KeyboardEvent('keydown', {key}));
+-
+-        editor.update(
+-          () => {
+-            const root = $getRoot();
+-            expect(root.getChildrenSize()).toBe(2);
+-            const paragraph = root.getFirstChildOrThrow();
+-            expect($isParagraphNode(paragraph)).toBe(true);
+-          },
+-          {discrete: true},
+-        );
+-      },
+-    );
+-
+-    it.each([
+-      ['ArrowUp', KEY_ARROW_UP_COMMAND],
+-      ['ArrowLeft', KEY_ARROW_LEFT_COMMAND],
+-    ])(
+-      'should not escape code block to a new paragraph by %s when cursor is not at the beginning',
+-      (key, command) => {
+-        const ext = defineExtension({
+-          $initialEditorState: () => {
+-            const codeNode = $createCodeNode('javascript');
+-            const text = $createCodeHighlightNode('hello world');
+-            codeNode.append(text);
+-            $getRoot().append(codeNode);
+-            text.select(1, 1);
+-          },
+-          dependencies: [
+-            configExtension(CodeIndentExtension, {escapeWithArrows: true}),
+-            RichTextExtension,
+-          ],
+-          name: '[root-middle]',
+-        });
+-        using editor = buildEditorFromExtensions(ext);
+-
+-        editor.dispatchCommand(command, new KeyboardEvent('keydown', {key}));
+-
+-        editor.update(
+-          () => {
+-            const root = $getRoot();
+-            expect(root.getChildrenSize()).toBe(1);
+-            expect($isCodeNode(root.getFirstChildOrThrow())).toBe(true);
+-          },
+-          {discrete: true},
+-        );
+-      },
+-    );
+-
+-    it.each([
+-      ['ArrowUp', KEY_ARROW_UP_COMMAND],
+-      ['ArrowLeft', KEY_ARROW_LEFT_COMMAND],
+-    ])(
+-      'should not escape code block to a new paragraph by %s when cursor is at the beginning and code block has previous sibling',
+-      (key, command) => {
+-        const ext = defineExtension({
+-          $initialEditorState: () => {
+-            const codeNode = $createCodeNode('javascript');
+-            const text = $createCodeHighlightNode('hello world');
+-            codeNode.append(text);
+-            $getRoot().append($createParagraphNode(), codeNode);
+-            text.selectStart();
+-          },
+-          dependencies: [
+-            configExtension(CodeIndentExtension, {escapeWithArrows: true}),
+-            RichTextExtension,
+-          ],
+-          name: '[root-middle]',
+-        });
+-        using editor = buildEditorFromExtensions(ext);
+-
+-        editor.dispatchCommand(command, new KeyboardEvent('keydown', {key}));
+-
+-        editor.update(
+-          () => {
+-            const root = $getRoot();
+-            expect(root.getChildrenSize()).toBe(2);
+-            expect($isParagraphNode(root.getFirstChildOrThrow())).toBe(true);
+-            expect($isCodeNode(root.getLastChildOrThrow())).toBe(true);
+-          },
+-          {discrete: true},
+-        );
+-      },
+-    );
+-
+-    it.each([
+-      ['ArrowUp', KEY_ARROW_UP_COMMAND],
+-      ['ArrowLeft', KEY_ARROW_LEFT_COMMAND],
+-    ])(
+-      'should escape code block to a new paragraph by %s when cursor is inside an empty block',
+-      (key, command) => {
+-        const ext = defineExtension({
+-          $initialEditorState: () => {
+-            const codeNode = $createCodeNode('javascript');
+-            $getRoot().append(codeNode);
+-            codeNode.selectStart();
+-          },
+-          dependencies: [
+-            configExtension(CodeIndentExtension, {escapeWithArrows: true}),
+-            RichTextExtension,
+-          ],
+-          name: '[root-middle]',
+-        });
+-        using editor = buildEditorFromExtensions(ext);
+-
+-        editor.dispatchCommand(command, new KeyboardEvent('keydown', {key}));
+-
+-        editor.update(
+-          () => {
+-            const root = $getRoot();
+-            expect(root.getChildrenSize()).toBe(2);
+-            const paragraph = root.getFirstChildOrThrow();
+-            expect($isParagraphNode(paragraph)).toBe(true);
+-          },
+-          {discrete: true},
+-        );
+-      },
+-    );
+-
+-    it.each([
+-      ['ArrowDown', KEY_ARROW_DOWN_COMMAND],
+-      ['ArrowRight', KEY_ARROW_RIGHT_COMMAND],
+-    ])(
+-      'should escape code block to a new paragraph by %s when cursor is inside an empty block',
+-      (key, command) => {
+-        const ext = defineExtension({
+-          $initialEditorState: () => {
+-            const codeNode = $createCodeNode('javascript');
+-            $getRoot().append(codeNode);
+-            codeNode.selectStart();
+-          },
+-          dependencies: [
+-            configExtension(CodeIndentExtension, {escapeWithArrows: true}),
+-            RichTextExtension,
+-          ],
+-          name: '[root-middle]',
+-        });
+-        using editor = buildEditorFromExtensions(ext);
+-
+-        editor.dispatchCommand(command, new KeyboardEvent('keydown', {key}));
+-
+-        editor.update(
+-          () => {
+-            const root = $getRoot();
+-            expect(root.getChildrenSize()).toBe(2);
+-            const paragraph = root.getLastChildOrThrow();
+-            expect($isParagraphNode(paragraph)).toBe(true);
+-          },
+-          {discrete: true},
+-        );
+-      },
+-    );
+-
+-    it('should not escape code block to a new paragraph by Alt/Option + ArrowDown when cursor is at the end', () => {
+-      const ext = defineExtension({
+-        $initialEditorState: () => {
+-          const codeNode = $createCodeNode('javascript');
+-          const text = $createCodeHighlightNode('hello world');
+-          codeNode.append(text);
+-          $getRoot().append(codeNode);
+-          text.selectEnd();
+-        },
+-        dependencies: [
+-          configExtension(CodeIndentExtension, {escapeWithArrows: true}),
+-          RichTextExtension,
+-        ],
+-        name: '[root-middle]',
+-      });
+-      using editor = buildEditorFromExtensions(ext);
+-
+-      editor.dispatchCommand(
+-        KEY_ARROW_DOWN_COMMAND,
+-        new KeyboardEvent('keydown', {altKey: true, key: 'ArrowDown'}),
+-      );
+-
+-      editor.update(
+-        () => {
+-          const root = $getRoot();
+-          expect(root.getChildrenSize()).toBe(1);
+-          expect($isCodeNode(root.getFirstChildOrThrow())).toBe(true);
+-        },
+-        {discrete: true},
+-      );
+-    });
+-
+-    it('should not escape code block to a new paragraph by Alt/Option + ArrowUp when cursor is at the beginning', () => {
+-      const ext = defineExtension({
+-        $initialEditorState: () => {
+-          const codeNode = $createCodeNode('javascript');
+-          const text = $createCodeHighlightNode('hello world');
+-          codeNode.append(text);
+-          $getRoot().append(codeNode);
+-          text.selectStart();
+-        },
+-        dependencies: [
+-          configExtension(CodeIndentExtension, {escapeWithArrows: true}),
+-          RichTextExtension,
+-        ],
+-        name: '[root-middle]',
+-      });
+-      using editor = buildEditorFromExtensions(ext);
+-
+-      editor.dispatchCommand(
+-        KEY_ARROW_UP_COMMAND,
+-        new KeyboardEvent('keydown', {altKey: true, key: 'ArrowUp'}),
+-      );
+-
+-      editor.update(
+-        () => {
+-          const root = $getRoot();
+-          expect(root.getChildrenSize()).toBe(1);
+-          expect($isCodeNode(root.getFirstChildOrThrow())).toBe(true);
+-        },
+-        {discrete: true},
+-      );
+-    });
+-  });
+-
+   describe('shiftLines', () => {
+     // "A", "" and "B" — a blank line between two lines of code.
+     function buildBlankLineEditor(caretOnLastLine: boolean) {
+diff --git a/packages/lexical-playground/__tests__/e2e/CodeBlock.spec.mjs b/packages/lexical-playground/__tests__/e2e/CodeBlock.spec.mjs
+index 17f1c2c..0bbf172 100644
+--- a/packages/lexical-playground/__tests__/e2e/CodeBlock.spec.mjs
++++ b/packages/lexical-playground/__tests__/e2e/CodeBlock.spec.mjs
+@@ -9,7 +9,6 @@
+ import {
+   moveLeft,
+   moveToEditorBeginning,
+-  moveToEditorEnd,
+   pressShiftEnter,
+   selectAll,
+   selectCharacters,
+@@ -701,114 +700,4 @@ test.describe('CodeBlock', () => {
+       );
+     }
+   });
+-
+-  for (const key of ['ArrowRight', 'ArrowDown']) {
+-    test.describe(() => {
+-      test.skip(({isCollab, isPlainText}) => isPlainText || isCollab);
+-      test(`${key} key should exit from the code block inside the layout`, async ({
+-        page,
+-      }) => {
+-        await focusEditor(page);
+-
+-        await page.keyboard.type('/');
+-        await click(page, '.typeahead-popover .icon.columns');
+-        await click(page, '.Modal__modal .Modal__content .Button__root');
+-
+-        // remove empty paragraphs around the layout
+-        await moveToEditorEnd(page);
+-        await page.keyboard.press('Backspace');
+-        await moveToEditorBeginning(page);
+-        await page.keyboard.press('Backspace');
+-
+-        // Focus on first column
+-        await click(
+-          page,
+-          '.PlaygroundEditorTheme__layoutContainer .PlaygroundEditorTheme__layoutItem:nth-child(1)',
+-        );
+-        await page.keyboard.type('```');
+-        await page.keyboard.press('Enter');
+-
+-        // selection at the code
+-        await assertSelection(page, {
+-          anchorOffset: 0,
+-          anchorPath: [0, 0, 0],
+-          focusOffset: 0,
+-          focusPath: [0, 0, 0],
+-        });
+-        await assertHTML(
+-          page,
+-          html`
+-            <div
+-              class="PlaygroundEditorTheme__layoutContainer"
+-              dir="auto"
+-              style="grid-template-columns: 1fr 1fr">
+-              <div
+-                class="PlaygroundEditorTheme__layoutItem"
+-                dir="auto"
+-                data-lexical-layout-item="true">
+-                <code
+-                  class="PlaygroundEditorTheme__code"
+-                  dir="auto"
+-                  spellcheck="false"
+-                  data-gutter="1">
+-                  <br data-lexical-managed-linebreak="true" />
+-                </code>
+-              </div>
+-              <div
+-                class="PlaygroundEditorTheme__layoutItem"
+-                dir="auto"
+-                data-lexical-layout-item="true">
+-                <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+-                  <br data-lexical-managed-linebreak="true" />
+-                </p>
+-              </div>
+-            </div>
+-          `,
+-        );
+-
+-        await page.keyboard.press(key);
+-
+-        // selection at the new paragraph but inside the layout
+-        await assertSelection(page, {
+-          anchorOffset: 0,
+-          anchorPath: [0, 0, 1],
+-          focusOffset: 0,
+-          focusPath: [0, 0, 1],
+-        });
+-        await assertHTML(
+-          page,
+-          html`
+-            <div
+-              class="PlaygroundEditorTheme__layoutContainer"
+-              dir="auto"
+-              style="grid-template-columns: 1fr 1fr">
+-              <div
+-                class="PlaygroundEditorTheme__layoutItem"
+-                dir="auto"
+-                data-lexical-layout-item="true">
+-                <code
+-                  class="PlaygroundEditorTheme__code"
+-                  dir="auto"
+-                  spellcheck="false"
+-                  data-gutter="1">
+-                  <br data-lexical-managed-linebreak="true" />
+-                </code>
+-                <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+-                  <br data-lexical-managed-linebreak="true" />
+-                </p>
+-              </div>
+-              <div
+-                class="PlaygroundEditorTheme__layoutItem"
+-                dir="auto"
+-                data-lexical-layout-item="true">
+-                <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+-                  <br data-lexical-managed-linebreak="true" />
+-                </p>
+-              </div>
+-            </div>
+-          `,
+-        );
+-      });
+-    });
+-  }
+ });
+diff --git a/packages/lexical-playground/src/plugins/ActionsPlugin/index.tsx b/packages/lexical-playground/src/plugins/ActionsPlugin/index.tsx
+index 2babfca..b35ba9b 100644
+--- a/packages/lexical-playground/src/plugins/ActionsPlugin/index.tsx
++++ b/packages/lexical-playground/src/plugins/ActionsPlugin/index.tsx
+@@ -8,7 +8,7 @@
+ 
+ import type {YCollabExtension} from '@lexical/y';
+ 
+-import {$createCodeNode, $isCodeNode, CodeIndentExtension} from '@lexical/code';
++import {$createCodeNode, $isCodeNode} from '@lexical/code';
+ import {getPeerDependencyFromEditor, signal} from '@lexical/extension';
+ import {
+   editorStateFromSerializedDocument,
+@@ -209,16 +209,10 @@ export default function ActionsPlugin({
+       editor,
+       PagesExtension.name,
+     )?.output.disabled;
+-    const escapeWithArrows = getPeerDependencyFromEditor<
+-      typeof CodeIndentExtension
+-    >(editor, CodeIndentExtension.name)?.output.escapeWithArrows;
+     const isCodeBlockEditor = mode !== 'wysiwyg';
+     if (pagesDisabled !== undefined) {
+       pagesDisabled.value = isCodeBlockEditor;
+     }
+-    if (escapeWithArrows !== undefined) {
+-      escapeWithArrows.value = !isCodeBlockEditor;
+-    }
+ 
+     if (isCodeBlockEditor) {
+       const unregister = editor.registerNodeTransform(RootNode, rootNode => {
+diff --git a/packages/lexical-playground/src/plugins/CodeHighlightExtension/index.ts b/packages/lexical-playground/src/plugins/CodeHighlightExtension/index.ts
+index 8ce4066..aea312c 100644
+--- a/packages/lexical-playground/src/plugins/CodeHighlightExtension/index.ts
++++ b/packages/lexical-playground/src/plugins/CodeHighlightExtension/index.ts
+@@ -50,7 +50,6 @@ export const CodeHighlightExtension = defineExtension({
+       tokenizer: NULL_LANG_SHIKI_TOKENIZER,
+     }),
+     configExtension(CodeIndentExtension, {
+-      escapeWithArrows: true,
+       tabSize: 2,
+     }),
+   ],

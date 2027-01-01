@@ -91,6 +91,7 @@ function peer(
         }),
         configExtension(YCollabExtension, {
           doc,
+          onYStatus: null,
           schemaVersion: 1,
           selfCheck: false,
         }),
@@ -289,8 +290,7 @@ async function replay(seed: number, ids: boolean, raw: boolean) {
                 const table = $getRoot()
                   .getChildren()
                   .find(x => x.getType() === 'table') as
-                  | ElementNode
-                  | undefined;
+                  ElementNode | undefined;
                 const row = table?.getFirstChild();
                 const tableCell = $isElementNode(row)
                   ? row.getFirstChild()

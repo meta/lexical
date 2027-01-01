@@ -1,0 +1,22 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "include": [".astro/types.d.ts", "src/**/*"],
+  "exclude": ["dist", ".generated"],
+  "compilerOptions": {
+    "customConditions": ["source"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "paths": {
+      "@examples/website-chat/*": ["../../examples/website-chat/src/*"],
+      "@examples/website-notion/*": ["../../examples/website-notion/src/*"],
+      "@examples/website-rich-input/*": [
+        "../../examples/website-rich-input/src/*"
+      ],
+      "@examples/website-toolbar/*": ["../../examples/website-toolbar/src/*"],
+      "@examples/agent-example/*": ["../../examples/agent-example/src/*"],
+      "@site/*": ["../lexical-website/*"],
+      "@docusaurus/*": ["./src/docusaurus/*"],
+      "@theme/*": ["./src/docusaurus/*"]
+    }
+  }
+}

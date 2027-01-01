@@ -7,12 +7,22 @@
  * @flow strict
  */
 
-import type {HeadingTagType} from '@lexical/rich-text';
 import type {LexicalEditor, NodeKey} from 'lexical';
+import type {HeadingTagType} from '@lexical/rich-text';
 
-declare export function TableOfContentsPlugin({
+import * as React from 'react';
+
+export type TableOfContentsEntry = [
+  key: NodeKey,
+  text: string,
+  tag: HeadingTagType,
+];
+
+type Props = {
   children: (
-    tableOfContents: [NodeKey, string, HeadingTagType][],
+    values: TableOfContentsEntry[],
     editor: LexicalEditor,
-  ) => React.Node,
-}): React.Node;
+  ) => React.JSX.Element,
+};
+
+declare export function TableOfContentsPlugin(props: Props): React.JSX.Element;

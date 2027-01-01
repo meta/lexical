@@ -30,6 +30,11 @@ const EMPTY_EDITOR = html`
 // it starts out: one empty paragraph. When the surviving block was a heading,
 // quote or list it used to linger as an empty block of that type, so the next
 // thing typed came out as a heading or a bullet (#5835).
+test.skip(
+  ({isCollab}) => !isCollab,
+  'Standalone editing is covered by browser tests',
+);
+
 test.skip(({isPlainText}) => isPlainText, 'Requires rich text');
 
 test.describe('Select all + delete clears the editor (#5835)', () => {

@@ -1161,8 +1161,9 @@ describe('LexicalTableNode tests', () => {
                 table.createDOM(editorConfig).outerHTML,
                 html`
                   <table
-                    class="${editorConfig.theme.table} ${editorConfig.theme
-                      .tableRowStriping}"
+                    class="${editorConfig.theme.table} ${
+                      editorConfig.theme.tableRowStriping
+                    }"
                     data-lexical-row-striping="true"></table>
                 `,
               );
@@ -1217,9 +1218,9 @@ describe('LexicalTableNode tests', () => {
                   table.createDOM(editorConfig).outerHTML,
                   html`
                     <div
-                      class="${editorConfig.theme
-                        .tableScrollableWrapper} ${editorConfig.theme
-                        .tableFrozenColumn}">
+                      class="${editorConfig.theme.tableScrollableWrapper} ${
+                        editorConfig.theme.tableFrozenColumn
+                      }">
                       <table
                         class="${editorConfig.theme.table}"
                         data-lexical-frozen-column="true"></table>
@@ -1722,8 +1723,9 @@ describe('LexicalTableNode tests', () => {
                 table.createDOM(editorConfig).outerHTML,
                 html`
                   <table
-                    class="${editorConfig.theme.table} ${editorConfig.theme
-                      .tableAlignment.center}"></table>
+                    class="${editorConfig.theme.table} ${
+                      editorConfig.theme.tableAlignment.center
+                    }"></table>
                 `,
               );
             });

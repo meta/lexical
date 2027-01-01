@@ -98,13 +98,11 @@ export default function EquationComponent({
   const $onEnter = useCallback(
     (event: null | KeyboardEvent) => {
       const latestSelection = $getSelection();
-      if (
-        !(
-          $isNodeSelection(latestSelection) &&
-          latestSelection.has(nodeKey) &&
-          latestSelection.getNodes().length === 1
-        )
-      ) {
+      if (!(
+        $isNodeSelection(latestSelection) &&
+        latestSelection.has(nodeKey) &&
+        latestSelection.getNodes().length === 1
+      )) {
         return false;
       }
       const node = $getNodeByKey(nodeKey);

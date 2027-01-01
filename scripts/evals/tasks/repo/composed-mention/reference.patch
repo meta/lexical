@@ -1,0 +1,309 @@
+diff --git a/.changeset/composed-mention-plain-text.md b/.changeset/composed-mention-plain-text.md
+new file mode 100644
+index 000000000..bbee7f79e
+--- /dev/null
++++ b/.changeset/composed-mention-plain-text.md
+@@ -0,0 +1,7 @@
++---
++'lexical': patch
++---
++
++[fix] Composing with an input method into the middle of a segmented `TextNode` (a mention) ends with the text as a plain `TextNode`, as typing into it does, instead of leaving the node in normal mode with its own type and styling
++
++Verify: compose Korean or Japanese text into the middle of a mention: when the composition ends, the mention's text and the composed text are one plain text node, which keeps the mention's NodeState (a comment's id, say), as typing into it does. Composing into any other `TextNode` subclass, segmented nodes at their edge included, keeps the node, its key and its state.
+diff --git a/packages/lexical/src/LexicalEditor.ts b/packages/lexical/src/LexicalEditor.ts
+index a4df890a3..0e091506d 100644
+--- a/packages/lexical/src/LexicalEditor.ts
++++ b/packages/lexical/src/LexicalEditor.ts
+@@ -289,6 +289,12 @@ export interface CollapsedSelectionFormat {
+ /** @internal */
+ export interface InputState {
+   compositionPhase: 'idle' | 'composing' | 'ending-firefox';
++  /**
++   * The segmented node that insertText switched to normal mode to compose
++   * into, which becomes a plain TextNode when the composition ends. No other
++   * TextNode subclass composed into is replaced.
++   */
++  composedSegmentedKey: NodeKey | null;
+   hadOrphanedCompositionEvents: boolean;
+ 
+   lastKeyDownTimeStamp: number;
+@@ -354,6 +360,7 @@ export function createInputState(): InputState {
+       style: '',
+       timeStamp: 0,
+     },
++    composedSegmentedKey: null,
+     compositionPhase: 'idle',
+     hadOrphanedCompositionEvents: false,
+     handledSelectionCommandTimeoutId: null,
+diff --git a/packages/lexical/src/LexicalEvents.ts b/packages/lexical/src/LexicalEvents.ts
+index 15769bd84..8877d754d 100644
+--- a/packages/lexical/src/LexicalEvents.ts
++++ b/packages/lexical/src/LexicalEvents.ts
+@@ -22,6 +22,7 @@ import warnOnlyOnce from '@lexical/internal/warnOnlyOnce';
+ 
+ import {
+   $createRangeSelection,
++  $createTextNode,
+   $getChildCaret,
+   $getPreviousSelection,
+   $getRoot,
+@@ -107,6 +108,7 @@ import {
+   CONTROL_OR_ALT,
+   CONTROL_OR_META,
+ } from './LexicalKeyboardShortcuts';
++import {$carryNodeState} from './LexicalNodeState';
+ import {createRefCountedRegistry} from './LexicalRefCountedRegistry';
+ import {
+   $createPoint,
+@@ -1536,10 +1538,12 @@ function $handleBeforeInput(event: InputEvent): boolean {
+       $applyPendingCompositionFormatAfterUpdate(editor);
+       const skipRedundantInsert = inputState.hadOrphanedCompositionEvents;
+       inputState.hadOrphanedCompositionEvents = false;
++      const prevCompositionKey = editor._compositionKey;
+       $setCompositionKey(null);
+       if (!skipRedundantInsert) {
+         dispatchCommand(editor, CONTROLLED_TEXT_INSERTION_COMMAND, event);
+       }
++      $cleanupComposedSubclass(prevCompositionKey);
+       break;
+     }
+ 
+@@ -1953,6 +1957,43 @@ function $applyPendingCompositionFormatAfterUpdate(
+   });
+ }
+ 
++function $cleanupComposedSubclass(compositionKey: NodeKey | null): void {
++  const inputState = getActiveEditor()._inputState;
++  const composedSegmentedKey = inputState.composedSegmentedKey;
++  inputState.composedSegmentedKey = null;
++  if (compositionKey === null || compositionKey !== composedSegmentedKey) {
++    return;
++  }
++  const composedNode = $getNodeByKey(compositionKey);
++  if (
++    !$isTextNode(composedNode) ||
++    // Exactly TextNode, which needs no replacing
++    // eslint-disable-next-line @lexical/internal/no-constant-node-type-comparison
++    composedNode.getType() === 'text' ||
++    $isTokenOrSegmented(composedNode) ||
++    !composedNode.isAttached()
++  ) {
++    return;
++  }
++  const sel = $getSelection();
++  const offset =
++    $isRangeSelection(sel) && sel.anchor.key === compositionKey
++      ? sel.anchor.offset
++      : null;
++  const replacement = $createTextNode(composedNode.getTextContent());
++  replacement.setFormat(composedNode.getFormat());
++  replacement.setStyle(composedNode.getStyle());
++  // As typing into its middle does: the text keeps its detail and the state
++  // an app put on it (a comment's id, say).
++  replacement.setDetail(composedNode.getDetail());
++  $carryNodeState(composedNode, replacement);
++  composedNode.replace(replacement);
++  if (offset !== null) {
++    const safeOffset = Math.min(offset, replacement.getTextContentSize());
++    replacement.select(safeOffset, safeOffset);
++  }
++}
++
+ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+   const compositionKey = editor._compositionKey;
+   $setCompositionKey(null);
+@@ -1997,6 +2038,7 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+           true,
+         );
+       }
++      $cleanupComposedSubclass(compositionKey);
+       return false;
+     } else if (data[data.length - 1] === '\n') {
+       const selection = $getSelection();
+@@ -2009,6 +2051,7 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+           selection.anchor.set(focus.key, focus.offset, focus.type);
+         }
+         dispatchCommand(editor, KEY_ENTER_COMMAND, null);
++        $cleanupComposedSubclass(compositionKey);
+         return false;
+       }
+     }
+@@ -2031,6 +2074,7 @@ function $onCompositionEndImpl(editor: LexicalEditor, data?: string): boolean {
+   }
+ 
+   $updateSelectedTextFromDOM(true, editor, data);
++  $cleanupComposedSubclass(compositionKey);
+   return false;
+ }
+ 
+diff --git a/packages/lexical/src/LexicalSelection.ts b/packages/lexical/src/LexicalSelection.ts
+index 7727d923c..72e749d00 100644
+--- a/packages/lexical/src/LexicalSelection.ts
++++ b/packages/lexical/src/LexicalSelection.ts
+@@ -453,6 +453,8 @@ function $insertText(
+     if (anchorNode.isSegmented() && offset !== 0 && offset !== anchorSize) {
+       if ($getCompositionKey() !== null) {
+         anchorNode.setMode('normal').setFormat(format).setStyle(style);
++        getActiveEditor()._inputState.composedSegmentedKey =
++          anchorNode.getKey();
+       } else {
+         const replacement = $createTextNode(anchorNode.getTextContent());
+         replacement.setFormat(format);
+diff --git a/packages/lexical/src/__tests__/browser/LexicalComposition.test.ts b/packages/lexical/src/__tests__/browser/LexicalComposition.test.ts
+index e327d780c..3c3c0cc4a 100644
+--- a/packages/lexical/src/__tests__/browser/LexicalComposition.test.ts
++++ b/packages/lexical/src/__tests__/browser/LexicalComposition.test.ts
+@@ -10,19 +10,27 @@ import {buildEditorFromExtensions} from '@lexical/extension';
+ import {HistoryExtension} from '@lexical/history';
+ import {RichTextExtension} from '@lexical/rich-text';
+ import {
++  $create,
+   $createParagraphNode,
+   $createTextNode,
+   $getRoot,
+   $getSelection,
++  $getState,
++  $isParagraphNode,
+   $isRangeSelection,
++  $setState,
+   COMPOSITION_END_COMMAND,
+   COMPOSITION_END_TAG,
+   COMPOSITION_START_TAG,
++  createState,
+   type LexicalEditor,
++  type LexicalNodeConfig,
++  TextNode,
+   UNDO_COMMAND,
+ } from 'lexical';
+ import {assert, describe, expect, onTestFinished, test} from 'vitest';
+ 
++import {$assertNodeType} from '../utils/assertNodeType';
+ import {compose, korean} from './utils/compose';
+ 
+ const IS_FIREFOX =
+@@ -30,9 +38,10 @@ const IS_FIREFOX =
+ 
+ function createEditor(opts?: {
+   initialState?: () => void;
++  nodes?: LexicalNodeConfig[];
+   withHistory?: boolean;
+ }): LexicalEditor {
+-  const {initialState, withHistory} = opts ?? {};
++  const {initialState, nodes, withHistory} = opts ?? {};
+   const dependencies = withHistory
+     ? [RichTextExtension, HistoryExtension]
+     : [RichTextExtension];
+@@ -44,6 +53,7 @@ function createEditor(opts?: {
+       }),
+     dependencies,
+     name: 'test',
++    nodes,
+   });
+   const root = document.createElement('div');
+   root.contentEditable = 'true';
+@@ -603,3 +613,104 @@ describe('Firefox deferred compositionend', () => {
+     },
+   );
+ });
++
++const idState = createState('id', {
++  parse: value => (typeof value === 'string' ? value : ''),
++});
++
++class HighlightNode extends TextNode {
++  $config() {
++    return this.config('highlight', {extends: TextNode});
++  }
++}
++
++function $createHighlightNode(text: string): HighlightNode {
++  return $create(HighlightNode).setTextContent(text);
++}
++
++describe('Composition into a TextNode subclass (#9289)', () => {
++  test.each([
++    ['in the middle', 3, 'wor仮名ld'],
++    ['at the end', 5, 'world仮名'],
++  ])(
++    'composing %s keeps its type, key and node state',
++    async (_where, offset, expected) => {
++      let key = '';
++      const editor = createEditor({
++        initialState: () => {
++          const highlight = $createHighlightNode('world');
++          $setState(highlight, idState, 'h1');
++          key = highlight.getKey();
++          $getRoot().append(
++            $createParagraphNode().append($createTextNode('hello '), highlight),
++          );
++        },
++        nodes: [HighlightNode],
++      });
++      const rootElement = editor.getRootElement()!;
++      await waitForRender();
++      const highlightText = editor.getElementByKey(key)!.firstChild;
++      assert(highlightText instanceof Text);
++      rootElement.focus();
++      document.getSelection()!.collapse(highlightText, offset);
++
++      await compose(
++        {editor, rootElement},
++        {
++          commitText: '仮名',
++          steps: [{text: 'か'}, {text: 'かな'}, {text: '仮名'}],
++        },
++      );
++
++      editor.read(() => {
++        const children = $assertNodeType(
++          $getRoot().getFirstChildOrThrow(),
++          $isParagraphNode,
++        ).getChildren();
++        expect(children.map(node => node.getType())).toEqual([
++          'text',
++          'highlight',
++        ]);
++        const composed = children[1];
++        expect(composed.getKey()).toBe(key);
++        expect(composed.getTextContent()).toBe(expected);
++        expect($getState(composed, idState)).toBe('h1');
++      });
++    },
++  );
++
++  test('composing in the middle of a segmented subclass still ends as plain text', async () => {
++    let key = '';
++    const editor = createEditor({
++      initialState: () => {
++        const mention = $createHighlightNode('JohnSmith').setMode('segmented');
++        key = mention.getKey();
++        $getRoot().append($createParagraphNode().append(mention));
++      },
++      nodes: [HighlightNode],
++    });
++    const rootElement = editor.getRootElement()!;
++    await waitForRender();
++    const mentionText = editor.getElementByKey(key)!.firstChild;
++    assert(mentionText instanceof Text);
++    rootElement.focus();
++    document.getSelection()!.collapse(mentionText, 4);
++
++    await compose(
++      {editor, rootElement},
++      {
++        commitText: '仮名',
++        steps: [{text: 'か'}, {text: 'かな'}, {text: '仮名'}],
++      },
++    );
++
++    editor.read(() => {
++      const children = $assertNodeType(
++        $getRoot().getFirstChildOrThrow(),
++        $isParagraphNode,
++      ).getChildren();
++      expect(children.map(node => node.getType())).toEqual(['text']);
++      expect(children[0].getTextContent()).toBe('John仮名Smith');
++    });
++  });
++});

@@ -347,8 +347,7 @@ export class CommentStore {
                   ? undefined
                   : parent instanceof YMap &&
                     (this._comments.find(t => t.id === parent.get('id')) as
-                      | Thread
-                      | undefined);
+                      Thread | undefined);
 
               if (Array.isArray(insert)) {
                 insert

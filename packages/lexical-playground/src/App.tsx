@@ -38,6 +38,7 @@ import {
   $createListNode,
   CheckListExtension,
   ListExtension,
+  ListItemBlocksExtension,
 } from '@lexical/list';
 import {PlainTextExtension} from '@lexical/plain-text';
 import {LexicalCollaboration} from '@lexical/react/LexicalCollaborationContext';
@@ -65,7 +66,7 @@ import {
 import {type JSX, type ReactNode, Suspense, use, useMemo} from 'react';
 import {Doc} from 'yjs';
 
-import {isDevPlayground} from './appSettings';
+import {INITIAL_SETTINGS, isDevPlayground} from './appSettings';
 import {
   createWebsocketProvider,
   createWebsocketProviderWithDoc,
@@ -329,6 +330,8 @@ interface DynamicSettings {
   isCollab: boolean;
   emptyEditor: boolean;
   isRichText: boolean;
+  /** List items that hold blocks (`ListItemBlocksExtension`). */
+  listItemBlocks?: boolean;
   /**
    * Collab Y (`@lexical/y`): its YCollabExtension (added by
    * `collaborationY.tsx`) provides undo, so HistoryExtension is left out.
@@ -337,7 +340,13 @@ interface DynamicSettings {
 }
 
 function buildExtensionFromSettings(settings: DynamicSettings) {
-  const {isCollab, emptyEditor, isRichText, isCollabY = false} = settings;
+  const {
+    isCollab,
+    emptyEditor,
+    isRichText,
+    isCollabY = false,
+    listItemBlocks = false,
+  } = settings;
   return defineExtension({
     // Collab v1/v2 bootstrap an empty document from the plugin. Collab Y's
     // binding writes the editor's initial state (an empty paragraph) into an
@@ -355,6 +364,7 @@ function buildExtensionFromSettings(settings: DynamicSettings) {
         ? []
         : [configExtension(HistoryExtension, {disabled: isCollab})]),
       isRichText ? PlaygroundRichTextExtension : PlainTextExtension,
+      ...(isRichText && listItemBlocks ? [ListItemBlocksExtension] : []),
     ],
     name: '@lexical/playground/dynamic-config',
     // Apply INITIAL_SETTINGS to the extension config signals synchronously as
@@ -370,9 +380,11 @@ function App(): JSX.Element {
       isCollab,
       useCollabV2,
       useCollabY,
+      collabYOffline,
       emptyEditor,
       isRichText,
       isShadowDOM,
+      listItemBlocks,
       measureTypingPerf,
     },
   } = useSettings();
@@ -383,8 +395,14 @@ function App(): JSX.Element {
   // reactively in Editor.tsx via useSyncExtensionSignal, so they must NOT
   // appear here or they would rebuild the whole editor on every change.
   const app = useMemo(
-    () => buildExtensionFromSettings({emptyEditor, isCollab, isRichText}),
-    [emptyEditor, isCollab, isRichText],
+    () =>
+      buildExtensionFromSettings({
+        emptyEditor,
+        isCollab,
+        isRichText,
+        listItemBlocks,
+      }),
+    [emptyEditor, isCollab, isRichText, listItemBlocks],
   );
 
   const shell = (
@@ -433,7 +451,7 @@ function App(): JSX.Element {
     <LexicalCollaboration>
       {isCollabY ? (
         <Suspense fallback={null}>
-          <CollabY>{shell}</CollabY>
+          <CollabY offline={collabYOffline}>{shell}</CollabY>
         </Suspense>
       ) : (
         <LexicalExtensionComposer extension={app} contentEditable={null}>
@@ -450,11 +468,20 @@ let collabYModule: Promise<typeof import('./collaborationY')> | null = null;
  * Collab Y (`@lexical/y` on Yjs 14). Loaded on demand, so the default
  * playground does not ship a second Yjs.
  */
-function CollabY({children}: {children: ReactNode}) {
-  const {CollabYPlugin, getCollabYSession} = use(
+function CollabY({
+  children,
+  offline: offlineEnabled,
+}: {
+  children: ReactNode;
+  offline: boolean;
+}) {
+  const {CollabYPlugin, getCollabYSession, prepareCollabYOffline} = use(
     (collabYModule ??= import('./collaborationY')),
   );
-  const {editor, provider, readOnlyWarning} = getCollabYSession(
+  // Offline mode reads the document stored on this device before the
+  // editor is built (null with it off).
+  const prepared = use(prepareCollabYOffline(COLLAB_DOC_ID, offlineEnabled));
+  const {editor, offline, provider, readOnlyWarning} = getCollabYSession(
     COLLAB_DOC_ID,
     () =>
       buildExtensionFromSettings({
@@ -462,11 +489,17 @@ function CollabY({children}: {children: ReactNode}) {
         isCollab: true,
         isCollabY: true,
         isRichText: true,
+        listItemBlocks: INITIAL_SETTINGS.listItemBlocks,
       }),
+    prepared,
   );
   return (
     <LexicalExtensionEditorComposer initialEditor={editor}>
-      <CollabYPlugin provider={provider} readOnlyWarning={readOnlyWarning} />
+      <CollabYPlugin
+        offline={offline}
+        provider={provider}
+        readOnlyWarning={readOnlyWarning}
+      />
       {children}
     </LexicalExtensionEditorComposer>
   );

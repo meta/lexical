@@ -92,6 +92,61 @@ Codemod: none; the old method replaced non-element arguments with their
 parents first, so each call site needs review.
 ````
 
+### Type signature changes
+
+A change to a published type is breaking when code that type checked before
+can stop type checking, even if nothing changes at runtime: removing or
+renaming a type or an overload, adding a required parameter, narrowing a
+parameter type, widening a return type, making a type parameter invariant
+(as a branded type does), or adding an overload that TypeScript picks before
+an existing generic one. Calls that never write a type argument count too:
+TypeScript infers it from where the result goes (an annotated variable, a
+function argument, a return value), so a new non-generic first overload
+changes what those calls return even though the generic overload is still
+there. Such a change is `[breaking]` even when the pull request only means to
+deprecate something or calls itself a refactor or chore. If it also
+deprecates an API, add a separate `[deprecation]` entry for that, and give it
+a `Detect:` paragraph too (it can point at the breaking entry), so the check
+below does not flag it.
+
+`Detect:` names each call shape that stops compiling, including callers that
+rely on an inferred type argument, and quotes the error TypeScript reports.
+`Migration:` gives the replacement for each shape:
+
+````md
+---
+'lexical': minor
+---
+
+[breaking] `getFirstChildOrThrow` returns `LexicalNode` unless a type argument is written
+
+Detect: calls to `getFirstChildOrThrow()` without a type argument whose
+result goes straight to a narrower node type, such as
+`const p: ParagraphNode = node.getFirstChildOrThrow()` or
+`$styleList(root.getFirstChildOrThrow())` where `$styleList` is a function of
+yours that takes a `ListNode`. TypeScript reports `Argument of type
+'LexicalNode' is not assignable to parameter of type 'ListNode'` (TS2345) or
+a TS2322/TS2740 error for the assignment.
+
+Migration: call it without a type argument and narrow with a node guard.
+
+```ts
+// Before
+$styleList(root.getFirstChildOrThrow());
+// After
+const first = root.getFirstChildOrThrow();
+if ($isListNode(first)) {
+  $styleList(first);
+}
+```
+````
+
+`pnpm run check-changesets` warns when a `[deprecation]` or `[chore]` entry
+mentions a type parameter or argument, an overload, a generic, a return or
+payload type, or a signature but has no `Detect:` paragraph: decide whether
+it is breaking, and if no call site can stop compiling, say so in a
+`Detect:` paragraph.
+
 ### Deprecations
 
 A `deprecation` entry must name the replacement in a `Replacement:`
@@ -138,20 +193,51 @@ Any entry other than `breaking` that has a `Verify:` paragraph is listed under
 Every user-facing change needs one. Tests, the website, the playground,
 examples and tooling need none.
 
-CI checks this: when a pull request changes a published package's `src/`
-(tests, benchmarks and mocks excluded), its Flow types, or the
-consumer-facing fields of its `package.json`, and no changeset in the pull
-request names that package, the Changesets workflow reports the file to add.
-Deleting a published package needs a `[breaking]` changeset that names it.
-For now the workflow only reports (in the job summary and as an annotation)
-and does not fail; a malformed changeset always fails `pnpm run ci-check`.
+The Changesets workflow fails if a pull request changes a published
+package's `src/` (tests, benchmarks and mocks excluded), its Flow types or
+consumer-facing fields of its `package.json` without adding or updating a
+changeset that names that package. Deleting a published package needs a
+`[breaking]` changeset that names it.
 
 When a change has no effect on people who use Lexical, a maintainer can add
-the `skip-changeset` label to the pull request instead. Maintainers can also
-add the changeset on behalf of a contributor.
+the `skip-changeset` label to the pull request instead. The label skips only
+coverage. Malformed changesets still fail `pnpm run ci-check`. Maintainers
+can also add the changeset on behalf of a contributor.
 
 `pnpm run check-changesets` validates the pending changesets locally, and
 `pnpm run changelog` previews the CHANGELOG.md block they would produce.
+
+## Removing public exports
+
+Prefer adding a name and keeping the old one as a deprecated alias. If an
+export or import path must go, add or update a `[breaking]` entry in the PR
+that lists each affected package, with `Migration:` and `Detect:`
+[as above](#breaking-changes). Put each removed name or import path alone in
+backticks at least once, like `oldName` or `@lexical/react/OldEntry`. A patch
+entry or an unchanged pending entry doesn't count.
+
+`pnpm run ci-check` runs this check, or run `pnpm run check-public-exports` on
+its own. It compares your working tree, uncommitted files included, with where
+your branch left `upstream/main`, or `origin/main` if you have no `upstream`.
+Fetch first if that may be old, and pass `--base` for another branch. CI compares
+the base branch with the result of merging the PR.
+
+The check covers exported names, including types and defaults, at each
+`package.json` source entry, including subpaths and `.js` aliases. It excludes
+private packages, `@lexical/internal` and `INTERNAL_` names, and can't see names
+forwarded with `export *` from a package outside this repository. The
+`skip-changeset` label doesn't bypass it.
+
+The same command fails if the change leaves a name exported in only one of
+TypeScript and the package's `flow/*.js.flow` files. Differences that were
+already there don't count.
+
+It also fails if a new export has no description in its doc comment, unless the
+export is `@deprecated`. The API reference and editors show the description.
+
+This is a name check, not a compatibility proof. Review changes to signatures,
+members, type versus value exports, runtime behavior and build conditions
+separately. The Changesets workflow handles deletion of an entire package.
 
 ## Reading the changelog
 

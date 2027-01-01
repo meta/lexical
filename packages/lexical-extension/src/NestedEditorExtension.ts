@@ -28,6 +28,11 @@ function $defaultGetParentEditor() {
   return editor;
 }
 
+/**
+ * Makes an editor the nested editor of another, with the theme of its parent
+ * unless it has its own.
+ * With `inheritEditableFromParent`, it is editable when its parent is.
+ */
 export const NestedEditorExtension = defineExtension({
   build: (editor, config) =>
     namedSignals({inheritEditableFromParent: config.inheritEditableFromParent}),

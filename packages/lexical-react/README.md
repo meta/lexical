@@ -17,6 +17,7 @@ import {$getRoot, $getSelection} from 'lexical';
 import {useEffect} from 'react';
 
 import {LexicalComposer} from '@lexical/react/LexicalComposer';
+import {LexicalErrorBoundary} from '@lexical/react/LexicalErrorBoundary';
 import {PlainTextPlugin} from '@lexical/react/LexicalPlainTextPlugin';
 import {ContentEditable} from '@lexical/react/LexicalContentEditable';
 import {HistoryPlugin} from '@lexical/react/LexicalHistoryPlugin';
@@ -25,19 +26,22 @@ import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
 
 const theme = {
   // Theme styling goes here
-  ...
-}
+};
 
 // When the editor changes, you can get notified via the
 // LexicalOnChangePlugin!
-function onChange(editorState) {
-  editorState.read(() => {
-    // Read the contents of the EditorState here.
-    const root = $getRoot();
-    const selection = $getSelection();
+function onChange(editorState, editor) {
+  editorState.read(
+    () => {
+      // Read the contents of the EditorState here.
+      const root = $getRoot();
+      const selection = $getSelection();
 
-    console.log(root, selection);
-  });
+      console.log(root, selection);
+    },
+    // Passing the editor keeps $getEditor() and extension lookups working.
+    {editor},
+  );
 }
 
 // Lexical React plugins are React components, which makes them
@@ -47,9 +51,7 @@ function onChange(editorState) {
 function MyCustomAutoFocusPlugin() {
   const [editor] = useLexicalComposerContext();
 
-  
-
-useEffect(() => {
+  useEffect(() => {
     // Focus the editor when the effect fires!
     editor.focus();
   }, [editor]);
@@ -71,7 +73,7 @@ function Editor() {
     onError,
   };
 
-return (
+  return (
     <LexicalComposer initialConfig={initialConfig}>
       <PlainTextPlugin
         contentEditable={
@@ -80,6 +82,7 @@ return (
             placeholder={<div>Enter some text...</div>}
           />
         }
+        ErrorBoundary={LexicalErrorBoundary}
       />
       <OnChangePlugin onChange={onChange} />
       <HistoryPlugin />

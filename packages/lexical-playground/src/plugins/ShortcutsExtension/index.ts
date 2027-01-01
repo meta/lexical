@@ -12,7 +12,7 @@ import {
   signal,
 } from '@lexical/extension';
 import {$isLinkNode, TOGGLE_LINK_COMMAND} from '@lexical/link';
-import {$isListNode, ListNode} from '@lexical/list';
+import {$isListItemHead, $isListNode, ListNode} from '@lexical/list';
 import {$isHeadingNode} from '@lexical/rich-text';
 import {$getSelectionStyleValueForProperty} from '@lexical/selection';
 import {
@@ -96,6 +96,11 @@ function $findTopLevelElement(node: LexicalNode): LexicalNode {
         });
   if (topLevelElement === null) {
     topLevelElement = node.getTopLevelElementOrThrow();
+  }
+  // The head of a list item that holds blocks is the item's line: the
+  // block is its list.
+  if ($isListItemHead(topLevelElement)) {
+    return $findTopLevelElement(topLevelElement.getParentOrThrow());
   }
   return topLevelElement;
 }

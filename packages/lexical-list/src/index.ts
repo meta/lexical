@@ -14,7 +14,9 @@ import {
 } from './formatList';
 import {
   $createListItemNode,
+  $getTaskListItemChecked,
   $isListItemNode,
+  $setTaskListItemChecked,
   ListItemNode,
   type SerializedListItemNode,
 } from './LexicalListItemNode';
@@ -29,12 +31,21 @@ import {
 import {$getListDepth} from './utils';
 
 export {
+  $getListItemHead,
+  $isBlockListItemNode,
+  $isListItemHead,
+} from './blockListItem';
+export {BlockListItemNode} from './LexicalBlockListItemNode';
+export {
   type CheckListConfig,
   CheckListExtension,
+  INSERT_PARAGRAPH_IN_LIST_ITEM_COMMAND,
   type ListConfig,
   ListExtension,
+  ListItemBlocksExtension,
 } from './LexicalListExtension';
 export {ListImportRules, ListSchema} from './ListImportExtension';
+export {$isListItemContinuation} from './listItemImport';
 export {
   INSERT_ORDERED_LIST_COMMAND,
   INSERT_UNORDERED_LIST_COMMAND,
@@ -50,11 +61,13 @@ export {
   $createListItemNode,
   $createListNode,
   $getListDepth,
+  $getTaskListItemChecked,
   $handleListInsertParagraph,
   $insertList,
   $isListItemNode,
   $isListNode,
   $removeList,
+  $setTaskListItemChecked,
   INSERT_CHECK_LIST_COMMAND,
   ListItemNode,
   ListNode,
