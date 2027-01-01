@@ -222,7 +222,41 @@ const ORDERED_LIST_REGEX = /^(\s*)(\d{1,})\.\s/;
 const UNORDERED_LIST_REGEX = /^(\s*)[-*+]\s/;
 const CHECK_LIST_REGEX = /^(\s*)(?:[-*+]\s)?\s?(\[(\s|x)?\])\s/i;
 const HEADING_REGEX = /^(#{1,6})\s/;
-const HEADING_CLOSING_SEQUENCE_REGEX = /(?:^|[ \t]+)#+[ \t]*$/;
+const isSpaceOrTab = (c: string) => c === ' ' || c === '\t';
+
+function findHeadingClosingSequence(
+  text: string,
+): {hashEnd: number; trimStart: number} | null {
+  let end = text.length;
+  while (end > 0 && isSpaceOrTab(text[end - 1])) {
+    end--;
+  }
+  let start = end;
+  while (start > 0 && text[start - 1] === '#') {
+    start--;
+  }
+  if (start === end || (start > 0 && !isSpaceOrTab(text[start - 1]))) {
+    return null;
+  }
+  let trimStart = start;
+  while (trimStart > 0 && isSpaceOrTab(text[trimStart - 1])) {
+    trimStart--;
+  }
+  return {hashEnd: end, trimStart};
+}
+
+function stripHeadingClosingSequence(text: string): string {
+  const match = findHeadingClosingSequence(text);
+  return match === null ? text : text.slice(0, match.trimStart);
+}
+
+function escapeHeadingClosingSequence(text: string): string {
+  const match = findHeadingClosingSequence(text);
+  if (match === null) {
+    return text;
+  }
+  return text.slice(0, match.hashEnd - 1) + '\\#' + text.slice(match.hashEnd);
+}
 const QUOTE_REGEX = /^>\s/;
 const CODE_START_REGEX = /^([ \t]*`{3,})([\w-]+)?[ \t]?/;
 const CODE_END_REGEX = /^[ \t]*`{3,}$/;
@@ -801,7 +835,11 @@ export const HEADING: ElementTransformer = {
       return null;
     }
     const level = Number(node.getTag().slice(1));
-    return '#'.repeat(level) + ' ' + exportChildren(node);
+    return (
+      '#'.repeat(level) +
+      ' ' +
+      escapeHeadingClosingSequence(exportChildren(node))
+    );
   },
   regExp: HEADING_REGEX,
   replace: (parentNode, children, match, isImport) => {
@@ -816,7 +854,7 @@ export const HEADING: ElementTransformer = {
       const lastChild = children[children.length - 1];
       if ($isTextNode(lastChild)) {
         const text = lastChild.getTextContent();
-        const stripped = text.replace(HEADING_CLOSING_SEQUENCE_REGEX, '');
+        const stripped = stripHeadingClosingSequence(text);
         if (stripped !== text) {
           lastChild.setTextContent(stripped);
         }

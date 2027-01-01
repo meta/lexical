@@ -360,6 +360,33 @@ describe('Markdown', () => {
       md: '# Hello C#',
     },
     {
+      // Heading ending in ` #` escapes the trailing `#` on export so it round-trips
+      html: '<h2><span style="white-space: pre-wrap;">Learn C #</span></h2>',
+      md: '## Learn C \\#',
+    },
+    {
+      // Multiple trailing `#`s escape the final `#` on export so they round-trip
+      html: '<h2><span style="white-space: pre-wrap;">Notes ##</span></h2>',
+      md: '## Notes #\\#',
+    },
+    {
+      // Heading containing only `#` escapes it on export so it does not import as empty
+      html: '<h2><span style="white-space: pre-wrap;">#</span></h2>',
+      md: '## \\#',
+    },
+    {
+      // Escaped `#` at the start of a closing sequence prevents stripping
+      html: '<h3><span style="white-space: pre-wrap;">foo ###</span></h3>',
+      md: '### foo \\###',
+      skipExport: true,
+    },
+    {
+      // Heading containing only a closing sequence imports as empty
+      html: '<h3><br></h3>',
+      md: '### ###',
+      skipExport: true,
+    },
+    {
       // Multiline paragraphs: https://spec.commonmark.org/dingus/?text=Hello%0Aworld%0A!
       html: '<p><span style="white-space: pre-wrap;">Hello world !</span></p>',
       md: ['Hello', 'world', '!'].join('\n'),
