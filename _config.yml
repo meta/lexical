@@ -1,0 +1,5 @@
+# For https://meta.github.io/lexical, which GitHub Pages makes from this
+# repository with Jekyll. lexical.dev is packages/lexical-website-astro.
+exclude:
+  # Jekyll takes the start of an .astro file for YAML, and stops.
+  - packages/lexical-website-astro
