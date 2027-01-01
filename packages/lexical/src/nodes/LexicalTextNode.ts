@@ -13,7 +13,7 @@ import type {
   Spread,
   TextNodeThemeClasses,
 } from '../LexicalEditor';
-import type {TextEditRecord} from '../LexicalEditorState';
+import type {TextEditRecord, TextProvenanceRecord} from '../LexicalEditorState';
 import type {ElementNode} from './LexicalElementNode';
 
 import invariant from '@lexical/internal/invariant';
@@ -398,38 +398,70 @@ function $recordTextSplit(
   textBefore: string,
 ): void {
   const editor = getActiveEditor();
-  if (!editor._recordTextEdits) {
+  const recordEdits = editor._recordTextEdits;
+  const recordProvenance = editor._textProvenanceCount > 0;
+  if (!recordEdits && !recordProvenance) {
     return;
   }
-  const prevNodeMap = editor._editorState._nodeMap;
-  const editorState = getActiveEditorState();
-  const splitNodes = (editorState._splitNodes ||= new WeakMap());
-  let splits = splitNodes.get(prevNodeMap);
-  if (splits === undefined) {
-    splits = new Map();
-    splitNodes.set(prevNodeMap, splits);
-  }
-  // A part of a part this update made counts from the node first cut.
-  const from = splits.get(source);
+  const partKeys: NodeKey[] = [];
   const starts: number[] = [];
   let offset = 0;
-  for (const part of parts) {
-    if (part.__key !== source) {
-      splits.set(
-        part.__key,
-        from === undefined ? [source, offset] : [from[0], from[1] + offset],
-      );
+  if (recordEdits) {
+    const prevNodeMap = editor._editorState._nodeMap;
+    const editorState = getActiveEditorState();
+    const splitNodes = (editorState._splitNodes ||= new WeakMap());
+    let splits = splitNodes.get(prevNodeMap);
+    if (splits === undefined) {
+      splits = new Map();
+      splitNodes.set(prevNodeMap, splits);
     }
-    starts.push(offset);
-    offset += part.__text.length;
+    // A part of a part this update made counts from the node first cut.
+    const from = splits.get(source);
+    for (const part of parts) {
+      if (part.__key !== source) {
+        splits.set(
+          part.__key,
+          from === undefined ? [source, offset] : [from[0], from[1] + offset],
+        );
+      }
+      partKeys.push(part.__key);
+      starts.push(offset);
+      offset += part.__text.length;
+    }
+    $textEditLog(editor).push(['split', source, partKeys, starts, textBefore]);
+  } else {
+    for (const part of parts) {
+      partKeys.push(part.__key);
+      starts.push(offset);
+      offset += part.__text.length;
+    }
   }
-  $textEditLog(editor).push([
-    'split',
-    source,
-    parts.map(part => part.__key),
-    starts,
-    textBefore,
-  ]);
+  if (recordProvenance) {
+    $textProvenanceLog(editor).push([
+      'split',
+      source,
+      partKeys,
+      starts,
+      textBefore.length,
+    ]);
+  }
+}
+
+/**
+ * The text-only provenance log of the active update (see
+ * EditorState#_textProvenanceEdits).
+ * @internal
+ */
+function $textProvenanceLog(editor: LexicalEditor): TextProvenanceRecord[] {
+  const prevNodeMap = editor._editorState._nodeMap;
+  const editorState = getActiveEditorState();
+  const edits = (editorState._textProvenanceEdits ||= new WeakMap());
+  let log = edits.get(prevNodeMap);
+  if (log === undefined) {
+    log = [];
+    edits.set(prevNodeMap, log);
+  }
+  return log;
 }
 
 /**
@@ -465,29 +497,46 @@ let textEditSplice: null | [NodeKey, number, number, string] = null;
 function $recordTextContent(node: TextNode, text: string): void {
   const editor = getActiveEditor();
   const key = node.__key;
-  if (!editor._recordTextEdits || textEditSuspended === key) {
+  const recordEdits = editor._recordTextEdits;
+  const recordProvenance = editor._textProvenanceCount > 0;
+  if ((!recordEdits && !recordProvenance) || textEditSuspended === key) {
     return;
   }
   const before = node.__text;
   const splice = textEditSplice;
-  if (
+  const isSplice =
     splice !== null &&
     splice[0] === key &&
     before.slice(0, splice[1]) +
       splice[3] +
       before.slice(splice[1] + splice[2]) ===
-      text
-  ) {
-    $textEditLog(editor).push([
-      'splice',
-      key,
-      splice[1],
-      splice[2],
-      splice[3],
-      before,
-    ]);
-  } else {
-    $textEditLog(editor).push(['set', key, before, text]);
+      text;
+  if (recordEdits) {
+    if (isSplice) {
+      $textEditLog(editor).push([
+        'splice',
+        key,
+        splice[1],
+        splice[2],
+        splice[3],
+        before,
+      ]);
+    } else {
+      $textEditLog(editor).push(['set', key, before, text]);
+    }
+  }
+  if (recordProvenance) {
+    if (isSplice) {
+      $textProvenanceLog(editor).push([
+        'splice',
+        key,
+        splice[1],
+        splice[2],
+        splice[3].length,
+      ]);
+    } else {
+      $textProvenanceLog(editor).push(['set', key, before, text]);
+    }
   }
 }
 
@@ -534,8 +583,10 @@ export function $setTextContentSpliced<T extends TextNode>(
   const content = node.getTextContent();
   const next =
     content.slice(0, offset) + text + content.slice(offset + delCount);
+  const activeEditor = getActiveEditor();
   if (
-    !getActiveEditor()._recordTextEdits ||
+    (!activeEditor._recordTextEdits &&
+      activeEditor._textProvenanceCount === 0) ||
     !Number.isInteger(offset) ||
     !Number.isInteger(delCount) ||
     offset < 0 ||
@@ -580,39 +631,96 @@ export function INTERNAL_$recordTextMove(
   fn: () => void,
 ): void {
   const editor = getActiveEditor();
-  if (!editor._recordTextEdits) {
+  const recordEdits = editor._recordTextEdits;
+  const recordProvenance = editor._textProvenanceCount > 0;
+  if (!recordEdits && !recordProvenance) {
     fn();
     return;
   }
   const fromKey = from.__key;
   const toKey = to.__key;
   const adjacent = to.getLatest().__next === fromKey;
-  const log = $textEditLog(editor);
-  const start = log.length;
+  const fromBefore = from.getLatest().__text;
+  const toBefore = to.getLatest().__text;
+  const editsLog = recordEdits ? $textEditLog(editor) : null;
+  const editsStart = editsLog !== null ? editsLog.length : -1;
+  const provLog = recordProvenance ? $textProvenanceLog(editor) : null;
+  const provStart = provLog !== null ? provLog.length : -1;
   fn();
-  if (!adjacent || log.length !== start + 2) {
-    return;
-  }
-  const set = log[start];
-  const next = log[start + 1];
-  if (set[0] !== 'set' || set[1] !== toKey) {
-    return;
-  }
-  const toBefore = set[2];
-  const head = set[3].slice(toBefore.length);
-  if (head.length !== count || count === 0 || toBefore + head !== set[3]) {
-    return;
-  }
-  if (next[0] === 'set') {
-    if (next[1] === fromKey && next[2] === head + next[3]) {
-      log.splice(start, 2, ['move', fromKey, toKey, count, next[2], toBefore]);
+  if (editsLog !== null && adjacent && editsLog.length === editsStart + 2) {
+    const set = editsLog[editsStart];
+    const next = editsLog[editsStart + 1];
+    if (set[0] === 'set' && set[1] === toKey) {
+      const head = set[3].slice(set[2].length);
+      if (head.length === count && count !== 0 && set[2] + head === set[3]) {
+        if (next[0] === 'set') {
+          if (next[1] === fromKey && next[2] === head + next[3]) {
+            editsLog.splice(editsStart, 2, [
+              'move',
+              fromKey,
+              toKey,
+              count,
+              next[2],
+              set[2],
+            ]);
+          }
+        } else if (
+          next[0] === 'detach' &&
+          next[1] === fromKey &&
+          from.getLatest().__text === head
+        ) {
+          editsLog.splice(editsStart, 1, [
+            'move',
+            fromKey,
+            toKey,
+            count,
+            head,
+            set[2],
+          ]);
+        }
+      }
     }
-  } else if (
-    next[0] === 'detach' &&
-    next[1] === fromKey &&
-    from.getLatest().__text === head
-  ) {
-    log.splice(start, 1, ['move', fromKey, toKey, count, head, toBefore]);
+  }
+  if (provLog !== null && adjacent && count > 0) {
+    const added = provLog.length - provStart;
+    if (added === 1 || added === 2) {
+      const first = provLog[provStart];
+      if (first[0] === 'set' && first[1] === toKey && first[2] === toBefore) {
+        const head = first[3].slice(toBefore.length);
+        if (head.length === count && toBefore + head === first[3]) {
+          if (added === 2) {
+            const second = provLog[provStart + 1];
+            if (
+              second[0] === 'set' &&
+              second[1] === fromKey &&
+              second[2] === fromBefore &&
+              head + second[3] === fromBefore
+            ) {
+              provLog.splice(provStart, 2, [
+                'move',
+                fromKey,
+                toKey,
+                count,
+                fromBefore.length,
+                toBefore.length,
+              ]);
+            }
+          } else if (
+            from.getLatest().__parent === null &&
+            fromBefore === head
+          ) {
+            provLog.splice(provStart, 1, [
+              'move',
+              fromKey,
+              toKey,
+              count,
+              fromBefore.length,
+              toBefore.length,
+            ]);
+          }
+        }
+      }
+    }
   }
 }
 
@@ -633,27 +741,34 @@ export function INTERNAL_$recordTextRetype(
   next: TextNode,
 ): void {
   const editor = getActiveEditor();
-  if (!editor._recordTextEdits) {
+  const recordEdits = editor._recordTextEdits;
+  const recordProvenance = editor._textProvenanceCount > 0;
+  if (!recordEdits && !recordProvenance) {
     return;
   }
   const p = prev.getLatest();
   const n = next.getLatest();
-  const log = $textEditLog(editor);
-  const detach = log[log.length - 2];
-  const attach = log[log.length - 1];
-  if (
-    p.__key !== n.__key &&
-    p.__text === n.__text &&
-    detach !== undefined &&
-    detach[0] === 'detach' &&
-    detach[1] === p.__key &&
-    attach[0] === 'attach' &&
-    attach[1] === n.__key &&
-    attach[2] === detach[2] &&
-    p.__parent === null &&
-    n.__parent === attach[2]
-  ) {
-    log.push(['retype', p.__key, n.__key, n.__text]);
+  if (p.__key === n.__key || p.__text !== n.__text || p.__parent !== null) {
+    return;
+  }
+  if (recordEdits) {
+    const log = $textEditLog(editor);
+    const detach = log[log.length - 2];
+    const attach = log[log.length - 1];
+    if (
+      detach !== undefined &&
+      detach[0] === 'detach' &&
+      detach[1] === p.__key &&
+      attach[0] === 'attach' &&
+      attach[1] === n.__key &&
+      attach[2] === detach[2] &&
+      n.__parent === attach[2]
+    ) {
+      log.push(['retype', p.__key, n.__key, n.__text]);
+    }
+  }
+  if (recordProvenance && n.__parent !== null) {
+    $textProvenanceLog(editor).push(['retype', p.__key, n.__key]);
   }
 }
 
@@ -1259,9 +1374,11 @@ export class TextNode extends LexicalNode implements InlineFormattableNode {
       text.slice(0, index) + newText + text.slice(index + delCount);
 
     const editor = getActiveEditor();
+    const validSplice =
+      Number.isInteger(index) && Number.isInteger(delCount) && delCount >= 0;
     if (editor._recordTextEdits) {
       $textEditLog(editor).push(
-        Number.isInteger(index) && Number.isInteger(delCount) && delCount >= 0
+        validSplice
           ? [
               'splice',
               writableSelf.__key,
@@ -1269,6 +1386,19 @@ export class TextNode extends LexicalNode implements InlineFormattableNode {
               Math.max(0, Math.min(delCount, text.length - index)),
               newText,
               text,
+            ]
+          : ['set', writableSelf.__key, text, updatedText],
+      );
+    }
+    if (editor._textProvenanceCount > 0) {
+      $textProvenanceLog(editor).push(
+        validSplice
+          ? [
+              'splice',
+              writableSelf.__key,
+              Math.min(index, text.length),
+              Math.max(0, Math.min(delCount, text.length - index)),
+              newText.length,
             ]
           : ['set', writableSelf.__key, text, updatedText],
       );
@@ -1538,6 +1668,16 @@ export class TextNode extends LexicalNode implements InlineFormattableNode {
         isBefore,
         text,
         targetText,
+      ]);
+    }
+    if (editor._textProvenanceCount > 0) {
+      $textProvenanceLog(editor).push([
+        'merge',
+        key,
+        targetKey,
+        isBefore,
+        text.length,
+        targetText.length,
       ]);
     }
     const writableSelf = this.getWritable();

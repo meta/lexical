@@ -1021,6 +1021,26 @@ export const DEFAULT_EDITOR_DOM_CONFIG: EditorDOMRenderConfig = {
 };
 
 /**
+ * @internal Not public API.
+ *
+ * Ref-counted opt-in to text-only provenance logging
+ * (`EditorState#_textProvenanceEdits`), used by `registerLexicalTextEntity`
+ * without affecting `_recordTextEdits` or `_textEdits`.
+ */
+export function INTERNAL_registerTextProvenance(
+  editor: LexicalEditor,
+): () => void {
+  editor._textProvenanceCount++;
+  let active = true;
+  return () => {
+    if (active) {
+      active = false;
+      editor._textProvenanceCount--;
+    }
+  };
+}
+
+/**
  * Creates a new LexicalEditor attached to a single contentEditable (provided in the config). This is
  * the lowest-level initialization API for a LexicalEditor. If you're using React or another framework,
  * consider using the appropriate abstractions, such as LexicalComposer
@@ -1250,6 +1270,11 @@ export class LexicalEditor {
    * an editor without that binding records nothing.
    */
   _recordTextEdits: boolean;
+  /**
+   * @internal Ref-count of active text-only provenance consumers (see
+   * `INTERNAL_registerTextProvenance` and `EditorState#_textProvenanceEdits`).
+   */
+  _textProvenanceCount: number;
   /** @internal */
   _parentEditor: null | LexicalEditor;
   /** @internal */
@@ -1402,6 +1427,7 @@ export class LexicalEditor {
     this._headless = parentEditor !== null && parentEditor._headless;
     this._recordNodeMoves = false;
     this._recordTextEdits = false;
+    this._textProvenanceCount = 0;
     this._window = null;
     this._blockCursorElement = null;
     this._slotsUsed = false;

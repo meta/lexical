@@ -30,6 +30,7 @@ import {
   createState,
   type ElementNode,
   HISTORY_PUSH_TAG,
+  INTERNAL_$recordTextMove,
   type LexicalEditor,
   type LexicalNode,
   type RangeSelection,
@@ -281,6 +282,186 @@ describe('registerLexicalTextEntity keeps NodeState', () => {
       });
       expect(read(editor)).toEqual(expected);
     }
+  });
+
+  test('#9742: a hashtag inserted at a node edge does not take its NodeState when another entity in the same paragraph stops matching in the same update', () => {
+    const editor = createHashtagEditor();
+    update(editor, () => {
+      $getRoot().append(
+        $paragraph(
+          $createTextNode('before '),
+          $createHashtagNode('#old'),
+          $createTextNode(' '),
+          $setState($createTextNode('a'), note, 'c1'),
+        ),
+      );
+    });
+    update(editor, () => {
+      // Demote #old (runs first in the paragraph) and insert #new at the edge
+      // of the annotated text node in the same update.
+      $text(1).setTextContent('old');
+      $text(3).select(1, 1).insertText(' #new');
+    });
+    expect(read(editor)).toEqual([
+      ['text', 'before old ', ''],
+      ['text', 'a ', 'c1'],
+      ['hashtag', '#new', ''],
+    ]);
+  });
+
+  test('a fresh node that gets NodeState and then setTextContent keeps its NodeState on entities made from it', () => {
+    const editor = createHashtagEditor();
+    update(editor, () => {
+      const fresh = $setState($createTextNode(''), note, 'c1');
+      fresh.setTextContent('a #tag');
+      $getRoot().append($paragraph(fresh));
+    });
+    expect(read(editor)).toEqual([
+      ['text', 'a ', 'c1'],
+      ['hashtag', '#tag', 'c1'],
+    ]);
+  });
+
+  test('merge-then-insert and move-then-insert into a fresh node do not give inserted text the node NodeState', () => {
+    // 1. merge-then-insert into a fresh node in both merge directions
+    for (const direction of ['after', 'before'] as const) {
+      const editor = createHashtagEditor();
+      update(editor, () => {
+        $getRoot().append(
+          $paragraph($setState($createTextNode('committed'), note, 'c1')),
+        );
+      });
+      update(editor, () => {
+        const committed = $text(0);
+        const fresh = $setState($createTextNode(' fresh'), note, 'c1');
+        if (direction === 'after') {
+          committed.insertBefore(fresh);
+          fresh.getLatest().mergeWithSibling(committed.getLatest());
+        } else {
+          committed.insertAfter(fresh);
+          fresh.getLatest().mergeWithSibling(committed.getLatest());
+        }
+        const merged = fresh.getLatest();
+        merged.selectEnd().insertText(' #new');
+      });
+      const rows = read(editor);
+      expect(
+        rows.find(r => r[1] === '#new'),
+        `merge ${direction}`,
+      ).toEqual(['hashtag', '#new', '']);
+    }
+
+    // 2. move-then-insert into a fresh node
+    {
+      const editor = createHashtagEditor();
+      update(editor, () => {
+        $getRoot().append(
+          $paragraph($setState($createTextNode('bar'), note, 'c1')),
+        );
+      });
+      update(editor, () => {
+        const committed = $text(0);
+        const fresh = $setState($createTextNode('foo'), note, 'c1');
+        committed.insertBefore(fresh);
+        INTERNAL_$recordTextMove(committed, fresh, 3, () => {
+          fresh.setTextContent('foobar');
+          committed.remove();
+        });
+        fresh.getLatest().selectEnd().insertText(' #new');
+      });
+      const rows = read(editor);
+      expect(rows.find(r => r[1] === '#new')).toEqual(['hashtag', '#new', '']);
+    }
+  });
+
+  test('registerLexicalTextEntity does not leak _textProvenanceCount if registerNodeTransform throws', () => {
+    const editor = createEditor({
+      // HashtagNode intentionally not registered
+      nodes: [],
+      onError: e => {
+        throw e;
+      },
+    });
+    expect(() =>
+      registerLexicalTextEntity(editor, getHashtagMatch, HashtagNode, node =>
+        $createHashtagNode(node.getTextContent()),
+      ),
+    ).toThrow();
+    expect(editor._textProvenanceCount).toBe(0);
+  });
+
+  test('mergeWithSibling shifts inserted ranges in both merge directions', () => {
+    // mergeWithSibling preserves character provenance across both merge
+    // directions (isBefore = false and isBefore = true), shifting inserted
+    // ranges on a committed node by the left sibling's length so demoted text
+    // keeps its NodeState while newly inserted text does not.
+    for (const direction of ['after', 'before'] as const) {
+      const mergeEditor = createHashtagEditor();
+      update(mergeEditor, () => {
+        $getRoot().append(
+          $paragraph(
+            $setState($createHashtagNode('#old'), note, 'c1'),
+            $setState($createTextNode(' b'), note, 'c1'),
+          ),
+        );
+      });
+      update(mergeEditor, () => {
+        const entity = $text(0);
+        const right = $text(1);
+        // Insert "#new" at the edge of committed `right` BEFORE the merge
+        right.select(2, 2).insertText(' #new');
+        // Replace `#old` with plain text and merge in either direction
+        const demoted = $setState($createTextNode('#old'), note, 'c1');
+        entity.replace(demoted);
+        if (direction === 'after') {
+          demoted.mergeWithSibling(right.getLatest());
+        } else {
+          right.getLatest().mergeWithSibling(demoted);
+        }
+      });
+      expect(read(mergeEditor), direction).toEqual([
+        ['hashtag', '#old', 'c1'],
+        ['text', ' b ', 'c1'],
+        ['hashtag', '#new', ''],
+      ]);
+    }
+  });
+
+  test('transform-driven demotion followed by manual spliceText + remove treats spliced text as inserted', () => {
+    // Demote `#old` through registerLexicalTextEntity's own transform first,
+    // then in a follow-up transform copy the demoted plain text into a
+    // committed node via spliceText + remove.
+    const spliceEditor = createHashtagEditor();
+    let sawDemoted = false;
+    spliceEditor.registerNodeTransform(TextNode, node => {
+      if (node.isSimpleText() && node.getTextContent() === '#old') {
+        sawDemoted = true;
+        const host = $getRoot().getAllTextNodes()[0];
+        host.spliceText(host.getTextContentSize(), 0, node.getTextContent());
+        node.remove();
+      }
+    });
+    update(spliceEditor, () => {
+      $getRoot().append(
+        $paragraph(
+          $setState($createTextNode('a '), note, 'c1'),
+          $createTextNode(' ').setFormat('bold'),
+          $setState($createHashtagNode('#old'), note, 'c1'),
+        ),
+      );
+    });
+    expect(sawDemoted).toBe(false);
+    update(spliceEditor, () => {
+      // Changing the bold space before `#old` to " x" keeps a space after
+      // `host` (`"a "`) while demoting `#old` via $replaceWithSimpleText.
+      $text(1).setTextContent(' x');
+    });
+    expect(sawDemoted).toBe(true);
+    expect(read(spliceEditor)).toEqual([
+      ['text', 'a ', 'c1'],
+      ['hashtag', '#old', ''],
+      ['text', ' x', ''],
+    ]);
   });
 
   test('state that createNode gives the entity wins over the text it replaces', () => {

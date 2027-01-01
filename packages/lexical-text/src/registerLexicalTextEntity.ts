@@ -17,6 +17,7 @@ import {
   INTERNAL_$recordTextMove,
   INTERNAL_$recordTextRetype,
   INTERNAL_getActiveEditorState,
+  INTERNAL_registerTextProvenance,
   type Klass,
   type LexicalEditor,
   type LexicalNode,
@@ -223,64 +224,311 @@ function $moveSelectionIntoEntity(
 // own, and no entity made from it (of this registration or another) takes it.
 const splitOffInUpdate = new WeakMap<EditorState, Set<NodeKey>>();
 
-// The keys of the parents of the entities turned into text, by pending
-// editor state, shared by every registration on the editor (see
-// `$isInsertedText`).
-const demotedInUpdate = new WeakMap<EditorState, Set<NodeKey>>();
+type InsertedProvenanceCache = {
+  committedOrigin: Set<NodeKey>;
+  index: number;
+  inserted: Map<NodeKey, number[]>;
+};
 
-function $demotedParents(editor: LexicalEditor): Set<NodeKey> {
-  const editorState =
-    INTERNAL_getActiveEditorState() || editor.getEditorState();
-  let keys = demotedInUpdate.get(editorState);
-  if (keys === undefined) {
-    keys = new Set();
-    demotedInUpdate.set(editorState, keys);
+// Lazily replayed `_textProvenanceEdits` provenance per pending editor state.
+const insertedProvenance = new WeakMap<EditorState, InsertedProvenanceCache>();
+
+function pushCoalesced(out: number[], s: number, e: number): void {
+  if (e <= s) {
+    return;
   }
-  return keys;
+  if (out.length > 0 && out[out.length - 1] >= s) {
+    if (e > out[out.length - 1]) {
+      out[out.length - 1] = e;
+    }
+  } else {
+    out.push(s, e);
+  }
+}
+
+function addRange(
+  ranges: number[] | undefined,
+  start: number,
+  end: number,
+): number[] {
+  if (end <= start) {
+    return ranges ?? [];
+  }
+  if (ranges === undefined || ranges.length === 0) {
+    return [start, end];
+  }
+  const out: number[] = [];
+  let i = 0;
+  while (i < ranges.length && ranges[i + 1] < start) {
+    out.push(ranges[i], ranges[i + 1]);
+    i += 2;
+  }
+  let s = start;
+  let e = end;
+  while (i < ranges.length && ranges[i] <= e) {
+    if (ranges[i] < s) {
+      s = ranges[i];
+    }
+    if (ranges[i + 1] > e) {
+      e = ranges[i + 1];
+    }
+    i += 2;
+  }
+  out.push(s, e);
+  while (i < ranges.length) {
+    out.push(ranges[i], ranges[i + 1]);
+    i += 2;
+  }
+  return out;
+}
+
+function spliceRanges(
+  ranges: number[] | undefined,
+  offset: number,
+  delCount: number,
+  insertLen: number,
+  markInserted: boolean,
+): number[] | undefined {
+  const out: number[] = [];
+  if (ranges !== undefined && ranges.length > 0) {
+    const delEnd = offset + delCount;
+    const delta = insertLen - delCount;
+    for (let i = 0; i < ranges.length; i += 2) {
+      const s = ranges[i];
+      const e = ranges[i + 1];
+      if (e <= offset) {
+        pushCoalesced(out, s, e);
+      } else if (s >= delEnd) {
+        pushCoalesced(out, s + delta, e + delta);
+      } else {
+        if (s < offset) {
+          pushCoalesced(out, s, offset);
+        }
+        if (e > delEnd) {
+          pushCoalesced(out, offset + insertLen, e + delta);
+        }
+      }
+    }
+  }
+  if (markInserted && insertLen > 0) {
+    return addRange(out, offset, offset + insertLen);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function sliceRanges(
+  ranges: number[],
+  start: number,
+  end: number,
+): number[] | undefined {
+  const out: number[] = [];
+  for (let i = 0; i < ranges.length; i += 2) {
+    const s = ranges[i];
+    const e = ranges[i + 1];
+    if (e <= start) {
+      continue;
+    }
+    if (s >= end) {
+      break;
+    }
+    out.push(Math.max(s, start) - start, Math.min(e, end) - start);
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+function concatRanges(
+  left: number[] | undefined,
+  right: number[] | undefined,
+  leftLen: number,
+): number[] | undefined {
+  if (left === undefined || left.length === 0) {
+    if (right === undefined || right.length === 0) {
+      return undefined;
+    }
+    const out: number[] = [];
+    for (let i = 0; i < right.length; i += 2) {
+      out.push(right[i] + leftLen, right[i + 1] + leftLen);
+    }
+    return out;
+  }
+  if (right === undefined || right.length === 0) {
+    return left.slice();
+  }
+  const out = left.slice();
+  for (let i = 0; i < right.length; i += 2) {
+    pushCoalesced(out, right[i] + leftLen, right[i + 1] + leftLen);
+  }
+  return out;
 }
 
 /**
- * Whether the characters [start, end) of `node`, whose text is `text`, were
- * inserted into it in this update, at its start or its end, with no entity
- * turned into text in its parent in this update (whose text may have merged
- * into it): it existed in the committed state, and they are outside the text
- * it shares with its committed version at its start and its end. Such
- * characters have a copy of the node's NodeState (as text inserted into a
- * node does), not NodeState of their own, so an entity made of them does not
- * take it (`MarkStateExtension` does not add text inserted at a comment's
- * edge to it, for example).
+ * Whether all characters of `node` (which has just been split out for an
+ * entity replacement) were inserted into a committed-origin TextNode in this
+ * update, derived lazily by replaying `EditorState._textProvenanceEdits`.
+ *
+ * Only nodes in the committed state, or split/retyped from one, can have
+ * inserted ranges: a fresh node's text is its own, even if it has NodeState.
  */
-function $isInsertedText(
-  editor: LexicalEditor,
-  node: TextNode,
-  text: string,
-  start: number,
-  end: number,
-): boolean {
-  // @internal access: the node in the committed state
-  const prev = editor.getEditorState()._nodeMap.get(node.getKey());
-  if (!$isTextNode(prev)) {
+function $isInsertedText(editor: LexicalEditor, node: TextNode): boolean {
+  const size = node.getTextContentSize();
+  if (size === 0) {
     return false;
   }
-  const parent = node.getParent();
-  if (parent !== null && $demotedParents(editor).has(parent.getKey())) {
+  const editorState =
+    INTERNAL_getActiveEditorState() || editor.getEditorState();
+  const provenanceEdits = editorState._textProvenanceEdits;
+  if (provenanceEdits === null) {
     return false;
   }
-  // @internal access: the text of the committed version
-  const prevText = prev.__text;
-  const max = Math.min(prevText.length, text.length);
-  let prefix = 0;
-  while (prefix < max && prevText[prefix] === text[prefix]) {
-    prefix++;
+  const prevNodeMap = editor.getEditorState()._nodeMap;
+  const log = provenanceEdits.get(prevNodeMap);
+  if (log === undefined) {
+    return false;
   }
-  let suffix = 0;
-  while (
-    suffix < max - prefix &&
-    prevText[prevText.length - 1 - suffix] === text[text.length - 1 - suffix]
-  ) {
-    suffix++;
+  let cache = insertedProvenance.get(editorState);
+  if (cache === undefined) {
+    cache = {
+      committedOrigin: new Set(),
+      index: 0,
+      inserted: new Map(),
+    };
+    insertedProvenance.set(editorState, cache);
   }
-  return start >= prefix && end <= text.length - suffix && end > start;
+  const {committedOrigin, inserted} = cache;
+  const hasCommittedOrigin = (key: NodeKey): boolean =>
+    committedOrigin.has(key) || $isTextNode(prevNodeMap.get(key));
+
+  const setInserted = (key: NodeKey, next: number[] | undefined): void => {
+    if (next === undefined || next.length === 0) {
+      inserted.delete(key);
+    } else {
+      inserted.set(key, next);
+    }
+  };
+
+  for (; cache.index < log.length; cache.index++) {
+    const entry = log[cache.index];
+    switch (entry[0]) {
+      case 'splice': {
+        const [, key, offset, delCount, insertLen] = entry;
+        setInserted(
+          key,
+          spliceRanges(
+            inserted.get(key),
+            offset,
+            delCount,
+            insertLen,
+            hasCommittedOrigin(key),
+          ),
+        );
+        break;
+      }
+      case 'set': {
+        const [, key, textBefore, textAfter] = entry;
+        const max = Math.min(textBefore.length, textAfter.length);
+        let prefix = 0;
+        while (prefix < max && textBefore[prefix] === textAfter[prefix]) {
+          prefix++;
+        }
+        let suffix = 0;
+        while (
+          suffix < max - prefix &&
+          textBefore[textBefore.length - 1 - suffix] ===
+            textAfter[textAfter.length - 1 - suffix]
+        ) {
+          suffix++;
+        }
+        const delCount = textBefore.length - prefix - suffix;
+        const insertLen = textAfter.length - prefix - suffix;
+        setInserted(
+          key,
+          spliceRanges(
+            inserted.get(key),
+            prefix,
+            delCount,
+            insertLen,
+            hasCommittedOrigin(key),
+          ),
+        );
+        break;
+      }
+      case 'split': {
+        const [, sourceKey, partKeys, starts, textBeforeLen] = entry;
+        const sourceOrigin = hasCommittedOrigin(sourceKey);
+        const sourceRanges = inserted.get(sourceKey);
+        inserted.delete(sourceKey);
+        for (let i = 0; i < partKeys.length; i++) {
+          const partKey = partKeys[i];
+          if (sourceOrigin) {
+            committedOrigin.add(partKey);
+          }
+          if (sourceRanges !== undefined) {
+            const partStart = starts[i];
+            const partEnd =
+              i + 1 < starts.length ? starts[i + 1] : textBeforeLen;
+            setInserted(partKey, sliceRanges(sourceRanges, partStart, partEnd));
+          }
+        }
+        break;
+      }
+      case 'merge': {
+        const [, keepKey, targetKey, isBefore, keepLenBefore, targetLenBefore] =
+          entry;
+        if (hasCommittedOrigin(targetKey)) {
+          committedOrigin.add(keepKey);
+        }
+        const keepRanges = inserted.get(keepKey);
+        const targetRanges = inserted.get(targetKey);
+        inserted.delete(targetKey);
+        setInserted(
+          keepKey,
+          isBefore
+            ? concatRanges(targetRanges, keepRanges, targetLenBefore)
+            : concatRanges(keepRanges, targetRanges, keepLenBefore),
+        );
+        break;
+      }
+      case 'move': {
+        const [, fromKey, toKey, count, fromLenBefore, toLenBefore] = entry;
+        if (hasCommittedOrigin(fromKey)) {
+          committedOrigin.add(toKey);
+        }
+        const fromRanges = inserted.get(fromKey);
+        if (fromRanges !== undefined) {
+          const moved = sliceRanges(fromRanges, 0, count);
+          const rest = sliceRanges(fromRanges, count, fromLenBefore);
+          setInserted(fromKey, rest);
+          if (moved !== undefined) {
+            setInserted(
+              toKey,
+              concatRanges(inserted.get(toKey), moved, toLenBefore),
+            );
+          }
+        }
+        break;
+      }
+      case 'retype': {
+        const [, prevKey, nextKey] = entry;
+        if (hasCommittedOrigin(prevKey)) {
+          committedOrigin.add(nextKey);
+        }
+        const prevRanges = inserted.get(prevKey);
+        inserted.delete(prevKey);
+        if (prevRanges !== undefined) {
+          setInserted(nextKey, prevRanges.slice());
+        }
+        break;
+      }
+    }
+  }
+
+  const ranges = inserted.get(node.getKey());
+  return (
+    ranges !== undefined &&
+    ranges.length === 2 &&
+    ranges[0] === 0 &&
+    ranges[1] === size
+  );
 }
 
 function $splitOff(editor: LexicalEditor): Set<NodeKey> {
@@ -324,10 +572,6 @@ export function registerLexicalTextEntity<T extends TextNode>(
   };
 
   const $replaceWithSimpleText = (node: TextNode): void => {
-    const parent = node.getParent();
-    if (parent !== null) {
-      $demotedParents(editor).add(parent.getKey());
-    }
     const textNode = $createTextNode(node.getTextContent())
       .setFormat(node.getFormat())
       .setStyle(node.getStyle())
@@ -509,7 +753,6 @@ export function registerLexicalTextEntity<T extends TextNode>(
 
     let prevSibling = node.getPreviousSibling();
     let text = node.getTextContent();
-    const nodeText = text;
     let currentNode = node;
     let match;
     // The first match of the previous text node's text and this node's.
@@ -680,16 +923,6 @@ export function registerLexicalTextEntity<T extends TextNode>(
         continue;
       }
 
-      // The offsets of the match in the text the node had (`currentNode` is
-      // what is left of its end)
-      const base = nodeText.length - currentNode.getTextContentSize();
-      const [matchStart, matchEnd] =
-        match.start === 0
-          ? [base, base + match.end]
-          : [
-              base + match.start + prevMatchLengthToSkip,
-              base + match.end + prevMatchLengthToSkip,
-            ];
       let nodeToReplace;
       if (match.start === 0) {
         [nodeToReplace, currentNode] = currentNode.splitText(match.end);
@@ -714,10 +947,7 @@ export function registerLexicalTextEntity<T extends TextNode>(
         .setFormat(nodeToReplace.getFormat())
         .setStyle(nodeToReplace.getStyle())
         .setDetail(nodeToReplace.getDetail());
-      if (
-        splitOff === null &&
-        !$isInsertedText(editor, node, nodeText, matchStart, matchEnd)
-      ) {
+      if (splitOff === null && !$isInsertedText(editor, nodeToReplace)) {
         // The NodeState of the text becomes the entity's
         $carryNodeState(nodeToReplace, replacementNode);
       }
@@ -814,10 +1044,23 @@ export function registerLexicalTextEntity<T extends TextNode>(
     TextNode,
     $textNodeTransform,
   );
-  const removeReverseNodeTransform = editor.registerNodeTransform(
-    targetNode,
-    $reverseNodeTransform,
-  );
+  let removeReverseNodeTransform: () => void;
+  try {
+    removeReverseNodeTransform = editor.registerNodeTransform(
+      targetNode,
+      $reverseNodeTransform,
+    );
+  } catch (error) {
+    removePlainTextTransform();
+    throw error;
+  }
+  const stopRecordingProvenance = INTERNAL_registerTextProvenance(editor);
 
-  return [removePlainTextTransform, removeReverseNodeTransform];
+  return [
+    () => {
+      stopRecordingProvenance();
+      removePlainTextTransform();
+    },
+    removeReverseNodeTransform,
+  ];
 }
