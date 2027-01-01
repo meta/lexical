@@ -7,17 +7,23 @@
  */
 
 // Wiring for the size tests that apply one Yjs transaction changing thousands
-// of paragraphs. Two headless peers are wired directly with the exported
-// `@lexical/yjs` v1 API, the way `useYjsCollaboration` does, and updates are
-// applied with `Y.applyUpdate`. The tests run in the `unit-size` project
-// because a worker thread's larger stack hides the overflow.
+// of paragraphs. Headless peers are wired directly with the exported
+// `@lexical/yjs` APIs: `makePeer` uses the v1 binding, the way
+// `useYjsCollaboration` does, and `makePeerV2` uses the experimental v2
+// binding. Updates are applied with `Y.applyUpdate`. The tests run in the
+// `unit-size` project because a worker thread's larger stack hides the
+// overflow.
 
 import {
   type Binding,
+  type BindingV2,
   createBinding,
+  createBindingV2__EXPERIMENTAL,
   type Provider,
   syncLexicalUpdateToYjs,
+  syncLexicalUpdateToYjsV2__EXPERIMENTAL,
   syncYjsChangesToLexical,
+  syncYjsChangesToLexicalV2__EXPERIMENTAL,
 } from '@lexical/yjs';
 import {
   $createParagraphNode,
@@ -138,11 +144,70 @@ export function makePeer(name: string, clientID: number): Peer {
   return {binding, doc, editor};
 }
 
-export function update(peer: Peer, fn: () => void) {
+export type PeerV2 = {
+  binding: BindingV2;
+  doc: Y.Doc;
+  editor: LexicalEditor;
+};
+
+export function makePeerV2(name: string, clientID: number): PeerV2 {
+  const doc = new Y.Doc();
+  doc.clientID = clientID;
+  const editor = createEditor({
+    namespace: name,
+    onError: (e: Error) => {
+      throw e;
+    },
+  });
+  const provider = makeProvider(new Awareness(doc.clientID, name));
+  const binding = createBindingV2__EXPERIMENTAL(
+    editor,
+    'main',
+    doc,
+    new Map([['main', doc]]),
+  );
+  binding.root.observeDeep((events, transaction) => {
+    if (transaction.origin !== binding) {
+      syncYjsChangesToLexicalV2__EXPERIMENTAL(
+        binding,
+        provider,
+        events,
+        transaction,
+        transaction.origin instanceof Y.UndoManager,
+      );
+    }
+  });
+  editor.registerUpdateListener(
+    ({
+      prevEditorState,
+      editorState,
+      dirtyLeaves,
+      dirtyElements,
+      normalizedNodes,
+      tags,
+    }) => {
+      syncLexicalUpdateToYjsV2__EXPERIMENTAL(
+        binding,
+        provider,
+        prevEditorState,
+        editorState,
+        dirtyElements,
+        dirtyLeaves,
+        normalizedNodes,
+        tags,
+      );
+    },
+  );
+  return {binding, doc, editor};
+}
+
+type AnyPeer = Pick<Peer, 'doc' | 'editor'>;
+
+export function update(peer: AnyPeer, fn: () => void) {
   peer.editor.update(fn, {discrete: true});
 }
 
-export function appendParagraphs(peer: Peer, count: number) {
+export function appendParagraphs(peer: AnyPeer, count: number) {
   update(peer, () => {
     const root = $getRoot();
     for (let i = 0; i < count; i++) {
@@ -151,7 +216,10 @@ export function appendParagraphs(peer: Peer, count: number) {
   });
 }
 
-export function setEveryParagraphText(peer: Peer, text: (i: number) => string) {
+export function setEveryParagraphText(
+  peer: AnyPeer,
+  text: (i: number) => string,
+) {
   update(peer, () => {
     $getRoot()
       .getChildren()
@@ -166,11 +234,11 @@ export function setEveryParagraphText(peer: Peer, text: (i: number) => string) {
   });
 }
 
-export function textContent(peer: Peer): string {
+export function textContent(peer: AnyPeer): string {
   return peer.editor.read(() => $getRoot().getTextContent());
 }
 
-export function countUpdateEvents(peer: Peer, fn: () => void): number {
+export function countUpdateEvents(peer: AnyPeer, fn: () => void): number {
   let count = 0;
   const onUpdate = () => {
     count++;
@@ -184,7 +252,7 @@ export function countUpdateEvents(peer: Peer, fn: () => void): number {
   return count;
 }
 
-export function applyDiff(from: Peer, to: Peer) {
+export function applyDiff(from: AnyPeer, to: AnyPeer) {
   Y.applyUpdate(
     to.doc,
     Y.encodeStateAsUpdate(from.doc, Y.encodeStateVector(to.doc)),
