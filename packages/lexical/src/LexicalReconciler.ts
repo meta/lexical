@@ -226,6 +226,9 @@ const MIN_FAST_PATH_CHILDREN = 4;
  * the walk over the children is cheap and the index is not worth its upkeep.
  */
 const MIN_INDEXED_CHILDREN = 64;
+// Above this many new children, `dir="auto"` is taken off an element while
+// they are inserted (see $reconcileNode).
+const SUSPEND_AUTO_DIRECTION_THRESHOLD = 64;
 
 function $childTextIndexOf(
   positions: Map<NodeKey, number>,
@@ -2146,12 +2149,24 @@ function $reconcileNode(
       // node in an update that changes none (a history entry, a write to
       // collaborators). An element the new state does not share with the
       // previous one (a state set whole) is derived as before.
+      // Chromium re-resolves `dir="auto"` on each insertion into an element
+      // that has it, so adding many children is quadratic: empty it until they
+      // are in (removing it would move it among the element's attributes).
+      const suspendAutoDirection =
+        dom.getAttribute('dir') === 'auto' &&
+        nextNode.__size - prevNode.__size > SUSPEND_AUTO_DIRECTION_THRESHOLD;
+      if (suspendAutoDirection) {
+        dom.setAttribute('dir', '');
+      }
       $reconcileChildrenWithDirection(
         prevNode,
         nextNode,
         dom,
         prevNode !== nextNode || activeDirtyElements.has(key),
       );
+      if (suspendAutoDirection) {
+        dom.setAttribute('dir', 'auto');
+      }
       if (!nextNode.isInline()) {
         if (!$isRootNode(nextNode)) {
           $reconcileElementTerminatingLineBreak(prevNode, nextNode, dom);
