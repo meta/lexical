@@ -1008,6 +1008,21 @@ describe('LexicalTextNode tests', () => {
           expect(childElement.style.textTransform).toBe('lowercase');
         },
       ],
+      [
+        'combined code, highlight and subscript format',
+        IS_CODE | IS_HIGHLIGHT | IS_SUBSCRIPT,
+        'Sample Text',
+        (element: HTMLElement) => {
+          // Only one of them can be the outer tag of the rendered element,
+          // so the others are added as wrappers.
+          expect(element.tagName.toLowerCase()).toBe('sub');
+          const mark = element.firstChild as HTMLElement;
+          expect(mark.tagName.toLowerCase()).toBe('mark');
+          const code = mark.firstChild as HTMLElement;
+          expect(code.tagName.toLowerCase()).toBe('code');
+          expect(code.textContent).toBe('Sample Text');
+        },
+      ],
     ])('%s', async (_type, format, contents, elementCheck) => {
       await update(() => {
         const textNode = $createTextNode(contents);
