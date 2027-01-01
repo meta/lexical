@@ -4388,6 +4388,12 @@ export function $updateDOMSelection(
       ? COMPOSITION_SUFFIX.length
       : modelFocusOffset;
 
+  // Once a range is shown in the DOM, the format recorded for the caret before
+  // it is stale: a caret returning to that point must not get it back.
+  if (!isCollapsed) {
+    editor._inputState.collapsedSelectionFormat.timeStamp = 0;
+  }
+
   if (
     isCollapsed &&
     (prevSelection === null ||
