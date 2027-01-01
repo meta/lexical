@@ -22,7 +22,7 @@ import invariant from '@lexical/internal/invariant';
 import {cloneMap} from './LexicalGenMap';
 import {$exportNodeJSON, $withCompactExport} from './LexicalSerializedExport';
 import {$getSlot, $getSlotNames} from './LexicalSlot';
-import {internalGetActiveEditor, readEditorState} from './LexicalUpdates';
+import {internalGetReadEditor, readEditorState} from './LexicalUpdates';
 import {$getRoot, INTERNAL_$withExportMemo} from './LexicalUtils';
 import {
   $isElementNode,
@@ -133,6 +133,10 @@ function $exportNodeToJSON<SerializedNode extends SerializedLexicalNode>(
 }
 
 export interface EditorStateReadOptions {
+  /**
+   * The editor that `$getEditor()` returns during the read. With null it throws,
+   * even in a listener.
+   */
   editor?: LexicalEditor | null;
 }
 
@@ -283,12 +287,17 @@ export class EditorState {
     return this._nodeMap.size <= 1 && this._selection === null;
   }
 
+  /**
+   * Run a function that can use `$` functions to read this state. It must be
+   * synchronous.
+   *
+   * Pass the editor of the state, because a state doesn't know it, and `$`
+   * functions and nodes may need it: `editorState.read(fn, {editor})`. Without
+   * it `$getEditor()` throws, except in a listener that the editor is running
+   * for a commit from or to this state.
+   */
   read<V>(callbackFn: () => V, options?: EditorStateReadOptions): V {
-    return readEditorState(
-      (options && options.editor) || null,
-      this,
-      callbackFn,
-    );
+    return readEditorState(options && options.editor, this, callbackFn);
   }
 
   clone(selection?: null | BaseSelection): EditorState {
@@ -334,9 +343,9 @@ export class EditorState {
    * rather than leaving it to be picked up here.
    *
    * An EditorState does not know its editor. Its nodes are exported with the
-   * editor of the read or update it is called in, if any: outside one, a node
-   * whose exportJSON calls $getEditor() needs {@link LexicalEditor.toJSON} or
-   * `editorState.toJSON({editor})`.
+   * editor of the read, update or commit listener it is called in, if any:
+   * outside one, a node whose exportJSON calls $getEditor() needs
+   * {@link LexicalEditor.toJSON} or `editorState.toJSON({editor})`.
    */
   toJSON(compact?: false): SerializedEditorState;
   /**
@@ -364,7 +373,7 @@ export class EditorState {
     return $withCompactExport(compact, () =>
       readEditorState(
         // Without one given, the active editor stays active.
-        editor || internalGetActiveEditor(),
+        editor || internalGetReadEditor(),
         this,
         () =>
           INTERNAL_$withExportMemo(() => ({
