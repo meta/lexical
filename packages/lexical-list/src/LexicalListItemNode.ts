@@ -64,7 +64,12 @@ import {
 
 import {$createListNode, $isListNode, type ListType} from './';
 import {$isBlockListItemNode} from './blockListItem';
-import {$handleIndent, $handleOutdent, mergeLists} from './formatList';
+import {
+  $copyListItemElementState,
+  $handleIndent,
+  $handleOutdent,
+  mergeLists,
+} from './formatList';
 import {GENERATED_LISTITEM} from './LexicalListGeneratedJSON';
 import {ListNode} from './LexicalListNode';
 import {
@@ -649,7 +654,10 @@ export class ListItemNode extends ElementNode {
       return true;
     }
 
-    const paragraph = $createParagraphNode().append(...this.getChildren());
+    const paragraph = $copyListItemElementState(
+      this,
+      $createParagraphNode(),
+    ).append(...this.getChildren());
 
     const nextSiblings = this.getNextSiblings();
     if (nextSiblings.length > 0) {

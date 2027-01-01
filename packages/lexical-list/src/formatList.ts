@@ -540,6 +540,17 @@ export function mergeNestedListsAtSeam(
   }
 }
 
+export function $copyListItemElementState(
+  item: ListItemNode,
+  paragraph: ParagraphNode,
+): ParagraphNode {
+  return paragraph
+    .setFormat(paragraph.getFormatType() || item.getFormatType())
+    .setIndent(item.getIndent())
+    .setDirection(paragraph.getDirection() || item.getDirection())
+    .setStyle(paragraph.getStyle() || item.getStyle());
+}
+
 /**
  * Searches for the nearest ancestral ListNode and removes it. If selection is an empty ListItemNode
  * it will remove the whole list, including the ListItemNode. For each ListItemNode in the ListNode,
@@ -605,11 +616,7 @@ export function $removeList(): void {
         // way in — it copies the block's format and indent onto the list item it
         // creates — and the importers and ListItemNode.exportDOM round-trip the
         // direction and style, so dropping them here loses state the user set.
-        paragraph
-          .setFormat(listItemNode.getFormatType())
-          .setIndent(listItemNode.getIndent())
-          .setDirection(listItemNode.getDirection())
-          .setStyle(listItemNode.getStyle());
+        $copyListItemElementState(listItemNode, paragraph);
 
         append(paragraph, listItemNode.getChildren());
 
@@ -719,11 +726,7 @@ function $unwrapBlockListItem(
   const head = $getListItemHead(item);
   const parent = insertionPoint.getParentOrThrow();
   if (head !== null) {
-    head
-      .setFormat(item.getFormatType())
-      .setIndent(item.getIndent())
-      .setDirection(item.getDirection())
-      .setStyle(item.getStyle());
+    $copyListItemElementState(item, head);
     if (head.isEmpty()) {
       head.setTextStyle(selection.style).setTextFormat(selection.format);
     }
