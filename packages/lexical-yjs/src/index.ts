@@ -12,14 +12,24 @@ import './types';
 
 import {createCommand, type LexicalCommand} from 'lexical';
 import {
+  ContentString,
+  ContentType,
+  createID,
   type Doc,
+  getItem,
+  isDeleted,
+  Item,
+  Map as YMap,
   type RelativePosition,
   type Snapshot,
   type UndoManager,
   UndoManager as YjsUndoManager,
-  type XmlElement,
-  type XmlText,
+  XmlElement,
+  XmlText,
 } from 'yjs';
+
+import {CollabElementNode} from './CollabElementNode';
+import {CollabTextNode} from './CollabTextNode';
 
 export type UserState = {
   anchorPos: null | RelativePosition;
@@ -98,13 +108,149 @@ export function createUndoManager(
   binding: BaseBinding,
   root: XmlText | XmlElement,
 ): UndoManager {
-  return new YjsUndoManager(root, {
+  const initialProperties = new WeakSet<Item>();
+  let nodeProperties: {item: Item; node: Item}[] = [];
+  const undoManager = new YjsUndoManager(root, {
     // Bootstrapping the initial editor state is not a user edit, so it must not
     // become an undo entry (matching a non-collab editor, where the initial
     // state is applied with HISTORY_MERGE_TAG). See #7110.
-    captureTransaction: () => !binding.isBootstrapping,
+    captureTransaction: transaction => {
+      // Collect only this transaction's new node properties. Whether
+      // they belong to the node's creation capture is known after the
+      // UndoManager has added or merged the transaction into its stack.
+      nodeProperties = [];
+      if (!transaction.local || binding.isBootstrapping) {
+        return !binding.isBootstrapping;
+      }
+      transaction.afterState.forEach((end, client) => {
+        let clock = transaction.beforeState.get(client) || 0;
+        while (clock < end) {
+          const struct = getItem(
+            transaction.doc.store,
+            createID(client, clock),
+          );
+          clock = struct.id.clock + struct.length;
+          if (!(struct instanceof Item) || struct.parentSub === null) continue;
+          let parent = struct.parent;
+          // V1 NodeState entries are stored in a nested __state map.
+          if (
+            parent instanceof YMap &&
+            parent._item !== null &&
+            parent._item.parentSub === '__state'
+          ) {
+            parent = parent._item.parent;
+          }
+          if (
+            ((parent instanceof XmlElement &&
+              parent.nodeName === 'paragraph') ||
+              (parent instanceof XmlText &&
+                parent._collabNode instanceof CollabElementNode &&
+                parent._collabNode._type === 'paragraph') ||
+              (parent instanceof YMap &&
+                parent._collabNode instanceof CollabTextNode)) &&
+            parent._item !== null
+          ) {
+            nodeProperties.push({item: struct, node: parent._item});
+          }
+        }
+      });
+      return !binding.isBootstrapping;
+    },
+
+    deleteFilter: item => {
+      // Limit preservation to the paragraph type and its first text node.
+      // Headings, quotes, and custom paragraph replacements are out of scope.
+      // A later text node can be the suffix of an inline/formatting split;
+      // keeping that split alive changes normalization and invalidates Redo.
+      const retainedType =
+        item.content instanceof ContentType ? item.content.type : item.parent;
+      if (
+        retainedType instanceof YMap ||
+        retainedType instanceof XmlText ||
+        retainedType instanceof XmlElement
+      ) {
+        const collabNode = retainedType._collabNode;
+        if (collabNode instanceof CollabElementNode) {
+          if (collabNode._type !== 'paragraph') return true;
+        } else if (retainedType instanceof XmlElement) {
+          if (retainedType.nodeName !== 'paragraph') return true;
+        } else {
+          const marker = retainedType._item;
+          const parent = marker === null ? null : marker.parent;
+          const parentIsParagraph =
+            parent instanceof XmlElement
+              ? parent.nodeName === 'paragraph'
+              : parent instanceof XmlText &&
+                parent._collabNode instanceof CollabElementNode &&
+                parent._collabNode._type === 'paragraph';
+          if (!parentIsParagraph) return true;
+          let previous = marker === null ? null : marker.left;
+          while (previous) {
+            if (!previous.deleted && previous.countable) return true;
+            previous = previous.left;
+          }
+        }
+      }
+
+      if (initialProperties.has(item)) return false;
+      if (item.content instanceof ContentType) {
+        const type = item.content.type;
+        // Children are undone first; remaining content belongs to another edit.
+        if (type instanceof XmlText || type instanceof XmlElement) {
+          return type.length === 0;
+        }
+        if (
+          type instanceof YMap &&
+          type._collabNode instanceof CollabTextNode
+        ) {
+          let next = item.right;
+          while (next !== null) {
+            if (!next.deleted && next.countable) {
+              return !(next.content instanceof ContentString);
+            }
+            next = next.right;
+          }
+        }
+      }
+      return true;
+    },
     trackedOrigins: new Set([binding, null]),
   });
+  const rememberInitialProperties = ({
+    stackItem,
+    origin,
+  }: {
+    stackItem: UndoManager['undoStack'][number];
+    origin: unknown;
+  }) => {
+    for (const {item, node} of nodeProperties) {
+      // A property assigned in a later, separate capture must remain undoable.
+      if (isDeleted(stackItem.insertions, node.id)) {
+        initialProperties.add(item);
+      } else if (origin === undoManager) {
+        // Undo/Redo restores an attribute as a new item. Follow only an exact
+        // restoration link, so a later assignment on the same key stays undoable.
+        let previous = item.left;
+        while (previous !== null) {
+          const redone = previous.redone;
+          if (
+            initialProperties.has(previous) &&
+            redone !== null &&
+            redone.client === item.id.client &&
+            redone.clock === item.id.clock
+          ) {
+            initialProperties.add(item);
+            break;
+          }
+          previous = previous.left;
+        }
+      }
+    }
+    nodeProperties = [];
+  };
+  undoManager.on('stack-item-added', rememberInitialProperties);
+  undoManager.on('stack-item-updated', rememberInitialProperties);
+  return undoManager;
 }
 
 export function initLocalState(
