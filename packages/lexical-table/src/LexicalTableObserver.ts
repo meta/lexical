@@ -21,7 +21,9 @@ import {
   $setSelection,
   addClassNamesToElement,
   getDOMSelection,
+  getDOMSelectionPoints,
   INSERT_PARAGRAPH_COMMAND,
+  isSelectionWithinEditor,
   type LexicalEditor,
   type NodeKey,
   removeClassNamesFromElement,
@@ -216,6 +218,27 @@ export class TableObservers {
   }
 }
 
+/** @internal */
+export function $applyTableSelection(
+  observer: TableObserver,
+  selection: TableSelection,
+  syncDOMSelection: boolean,
+): void {
+  invariant(
+    selection.tableKey === observer.tableNodeKey,
+    "TableObserver.$updateTableTableSelection: selection.tableKey !== this.tableNodeKey ('%s' !== '%s')",
+    selection.tableKey,
+    observer.tableNodeKey,
+  );
+  observer.tableSelection = selection;
+  observer.isHighlightingCells = true;
+  observer.$disableHighlightStyle();
+  if (syncDOMSelection) {
+    observer.updateDOMSelection();
+  }
+  $updateDOMForSelection(observer.editor, observer.table, selection);
+}
+
 export class TableObserver {
   focusX: number;
   focusY: number;
@@ -387,18 +410,7 @@ export class TableObserver {
 
   $updateTableTableSelection(selection: TableSelection | null): void {
     if (selection !== null) {
-      invariant(
-        selection.tableKey === this.tableNodeKey,
-        "TableObserver.$updateTableTableSelection: selection.tableKey !== this.tableNodeKey ('%s' !== '%s')",
-        selection.tableKey,
-        this.tableNodeKey,
-      );
-      const editor = this.editor;
-      this.tableSelection = selection;
-      this.isHighlightingCells = true;
-      this.$disableHighlightStyle();
-      this.updateDOMSelection();
-      $updateDOMForSelection(editor, this.table, this.tableSelection);
+      $applyTableSelection(this, selection, true);
     } else {
       this.$clearHighlight();
     }
@@ -414,7 +426,13 @@ export class TableObserver {
       //        copy/paste worked. Right now we have to emulate with
       //        keyboard events but it won't fire if triggered from the menu
       if (domSelection && domSelection.rangeCount > 0) {
-        domSelection.removeAllRanges();
+        const {anchorNode, focusNode} = getDOMSelectionPoints(
+          domSelection,
+          this.editor.getRootElement(),
+        );
+        if (isSelectionWithinEditor(this.editor, anchorNode, focusNode)) {
+          domSelection.removeAllRanges();
+        }
       }
     }
   }

@@ -96,6 +96,7 @@ import {
   type TableNode,
 } from './LexicalTableNode';
 import {
+  $applyTableSelection,
   type TableDOMCell,
   type TableDOMRows,
   type TableDOMTable,
@@ -1402,12 +1403,18 @@ export function $handleTableSelectionChangeCommand(
 export function $syncTableSelectionObservers(
   tableObservers: TableObservers,
   editor: LexicalEditor,
+  syncDOMSelection: boolean,
 ): void {
   for (const [
     tableNode,
     tableObserver,
   ] of tableObservers.$getTableNodesAndObservers()) {
-    $syncTableSelectionState(editor, tableNode, tableObserver);
+    $syncTableSelectionState(
+      editor,
+      tableNode,
+      tableObserver,
+      syncDOMSelection,
+    );
   }
 }
 
@@ -1630,6 +1637,7 @@ function $syncTableSelectionState(
   editor: LexicalEditor,
   tableNode: TableNode,
   tableObserver: TableObserver,
+  syncDOMSelection: boolean,
 ) {
   const selection = $getSelection();
   const isSelected = tableNode.isSelected();
@@ -1671,7 +1679,7 @@ function $syncTableSelectionState(
       tableObserver.focusX = focusCell.x;
       tableObserver.focusY = focusCell.y;
     }
-    tableObserver.$updateTableTableSelection(selection);
+    $applyTableSelection(tableObserver, selection, syncDOMSelection);
   } else if (tableObserver.isHighlightingCells) {
     // Only clear an active table selection's highlighting. Pointerdown also
     // prepares tableSelection while the native caret is still a range; clearing

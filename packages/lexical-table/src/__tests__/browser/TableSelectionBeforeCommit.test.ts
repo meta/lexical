@@ -28,8 +28,11 @@ import {
   $getSelection,
   $isRangeSelection,
   $setSelection,
+  COLLABORATION_TAG,
+  COMMAND_PRIORITY_CRITICAL,
   COMMAND_PRIORITY_LOW,
   SELECTION_CHANGE_COMMAND,
+  SKIP_DOM_SELECTION_TAG,
 } from 'lexical';
 import {assert, expect, onTestFinished, test, vi} from 'vitest';
 import {userEvent} from 'vitest/browser';
@@ -68,6 +71,70 @@ function mountTable() {
   fixture.root.focus();
   return fixture;
 }
+
+test.each([
+  {cells: 0, intercept: true, other: true, tags: []},
+  {cells: 4, intercept: true, other: true, tags: [COLLABORATION_TAG]},
+  {cells: 4, intercept: false, other: true, tags: []},
+  {cells: 4, intercept: false, other: true, tags: [SKIP_DOM_SELECTION_TAG]},
+  {
+    cells: 4,
+    intercept: true,
+    other: false,
+    tags: [COLLABORATION_TAG, SKIP_DOM_SELECTION_TAG],
+  },
+])(
+  'preserves a native range when painting cells (other editor: $other, intercepted: $intercept, tags: $tags)',
+  ({other, intercept, tags, cells}) => {
+    const tableEditor = mountTable();
+    const {editor, root} = tableEditor;
+    const target = other ? mount() : tableEditor;
+    target.root.focus();
+    target.editor.update(
+      () => {
+        const text = $createTextNode('[selected]');
+        $getRoot().append($createParagraphNode().append(text));
+        text.select(9, 1);
+      },
+      {discrete: true},
+    );
+    const native = window.getSelection();
+    assert(native);
+    expect(native.toString()).toBe('selected');
+    const node = native.anchorNode;
+    if (intercept) {
+      editor.registerCommand(
+        SELECTION_CHANGE_COMMAND,
+        () => true,
+        COMMAND_PRIORITY_CRITICAL,
+      );
+    }
+
+    editor.update(
+      () => {
+        const table = $getRoot().getChildAtIndex(1);
+        assert($isTableNode(table));
+        const rows = table.getChildren();
+        assert(rows.every($isTableRowNode));
+        const first = rows[0].getFirstChildOrThrow();
+        const last = rows[1].getLastChildOrThrow();
+        assert($isTableCellNode(first) && $isTableCellNode(last));
+        $setSelection($createTableSelectionFrom(table, first, last));
+      },
+      {discrete: true, tag: tags},
+    );
+
+    editor.read('latest', () => {
+      expect($isTableSelection($getSelection())).toBe(true);
+    });
+    expect(root.querySelectorAll('.selected-cell')).toHaveLength(cells);
+    expect(document.activeElement).toBe(target.root);
+    expect(native.anchorNode).toBe(node);
+    expect(native.focusNode).toBe(node);
+    expect([native.anchorOffset, native.focusOffset]).toEqual([9, 1]);
+    expect(native.toString()).toBe('selected');
+  },
+);
 
 test('a DOM caret on a col element resolves into the first cell', async () => {
   const {root} = mountTable();

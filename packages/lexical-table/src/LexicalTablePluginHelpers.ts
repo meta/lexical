@@ -30,6 +30,7 @@ import {
   $normalizeSelection__EXPERIMENTAL,
   $setSelection,
   CLICK_COMMAND,
+  COLLABORATION_TAG,
   COMMAND_PRIORITY_EDITOR,
   COMMAND_PRIORITY_HIGH,
   COMMAND_PRIORITY_LOW,
@@ -44,6 +45,7 @@ import {
   SELECT_ALL_COMMAND,
   SELECTION_CHANGE_COMMAND,
   SELECTION_INSERT_CLIPBOARD_NODES_COMMAND,
+  SKIP_DOM_SELECTION_TAG,
 } from 'lexical';
 
 import {
@@ -426,12 +428,22 @@ export function registerTableSelectionObserver(
       },
       COMMAND_PRIORITY_HIGH,
     ),
-    editor.registerUpdateListener(({dirtyElements}) => {
+    editor.registerUpdateListener(update => {
+      const isCollaboration = update.tags.has(COLLABORATION_TAG);
+      if (!selectionNeedsSync && isCollaboration) {
+        // A binding may notify a selection change only after this commit.
+        // Apply its highlight with the selection that was committed.
+        const before = update.prevEditorState._selection;
+        const after = update.editorState._selection;
+        selectionNeedsSync = $isTableSelection(after)
+          ? !after.is(before)
+          : $isTableSelection(before);
+      }
       if (!selectionNeedsSync) {
         // Cell/row changes dirty their table ancestor without necessarily
         // mutating the TableNode itself or changing the selection. Replaced
         // cell DOM still needs its selection highlight restored.
-        for (const key of dirtyElements.keys()) {
+        for (const key of update.dirtyElements.keys()) {
           if (tableObservers.observers.has(key)) {
             selectionNeedsSync = true;
             break;
@@ -444,7 +456,13 @@ export function registerTableSelectionObserver(
         selectionNeedsSync = false;
         if (editor.getRootElement() !== null) {
           editor.read('latest', () => {
-            $syncTableSelectionObservers(tableObservers, editor);
+            // The reconciler has already handled the native selection or
+            // deliberately left it alone. Still draw the selected cells.
+            $syncTableSelectionObservers(
+              tableObservers,
+              editor,
+              !isCollaboration && !update.tags.has(SKIP_DOM_SELECTION_TAG),
+            );
           });
         }
       }
