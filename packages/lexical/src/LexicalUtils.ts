@@ -132,7 +132,7 @@ import {
 } from './LexicalUpdates';
 import {
   $createParagraphNode,
-  type ParagraphNode,
+  ParagraphNode,
 } from './nodes/LexicalParagraphNode';
 import {TabNode} from './nodes/LexicalTabNode';
 import {type TextFormatType, TextNode} from './nodes/LexicalTextNode';
@@ -3542,17 +3542,26 @@ export function warnLostFields(prevNode: LexicalNode, node: LexicalNode): void {
 
 /**
  * Whether a custom class in the chain writes `afterCloneFrom`. It may reset a
- * field on purpose, so its fields are not checked.
+ * field on purpose, so its fields are neither kept nor checked.
  */
 function copiesFieldsByHand(klass: Klass<LexicalNode>): boolean {
+  return someCustomClass(klass, declaresOwnAfterCloneFrom);
+}
+
+/** Whether a class that extends one of the base classes passes the test. */
+function someCustomClass(
+  klass: Klass<LexicalNode>,
+  test: (ancestor: Klass<LexicalNode>) => boolean,
+): boolean {
   for (
     let ancestor = klass;
     ancestor.prototype instanceof LexicalNode &&
     ancestor !== ElementNode &&
+    ancestor !== ParagraphNode &&
     ancestor !== DecoratorNode;
     ancestor = Object.getPrototypeOf(ancestor)
   ) {
-    if (declaresOwnAfterCloneFrom(ancestor)) {
+    if (test(ancestor)) {
       return true;
     }
   }
@@ -3568,16 +3577,23 @@ function isLostValue(prev: unknown, next: unknown): boolean {
   if (Object.is(prev, next)) {
     return false;
   }
-  const isObject = (value: unknown) =>
-    typeof value === 'function' ||
-    (typeof value === 'object' && value !== null);
   const sizeOf = (value: unknown) =>
     Array.isArray(value)
       ? value.length
       : value instanceof Set || value instanceof Map
         ? value.size
         : 0;
-  return !isObject(prev) || !isObject(next) || sizeOf(prev) !== sizeOf(next);
+  return (
+    !isObjectOrFunction(prev) ||
+    !isObjectOrFunction(next) ||
+    sizeOf(prev) !== sizeOf(next)
+  );
+}
+
+function isObjectOrFunction(value: unknown): boolean {
+  return (
+    typeof value === 'function' || (typeof value === 'object' && value !== null)
+  );
 }
 
 /**
@@ -3856,6 +3872,11 @@ interface NodeClassRecord {
   checksLostFields: undefined | boolean;
   /** DEV only: whether validateOwnFields has run for this class. */
   ownFieldsValidated: boolean;
+  /**
+   * DEV only: the undeclared fields in which an edit has kept a value, or null
+   * once {@link warnUnsavedFields} has reported them.
+   */
+  unsavedFields: null | Set<string>;
 }
 
 /** What a class's serialization runs on, compiled once at registration. */
@@ -5084,6 +5105,7 @@ export function $exportNodeJSONOnce(
         : generated.exportJSON;
   if (__DEV__) {
     validateOwnFields(record, node);
+    warnUnsavedFields(record);
   }
   return exporter === undefined
     ? $walkFromCompiled(node, compiled.getters, compact)
@@ -5401,6 +5423,7 @@ function buildNodeClassRecord(klass: Klass<LexicalNode>): NodeClassRecord {
       ownNodeType,
     },
     ownFieldsValidated: false,
+    unsavedFields: new Set(),
   };
   // Cached before compiling, because compileSetters walks this class chain
   // (which includes klass) and re-enters this cache, which must hit rather
@@ -5507,6 +5530,116 @@ function injectDeclaredIsInline(
   });
 }
 
+/**
+ * The `__` fields that a new node of a class has and that neither its
+ * `$config()` schema nor a base class copies. None for a class that does its
+ * own copying.
+ */
+function getUndeclaredFields(node: LexicalNode): readonly string[] {
+  const klass = node.constructor as Klass<LexicalNode>;
+  if (copiesFieldsByHand(klass)) {
+    return [];
+  }
+  const copied = new Set([
+    // Which node this is, and its place in one state.
+    '__type',
+    '__key',
+    '__parent',
+    '__prev',
+    '__next',
+    '__slotHost',
+    '__slots',
+    '__state',
+    ...($isElementNode(node) ? ['__first', '__last', '__size', '__style'] : []),
+    // This has to reset.
+    ...($isRootNode(node) ? ['__cachedText'] : []),
+    ...Array.from(iterStaticNodeConfigChain(klass), ({klass: ancestor}) =>
+      declaredSchemaFields(ancestor),
+    ).flat(),
+  ]);
+  return Object.keys(node).filter(
+    field => field.startsWith('__') && !copied.has(field),
+  );
+}
+
+/**
+ * Keep the plain values (strings, numbers and so on) of `prevNode` in these
+ * fields. Without this an edit would reset them.
+ *
+ * An array or another object does reset: both versions of the node would hold
+ * the same one, and a change to it would also change the version that undo goes
+ * back to. The class has to say how to carry it.
+ *
+ * A getter isn't copied, or run: a field that a node computes on first use
+ * starts over in each version.
+ */
+function copyPlainValues(
+  node: LexicalNode,
+  prevNode: LexicalNode,
+  fields: readonly string[],
+): void {
+  for (const field of fields) {
+    const prev = Object.getOwnPropertyDescriptor(prevNode, field);
+    const own = Object.getOwnPropertyDescriptor(node, field);
+    if (
+      prev === undefined ||
+      prev.get !== undefined ||
+      isObjectOrFunction(prev.value) ||
+      own === undefined ||
+      own.writable !== true ||
+      Object.is(prev.value, own.value)
+    ) {
+      continue;
+    }
+    (node as unknown as Record<string, unknown>)[field] = prev.value;
+    if (__DEV__) {
+      const klass = node.constructor as Klass<LexicalNode>;
+      const {unsavedFields} = getNodeClassRecord(klass);
+      if (unsavedFields !== null) {
+        unsavedFields.add(field);
+      }
+    }
+  }
+}
+
+/**
+ * DEV only: warn, once per class, about values that are kept in memory but
+ * that the node's JSON doesn't have. Nothing else reports it, and it only
+ * shows once a document is opened again. A class that writes its own
+ * `exportJSON` is trusted.
+ */
+function warnUnsavedFields(record: NodeClassRecord): void {
+  const {klass} = record.config;
+  if (record.unsavedFields === null || record.unsavedFields.size === 0) {
+    return;
+  }
+  if (
+    someCustomClass(klass, ancestor =>
+      hasOwnKey(ancestor.prototype, 'exportJSON'),
+    )
+  ) {
+    record.unsavedFields = null;
+    return;
+  }
+  // A property that names no field is read by a method, most likely from the
+  // field of the same name.
+  const {fieldsBaseFirst} = getComposedSchema(klass);
+  const saved = new Set(
+    Array.from(fieldsBaseFirst, ([key, schema]) =>
+      schemaFieldNames(schema).length === 0 ? `__${key}` : '',
+    ),
+  );
+  const fields = Array.from(record.unsavedFields).filter(
+    field => !saved.has(field),
+  );
+  if (fields.length > 0) {
+    record.unsavedFields = null;
+    console.warn(
+      `${klass.name} (type ${klass.getType()}) has a value in ${fields.join(', ')}, which no $config() schema of the class names. Unless a method of the class adds it to the JSON, saving, copying and pasting the node lose it. To save it, declare it in the schema with withField or use NodeState. If it should not be saved, write an exportJSON(compact) that returns super.exportJSON(compact). If it is a cache that an edit should reset, use a WeakMap keyed by the node instead of a field. See https://lexical.dev/docs/concepts/node-cloning`,
+    );
+  }
+}
+
 /** DEV only: marks a `clone` that {@link injectSynthesizedStatics} supplied. */
 const SYNTHESIZED_CLONE = '__lexicalSynthesizedClone';
 
@@ -5566,12 +5699,19 @@ function injectSynthesizedStatics(
           String(klass.length),
         );
       }
+      let undeclaredFields: undefined | readonly string[];
       klass.clone = (
         prevNode: LexicalNode,
         internalSkipAfterCloneFrom?: typeof INTERNAL_SKIP_AFTER_CLONE_FROM,
       ) => {
         setPendingNodeToClone(prevNode);
         const node = new klass();
+        if (undeclaredFields === undefined) {
+          undeclaredFields = getUndeclaredFields(node);
+        }
+        if (undeclaredFields.length > 0) {
+          copyPlainValues(node, prevNode, undeclaredFields);
+        }
         // The internal clone wrappers ($cloneWithProperties / $copyNode) pass
         // the module-private INTERNAL_SKIP_AFTER_CLONE_FROM sentinel because
         // they call afterCloneFrom themselves. When this synthesized clone is
