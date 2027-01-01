@@ -23,7 +23,7 @@ import {
   defineExtension,
   FORMAT_ELEMENT_COMMAND,
 } from 'lexical';
-import {type JSX} from 'react';
+import {act, type JSX} from 'react';
 import {createRoot} from 'react-dom/client';
 import {expect, onTestFinished, test} from 'vitest';
 import {userEvent} from 'vitest/browser';
@@ -77,15 +77,17 @@ async function mount() {
   const container = document.createElement('div');
   document.body.appendChild(container);
   const reactRoot = createRoot(container);
-  onTestFinished(() => {
-    reactRoot.unmount();
+  onTestFinished(async () => {
+    await act(async () => reactRoot.unmount());
     container.remove();
   });
-  reactRoot.render(
-    <LexicalExtensionComposer extension={extension}>
-      <AlignButton />
-    </LexicalExtensionComposer>,
-  );
+  await act(async () => {
+    reactRoot.render(
+      <LexicalExtensionComposer extension={extension}>
+        <AlignButton />
+      </LexicalExtensionComposer>,
+    );
+  });
   await expect.poll(() => container.querySelectorAll('.embed').length).toBe(2);
   const textAlign = () =>
     Array.from(
