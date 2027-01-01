@@ -1810,7 +1810,7 @@ test.describe('Links', () => {
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
-                    style="height: inherit; max-width: 500px; width: inherit" />
+                    style="height: inherit; max-width: min(100%, 500px); width: inherit" />
                 </div>
                 <div>
                   <button class="image-caption-button">Add Caption</button>
@@ -1859,7 +1859,7 @@ test.describe('Links', () => {
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
-                    style="height: inherit; max-width: 500px; width: inherit" />
+                    style="height: inherit; max-width: min(100%, 500px); width: inherit" />
                 </div>
                 <div>
                   <button class="image-caption-button">Add Caption</button>
@@ -1899,7 +1899,7 @@ test.describe('Links', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
               <div>
                 <button class="image-caption-button">Add Caption</button>
@@ -1966,7 +1966,7 @@ test.describe('Links', () => {
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
-                    style="height: inherit; max-width: 500px; width: inherit" />
+                    style="height: inherit; max-width: min(100%, 500px); width: inherit" />
                 </div>
                 <div>
                   <button class="image-caption-button">Add Caption</button>
@@ -1997,7 +1997,7 @@ test.describe('Links', () => {
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
-                    style="height: inherit; max-width: 500px; width: inherit" />
+                    style="height: inherit; max-width: min(100%, 500px); width: inherit" />
                 </div>
                 <div>
                   <button class="image-caption-button">Add Caption</button>
@@ -2049,7 +2049,7 @@ test.describe('Links', () => {
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
-                    style="height: inherit; max-width: 500px; width: inherit" />
+                    style="height: inherit; max-width: min(100%, 500px); width: inherit" />
                 </div>
                 <div>
                   <button class="image-caption-button">Add Caption</button>
@@ -2080,7 +2080,7 @@ test.describe('Links', () => {
                     alt="Yellow flower in tilt shift lens"
                     draggable="false"
                     src="${SAMPLE_IMAGE_URL}"
-                    style="height: inherit; max-width: 500px; width: inherit" />
+                    style="height: inherit; max-width: min(100%, 500px); width: inherit" />
                 </div>
                 <div>
                   <button class="image-caption-button">Add Caption</button>
@@ -2123,7 +2123,7 @@ test.describe('Links', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
               <div>
                 <button class="image-caption-button">Add Caption</button>
@@ -2150,7 +2150,7 @@ test.describe('Links', () => {
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
-                  style="height: inherit; max-width: 500px; width: inherit" />
+                  style="height: inherit; max-width: min(100%, 500px); width: inherit" />
               </div>
               <div>
                 <button class="image-caption-button">Add Caption</button>
