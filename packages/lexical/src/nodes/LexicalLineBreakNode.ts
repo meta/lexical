@@ -23,7 +23,15 @@ import {
 
 export type SerializedLineBreakNode = SerializedLexicalNode;
 
-/** @noInheritDoc */
+/**
+ * Represents a soft line break inside an element.
+ *
+ * LineBreakNode renders as a `<br>` element and contributes a newline
+ * character to the editor's text content. It is an inline leaf node and
+ * cannot contain children.
+ *
+ * @noInheritDoc
+ */
 export class LineBreakNode extends LexicalNode {
   /** @internal */
   declare ['constructor']: KlassConstructor<typeof LineBreakNode>;
@@ -46,18 +54,28 @@ export class LineBreakNode extends LexicalNode {
     });
   }
 
+  /** Returns the newline character represented by this node. */
   getTextContent(): '\n' {
     return '\n';
   }
 
+  /** Creates the `<br>` element used to render this node. */
   createDOM(): HTMLElement {
     return $getDocument().createElement('br');
   }
 
+  /**
+   * Returns false because a line break's DOM representation never needs to
+   * be replaced during reconciliation.
+   */
   updateDOM(): false {
     return false;
   }
 
+  /**
+   * Returns true because a line break is inline content that flows with its
+   * siblings, inside a block or an inline element such as a link.
+   */
   isInline(): true {
     return true;
   }
@@ -67,12 +85,34 @@ function $convertLineBreakElement(node: Node): DOMConversionOutput {
   return {node: $createLineBreakNode()};
 }
 
-/** Creates a LineBreakNode representing a soft line break (Shift+Enter). */
+/**
+ * Creates a LineBreakNode representing a soft line break (Shift+Enter).
+ *
+ * @example
+ * ```ts
+ * editor.update(() => {
+ *   const paragraph = $createParagraphNode();
+ *   paragraph.append(
+ *     $createTextNode('First line'),
+ *     $createLineBreakNode(),
+ *     $createTextNode('Second line'),
+ *   );
+ *   $getRoot().append(paragraph);
+ * });
+ * ```
+ *
+ * @returns A new LineBreakNode.
+ */
 export function $createLineBreakNode(): LineBreakNode {
   return $applyNodeReplacement(new LineBreakNode());
 }
 
-/** Returns true if the given node is a LineBreakNode. */
+/**
+ * Tests whether a node is a LineBreakNode.
+ *
+ * @param node - The node to test.
+ * @returns True when the node is a LineBreakNode.
+ */
 export function $isLineBreakNode(
   node: LexicalNode | null | undefined,
 ): node is LineBreakNode {
@@ -128,7 +168,8 @@ export function isLastChildInBlockNode(node: Node): boolean {
     const lastChild = parentElement.lastChild!;
     if (
       lastChild === node ||
-      (lastChild.previousSibling === node && isWhitespaceDomTextNode(lastChild))
+      (lastChild.previousSibling === node &&
+        isWhitespaceDomTextNode(lastChild))
     ) {
       return true;
     }
