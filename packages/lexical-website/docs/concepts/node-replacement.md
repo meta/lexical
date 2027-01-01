@@ -78,6 +78,56 @@ It then takes the place of the replaced class under that type, and need not be l
 
 This is how an editor opts in to a different shape of a node for all its nodes of that type, as [`ListItemBlocksExtension`](/docs/api/modules/lexical_list#listitemblocksextension) does for list items.
 
+## Replacing TextNode
+
+Replacing `TextNode` turns all of the editor's text into your subclass. Lexical
+treats text as plain ("simple") text only when `TextNode.isSimpleText()`
+returns true, and by default that is only true for nodes of the `text` type. A
+replacement that [keeps that type](#replacing-a-node-and-keeping-its-type) is
+therefore already simple text. If your replacement has a type of its own, then
+unless it overrides `isSimpleText()`:
+
+- when Lexical normalizes the document, it does not merge adjacent text that
+  has the same format, style and NodeState, and it does not remove empty text;
+- features that only work in simple text stay off, such as typeahead menus
+  (`LexicalTypeaheadMenuPlugin`: mentions, the component picker), hashtags
+  (`HashtagPlugin`) and automatic links (`AutoLinkPlugin`).
+
+Override `isSimpleText()` so that such a replacement is simple text in normal
+mode, the same way `TextNode` checks for its own `text` type and normal mode:
+
+```ts
+class CustomTextNode extends TextNode {
+  // ...
+  isSimpleText(): boolean {
+    // 'custom-text' is the type this class registers
+    return this.getType() === 'custom-text' && this.getMode() === 'normal';
+  }
+}
+```
+
+Keep both checks:
+
+- **The type check.** Subclasses of `CustomTextNode` inherit this method. If
+  you also have, for example, a hashtag node that extends `CustomTextNode`, it
+  must not count as simple text. Otherwise normalization merges it with the
+  text next to it, and the merged node takes the type of whichever node comes
+  first: text before the hashtag absorbs it, and when the hashtag comes first,
+  the text after it becomes part of the hashtag.
+- **The mode check.** Without it, token and segmented text, such as mentions,
+  would be simple text too: two mentions next to each other would be merged
+  into one, and typeahead menus would open inside a mention.
+
+Once your replacement is simple text, normalization merges two neighboring
+replacement nodes whenever their mode, format, style and NodeState match, and
+the merged node keeps only the surviving node's own fields. If your replacement
+stores per-node data in a field of its own, keep that data in
+[NodeState](./node-state.md) instead, which normalization compares before
+merging, or keep such nodes apart with `toggleUnmergeable()`.
+
+Other `TextNode` subclasses, such as `CodeHighlightNode`, are deliberately not
+simple text.
+
 ## Node Replacement Example
 
 This example demonstrates using Node Replacement to replace all `ParagraphNode` with a `CustomParagraphNode` that overrides `createDOM`.
