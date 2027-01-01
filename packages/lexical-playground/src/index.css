@@ -166,6 +166,34 @@ header h1 {
   font-weight: 400;
 }
 
+.skip-to-editor {
+  position: absolute;
+  inset-block-start: 8px;
+  inset-inline-start: 8px;
+  z-index: 21;
+  padding: 6px 12px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: #fff;
+  color: #000;
+  font: inherit;
+}
+
+.skip-to-editor:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.skip-to-editor:focus-visible {
+  outline: 2px solid #005fcc;
+  outline-offset: 2px;
+}
+
 .editor-shell .editor-container {
   background: #fff;
   position: relative;
