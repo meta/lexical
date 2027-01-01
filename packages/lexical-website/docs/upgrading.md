@@ -54,3 +54,7 @@ target; apply every Migration, check every Detect, and test every Verify.
 
 Lexical does not install this for you: there is no `postinstall` script, and
 nothing is written to your project.
+
+The package also ships a short guide to two mistakes agents often make when
+they write Lexical code. Its README says
+[how to give it to your agent](/docs/packages/lexical#coding-agents).

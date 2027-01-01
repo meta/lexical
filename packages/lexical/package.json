@@ -41,7 +41,8 @@
     "!src/**/*.bench.tsx",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "docs/agent-guide.md"
   ],
   "dependencies": {
     "@lexical/internal": "workspace:*"
