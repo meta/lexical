@@ -14,6 +14,7 @@ import {$createLinkNode, $isLinkNode, LinkNode} from '@lexical/link';
 import {
   $createListItemNode,
   $createListNode,
+  $isListItemNode,
   $isListNode,
   ListItemNode,
   ListNode,
@@ -3523,6 +3524,24 @@ describe('List marker details', () => {
     );
   });
 
+  it.each([
+    {markdown: '3. a\n    1. b\n    2. c', name: 'restarts at 1'},
+    {markdown: '1. a\n    3. b\n    4. c', name: 'starts later'},
+    {
+      markdown: '2. a\n    5. b\n        1. c\n    6. d\n3. e',
+      name: 'at every depth',
+    },
+    {markdown: '- a\n    4. b\n        1. c', name: 'inside a bullet list'},
+  ])('keeps the start number of a nested ordered list: $name', ({markdown}) => {
+    const editor = createTestEditor({nodes: baseNodes});
+    editor.update(() => $convertFromMarkdownString(markdown, TRANSFORMERS), {
+      discrete: true,
+    });
+    expect(
+      editor.read('latest', () => $convertToMarkdownString(TRANSFORMERS)),
+    ).toBe(markdown);
+  });
+
   it('keeps a typed start number out of a list the item only passes through', () => {
     const editor = createTestEditor({nodes: baseNodes});
     registerMarkdownShortcuts(editor, TRANSFORMERS);
@@ -3562,6 +3581,11 @@ describe('List marker details', () => {
       invariant($isListNode(list), 'expected a list');
       expect(list.getStart()).toBe(5);
       expect(list.getLastChild()!.getTextContent()).toBe('y');
+      const wrapper = list.getFirstChild();
+      invariant($isListItemNode(wrapper), 'expected a list item');
+      const sublist = wrapper.getFirstChild();
+      invariant($isListNode(sublist), 'expected a sublist');
+      expect(sublist.getStart()).toBe(1);
     });
   });
 });
