@@ -222,6 +222,8 @@ export function $insertList(listType: ListType): void {
           $resetTaskItems(newListNode);
           list.replace(newListNode);
           handled.add(listKey);
+          // The selected nodes that follow are now in the new list.
+          handled.add(newListNode.getKey());
         }
         continue;
       }
@@ -266,6 +268,8 @@ export function $insertList(listType: ListType): void {
             $resetTaskItems(newListNode);
             parent.replace(newListNode);
             handled.add(parentKey);
+            // The selected nodes that follow are now in the new list.
+            handled.add(newListNode.getKey());
           }
 
           break;
