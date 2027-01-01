@@ -149,6 +149,17 @@ export type EditorUpdateOptions = {
    */
   skipTransforms?: true;
   /**
+   * Start this update with a clone of the current model selection instead of
+   * reading the browser selection. Useful for non-interactive initialization
+   * after a large document has been mounted: native selection reads can force
+   * style and layout even when there is no selection.
+   *
+   * Do not use for user input or when importing a native selection is required.
+   * This does not suppress DOM selection reconciliation; combine with
+   * {@link SKIP_DOM_SELECTION_TAG} to skip writing the DOM selection too.
+   */
+  skipDOMSelectionRead?: true;
+  /**
    * A tag to identify this update, in an update listener, for instance.
    * See also {@link $addUpdateTag}.
    */

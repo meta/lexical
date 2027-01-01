@@ -1399,7 +1399,7 @@ function $beginUpdate(
 
   try {
     if (editorStateWasCloned) {
-      if (headless) {
+      if (headless || (options && options.skipDOMSelectionRead)) {
         if (currentEditorState._selection !== null) {
           pendingEditorState._selection = currentEditorState._selection.clone();
         }
