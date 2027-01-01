@@ -252,9 +252,17 @@ function isTextNodeUnchanged(
 }
 
 function $serializeNode(node: LexicalNode): string {
+  const json = node.exportJSON();
+  if (!$isElementNode(node)) {
+    return JSON.stringify(json);
+  }
   return JSON.stringify([
-    node.exportJSON(),
-    $isElementNode(node) ? node.getChildrenKeys() : null,
+    // The reconciler copies these from the first text in the element, so they
+    // can change in an update that did not edit anything.
+    node.isEmpty()
+      ? json
+      : {...json, textFormat: undefined, textStyle: undefined},
+    node.getChildrenKeys(),
   ]);
 }
 
@@ -425,13 +433,20 @@ function createMergeActionGetter(
       // due to some node transform reverting the change. An explicit
       // HISTORY_PUSH_TAG always asks for its own entry, so it must not be
       // merged away here even when the only dirty leaf is an unchanged
-      // TextNode (see #9217).
+      // TextNode (see #9217). Moving a link or mark that follows the TextNode
+      // also leaves it as the only dirty leaf, so check the elements too.
       if (!shouldPushHistory && dirtyLeaves.size === 1) {
         const dirtyLeafKey = Array.from(dirtyLeaves)[0];
         if (
           isTextNodeUnchanged(
             editor,
             dirtyLeafKey,
+            prevEditorState,
+            nextEditorState,
+          ) &&
+          areNodesUnchanged(
+            editor,
+            new Set(dirtyElements.keys()),
             prevEditorState,
             nextEditorState,
           )
