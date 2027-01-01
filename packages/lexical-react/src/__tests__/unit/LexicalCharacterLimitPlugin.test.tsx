@@ -6,6 +6,13 @@
  *
  */
 
+import {$createLinkNode, LinkNode} from '@lexical/link';
+import {
+  $createListItemNode,
+  $createListNode,
+  ListItemNode,
+  ListNode,
+} from '@lexical/list';
 import {OverflowNode} from '@lexical/overflow';
 import {CharacterLimitPlugin} from '@lexical/react/LexicalCharacterLimitPlugin';
 import {LexicalComposer} from '@lexical/react/LexicalComposer';
@@ -16,7 +23,9 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  DELETE_CHARACTER_COMMAND,
   type LexicalEditor,
+  type TextNode,
 } from 'lexical';
 import * as React from 'react';
 import {act, createRef} from 'react';
@@ -63,7 +72,7 @@ describe('CharacterLimitPlugin', () => {
                 .append($createParagraphNode().append($createTextNode(text)));
             },
             namespace: 'character-limit',
-            nodes: [OverflowNode],
+            nodes: [OverflowNode, LinkNode, ListNode, ListItemNode],
             onError: (error: Error) => {
               throw error;
             },
@@ -115,5 +124,73 @@ describe('CharacterLimitPlugin', () => {
     await mountWithText('一二三', 'UTF-8');
 
     expect(remainingCharacters()).toBe('-4');
+  });
+
+  it.each([
+    {
+      $createBlock: (text: TextNode) =>
+        $createListNode('bullet').append($createListItemNode().append(text)),
+      name: 'a list item',
+    },
+    {
+      $createBlock: (text: TextNode) =>
+        $createParagraphNode().append(
+          $createLinkNode('https://lexical.dev').append(text),
+        ),
+      name: 'a link',
+    },
+    {
+      $createBlock: (text: TextNode) =>
+        $createParagraphNode().append($createTextNode('12345'), text),
+      name: 'overflowed text',
+    },
+  ])(
+    'keeps the empty line after the block when deleting in $name',
+    async ({$createBlock}) => {
+      await mountWithText('');
+      let before = '';
+      await act(async () => {
+        editor.update(() => {
+          const text = $createTextNode('ab');
+          $getRoot().clear().append($createBlock(text), $createParagraphNode());
+          text.select(1, 2);
+        });
+      });
+      await act(async () => {
+        before = editor.read(() => $getRoot().getTextContent());
+        editor.dispatchCommand(DELETE_CHARACTER_COMMAND, true);
+      });
+
+      editor.read(() => {
+        expect($getRoot().getTextContent()).toBe(before.replace('b', ''));
+        expect($getRoot().getChildrenSize()).toBe(2);
+      });
+    },
+  );
+
+  it('keeps the line when deleting the only link in it', async () => {
+    await mountWithText('');
+    await act(async () => {
+      editor.update(() => {
+        const text = $createTextNode('a');
+        $getRoot()
+          .clear()
+          .append(
+            $createParagraphNode().append($createTextNode('b')),
+            $createParagraphNode().append(
+              $createLinkNode('https://lexical.dev').append(text),
+            ),
+          );
+        text.select(0, 1);
+      });
+    });
+    await act(async () => {
+      editor.dispatchCommand(DELETE_CHARACTER_COMMAND, true);
+    });
+
+    editor.read(() => {
+      expect($getRoot().getTextContent()).toBe('b\n\n');
+      expect($getRoot().getChildrenSize()).toBe(2);
+    });
   });
 });

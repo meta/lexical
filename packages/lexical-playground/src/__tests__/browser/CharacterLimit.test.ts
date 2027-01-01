@@ -288,6 +288,33 @@ describe.each(['UTF-8', 'UTF-16'] as const)('character limit %s', charset => {
           `,
         );
       });
+
+      test('deleting in a list item keeps the empty line after the list', async () => {
+        const {editor, root} = await setup(charset, isRichText);
+
+        await typeText('- ab');
+        // The second Enter, in the empty item, ends the list
+        await press('Enter', 2);
+        await act(async () => {
+          editor.update(() => $getRoot().getFirstDescendant()!.selectEnd(), {
+            discrete: true,
+          });
+        });
+        await press('Backspace');
+        await assertHTML(
+          root,
+          html`
+            <ul class="PlaygroundEditorTheme__ul" dir="auto">
+              <li class="PlaygroundEditorTheme__listItem">
+                <span data-lexical-text="true">a</span>
+              </li>
+            </ul>
+            <p class="PlaygroundEditorTheme__paragraph" dir="auto">
+              <br data-lexical-managed-linebreak="true" />
+            </p>
+          `,
+        );
+      });
     });
     test('can type new lines inside overflow', async () => {
       const {root} = await setup(charset, isRichText);

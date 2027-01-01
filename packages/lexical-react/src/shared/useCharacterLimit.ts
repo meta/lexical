@@ -119,18 +119,7 @@ export function useCharacterLimit(
           if (!$isRangeSelection(selection)) {
             return false;
           }
-          const anchorNode = selection.anchor.getNode();
-          const overflow = anchorNode.getParent();
-          const overflowParent = overflow ? overflow.getParent() : null;
-          const parentNext = overflowParent
-            ? overflowParent.getNextSibling()
-            : null;
           selection.deleteCharacter(isBackward);
-          if (overflowParent && overflowParent.isEmpty()) {
-            overflowParent.remove();
-          } else if ($isElementNode(parentNext) && parentNext.isEmpty()) {
-            parentNext.remove();
-          }
           return true;
         },
         COMMAND_PRIORITY_LOW,
