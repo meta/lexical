@@ -421,3 +421,38 @@ describe('the rectangle of a table selection near a row span past the last row',
     });
   });
 });
+
+describe('deleting the last row while one of its cells spans past the table', () => {
+  test('removes the row and keeps the caret in the table', () => {
+    // a b / c(rowSpan 2) d: caret in d, delete its row.
+    const {editor, errors} = buildRows([
+      [
+        ['a', 1],
+        ['b', 1],
+      ],
+      [
+        ['c', 2],
+        ['d', 1],
+      ],
+    ]);
+    editor.update(
+      () => {
+        $cellByText('d').selectEnd();
+        $deleteTableRowAtSelection();
+      },
+      {discrete: true},
+    );
+    expect(errors).toEqual([]);
+    editor.read(() => {
+      const rows = $table()
+        .getChildren()
+        .map(row =>
+          (row as TableRowNode)
+            .getChildren()
+            .map(cell => cell.getTextContent()),
+        );
+      expect(rows).toEqual([['a', 'b']]);
+      expect($getSelection()!.getNodes()[0].getTextContent()).toBe('a');
+    });
+  });
+});
