@@ -11,8 +11,10 @@
 import {buildEditorFromExtensions} from '@lexical/extension';
 import {
   $isAutoLinkNode,
+  autoLinkEmailMatcher,
   AutoLinkExtension,
   type AutoLinkNode,
+  autoLinkUrlMatcher,
   createLinkMatcherWithRegExp,
   type LinkMatcher,
 } from '@lexical/link';
@@ -69,6 +71,40 @@ const PORT_URL_MATCHER = createLinkMatcherWithRegExp(
   /https?:\/\/[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}:\d+/,
 );
 const GH_TAG_MATCHER = createLinkMatcherWithRegExp(/GH-\d+/);
+
+function buildAutoLinkEditor(texts: string[], matchers: LinkMatcher[]) {
+  return buildEditorFromExtensions({
+    $initialEditorState() {
+      // Every other text is bold, so that they stay separate nodes
+      $getRoot().append(
+        $createParagraphNode().append(
+          ...texts.map((text, i) =>
+            $createTextNode(text).setFormat(i % 2 ? 'bold' : 0),
+          ),
+        ),
+      );
+    },
+    dependencies: [
+      TestLexicalAutoLinkExtension,
+      configExtension(AutoLinkExtension, {matchers}),
+    ],
+    name: '[test override]',
+  });
+}
+
+function readAutoLinkURLs(editor: LexicalEditor): string[] {
+  return editor.read(() => {
+    const paragraphNode = $getRoot().getFirstChild();
+    assert(
+      $isParagraphNode(paragraphNode),
+      'first root child must be a ParagraphNode',
+    );
+    return paragraphNode
+      .getChildren()
+      .filter($isAutoLinkNode)
+      .map(link => link.getURL());
+  });
+}
 
 describe('LexicalAutoLinkExtension tests', () => {
   test('registerAutoLink does not cause infinite transform loop with #1234.Another', async () => {
@@ -286,6 +322,73 @@ describe('LexicalAutoLinkExtension tests', () => {
       assert($isTextNode(nextSibling), 'next sibling must be a TextNode');
       expect(nextSibling.getTextContent()).toBe(' ');
     });
+  });
+
+  test.each([
+    {
+      expected: ['mailto:me@example.com'],
+      text: 'Contact me@example.com (https://example.com)',
+    },
+    {
+      expected: ['mailto:a@x.com', 'mailto:b@y.com', 'https://example.org'],
+      text: 'a@x.com "www.example.com" b@y.com (www.example.com) https://example.org',
+    },
+    // Links that don't depend on a match that can't be linked stay the same
+    {
+      expected: ['https://example.com', 'mailto:"me"@x.com'],
+      text: 'He said "hi" at https://example.com and "me"@x.com',
+    },
+    {
+      expected: ['https://www.example.com/path'],
+      text: 'me@sub.www.example.com/path',
+    },
+    // The email would be only a part of the address
+    {
+      expected: [],
+      text: 'me@example.com.www.example.com!',
+    },
+  ])('links what is before an unlinkable match: $text', ({text, expected}) => {
+    using editor = buildAutoLinkEditor(
+      [text],
+      [autoLinkUrlMatcher, autoLinkEmailMatcher],
+    );
+    expect(readAutoLinkURLs(editor)).toEqual(expected);
+  });
+
+  test('does not loop on an unlinkable match split over text nodes', () => {
+    using editor = buildAutoLinkEditor(
+      ['m', 'e@example.com.ww', 'w.example.com!'],
+      [autoLinkUrlMatcher, autoLinkEmailMatcher],
+    );
+    expect(readAutoLinkURLs(editor)).toEqual([]);
+  });
+
+  test.each([
+    {texts: ['GH-12.me@www.example.com"']},
+    {texts: ['GH-12.me@www.exa', 'mple.com"']},
+  ])('does not link the beginning of a longer match: $texts', ({texts}) => {
+    using editor = buildAutoLinkEditor(texts, [
+      autoLinkUrlMatcher,
+      autoLinkEmailMatcher,
+      GH_TAG_MATCHER,
+    ]);
+    expect(readAutoLinkURLs(editor)).toEqual([]);
+  });
+
+  test('does not loop on a matcher with an empty match', () => {
+    using editor = buildAutoLinkEditor(
+      ['a ,www.example.com!'],
+      [autoLinkUrlMatcher, createLinkMatcherWithRegExp(/(?=,)/)],
+    );
+    expect(readAutoLinkURLs(editor)).toEqual([]);
+  });
+
+  test('the order of matchers decides when their matches overlap', () => {
+    using editor = buildAutoLinkEditor(
+      ['fix GH-12 today, xfix GH-34 today'],
+      [GH_TAG_MATCHER, createLinkMatcherWithRegExp(/fix GH-\d+/)],
+    );
+    expect(readAutoLinkURLs(editor)).toEqual(['GH-12', 'GH-34']);
   });
 
   describe('handleLinkEdit keeps the matcher attributes in sync', () => {
