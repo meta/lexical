@@ -260,6 +260,41 @@ const ORDERED_LIST_REGEX = /^(\s*)(\d{1,})\.\s/;
 const UNORDERED_LIST_REGEX = /^(\s*)[-*+]\s/;
 const CHECK_LIST_REGEX = /^(\s*)(?:[-*+]\s)?\s?(\[(\s|x)?\])\s/i;
 const HEADING_REGEX = /^(#{1,6})\s/;
+const isSpaceOrTab = (c: string) => c === ' ' || c === '\t';
+
+function findHeadingClosingSequence(
+  text: string,
+): {hashEnd: number; trimStart: number} | null {
+  let end = text.length;
+  while (end > 0 && isSpaceOrTab(text[end - 1])) {
+    end--;
+  }
+  let start = end;
+  while (start > 0 && text[start - 1] === '#') {
+    start--;
+  }
+  if (start === end || (start > 0 && !isSpaceOrTab(text[start - 1]))) {
+    return null;
+  }
+  let trimStart = start;
+  while (trimStart > 0 && isSpaceOrTab(text[trimStart - 1])) {
+    trimStart--;
+  }
+  return {hashEnd: end, trimStart};
+}
+
+function stripHeadingClosingSequence(text: string): string {
+  const match = findHeadingClosingSequence(text);
+  return match === null ? text : text.slice(0, match.trimStart);
+}
+
+function escapeHeadingClosingSequence(text: string): string {
+  const match = findHeadingClosingSequence(text);
+  if (match === null) {
+    return text;
+  }
+  return text.slice(0, match.hashEnd - 1) + '\\#' + text.slice(match.hashEnd);
+}
 const QUOTE_REGEX = /^>\s/;
 const QUOTE_BLANK_LINE_REGEX = /^>\s*$/;
 /**
@@ -1128,12 +1163,30 @@ export const HEADING: ElementTransformer = {
       return null;
     }
     const level = Number(node.getTag().slice(1));
-    return '#'.repeat(level) + ' ' + exportChildren(node);
+    return (
+      '#'.repeat(level) +
+      ' ' +
+      escapeHeadingClosingSequence(exportChildren(node))
+    );
   },
   regExp: HEADING_REGEX,
   replace: (parentNode, children, match, isImport) => {
     if (!isImport && $isUnreplaceableBlock(parentNode)) {
       return false;
+    }
+    if (isImport) {
+      // An ATX heading may end with a closing sequence of `#`s, which is not
+      // part of the content: `## Hello ##` is a heading reading "Hello".
+      // The sequence must be preceded by a space or tab (or be the whole
+      // content); `# C#` keeps its `#`.
+      const lastChild = children[children.length - 1];
+      if ($isTextNode(lastChild)) {
+        const text = lastChild.getTextContent();
+        const stripped = stripHeadingClosingSequence(text);
+        if (stripped !== text) {
+          lastChild.setTextContent(stripped);
+        }
+      }
     }
     return $replaceWithHeading(parentNode, children, match, isImport);
   },
