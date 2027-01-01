@@ -103,8 +103,13 @@ function Editor() {
     <LexicalCollaboration>
       <LexicalComposer initialConfig={initialConfig}>
         <RichTextPlugin
-          contentEditable={<ContentEditable className="editor-input" />}
-          placeholder={<div className="editor-placeholder">Enter some rich text...</div>}
+          contentEditable={
+            <ContentEditable
+              className="editor-input"
+              aria-placeholder="Enter some rich text..."
+              placeholder={<div className="editor-placeholder">Enter some rich text...</div>}
+            />
+          }
           ErrorBoundary={LexicalErrorBoundary}
         />
         <CollaborationPlugin
