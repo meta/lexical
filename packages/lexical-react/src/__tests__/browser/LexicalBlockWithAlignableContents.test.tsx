@@ -99,12 +99,12 @@ async function mount() {
 
 test('centers everything after select all with a horizontal rule', async () => {
   const {container, errors, textAlign} = await mount();
-  await userEvent.click(container.querySelector('p')!);
-  await userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}');
+  await act(() => userEvent.click(container.querySelector('p')!));
+  await act(() => userEvent.keyboard('{ControlOrMeta>}a{/ControlOrMeta}'));
   await expect
     .poll(() => container.querySelectorAll('.focused').length)
     .toBe(2);
-  await userEvent.click(container.querySelector('button')!);
+  await act(() => userEvent.click(container.querySelector('button')!));
   await expect
     .poll(textAlign)
     .toEqual(['center', 'center', 'center', 'center']);
@@ -114,11 +114,11 @@ test('centers everything after select all with a horizontal rule', async () => {
 test('centers both embeds selected with Shift+click', async () => {
   const {container, textAlign} = await mount();
   const [first, second] = container.querySelectorAll('.embed');
-  await userEvent.click(first);
-  await userEvent.click(second, {modifiers: ['Shift']});
+  await act(() => userEvent.click(first));
+  await act(() => userEvent.click(second, {modifiers: ['Shift']}));
   await expect
     .poll(() => container.querySelectorAll('.focused').length)
     .toBe(2);
-  await userEvent.click(container.querySelector('button')!);
+  await act(() => userEvent.click(container.querySelector('button')!));
   await expect.poll(textAlign).toEqual(['start', 'center', 'center', 'start']);
 });

@@ -26,10 +26,12 @@ import {
   $getRoot,
   $isElementNode,
   $setSelection,
+  DecoratorNode,
   defineExtension,
   FORMAT_ELEMENT_COMMAND,
   type LexicalEditor,
   type LexicalNode,
+  type NodeKey,
 } from 'lexical';
 import {act, type JSX} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -51,6 +53,21 @@ class EmbedNode extends DecoratorBlockNode {
   }
 }
 
+class InlineImageNode extends DecoratorNode<null> {
+  $config() {
+    return this.config('test-inline-image', {extends: DecoratorNode});
+  }
+  createDOM(): HTMLElement {
+    return document.createElement('span');
+  }
+  updateDOM(): false {
+    return false;
+  }
+  decorate(): null {
+    return null;
+  }
+}
+
 function $createTextParagraph(text: string) {
   return $createParagraphNode().append($createTextNode(text));
 }
@@ -62,7 +79,7 @@ async function alignCenter(
   const extension = defineExtension({
     dependencies: [RichTextExtension, HorizontalRuleExtension],
     name: 'test/align-embed',
-    nodes: [EmbedNode],
+    nodes: [EmbedNode, InlineImageNode],
     onError: error => {
       throw error;
     },
@@ -153,6 +170,28 @@ describe('BlockWithAlignableContents', () => {
       ['test-embed', 'center'],
       ['test-embed', 'center'],
       ['test-embed', ''],
+    ]);
+  });
+
+  test('aligns the paragraph of an inline image in a node selection', async () => {
+    let imageKey: NodeKey;
+    expect(
+      await alignCenter(
+        () => {
+          const image = $create(InlineImageNode);
+          imageKey = image.getKey();
+          return [$createParagraphNode().append(image), $create(EmbedNode)];
+        },
+        () => {
+          const selection = $createNodeSelection();
+          selection.add(imageKey);
+          selection.add($getRoot().getLastChildOrThrow().getKey());
+          $setSelection(selection);
+        },
+      ),
+    ).toEqual([
+      ['paragraph', 'center'],
+      ['test-embed', 'center'],
     ]);
   });
 });

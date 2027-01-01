@@ -66,13 +66,7 @@ export function BlockWithAlignableContents({
           if (isSelected) {
             const selection = $getSelection();
 
-            if ($isNodeSelection(selection)) {
-              for (const node of selection.getNodes()) {
-                if ($isDecoratorBlockNode(node)) {
-                  node.setFormat(formatType);
-                }
-              }
-            } else if ($isRangeSelection(selection)) {
+            if ($isNodeSelection(selection) || $isRangeSelection(selection)) {
               const nodes = selection.getNodes();
 
               for (const node of nodes) {
