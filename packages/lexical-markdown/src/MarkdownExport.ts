@@ -695,7 +695,7 @@ function $exportTextFormat(
     }
   }
 
-  const holdsTag = canHoldTag(textContent);
+  const holdsTag = $canHoldTag(node, textContent, selection);
 
   // the opening tags to be added to the result
   let openingTags = '';
@@ -771,10 +771,13 @@ function $exportTextFormat(
     break;
   }
   if (isCode && textContent !== '') {
-    // Inline code is an atomic literal span with a content-derived fence, so
-    // its whitespace stays inside the fence and other formats wrap around it.
-    const {fence, padded} = getCodeSpanDelimiter(textContent);
-    output = fence + padded + fence;
+    // Keep whitespace inside the span and other formats around it. Adjacent
+    // code pieces merge until a marker or other output separates them.
+    pushPiece(pieces, CLOSER, closingTagsBefore);
+    pushPiece(pieces, OPENER, openingTags);
+    pushPiece(pieces, CODE, textContent);
+    pushPiece(pieces, CLOSER, closingTagsAfter);
+    return pieces;
   } else if (!holdsTag) {
     // If the node is entirely whitespace, we don't apply opening/closing tags
     // around it, but it must still output any closing tags.
@@ -796,8 +799,7 @@ function $exportTextFormat(
   pushPiece(pieces, CLOSER, closingTagsBefore);
   pushPiece(pieces, TEXT, leadingSpace);
   pushPiece(pieces, OPENER, openingTags);
-  // Inline code is a literal span: a character reference would show as is.
-  pushPiece(pieces, isCode ? RAW : TEXT, trimmedOutput);
+  pushPiece(pieces, TEXT, trimmedOutput);
   pushPiece(pieces, CLOSER, closingTagsAfter);
   pushPiece(pieces, TEXT, trailingSpace);
   return pieces;
@@ -808,11 +810,12 @@ function $exportTextFormat(
  * until `joinPieces` can see the characters on both sides of each delimiter
  * run: `values[i]` is a piece of the output and `kinds[i]` what it is. A
  * character reference can stand in for a character of `TEXT`, which is text
- * and decorator content; `RAW` is anything else, such as code spans, line
- * breaks and the output of transformers, whose syntax a reference could
- * break. `OPENER` and `CLOSER` are format markers.
+ * and decorator content. `CODE` holds the literal content of a code span.
+ * `RAW` holds Markdown syntax such as fenced spans, line breaks and transformer
+ * output, which a reference could break. `OPENER` and `CLOSER` are format markers.
  */
-type PieceKind = typeof TEXT | typeof RAW | typeof OPENER | typeof CLOSER;
+type PieceKind =
+  typeof TEXT | typeof RAW | typeof OPENER | typeof CLOSER | typeof CODE;
 
 interface MarkdownPieces {
   kinds: PieceKind[];
@@ -823,12 +826,13 @@ const TEXT = 0;
 const RAW = 1;
 const OPENER = 2;
 const CLOSER = 3;
+const CODE = 4;
 
 function createPieces(): MarkdownPieces {
   return {kinds: [], values: []};
 }
 
-// Adjacent text (and adjacent raw output) is merged, so that each run of
+// Adjacent pieces of the same non-marker kind merge, so that each run of
 // markers sits between the pieces whose characters a reader sees beside it.
 function pushPiece(pieces: MarkdownPieces, kind: PieceKind, value: string) {
   const {kinds, values} = pieces;
@@ -927,10 +931,20 @@ type MarkerRun = [
  * reference instead, whose `&` or `;` is punctuation: `&#97;**\***`.
  */
 function joinPieces({kinds, values}: MarkdownPieces): string {
-  const text = values.join('');
   if (kinds.every(kind => kind === TEXT)) {
-    return text;
+    return values.join('');
   }
+  // Fencing each text node separately would put backticks inside the span.
+  // Choose the fence and padding from the entire run, including backtick
+  // sequences that cross a node boundary.
+  for (let i = 0; i < kinds.length; i++) {
+    if (kinds[i] === CODE) {
+      const {fence, padded} = getCodeSpanDelimiter(values[i]);
+      values[i] = fence + padded + fence;
+      kinds[i] = RAW;
+    }
+  }
+  const text = values.join('');
   const [encodeStart, encodeEnd] = decideReferences(kinds, values);
   // The code units of `text` that go out as references.
   const isReference = new Uint8Array(text.length);
@@ -2096,8 +2110,8 @@ function getTextSibling(node: TextNode, backward: boolean): TextNode | null {
 
 /**
  * Whether `tag` carries on past `node`, which has its format, to exported
- * text that can hold it. Whitespace-only siblings cannot (the tag must close
- * before the space), so they are looked past while they keep the format.
+ * text that can hold it. Whitespace-only siblings outside a code span cannot
+ * hold it, so they are looked past while they keep the format.
  * Text outside the exported selection does not count. Every whitespace node
  * the walk passes over shares its answer, so that is remembered on the tag
  * and each run is walked once, whatever order its nodes are asked in.
@@ -2121,7 +2135,7 @@ function $continuesTag(
     (!selection || next.isSelected(selection))
   ) {
     const text = $exportedText(next, selection);
-    if (canHoldTag(text)) {
+    if ($canHoldTag(next, text, selection)) {
       result = true;
       break;
     }
@@ -2160,9 +2174,28 @@ function hasFormat(
 }
 
 /**
- * Whether exported text can carry a format's tag: CommonMark flanking rules
- * keep tags off whitespace.
+ * CommonMark flanking rules keep tags off whitespace. A space that is part
+ * of a longer code span sits inside its fence, so it can carry the same
+ * outer tags as the rest of the span. Leave isolated spaces unformatted.
  */
-function canHoldTag(text: string): boolean {
-  return /\S/.test(text);
+function $canHoldTag(
+  node: TextNode,
+  text: string,
+  selection: BaseSelection | null,
+): boolean {
+  if (/\S/.test(text)) {
+    return true;
+  }
+  if (text === '' || !node.hasFormat('code')) {
+    return false;
+  }
+  const $isExportedCode = (sibling: TextNode | null) =>
+    sibling !== null &&
+    sibling.hasFormat('code') &&
+    (!selection || sibling.isSelected(selection)) &&
+    $exportedText(sibling, selection) !== '';
+  return (
+    $isExportedCode(getTextSibling(node, true)) ||
+    $isExportedCode(getTextSibling(node, false))
+  );
 }
