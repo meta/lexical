@@ -262,8 +262,12 @@ export function syncYjsChangesToLexical(
   // transaction, and Yjs cleans those up recursively: thousands of events overflow the stack.
   binding.doc.transact(() => events.forEach(event => event.delta));
 
+  // Multiple remote transactions can share one commit. Check the pending
+  // root before applying each batch, not the last committed editor state.
+  let hadBody = false;
   editor.update(
     () => {
+      hadBody = $getRoot().getChildrenSize() !== 0;
       for (let i = 0; i < events.length; i++) {
         const event = events[i];
         $syncEvent(binding, event);
@@ -282,7 +286,7 @@ export function syncYjsChangesToLexical(
       onUpdate: () => {
         syncCursorPositionsFn(binding, provider);
         if (binding.root.isEmpty()) {
-          editor.update(() => $ensureEditorNotEmpty());
+          editor.update(() => $ensureEditorNotEmpty(hadBody));
         }
       },
       skipTransforms: true,
@@ -431,9 +435,12 @@ function $handleNormalizationMergeConflicts(
 // If there was a collision on the top level paragraph
 // we need to re-add a paragraph. To ensure this insertion properly syncs with other clients,
 // it must be placed outside of the update block above that has tags 'collaboration' or 'historic'.
-function $ensureEditorNotEmpty() {
-  if ($getRoot().getChildrenSize() === 0) {
-    $getRoot().append($createParagraphNode());
+function $ensureEditorNotEmpty(restoreBody = true) {
+  const root = $getRoot();
+  // Receiving slots alone must not create a body. If the remote edit
+  // removed the last body block, keep the editor editable as before.
+  if (restoreBody ? root.getChildrenSize() === 0 : root.isEmpty()) {
+    root.append($createParagraphNode());
   }
 }
 
@@ -606,8 +613,10 @@ export function syncYjsChangesToLexicalV2__EXPERIMENTAL(
   // https://github.com/yjs/yjs/blob/00ef472d68545cb260abd35c2de4b3b78719c9e4/src/utils/YEvent.js#L132
   events.forEach(event => event.delta);
 
+  let hadBody = false;
   editor.update(
     () => {
+      hadBody = $getRoot().getChildrenSize() !== 0;
       for (let i = 0; i < events.length; i++) {
         const event = events[i];
         $syncEventV2(binding, event);
@@ -629,7 +638,7 @@ export function syncYjsChangesToLexicalV2__EXPERIMENTAL(
       onUpdate: () => {
         syncCursorPositions(binding, provider);
         if (binding.root.length === 0) {
-          editor.update(() => $ensureEditorNotEmpty());
+          editor.update(() => $ensureEditorNotEmpty(hadBody));
         }
       },
       skipTransforms: true,
