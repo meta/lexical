@@ -29,6 +29,7 @@ import {
 import {CodeExtension} from './CodeExtension';
 import {$isCodeNode, CodeNode} from './CodeNode';
 
+/** Configuration for {@link CodeLineNumbersExtension}. */
 export interface CodeLineNumbersConfig {
   /**
    * When `true` the extension renders nothing, so code blocks have exactly
@@ -165,11 +166,10 @@ function allLineNumberOverrides() {
  * @experimental
  *
  * Marks where each logical line of a code block starts, so a theme can
- * number the lines with a CSS counter instead of the `data-gutter`
- * attribute: line 1 on the code element, and each later line on the
- * wrapper of the line break before it. The numbers stay in step with the
- * lines when a line wraps, and no text is added to the DOM, so copy, find
- * and IME are unaffected.
+ * number the lines with a CSS counter that stays in step when a line wraps,
+ * unlike the `data-gutter` attribute. Line 1 is marked on the code element,
+ * and each later line on the wrapper of the line break before it. No text is
+ * added to the DOM, so copy, find and IME are unaffected.
  *
  * While enabled:
  * - the DOM of every `CodeNode` gets `data-lexical-code-line-numbers`, where
