@@ -39,6 +39,7 @@ import {
 } from '@lexical/rich-text';
 import {
   $createLineBreakNode,
+  $createNodeSelection,
   $createParagraphNode,
   $createTextNode,
   $getCaretRange,
@@ -50,6 +51,7 @@ import {
   $isRangeSelection,
   $isTextNode,
   $selectAll,
+  $setSelection,
   $setSelectionFromCaretRange,
   defineExtension,
   type LexicalEditor,
@@ -3468,6 +3470,58 @@ describe('@lexical/mdast import/export', () => {
         ),
       ).toBe('[link](https://example.com)');
     });
+
+    // The text nodes of this document are `before`, each line of code, `after`.
+    const CODE_DOCUMENT =
+      'before\n\n```js title="a"\nconst a;\nconst b;\nconst c;\n```\n\nafter';
+
+    it.each<[string, string, (textNodes: TextNode[]) => void, string]>([
+      [
+        'part of a line',
+        CODE_DOCUMENT,
+        ([, a]) => a.select(6, 7),
+        '```js title="a"\na\n```',
+      ],
+      [
+        'parts of two lines, backward',
+        CODE_DOCUMENT,
+        ([, a, b]) => $selectSpan(b, 5, a, 6),
+        '```js title="a"\na;\nconst\n```',
+      ],
+      [
+        'from the text before it',
+        CODE_DOCUMENT,
+        ([before, a]) => $selectSpan(before, 3, a, 5),
+        'ore\n\n```js title="a"\nconst\n```',
+      ],
+      [
+        'to the text after it',
+        CODE_DOCUMENT,
+        ([, , , c, after]) => $selectSpan(c, 6, after, 2),
+        '```js title="a"\nc;\n```\n\naf',
+      ],
+      [
+        'the block as a node',
+        CODE_DOCUMENT,
+        ([, a]) => {
+          const selection = $createNodeSelection();
+          selection.add(a.getParentOrThrow().getKey());
+          $setSelection(selection);
+        },
+        '```js title="a"\nconst a;\nconst b;\nconst c;\n```',
+      ],
+      [
+        'in a list item',
+        '- ```js\n  const a;\n  const b;\n  ```\n- after',
+        ([a]) => a.select(6, 7),
+        '- ```js\n  a\n  ```',
+      ],
+    ])(
+      'exports only the selected part of a code block: %s',
+      (_name, markdown, $select, expected) => {
+        expect(selectionExport(markdown, $select)).toBe(expected);
+      },
+    );
 
     it('exposes the selection to contributed to-markdown handlers', () => {
       // A contributed root handler whose output depends on the export's

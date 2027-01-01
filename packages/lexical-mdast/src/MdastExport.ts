@@ -33,6 +33,7 @@ import type {
   ParseContext,
 } from 'micromark-util-types';
 
+import {$isCodeNode} from '@lexical/code-core';
 import {
   $withRenderContext,
   contextValue,
@@ -679,10 +680,12 @@ function createNodeExporter(
   /**
    * Dispatches an element child, appending its output to `out` unless a
    * selection is active and neither the element nor any descendant is
-   * selected.
+   * selected (looked up for a code block, whose children are not walked).
    */
   function $dispatchElement(child: LexicalNode, out: MdastNode[]): void {
-    const selfSelected = selection !== null && child.isSelected(selection);
+    const selfSelected =
+      selection !== null &&
+      ($isCodeNode(child) ? $isIncluded(child) : child.isSelected(selection));
     if (selfSelected) {
       selectionHits++;
     }

@@ -15,7 +15,12 @@ import type {
 } from './types';
 import type {ListItemNode, ListNode, ListType} from '@lexical/list';
 import type {HeadingTagType} from '@lexical/rich-text';
-import type {ElementNode, LexicalNode, LineBreakNode} from 'lexical';
+import type {
+  BaseSelection,
+  ElementNode,
+  LexicalNode,
+  LineBreakNode,
+} from 'lexical';
 import type {
   Blockquote,
   Break,
@@ -55,6 +60,7 @@ import {
   $isHeadingNode,
   $isQuoteNode,
 } from '@lexical/rich-text';
+import {$sliceSelectedTextNodeContent} from '@lexical/selection';
 import {
   $createLineBreakNode,
   $createParagraphNode,
@@ -64,6 +70,7 @@ import {
   $isDecoratorNode,
   $isElementNode,
   $isLineBreakNode,
+  $isNodeSelection,
   $isParagraphNode,
   $isTextNode,
   $setState,
@@ -608,14 +615,37 @@ export const exportQuote: MdastExportHandler = (node, ctx) => {
   };
 };
 
-export const $exportCode: MdastExportHandler = node => {
+function $getSelectedCodeTextContent(
+  node: LexicalNode,
+  selection: BaseSelection,
+): string {
+  if ($isNodeSelection(selection) && node.isSelected(selection)) {
+    return node.getTextContent();
+  }
+  if ($isElementNode(node)) {
+    return node
+      .getChildren()
+      .map(child => $getSelectedCodeTextContent(child, selection))
+      .join('');
+  }
+  if (!node.isSelected(selection)) {
+    return '';
+  }
+  return $isTextNode(node)
+    ? $sliceSelectedTextNodeContent(selection, node, 'clone').getTextContent()
+    : node.getTextContent();
+}
+
+export const $exportCode: MdastExportHandler = (node, {selection}) => {
   if (!$isCodeNode(node)) {
     return null;
   }
   const code: Code = {
     lang: node.getLanguage() || null,
     type: 'code',
-    value: node.getTextContent(),
+    value: selection
+      ? $getSelectedCodeTextContent(node, selection)
+      : node.getTextContent(),
   };
   // The info-string tail is a first-class mdast field; to-markdown emits it
   // after the language (and forces fenced style).
