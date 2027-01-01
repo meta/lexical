@@ -128,6 +128,16 @@ describe.each(INLINE_NODES)('next to %s', (_, $createInlineNode) => {
     expect(readBlocks(editor)).toEqual(['see the ', 'docs']);
   });
 
+  test('undoing Delete keeps the text typed before it', () => {
+    using editor = createEditor($createInlineNode, true);
+    type(editor, 'the ');
+    editor.update(() => $getFirstText().selectEnd(), {discrete: true});
+    dispatch(editor, DELETE_CHARACTER_COMMAND, false);
+    expect(readBlocks(editor)).toEqual(['see the docs']);
+    dispatch(editor, UNDO_COMMAND, undefined);
+    expect(readBlocks(editor)).toEqual(['see the ', 'docs']);
+  });
+
   test('Enter clears the redo stack', () => {
     using editor = createEditor($createInlineNode, false);
     type(editor, 'the ');
