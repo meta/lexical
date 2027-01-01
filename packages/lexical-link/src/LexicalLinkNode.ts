@@ -8,6 +8,7 @@
 
 import invariant from '@lexical/internal/invariant';
 import {
+  $appendAll,
   $applyNodeReplacement,
   $caretFromPoint,
   $copyNode,
@@ -818,6 +819,33 @@ function $splitLinkAtSelection(
 }
 
 /**
+ * Splits the inline elements between `link` and `node` (a MarkNode, for
+ * example) so that `node` is alone in them, and the content next to it can
+ * stay in the link.
+ */
+function $isolateInLink(link: LinkNode, node: LexicalNode): void {
+  let child = node;
+  for (const parent of node.getParents()) {
+    if (parent.is(link) || !parent.isInline()) {
+      return;
+    }
+    const previous = child.getPreviousSiblings();
+    if (previous.length > 0) {
+      const before = $copyNode(parent);
+      $appendAll(before, previous);
+      parent.insertBefore(before);
+    }
+    const next = child.getNextSiblings();
+    if (next.length > 0) {
+      const after = $copyNode(parent);
+      $appendAll(after, next);
+      parent.insertAfter(after);
+    }
+    child = parent;
+  }
+}
+
+/**
  * The autolinks `$toggleLink` made links, by key, for the editor state each
  * update that did so commits (see takeMadeLink): AutoLinkAnnounceExtension
  * leaves them out, as the text is still a link. Bound to that state, the
@@ -893,7 +921,9 @@ function $replaceAutoLink(
 
 /**
  * Generates or updates a LinkNode. It can also delete a LinkNode if the URL is null,
- * but saves any children and brings them up to the parent node.
+ * but saves any children and brings them up to the parent node. If the URL is null, the nodes
+ * that a NodeSelection holds in a LinkNode are unlinked, and selecting the LinkNode itself has
+ * no effect.
  * @param urlOrAttributes - The URL the link directs to, or an attributes object with an url property
  * @param attributes - Optional HTML a tag attributes. \\{ target, rel, title \\}
  */
@@ -935,11 +965,19 @@ export function $toggleLink(
           (parent): parent is LinkNode =>
             !$isAutoLinkNode(parent) && $isLinkNode(parent),
         );
-        if (linkParent) {
-          linkParent.insertBefore(node);
-          if (linkParent.getChildren().length === 0) {
-            linkParent.remove();
-          }
+        if (
+          linkParent &&
+          !linkParent.is(node) &&
+          // A selected element in the link takes its content along
+          !node
+            .getParents()
+            .some(
+              parent =>
+                linkParent.isParentOf(parent) && selection.has(parent.getKey()),
+            )
+        ) {
+          $isolateInLink(linkParent, node);
+          $splitLinkAtSelection(linkParent, [node]);
         }
       } else {
         // Add/Update link
