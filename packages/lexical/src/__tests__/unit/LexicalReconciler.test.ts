@@ -86,6 +86,42 @@ describe('LexicalReconciler', () => {
       expect(directions).toEqual([null, null, null]);
     });
 
+    test('does not rewrite unchanged dir attributes when restoring editor state', () => {
+      const {editor} = testEnv;
+      editor.update(
+        () => {
+          $getRoot()
+            .clear()
+            .append(
+              $createParagraphNode().append($createTextNode('Original')),
+              $createParagraphNode().setDirection('rtl'),
+            );
+        },
+        {discrete: true},
+      );
+      const before = editor.getEditorState();
+      editor.update(
+        () => {
+          $getRoot().getAllTextNodes()[0].setTextContent('Edited');
+        },
+        {discrete: true},
+      );
+
+      const root = editor.getRootElement();
+      invariant(root !== null, 'Expected a mounted root element');
+      const observer = new MutationObserver(() => {});
+      observer.observe(root, {attributeFilter: ['dir'], subtree: true});
+      editor.setEditorState(before);
+      const records = observer.takeRecords();
+      observer.disconnect();
+
+      expect(root.textContent).toBe('Original');
+      expect(
+        Array.from(root.children, child => child.getAttribute('dir')),
+      ).toEqual(['auto', 'rtl']);
+      expect(records).toHaveLength(0);
+    });
+
     test('Should allow overriding direction of root node children when root node has no direction', async () => {
       const {editor} = testEnv;
 
@@ -166,6 +202,8 @@ describe('LexicalReconciler', () => {
           );
       });
       expect(directions).toEqual(['auto', 'ltr']);
+      const paragraph = editor.getRootElement()?.firstElementChild;
+      expect(paragraph?.getAttribute('dir')).toBe('auto');
 
       // Remove 'auto' from un-directioned children.
       editor.update(() => {
@@ -180,6 +218,7 @@ describe('LexicalReconciler', () => {
           );
       });
       expect(directions).toEqual([null, 'ltr']);
+      expect(paragraph?.getAttribute('dir')).toBeNull();
 
       // Re-add 'auto' to children.
       editor.update(() => {
@@ -194,6 +233,7 @@ describe('LexicalReconciler', () => {
           );
       });
       expect(directions).toEqual(['auto', 'ltr']);
+      expect(paragraph?.getAttribute('dir')).toBe('auto');
     });
 
     describe('Cross-parent moves reuse DOM (regression #8420)', () => {
