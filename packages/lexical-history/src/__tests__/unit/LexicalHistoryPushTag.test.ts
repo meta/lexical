@@ -104,6 +104,7 @@ const insertedChildren = [...textChildren, ['inline-empty', '']];
 
 describe('HISTORY_PUSH_TAG with an unchanged dirty TextNode (#9217)', () => {
   test.each([
+    {tag: []},
     {tag: [HISTORY_PUSH_TAG]},
     {tag: [HISTORY_PUSH_TAG, HISTORY_MERGE_TAG]},
     {tag: [HISTORY_MERGE_TAG, HISTORY_PUSH_TAG]},
