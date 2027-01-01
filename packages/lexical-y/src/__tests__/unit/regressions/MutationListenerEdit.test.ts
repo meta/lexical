@@ -15,13 +15,23 @@ import {
   $isElementNode,
   $isTextNode,
   $setSelection,
+  COLLABORATION_TAG,
   COMMAND_PRIORITY_EDITOR,
   createCommand,
+  IS_ITALIC,
+  IS_UNDERLINE,
   TextNode,
 } from 'lexical';
-import {describe, expect, test} from 'vitest';
+import {describe, expect, onTestFinished, test} from 'vitest';
 
-import {$selectIn, freshReader, setup} from '../../utils/harness';
+import {
+  $block,
+  $locateIn,
+  $p,
+  $selectIn,
+  freshReader,
+  setup,
+} from '../../utils/harness';
 
 // An app's mutation listener that edits the document (appends '#' to the
 // last line, at most four times), in an editor with a DOM root: Lexical runs
@@ -206,16 +216,13 @@ describe.each([false, true])('an edit a mutation listener makes, gc %s', gc => {
 
 const APPEND_HASH = createCommand<void>('APPEND_HASH');
 
-// An app's update listener (registered after the binding) that dispatches a
-// command editing the document on the commit of a local update a provider
-// applied a remote change inside: the command's update begins at once, and
-// the deferred change's read, already queued, runs inside it, so its edit
-// commits under the read's tags and is never written (main too):
-// https://github.com/meta/lexical/issues/9805
+// A command dispatched by an update listener registered after the binding
+// starts immediately. Its edit must not take the queued remote read's tags.
 describe.each([false, true])(
   'a command an update listener dispatches, gc %s',
   gc => {
-    test.fails(
+    test(
+      // https://github.com/meta/lexical/issues/9805
       'with a remote change applied inside the local update: is stored as the editor shows it',
       async () => {
         const t = await setup(
@@ -270,5 +277,163 @@ describe.each([false, true])(
         expect(b.describe()).toBe(a.describe());
       },
     );
+  },
+);
+
+function $firstLineFormats() {
+  return $block([0])
+    .getAllTextNodes()
+    .flatMap(node => Array.from(node.getTextContent(), () => node.getFormat()));
+}
+
+async function dispatchWithDeferredRead(
+  gc: boolean,
+  variant: 'provider' | 'listener' | 'before' | 'after' | 'undo' | 'reentrant',
+) {
+  const t = await setup(() => $getRoot().append($p('zero'), $p('two')), {
+    gc,
+    ids: [1, 2, 3],
+  });
+  const {a, b} = t;
+  onTestFinished(() => t.peers.forEach(peer => peer.stop()));
+  let armed = false;
+  let made = 0;
+  let sawItalic = false;
+  const deliverRemote = () => {
+    const updates = a.pending.get(b) ?? [];
+    expect(updates).toHaveLength(1);
+    a.pending.delete(b);
+    Y.applyUpdate(a.doc, updates[0], a.net);
+  };
+  const queueEdit = () =>
+    a.editor.update(() => {
+      sawItalic = $locateIn($block([0]), 2)[0].hasFormat('italic');
+      $selectIn([1], 0).insertText('@');
+    });
+  onTestFinished(
+    a.editor.registerCommand(
+      APPEND_HASH,
+      () => {
+        const text = $block([1]).getAllTextNodes().at(-1)!;
+        text.setTextContent(text.getTextContent() + '#');
+        return true;
+      },
+      COMMAND_PRIORITY_EDITOR,
+    ),
+  );
+  onTestFinished(
+    a.editor.registerUpdateListener(({dirtyLeaves, tags}) => {
+      const reentrant = variant === 'reentrant';
+      if (
+        !armed ||
+        dirtyLeaves.size === 0 ||
+        (reentrant && tags.has(COLLABORATION_TAG))
+      ) {
+        return;
+      }
+      made++;
+      expect(made).toBe(1);
+      // Only the re-entry check leaves the listener armed until dispatch returns.
+      armed = reentrant;
+      if (variant === 'listener') {
+        deliverRemote();
+      }
+      if (variant === 'before') {
+        queueEdit();
+      }
+      a.editor.dispatchCommand(APPEND_HASH, undefined);
+      armed = false;
+      if (variant === 'after') {
+        queueEdit();
+      }
+    }),
+  );
+  t.offline();
+  b.update(() => {
+    $selectIn([0], 2, 3).formatText('italic');
+    $setSelection(null);
+  });
+  a.update(() => {
+    $selectIn([0], 0, 1).formatText('underline');
+    $setSelection(null);
+  });
+  armed = true;
+  a.update(() => {
+    $selectIn([0], 3, 4).formatText('underline');
+    $setSelection(null);
+    if (variant !== 'listener') {
+      deliverRemote();
+    }
+  });
+  expect(a.pending.has(b)).toBe(false);
+  await t.sync();
+  const queued = variant === 'before' || variant === 'after';
+  if (queued) {
+    expect(sawItalic).toBe(true);
+  }
+  expect(made).toBe(1);
+  expect(a.read(() => $getRoot().getTextContent())).toBe(
+    queued ? 'zero\n\n@two#' : 'zero\n\ntwo#',
+  );
+  expect(a.read($firstLineFormats)).toEqual([
+    IS_UNDERLINE,
+    0,
+    IS_ITALIC,
+    IS_UNDERLINE,
+  ]);
+  const stored = a.describe();
+  const checkPeers = async () => {
+    expect.soft((await freshReader(a)).describe()).toBe(stored);
+    expect.soft(b.describe()).toBe(stored);
+  };
+  await checkPeers();
+  if (variant === 'undo') {
+    expect(a.binding.undo()).toBe(true);
+    await t.sync();
+    // The command may share a step with the underline on 'o'.
+    expect.soft(a.read(() => $getRoot().getTextContent())).toBe('zero\n\ntwo');
+    expect(a.read($firstLineFormats).slice(0, 3)).toEqual([
+      IS_UNDERLINE,
+      0,
+      IS_ITALIC,
+    ]);
+    expect(a.binding.redo()).toBe(true);
+    await t.sync();
+    expect(a.describe()).toBe(stored);
+    await checkPeers();
+  } else if (variant === 'provider' || variant === 'listener') {
+    let writes = 0;
+    for (const peer of t.peers) {
+      const count = (_update: Uint8Array, origin: unknown) => {
+        if (origin !== peer.net) {
+          writes++;
+        }
+      };
+      peer.doc.on('update', count);
+      onTestFinished(() => peer.doc.off('update', count));
+    }
+    await t.sync();
+    expect(writes).toBe(0);
+    expect(made).toBe(1);
+    expect(a.describe()).toBe(stored);
+    await checkPeers();
+  }
+}
+
+describe.each([false, true])(
+  'a listener command with a deferred read, gc %s',
+  gc => {
+    test('the provider applies the change during the local edit', () =>
+      dispatchWithDeferredRead(gc, 'provider'));
+    test('the listener applies the change just before dispatch', () =>
+      dispatchWithDeferredRead(gc, 'listener'));
+    test('an edit queued before dispatch sees the remote format', () =>
+      dispatchWithDeferredRead(gc, 'before'));
+    test('an edit queued after dispatch sees the remote format', () =>
+      dispatchWithDeferredRead(gc, 'after'));
+    test('undo and redo preserve the remote format', () =>
+      dispatchWithDeferredRead(gc, 'undo'));
+    test('the command does not re-enter the listener before returning', () =>
+      dispatchWithDeferredRead(gc, 'reentrant'));
   },
 );
