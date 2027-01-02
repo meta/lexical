@@ -128,6 +128,7 @@ import {
   internalGetActiveEditor,
   internalGetActiveEditorState,
   isCurrentlyReadOnlyMode,
+  registerUpdateCallback,
   triggerCommandListeners,
 } from './LexicalUpdates';
 import {
@@ -1991,7 +1992,7 @@ export function $addUpdateTag(tag: UpdateTag): void {
 export function $onUpdate(updateFn: () => void): void {
   errorOnReadOnly();
   const editor = getActiveEditor();
-  editor._deferred.push(updateFn);
+  registerUpdateCallback(editor, updateFn);
 }
 
 export function $maybeMoveChildrenSelectionToParent(
