@@ -1902,7 +1902,12 @@ export function scrollIntoViewIfNeeded(
       // or the caret stays behind the keyboard.
       const visualViewport = defaultView.visualViewport;
       if (visualViewport) {
-        const offsetTop = visualViewport.offsetTop;
+        // pageTop - scrollY is offsetTop per spec, but WebKit (iOS Safari)
+        // with the keyboard open reports offsetTop equal to scrollY while
+        // getBoundingClientRect already measures from the visible top, so
+        // offsetTop would scroll the caret under the keyboard on the first
+        // keystroke.
+        const offsetTop = visualViewport.pageTop - defaultView.scrollY;
         targetTop = offsetTop;
         targetBottom = offsetTop + visualViewport.height;
       } else {
