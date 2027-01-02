@@ -24,6 +24,7 @@ import {
   ImportSource,
 } from '@lexical/html';
 import {
+  $createNodeSelection,
   $createParagraphNode,
   $createRangeSelection,
   $createTextNode,
@@ -77,6 +78,50 @@ describe('ClipboardImportExtension', () => {
       const lastChild = $getRoot().getLastChild();
       assert($isParagraphNode(lastChild), 'expected paragraph');
       expect(lastChild.getTextContent()).toBe('hello');
+    });
+  });
+
+  test('plain text replaces a node selection and preserves lines and tabs', () => {
+    using editor = buildEditorFromExtensions(
+      defineExtension({$initialEditorState, name: 'host'}),
+    );
+    editor.update(
+      () => {
+        const root = $getRoot();
+        const selected = $createParagraphNode().append(
+          $createTextNode('replace me'),
+        );
+        root
+          .clear()
+          .append(
+            $createParagraphNode().append($createTextNode('before')),
+            selected,
+            $createParagraphNode().append($createTextNode('after')),
+          );
+        const selection = $createNodeSelection();
+        selection.add(selected.getKey());
+        $insertDataTransferForRichText(
+          dataTransferWithPlainText('one\ttwo\r\n\nthree'),
+          selection,
+          editor,
+        );
+      },
+      {discrete: true},
+    );
+    editor.read(() => {
+      const blocks = $getRoot().getChildren();
+      expect(blocks.map(node => node.getTextContent())).toEqual([
+        'before',
+        'one\ttwo',
+        '',
+        'three',
+        'after',
+      ]);
+      const firstPastedBlock = blocks[1];
+      assert($isParagraphNode(firstPastedBlock), 'expected paragraph');
+      expect(
+        firstPastedBlock.getChildren().map(node => node.getType()),
+      ).toEqual(['text', 'tab', 'text']);
     });
   });
 
