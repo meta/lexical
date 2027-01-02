@@ -87,7 +87,7 @@ describe('LexicalUtils#splitNode', () => {
         '<li><span style="white-space: pre-wrap;">Before</span><ul><li><span style="white-space: pre-wrap;">Hello</span></li></ul></li>' +
         '</ul>' +
         '<ul>' +
-        '<li><ul><li><span style="white-space: pre-wrap;">world</span></li></ul></li>' +
+        '<li style="list-style-type: none;"><ul><li><span style="white-space: pre-wrap;">world</span></li></ul></li>' +
         '<li><span style="white-space: pre-wrap;">After</span></li>' +
         '</ul>',
       initialHtml:
