@@ -24,6 +24,7 @@ import {
   $isRootNode,
   $isTabNode,
   $isTextNode,
+  COLLABORATION_TAG,
   CONTROL_OR_META,
   DecoratorNode,
   DEFAULT_EDITOR_DOM_CONFIG,
@@ -770,6 +771,20 @@ export function markNodesWithTypesAsDirty(
   editor: LexicalEditor,
   types: string[],
 ): void {
+  if (
+    editor._pendingEditorState !== null &&
+    !editor._updating &&
+    editor._dirtyType === NO_DIRTY_NODES &&
+    !editor._updateTags.has(COLLABORATION_TAG)
+  ) {
+    // A selection-only update is pending (e.g. from editor.focus()). Merging
+    // dirty marks into it would turn a selection-only update into a content
+    // update without HISTORY_MERGE_TAG, causing OnChangePlugin and history to
+    // treat it as a user edit (#4493). Defer until it commits so the dirty
+    // marks run in their own HISTORY_MERGE_TAG update.
+    editor._deferred.push(() => markNodesWithTypesAsDirty(editor, types));
+    return;
+  }
   // We only need to mark nodes dirty if they were in the previous state.
   // If they aren't, then they are by definition dirty already.
   const cachedMap = getCachedTypeToNodeMap(editor.getEditorState());
