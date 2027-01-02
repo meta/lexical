@@ -47,6 +47,7 @@ const sidebars = {
         'concepts/selection',
         'concepts/commands',
         'concepts/listeners',
+        'concepts/error-handling',
         'concepts/transforms',
         'concepts/history',
         'concepts/read-only',
