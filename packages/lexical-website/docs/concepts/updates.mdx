@@ -118,7 +118,7 @@ editor.update(
 2. Using the `$addUpdateTag()` function within an update:
 
 ```js
-import {HISTORY_PUSH_TAG} from 'lexical';
+import {$addUpdateTag, HISTORY_PUSH_TAG} from 'lexical';
 
 editor.update(() => {
   $addUpdateTag(HISTORY_PUSH_TAG);
@@ -129,7 +129,7 @@ editor.update(() => {
 You can check if a tag is present using `$hasUpdateTag()`:
 
 ```js
-import {HISTORIC_TAG} from 'lexical';
+import {$addUpdateTag, $hasUpdateTag, HISTORIC_TAG} from 'lexical';
 
 editor.update(() => {
   $addUpdateTag(HISTORIC_TAG);
@@ -176,29 +176,34 @@ Lexical provides several built-in update tags that are exported as constants:
 To prevent typos and ensure type safety when using update tags, Lexical exports constants for all built-in tags. It's recommended to always use these constants instead of string literals:
 
 ```js
-import {HISTORIC_TAG, HISTORY_PUSH_TAG, COLLABORATION_TAG} from 'lexical';
+import {
+  $addUpdateTag,
+  COLLABORATION_TAG,
+  HISTORIC_TAG,
+  HISTORY_PUSH_TAG,
+} from 'lexical';
 
-editor.update(() => {
-  // Using constants ensures type safety and prevents typos
-  $addUpdateTag(HISTORIC_TAG);
-
-  // These constants can be used in update options
-  editor.update(
-    () => {
-      // Your update code
-    },
-    {
-      tag: HISTORY_PUSH_TAG,
-    },
-  );
-
-  // And in listener checks
-  editor.registerUpdateListener(({tags}) => {
-    if (tags.has(COLLABORATION_TAG)) {
-      // Handle collaborative updates
-    }
-  });
+// Check tags in a listener.
+editor.registerUpdateListener(({tags}) => {
+  if (tags.has(COLLABORATION_TAG)) {
+    // Handle collaborative updates
+  }
 });
+
+// Add a tag inside an update.
+editor.update(() => {
+  $addUpdateTag(HISTORIC_TAG);
+});
+
+// Or pass a tag in the update options.
+editor.update(
+  () => {
+    // Your update code
+  },
+  {
+    tag: HISTORY_PUSH_TAG,
+  },
+);
 ```
 
 ### Custom Tags
@@ -206,6 +211,8 @@ editor.update(() => {
 While Lexical provides common tags as constants, you can also define your own constants for custom tags to maintain consistency and type safety:
 
 ```js
+import {$addUpdateTag} from 'lexical';
+
 // Define your custom tags as constants
 const MY_FEATURE_TAG = 'my-custom-feature';
 const MY_UPDATE_TAG = 'my-custom-update';
