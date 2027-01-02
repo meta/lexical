@@ -25,6 +25,7 @@ import {
   createState,
   type LexicalEditor,
   type LexicalNodeConfig,
+  ParagraphNode,
   TextNode,
   UNDO_COMMAND,
 } from 'lexical';
@@ -64,6 +65,16 @@ function createEditor(opts?: {
     document.body.removeChild(root);
   });
   return editor;
+}
+
+// A block that takes no text after its last character.
+class ClosedBlockNode extends ParagraphNode {
+  $config() {
+    return this.config('closed-block', {extends: ParagraphNode});
+  }
+  canInsertTextAfter(): boolean {
+    return false;
+  }
 }
 
 async function waitForRender(): Promise<void> {
@@ -325,6 +336,30 @@ describe('compose() helper — browser composition tests', () => {
 });
 
 describe('Composition edge cases', () => {
+  test('composition start at the end of a block that takes no text after it stays in the block', async () => {
+    const editor = createEditor({
+      initialState: () => {
+        const text = $createTextNode('ab');
+        $getRoot().append(new ClosedBlockNode().append(text));
+        text.selectEnd();
+      },
+      nodes: [ClosedBlockNode],
+    });
+    const rootElement = editor.getRootElement()!;
+    await focusAtEnd(rootElement);
+    const errors: Error[] = [];
+    editor._onError = error => errors.push(error);
+
+    // No keydown first, as with ibus or macOS Safari.
+    rootElement.dispatchEvent(
+      new CompositionEvent('compositionstart', {bubbles: true, data: ''}),
+    );
+    await waitForRender();
+
+    expect(errors).toEqual([]);
+    expect(editor.read(() => $getRoot().getTextContent())).toBe('ab');
+  });
+
   test('composition in empty paragraph (element anchor ZWSP path)', async () => {
     const editor = createEditor();
     const rootElement = editor.getRootElement()!;

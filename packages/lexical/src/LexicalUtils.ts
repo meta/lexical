@@ -1177,6 +1177,7 @@ function $previousSiblingDoesNotAcceptText(node: TextNode): boolean {
 export function $shouldInsertTextAfterOrBeforeTextNode(
   selection: RangeSelection,
   node: TextNode,
+  isCompositionTextInDOM: boolean = false,
 ): boolean {
   if (node.isSegmented()) {
     return true;
@@ -1192,7 +1193,11 @@ export function $shouldInsertTextAfterOrBeforeTextNode(
       !node.canInsertTextBefore() ||
       (!parent.canInsertTextBefore() && !node.isComposing()) ||
       isToken ||
-      $previousSiblingDoesNotAcceptText(node)
+      // While composing, the browser may already have written the text into
+      // this node (Firefox with fcitx5 keeps the caret at the start of the
+      // composition): then it must not be inserted again.
+      ((!node.isComposing() || !isCompositionTextInDOM) &&
+        $previousSiblingDoesNotAcceptText(node))
     );
   } else if (offset === node.getTextContentSize()) {
     return (
