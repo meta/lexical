@@ -71,6 +71,7 @@ import {
   isShownContent,
   type LeftOut,
 } from './Shown';
+import {faultAtCursorPrimitive} from './TestFaults';
 
 /*
  * Anchored editing of a Y.Node's children.
@@ -790,6 +791,9 @@ export class Cursor {
     formats: Record<string, unknown>,
     fresh = false,
   ): Item {
+    if (__DEV__) {
+      faultAtCursorPrimitive(this.tr);
+    }
     if (!this.seeding()) {
       return this.insertWithFormats(content, formats, fresh);
     }
@@ -1015,6 +1019,9 @@ export class Cursor {
    * Insert content with the formats current at the cursor (no format items).
    */
   insertPlain(content: ContentString | ContentType): Item {
+    if (__DEV__) {
+      faultAtCursorPrimitive(this.tr);
+    }
     if (this.seeding()) {
       // A unit with no covered value (see insert).
       this.seedBoundary(new Map());
@@ -1036,6 +1043,9 @@ export class Cursor {
    * its text, arriving late or brought back by an undo, would show there.
    */
   delete(n: number): void {
+    if (__DEV__) {
+      faultAtCursorPrimitive(this.tr);
+    }
     while (n > 0 && this.right !== null) {
       const item = this.right;
       if (this.counts(item)) {

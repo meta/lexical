@@ -1,0 +1,80 @@
+name: '@lexical/y gate of record (nightly)'
+
+# The full generated-history gate of @lexical/y
+# (packages/lexical-y/src/__tests__/gate/README.md) on main, compared run by
+# run with the previous main: the commit of the last successful nightly run,
+# or main's parent when there is none. A run that gains a gate class
+# (storage-loss, typed-loss, divergence), a gate class on main, or error-path
+# faults that no longer fire fails the job. The job summary has both
+# summaries and the changed runs; the records are uploaded as artifacts.
+
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Base commit (empty: the previous main)'
+        required: false
+        default: ''
+        type: string
+      strict:
+        description: 'Fail on any changed run'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  refs:
+    # Forks do not run the nightly schedule.
+    if: github.repository_owner == 'meta'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      base: ${{ steps.refs.outputs.base }}
+      head: ${{ steps.refs.outputs.head }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Pick the previous main
+        id: refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_BASE: ${{ inputs.base }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [ -n "$INPUT_BASE" ]; then
+            base=$(git rev-parse --verify "$INPUT_BASE^{commit}")
+            # The shards install and run the base's code: keep it on main.
+            if ! git merge-base --is-ancestor "$base" "$head"; then
+              echo "::error::base $base is not on main's history"
+              exit 1
+            fi
+          else
+            base=$(gh run list --workflow y-gate-nightly.yml --branch main --status success \
+              --limit 1 --json headSha --jq '.[0].headSha // empty' || true)
+            if [ -z "$base" ] || [ "$base" = "$head" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              base=$(git rev-parse HEAD^)
+            fi
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+          echo "Gate of record: main \`$head\` against \`$base\`" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  gate:
+    needs: refs
+    uses: ./.github/workflows/call-y-gate.yml
+    with:
+      base: ${{ needs.refs.outputs.base }}
+      head: ${{ needs.refs.outputs.head }}
+      strict: ${{ inputs.strict || false }}
