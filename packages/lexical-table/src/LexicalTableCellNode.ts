@@ -374,15 +374,17 @@ export function $convertTableCellNodeElement(
     width = parseFloat(domNode_.style.width);
   }
 
-  // Determine header state based on the 'scope' attribute
+  // Determine header state based on the 'scope' attribute. `scope` names the
+  // cells a header describes, while the header state names the line of headers
+  // the cell is part of, so a column's header (scope="col") is in a header ROW.
   let headerState = TableCellHeaderStates.NO_STATUS;
 
   if (nodeName === 'th') {
     const scope = domNode_.getAttribute('scope');
     if (scope === 'col') {
-      headerState = TableCellHeaderStates.COLUMN;
-    } else if (scope === 'row') {
       headerState = TableCellHeaderStates.ROW;
+    } else if (scope === 'row') {
+      headerState = TableCellHeaderStates.COLUMN;
     } else {
       const parentRow = domNode_.parentElement;
       const isInHeaderRow =
