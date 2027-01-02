@@ -59,6 +59,45 @@ describe('LexicalTableCellNode tests', () => {
       });
     });
 
+    test('importJSON clamps a span past the HTML limits', async () => {
+      const {editor} = testEnv;
+
+      await editor.update(() => {
+        // Browsers clamp colspan to 1000 and rowspan to 65534, and every grid
+        // column a cell spans is an entry in the table map, so an unbounded
+        // span would let one serialized cell build millions of them. A span
+        // past the limit keeps the widest span HTML allows rather than
+        // falling back to 1; a numeric string is read as its number.
+        const $importSpans = (colSpan: unknown, rowSpan: unknown) => {
+          const cell = TableCellNode.importJSON({
+            colSpan,
+            headerState: TableCellHeaderStates.NO_STATUS,
+            rowSpan,
+            type: 'tablecell',
+          } as SerializedTableCellNode);
+          invariant($isTableCellNode(cell), 'expected a TableCellNode');
+          return [cell.getColSpan(), cell.getRowSpan()];
+        };
+        expect($importSpans(1000, 65534)).toEqual([1000, 65534]);
+        expect($importSpans(1001, 65535)).toEqual([1000, 65534]);
+        expect($importSpans(1e9, 1e9)).toEqual([1000, 65534]);
+        expect($importSpans('5000', '100000')).toEqual([1000, 65534]);
+        // A fractional span is still out of domain, not clamped.
+        expect($importSpans(5000.5, 100000.5)).toEqual([1, 1]);
+        // The clamped values are also what the cell serializes.
+        const clamped = TableCellNode.importJSON({
+          colSpan: 1e9,
+          headerState: TableCellHeaderStates.NO_STATUS,
+          rowSpan: 1e9,
+          type: 'tablecell',
+        } as SerializedTableCellNode);
+        expect(clamped.exportJSON()).toMatchObject({
+          colSpan: 1000,
+          rowSpan: 65534,
+        });
+      });
+    });
+
     test('importJSON round-trips in-domain values', async () => {
       const {editor} = testEnv;
 
