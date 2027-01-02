@@ -1107,6 +1107,18 @@ export class Cursor {
    *    run this change deleted ended. Only paired items are written.
    */
   format(n: number, given: Record<string, unknown>): void {
+    this.formatForced(n, given);
+  }
+
+  /**
+   * Like `format`, but also writes paired runs for keys in `forceKeys` even
+   * where the shown view hides a held run of that key (see Writer#$formatPass).
+   */
+  formatForced(
+    n: number,
+    given: Record<string, unknown>,
+    forceKeys?: ReadonlySet<string>,
+  ): void {
     const formats: Record<string, unknown> = {};
     for (const key in given) {
       invariant(
@@ -1302,23 +1314,27 @@ export class Cursor {
     }
     for (const key of keys) {
       const want = formats[key] ?? null;
-      // Does any content of the range show another value now?
+      // Does any content of the range show another value now? (Keys forced
+      // for a held type mismatch differ in the stored view even where the
+      // shown view hides the held run.)
       const sim = keySlice(startFormats, key);
-      let differs = false;
-      for (const s of span) {
-        if (isFormat(s)) {
-          if (keyOf(s) === key && !this.passes(s)) {
-            this.stepShown(sim, s);
+      let differs = forceKeys !== undefined && forceKeys.has(key);
+      if (!differs) {
+        for (const s of span) {
+          if (isFormat(s)) {
+            if (keyOf(s) === key && !this.passes(s)) {
+              this.stepShown(sim, s);
+            }
+          } else if (
+            contentSet.has(s) &&
+            !equalFormatValue(sim.get(key) ?? null, want)
+          ) {
+            differs = true;
+            break;
           }
-        } else if (
-          contentSet.has(s) &&
-          !equalFormatValue(sim.get(key) ?? null, want)
-        ) {
-          differs = true;
-          break;
-        }
-        if (s === lastContent) {
-          break;
+          if (s === lastContent) {
+            break;
+          }
         }
       }
       if (!differs) {
