@@ -271,12 +271,13 @@ function $shouldPreventDefaultAndInsertText(
     // dealing with this in "beforeinput" or where the node has already recently
     // been changed (thus is dirty).
     (anchorNode.isDirty() && textLength > 1) ||
-    // If the DOM selection element is not the same as the backing node during beforeinput.
+    // If the DOM selection element is not the same as the backing node during beforeinput,
+    // or if the backing node has not been reconciled to the DOM yet.
     ((isBeforeInput || !CAN_USE_BEFORE_INPUT) &&
-      backingAnchorElement !== null &&
       !anchorNode.isComposing() &&
-      domAnchorNode !==
-        $getDOMTextNode(anchorNode, backingAnchorElement, editor)) ||
+      (backingAnchorElement === null ||
+        domAnchorNode !==
+          $getDOMTextNode(anchorNode, backingAnchorElement, editor))) ||
     // If TargetRange is not the same as the DOM selection; browser trying to edit random parts
     // of the editor.
     (domSelectionPoints !== null &&
