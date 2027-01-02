@@ -19,6 +19,7 @@ import {
   type MultilineElementTransformer,
   type PunctuationMode,
   type TextMatchTransformer,
+  BOLD_STAR,
   TRANSFORMERS,
 } from '@lexical/markdown';
 import {
@@ -38,6 +39,7 @@ import {
   $getRoot,
   $getSelection,
   $isParagraphNode,
+  $isTextNode,
   $selectAll,
   configExtension,
   defineExtension,
@@ -898,5 +900,41 @@ describe('Markdown punctuation modes', () => {
       runs.push([String(i % 10), i % 2 ? bold : italic]);
     }
     expect(exportRuns(runs).startsWith('*0***1***2*')).toBe(true);
+  });
+
+  it('keeps flanking references when a text-match transformer exports a node unchanged (#10098)', () => {
+    const PASS_THROUGH: TextMatchTransformer = {
+      dependencies: [],
+      export: (node, _exportChildren, exportFormat) =>
+        $isTextNode(node) ? exportFormat(node, node.getTextContent()) : null,
+      regExp: /(?!)/,
+      type: 'text-match',
+    };
+    const editor = createEditor();
+    editor.update(
+      () =>
+        $getRoot()
+          .clear()
+          .append(
+            $createParagraphNode().append(
+              $createTextNode('a'),
+              $createTextNode('"quoted"').setFormat(bold),
+              $createTextNode('b'),
+            ),
+          ),
+      {discrete: true},
+    );
+    const withoutPassThrough = editor.read('latest', () =>
+      $convertToMarkdownString([BOLD_STAR], undefined, {
+        punctuation: 'strict-commonmark',
+      }),
+    );
+    const withPassThrough = editor.read('latest', () =>
+      $convertToMarkdownString([BOLD_STAR, PASS_THROUGH], undefined, {
+        punctuation: 'strict-commonmark',
+      }),
+    );
+    expect(withoutPassThrough).toBe('&#97;**"quoted"**&#98;');
+    expect(withPassThrough).toBe(withoutPassThrough);
   });
 });

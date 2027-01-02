@@ -341,6 +341,7 @@ function $exportChildrenForSelection(
         continue;
       }
 
+      const formatted: Array<{pieces: MarkdownPieces; text: string}> = [];
       const result = transformer.export(
         child,
         parentNode =>
@@ -355,18 +356,20 @@ function $exportChildrenForSelection(
               [...unclosableTags, ...unclosedTags],
             ).pieces,
           ),
-        textNode =>
-          joinPieces(
-            $exportTextFormat(
-              textNode,
-              $exportedText(textNode, selection),
-              textFormatTransformers,
-              unclosedTags,
-              unclosableTags,
-              shouldPreserveNewLines,
-              selection,
-            ),
-          ),
+        textNode => {
+          const pieces = $exportTextFormat(
+            textNode,
+            $exportedText(textNode, selection),
+            textFormatTransformers,
+            unclosedTags,
+            unclosableTags,
+            shouldPreserveNewLines,
+            selection,
+          );
+          const text = joinPieces(pieces);
+          formatted.push({pieces, text});
+          return text;
+        },
       );
 
       if (result != null) {
@@ -380,7 +383,7 @@ function $exportChildrenForSelection(
           childIncluded = true;
         }
         if (childIncluded) {
-          pushPiece(output, RAW, result);
+          pushExportedResult(output, result, formatted);
           anyChildIncluded = true;
         }
         continue mainLoop;
@@ -541,6 +544,7 @@ function $exportChildPieces(
         continue;
       }
 
+      const formatted: Array<{pieces: MarkdownPieces; text: string}> = [];
       const result = transformer.export(
         child,
         parentNode =>
@@ -557,22 +561,24 @@ function $exportChildPieces(
             [...unclosableTags, ...unclosedTags],
             shouldPreserveNewLines,
           ),
-        (textNode, textContent) =>
-          joinPieces(
-            $exportTextFormat(
-              textNode,
-              textContent,
-              textTransformersIndex,
-              unclosedTags,
-              unclosableTags,
-              shouldPreserveNewLines,
-              null,
-            ),
-          ),
+        (textNode, textContent) => {
+          const pieces = $exportTextFormat(
+            textNode,
+            textContent,
+            textTransformersIndex,
+            unclosedTags,
+            unclosableTags,
+            shouldPreserveNewLines,
+            null,
+          );
+          const text = joinPieces(pieces);
+          formatted.push({pieces, text});
+          return text;
+        },
       );
 
       if (result != null) {
-        pushPiece(output, RAW, result);
+        pushExportedResult(output, result, formatted);
         continue mainLoop;
       }
     }
@@ -845,6 +851,38 @@ function pushPiece(pieces: MarkdownPieces, kind: PieceKind, value: string) {
 
 function isMarker(kind: PieceKind | undefined): boolean {
   return kind === OPENER || kind === CLOSER;
+}
+
+// Pushes a text-match transformer's export result, splicing in the
+// pieces behind any substring the transformer took unchanged from
+// the `exportFormat` callback. Spliced pieces keep their format
+// markers visible to the enclosing `joinPieces`, which can then
+// add a character reference where a delimiter run needs a flanking
+// character from a neighboring node (see #10098). The rest of the
+// result stays `RAW`, as before.
+function pushExportedResult(
+  output: MarkdownPieces,
+  result: string,
+  formatted: Array<{pieces: MarkdownPieces; text: string}>,
+) {
+  let rest = result;
+  for (const entry of formatted) {
+    if (entry.text === '') {
+      continue;
+    }
+    const index = rest.indexOf(entry.text);
+    if (index === -1) {
+      continue;
+    }
+    if (index > 0) {
+      pushPiece(output, RAW, rest.slice(0, index));
+    }
+    for (let i = 0; i < entry.pieces.kinds.length; i++) {
+      pushPiece(output, entry.pieces.kinds[i], entry.pieces.values[i]);
+    }
+    rest = rest.slice(index + entry.text.length);
+  }
+  pushPiece(output, RAW, rest);
 }
 
 // Characters a URL or email can hold: GFM ends an autolink at
