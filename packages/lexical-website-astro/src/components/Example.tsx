@@ -26,6 +26,11 @@ const EXAMPLES: Record<string, LazyExoticComponent<ComponentType>> = {
       default: module.Editor,
     })),
   ),
+  'react/bold/Editor': lazy(() =>
+    import('../examples/react/bold/Editor').then(module => ({
+      default: module.Editor,
+    })),
+  ),
   'react/first/Editor': lazy(() =>
     import('../examples/react/first/Editor').then(module => ({
       default: module.Editor,

@@ -11,9 +11,8 @@ import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
 import {LexicalExtensionComposer} from '@lexical/react/LexicalExtensionComposer';
 import {RichTextExtension} from '@lexical/rich-text';
 import {defineExtension, FORMAT_TEXT_COMMAND} from 'lexical';
-import {useState} from 'react';
+import {useMemo} from 'react';
 
-// [docs:bold-button]
 function BoldButton() {
   const [editor] = useLexicalComposerContext();
   return (
@@ -24,25 +23,25 @@ function BoldButton() {
     </button>
   );
 }
-// [/docs:bold-button]
 
 // [docs:save]
 const load = () => localStorage.getItem('text') ?? undefined;
 const save = (json: string) => localStorage.setItem('text', json);
 
-const createExtension = () =>
-  defineExtension({
-    $initialEditorState: load(),
-    dependencies: [RichTextExtension, HistoryExtension],
-    name: 'editor',
-    register: editor =>
-      editor.registerUpdateListener(({editorState}) => {
-        save(JSON.stringify(editorState));
-      }),
-  });
-
 export function Editor() {
-  const [extension] = useState(createExtension);
+  const extension = useMemo(
+    () =>
+      defineExtension({
+        $initialEditorState: load(),
+        dependencies: [RichTextExtension, HistoryExtension],
+        name: 'editor',
+        register: editor =>
+          editor.registerUpdateListener(({editorState}) => {
+            save(JSON.stringify(editorState));
+          }),
+      }),
+    [],
+  );
   return (
     <LexicalExtensionComposer extension={extension}>
       <BoldButton />

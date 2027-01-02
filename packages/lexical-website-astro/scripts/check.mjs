@@ -494,9 +494,11 @@ try {
   await page.keyboard.press('ControlOrMeta+a');
   await bold.getByRole('button', {name: 'Bold'}).click();
   await bold.locator('strong', {hasText: 'bold'}).waitFor({timeout: 3000});
+  // It loads when it comes into view.
+  await editors.nth(2).scrollIntoViewIfNeeded();
   await editors.nth(2).getByRole('textbox').click();
-  await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('kept');
+  await bold.getByRole('textbox').click();
   await page.reload();
   await editors.nth(2).scrollIntoViewIfNeeded();
   await editors.nth(2).getByText('kept').waitFor({timeout: 5000});

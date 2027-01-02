@@ -38,9 +38,10 @@ interface Props {
 const {code = false, description, editUrl, heading, markdown, nav, pager = false, section, title, url} = Astro.props;
 const html = finish(await Astro.slots.render('default'));
 const toc = tocOf(html);
-// What it opens with goes above the buttons, if it is short.
+// The paragraphs it opens with go above the buttons, unless they are long or
+// lead to what comes next.
 const [opening] = /^(?:\s*<p[ >](?:(?!<\/p>)[\s\S])*<\/p>)*/.exec(html)!;
-const intro = opening.length < 2000 ? opening : '';
+const intro = opening.length < 2000 && !/:\s*<\/p>$/.test(opening) ? opening : '';
 const active = pathTo(nav, url);
 const path = active ?? [];
 const pages = pagesOf(nav);
@@ -52,7 +53,7 @@ const crumbs = path
   .map((item, n) => ({'@type': 'ListItem', item: SITE_URL + item.url, name: item.label, position: n + 1}));
 ---
 
-<Site {title} {description} docs sidebar={active && (url.startsWith('/docs/api') ? 'api' : 'docs')}>
+<Site {title} {description} sidebar={active && (url.startsWith('/docs/api') ? 'api' : 'docs')}>
   <div class="doc">
     {active && (
       <aside class="doc-sidebar">
@@ -67,7 +68,7 @@ const crumbs = path
             } catch {}
             var link = menu.querySelector('[aria-current]');
             if (link) {
-              var top = link.offsetTop - menu.offsetTop;
+              var top = link.offsetTop;
               if (top < menu.scrollTop || top > menu.scrollTop + menu.clientHeight - 40) {
                 menu.scrollTop = top - menu.clientHeight / 3;
               }

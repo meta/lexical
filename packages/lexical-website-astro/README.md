@@ -27,7 +27,7 @@ Edit a guide in `../lexical-website/docs`, and both sites change. `scripts/guide
 <LiveExample file="react/Editor.tsx" part="save" />
 ```
 
-This shows the editor that `src/examples/react/Editor.tsx` exports as `Editor`, with that file's code under it, so the two can't differ. `part` shows only the lines between `// [docs:save]` and `// [/docs:save]`; readers can open the rest, and Copy gives the whole file. The Markdown copy of the page has the whole file the first time, and after that only the part. A new file also needs a line in `src/components/Example.tsx`.
+This shows the editor that `src/examples/react/Editor.tsx` exports as `Editor`, with that file's code under it, so the two can't differ. `part` shows only the lines between `// [docs:save]` and `// [/docs:save]`; readers can open the rest, and Copy gives the whole file. So does the Markdown copy of the page. A new file also needs a line in `src/components/Example.tsx`.
 
 ## Deleting the Docusaurus site
 

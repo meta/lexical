@@ -18,7 +18,7 @@
   --tint: #eef3f9;
   --code-keyword: #0f5cb3;
   --code-string: #33694c;
-  --code-comment: #6b727d;
+  --code-comment: #646b76;
   --header: 60px;
 
   --ifm-background-color: var(--page);
@@ -26,6 +26,12 @@
   --ifm-color-content: var(--text);
   --ifm-color-content-secondary: var(--soft);
   --ifm-color-primary: #76b6ff;
+  --ifm-color-primary-dark: #51a2ff;
+  --ifm-color-primary-darker: #3e98ff;
+  --ifm-color-primary-darkest: #067aff;
+  --ifm-color-primary-light: #9bcaff;
+  --ifm-color-primary-lighter: #aed4ff;
+  --ifm-color-primary-lightest: #e6f2ff;
   --ifm-link-color: var(--link);
   --ifm-link-hover-color: var(--link);
   --ifm-heading-color: var(--ink);
@@ -590,6 +596,15 @@ body {
 }
 
 /* The text of a page */
+main :is(p, li, dd, td) a:not([class]) {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+main :is(p, li, dd, td) a:not([class]):hover {
+  text-decoration-color: currentColor;
+}
 .markdown {
   --ifm-leading: 14px;
   --ifm-list-left-padding: 20px;
@@ -651,9 +666,6 @@ body {
 }
 .markdown .source a {
   color: inherit;
-  text-decoration: underline;
-  text-decoration-color: var(--line);
-  text-underline-offset: 3px;
 }
 @media (max-width: 576px) {
   .markdown h1 {
@@ -896,6 +908,16 @@ body {
 }
 .code-block:not(.is-whole) .code-rest {
   display: none;
+}
+
+@media (scripting: none) {
+  .code-block:not(.is-whole) .code-rest {
+    display: inline;
+  }
+  .code-block button,
+  .page-actions > button {
+    display: none;
+  }
 }
 
 /* An editor that runs, with its code */

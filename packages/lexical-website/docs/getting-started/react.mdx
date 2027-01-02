@@ -36,7 +36,7 @@ the editor with `useLexicalComposerContext` and sends it
 
 Select some text and press **Bold**.
 
-<LiveExample file="react/Editor.tsx" part="bold-button" />
+<LiveExample file="react/bold/Editor.tsx" part="button" />
 
 ## Save and load {#saving-lexical-state}
 
@@ -45,7 +45,8 @@ can store, and `$initialEditorState` takes it back. The extension is now created
 together with the editor, so each new editor starts from what was saved last.
 
 `load` and `save` are yours. Here they use the browser's storage: write
-something, then reload this page.
+something, then reload this page. A server has no such storage, so if yours
+renders React, render this editor only in the browser.
 
 <LiveExample file="react/Editor.tsx" part="save" />
 
@@ -149,8 +150,8 @@ Both of these go in the extension's `dependencies`:
   [nodes](../concepts/nodes.mdx) in the editor. Render it inside the composer with
   `<ExtensionComponent lexical:extension={TreeViewExtension} />`, from
   `@lexical/react/ExtensionComponent`.
-- `HMRExtension` from `@lexical/extension` keeps the text when Vite reloads your
-  code. Add it with
+- `HMRExtension` from `@lexical/extension`, which you install too, keeps the text
+  when Vite reloads your code. Add it with
   `configExtension(HMRExtension, {hot: import.meta.hot ?? null})`.
 
 ## Next steps

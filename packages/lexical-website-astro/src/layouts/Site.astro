@@ -20,12 +20,11 @@ import {DISCORD_URL, REPO_URL, SITE_URL} from '../lib/site.mjs';
 interface Props {
   title?: string;
   description?: string;
-  docs?: boolean;
   /** The sidebar the page is in, which the header shows as current. */
   sidebar?: 'api' | 'docs';
   noindex?: boolean;
 }
-const {title, description, docs = false, noindex = false, sidebar} = Astro.props;
+const {title, description, noindex = false, sidebar} = Astro.props;
 const heading = title ? `${title} | Lexical` : 'Lexical';
 const path = Astro.url.pathname.replace(/(?:\.html|(?<=.)\/)$/, '');
 const canonical = SITE_URL + path;
@@ -45,7 +44,7 @@ const {VERCEL, VERCEL_ENV} = process.env;
 ---
 
 <!doctype html>
-<html lang="en" dir="ltr" data-theme="light" class:list={{'plugin-docs': docs}}>
+<html lang="en" dir="ltr" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -104,8 +103,8 @@ const {VERCEL, VERCEL_ENV} = process.env;
             ))}
           </div>
           <div class="navbar__items navbar__items--right">
-            <a href={REPO_URL} {...newTab(REPO_URL)} class="navbar__item navbar__link icon-link icon-link-mask icon-link-github" aria-label="GitHub"></a>
-            <a href={DISCORD_URL} {...newTab(DISCORD_URL)} class="navbar__item navbar__link icon-link icon-link-mask icon-link-discord" aria-label="Discord"></a>
+            <a href={REPO_URL} {...newTab(REPO_URL)} class="navbar__item navbar__link icon-link icon-link-github" aria-label="GitHub"></a>
+            <a href={DISCORD_URL} {...newTab(DISCORD_URL)} class="navbar__item navbar__link icon-link icon-link-discord" aria-label="Discord"></a>
             <div class="color-mode-toggle"><button class="clean-btn" type="button" aria-label="Switch between dark and light mode" set:html={ICONS.sun + ICONS.moon} /></div>
             <div class="navbar-search">
               <div class="navbar__search" role="search">
@@ -134,7 +133,7 @@ const {VERCEL, VERCEL_ENV} = process.env;
                 {[...links, {current: false, href: REPO_URL, label: 'GitHub'}, {current: false, href: DISCORD_URL, label: 'Discord'}].map(({current, href, label}) => (
                   <li class="menu__list-item">
                     {label === 'GitHub' || label === 'Discord' ? (
-                      <a class={`menu__link icon-link icon-link-mask icon-link-${label.toLowerCase()}`} aria-label={label} {href} {...newTab(href)}></a>
+                      <a class={`menu__link icon-link icon-link-${label.toLowerCase()}`} aria-label={label} {href} {...newTab(href)}></a>
                     ) : (
                       <a class:list={['menu__link', {'menu__link--active': current}]} aria-current={current ? 'page' : undefined} {href} {...newTab(href)}>{label}</a>
                     )}
