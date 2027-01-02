@@ -101,6 +101,8 @@ const editorsWithPendingSelectionChange = new Set<LexicalEditor>();
 // `isDispatchingCommitListeners`.
 const editorsDispatchingCommitListeners = new Set<LexicalEditor>();
 let infiniteTransformCount = 0;
+let activeTransformRun: object | null = null;
+let activeTransformPass = 0;
 
 /**
  * Pending editor states an update made with `skipTransforms`, until they
@@ -253,6 +255,21 @@ export function internalGetActiveEditorState(): EditorState | null {
 }
 
 /**
+ * The active `$applyAllTransforms` run and its 0-based pass counter, or `null`
+ * outside `$applyAllTransforms`.
+ *
+ * @internal
+ */
+export function INTERNAL_getTransformPass(): {
+  pass: number;
+  run: object;
+} | null {
+  return activeTransformRun === null
+    ? null
+    : {pass: activeTransformPass, run: activeTransformRun};
+}
+
+/**
  * The EditorState that the active read or update works on, or `null` outside
  * of one. A state whose `_readOnly` is true is frozen, so a package can cache
  * what it derives from it (keyed by the state) for as long as it holds it.
@@ -360,25 +377,75 @@ function $applyAllTransforms(
   let untransformedDirtyElements = dirtyElements;
   let untransformedDirtyElementsLength = untransformedDirtyElements.size;
 
-  while (
-    untransformedDirtyLeavesLength > 0 ||
-    untransformedDirtyElementsLength > 0
-  ) {
-    if (untransformedDirtyLeavesLength > 0) {
-      // We leverage editor._dirtyLeaves to track the new dirty leaves after the transforms
-      editor._dirtyLeaves = new Set();
+  const previousTransformRun = activeTransformRun;
+  const previousTransformPass = activeTransformPass;
+  activeTransformRun = {};
+  activeTransformPass = 0;
 
-      for (const nodeKey of untransformedDirtyLeaves) {
-        const node = nodeMap.get(nodeKey);
+  try {
+    while (
+      untransformedDirtyLeavesLength > 0 ||
+      untransformedDirtyElementsLength > 0
+    ) {
+      if (untransformedDirtyLeavesLength > 0) {
+        // We leverage editor._dirtyLeaves to track the new dirty leaves after the transforms
+        editor._dirtyLeaves = new Set();
 
-        if (
-          $isTextNode(node) &&
-          node.isAttached() &&
-          node.isSimpleText() &&
-          !node.isUnmergeable()
-        ) {
-          $normalizeTextNode(node);
+        for (const nodeKey of untransformedDirtyLeaves) {
+          const node = nodeMap.get(nodeKey);
+
+          if (
+            $isTextNode(node) &&
+            node.isAttached() &&
+            node.isSimpleText() &&
+            !node.isUnmergeable()
+          ) {
+            $normalizeTextNode(node);
+          }
+
+          if (
+            node !== undefined &&
+            $isNodeValidForTransform(node, compositionKey)
+          ) {
+            $applyTransforms(editor, node, transformsCache);
+          }
+
+          dirtyLeaves.add(nodeKey);
         }
+
+        untransformedDirtyLeaves = editor._dirtyLeaves;
+        untransformedDirtyLeavesLength = untransformedDirtyLeaves.size;
+
+        // We want to prioritize node transforms over element transforms
+        if (untransformedDirtyLeavesLength > 0) {
+          infiniteTransformCount++;
+          activeTransformPass++;
+          continue;
+        }
+      }
+
+      // All dirty leaves have been processed. Let's do elements!
+      // We have previously processed dirty leaves, so let's restart the editor leaves Set to track
+      // new ones caused by element transforms
+      editor._dirtyLeaves = new Set();
+      editor._dirtyElements = new Map();
+
+      // The root is always considered intentionally dirty if any attached node
+      // is dirty and by deleting and re-inserting we will apply its transforms
+      // last (e.g. its transform can be used as a sort of "update finalizer")
+      const rootDirty = untransformedDirtyElements.delete('root');
+      if (rootDirty) {
+        untransformedDirtyElements.set('root', true);
+      }
+      for (const currentUntransformedDirtyElement of untransformedDirtyElements) {
+        const nodeKey = currentUntransformedDirtyElement[0];
+        const intentionallyMarkedAsDirty = currentUntransformedDirtyElement[1];
+        dirtyElements.set(nodeKey, intentionallyMarkedAsDirty);
+        if (!intentionallyMarkedAsDirty) {
+          continue;
+        }
+
+        const node = nodeMap.get(nodeKey);
 
         if (
           node !== undefined &&
@@ -386,56 +453,18 @@ function $applyAllTransforms(
         ) {
           $applyTransforms(editor, node, transformsCache);
         }
-
-        dirtyLeaves.add(nodeKey);
       }
 
       untransformedDirtyLeaves = editor._dirtyLeaves;
       untransformedDirtyLeavesLength = untransformedDirtyLeaves.size;
-
-      // We want to prioritize node transforms over element transforms
-      if (untransformedDirtyLeavesLength > 0) {
-        infiniteTransformCount++;
-        continue;
-      }
+      untransformedDirtyElements = editor._dirtyElements;
+      untransformedDirtyElementsLength = untransformedDirtyElements.size;
+      infiniteTransformCount++;
+      activeTransformPass++;
     }
-
-    // All dirty leaves have been processed. Let's do elements!
-    // We have previously processed dirty leaves, so let's restart the editor leaves Set to track
-    // new ones caused by element transforms
-    editor._dirtyLeaves = new Set();
-    editor._dirtyElements = new Map();
-
-    // The root is always considered intentionally dirty if any attached node
-    // is dirty and by deleting and re-inserting we will apply its transforms
-    // last (e.g. its transform can be used as a sort of "update finalizer")
-    const rootDirty = untransformedDirtyElements.delete('root');
-    if (rootDirty) {
-      untransformedDirtyElements.set('root', true);
-    }
-    for (const currentUntransformedDirtyElement of untransformedDirtyElements) {
-      const nodeKey = currentUntransformedDirtyElement[0];
-      const intentionallyMarkedAsDirty = currentUntransformedDirtyElement[1];
-      dirtyElements.set(nodeKey, intentionallyMarkedAsDirty);
-      if (!intentionallyMarkedAsDirty) {
-        continue;
-      }
-
-      const node = nodeMap.get(nodeKey);
-
-      if (
-        node !== undefined &&
-        $isNodeValidForTransform(node, compositionKey)
-      ) {
-        $applyTransforms(editor, node, transformsCache);
-      }
-    }
-
-    untransformedDirtyLeaves = editor._dirtyLeaves;
-    untransformedDirtyLeavesLength = untransformedDirtyLeaves.size;
-    untransformedDirtyElements = editor._dirtyElements;
-    untransformedDirtyElementsLength = untransformedDirtyElements.size;
-    infiniteTransformCount++;
+  } finally {
+    activeTransformRun = previousTransformRun;
+    activeTransformPass = previousTransformPass;
   }
 
   editor._dirtyLeaves = dirtyLeaves;
