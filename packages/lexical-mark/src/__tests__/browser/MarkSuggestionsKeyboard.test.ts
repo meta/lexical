@@ -37,7 +37,6 @@ import {
   defineExtension,
   type ElementNode,
   IS_APPLE,
-  IS_CHROME,
   IS_FIREFOX,
   type LexicalEditor,
   type LexicalNode,
@@ -135,10 +134,9 @@ function caret(root: HTMLElement): number {
 }
 
 const wordModifier = IS_APPLE ? 'Alt' : 'Control';
-// Deleting a word forward on Windows also takes the whitespace after it in
-// Chromium, as the platform's word deletion does
-const deletesSpaceAfterWord =
-  IS_CHROME && /Win/.test(navigator.userAgent) && !IS_FIREFOX;
+// On Windows, Chromium and WebKit include the space after the word when
+// extending the selection forward by one word. Firefox stops before it.
+const deletesSpaceAfterWord = /Win/.test(navigator.platform) && !IS_FIREFOX;
 
 describe('Suggesting mode with the keyboard', () => {
   test('deleting a word backward marks it and leaves the caret before it', async () => {
