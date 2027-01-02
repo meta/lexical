@@ -77,6 +77,7 @@ async function mouseDrag(
     const listenerOptions = {capture: true, signal: controller.signal};
     const state = {
       dispose: () => controller.abort(),
+      dragStart: null as null | Event,
       events: 0,
       getPoints,
       notified: getPoints(),
@@ -86,6 +87,13 @@ async function mouseDrag(
     };
     window.addEventListener('pointerdown', count, listenerOptions);
     window.addEventListener('pointerup', count, listenerOptions);
+    window.addEventListener(
+      'dragstart',
+      event => {
+        state.dragStart = event;
+      },
+      listenerOptions,
+    );
     // Not the move to the first point, before the press.
     window.addEventListener(
       'pointermove',
@@ -216,6 +224,16 @@ async function mouseDrag(
       }
       [lastX, lastY] = [x, y];
     }
+    // WebKit reports no pointerup for the release that drops a drag and drop,
+    // and takes the mouse for pressed from then on, so the next press in the
+    // page, maybe in another test file, would report no pointerdown. Drop
+    // first, so that the release below is one that it reports.
+    const isDragAndDrop = await tracker.evaluate(
+      ({dragStart}) => dragStart !== null && !dragStart.defaultPrevented,
+    );
+    if (isWebKit && isDragAndDrop) {
+      await page.mouse.up({clickCount});
+    }
     await step('release', page.mouse.up({clickCount}));
     isPressed = false;
   } finally {
@@ -224,6 +242,11 @@ async function mouseDrag(
     const ignore = () => {};
     if (isPressed) {
       await page.mouse.up({clickCount}).catch(ignore);
+      // It may have dropped a drag and drop, as above, in a frame that can't
+      // tell any more.
+      if (isWebKit) {
+        await page.mouse.up({clickCount}).catch(ignore);
+      }
     }
     for (const key of heldKeys.reverse()) {
       await page.keyboard.up(key).catch(ignore);

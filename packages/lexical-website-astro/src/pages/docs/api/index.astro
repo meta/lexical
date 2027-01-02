@@ -1,0 +1,25 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import Doc from '../../../layouts/Doc.astro';
+import {apiNav, readme} from '../../../lib/api';
+import {REPO_URL} from '../../../lib/site.mjs';
+---
+
+<Doc
+  title="@lexical/monorepo"
+  description="An extensible text editor framework that provides excellent reliability, accessibility and performance."
+  nav={apiNav()}
+  url="/docs/api"
+  editUrl={`${REPO_URL}/tree/main/README.md`}
+  markdown="/llms/docs/api.md"
+  pager
+>
+  <Fragment set:html={readme.doc} />
+</Doc>

@@ -32,13 +32,13 @@ LexicalComposer provides access to the underlying LexicalEditor instance via Rea
 
 export function MyLexicalPlugin(props) {
     const [editor] = useLexicalComposerContext();
-    ...
+    // ...
 }
 ```
 
 With access to the Editor, your plugin can extend Lexical via [Commands](../concepts/commands.md), [Transforms](../concepts/transforms.md), or other APIs. For example, the [TwitterPlugin](https://github.com/meta/lexical/blob/0775ab929e65723433626fa8c25900941e7f232f/packages/lexical-playground/src/plugins/TwitterPlugin/index.ts#L18) embeds a tweet into the editor, fetching the data asynchronously from Twitter based on the provided Tweet ID:
 
-```jsx
+```tsx
 export const INSERT_TWEET_COMMAND: LexicalCommand<string> = createCommand();
 
 export default function TwitterPlugin(): JSX.Element | null {

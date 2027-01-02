@@ -1,0 +1,28 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import {ICONS} from '../lib/icons';
+
+/** The page's Markdown, for people to paste into an assistant. */
+const {markdown} = Astro.props as {markdown: string};
+---
+
+<div class="copy-page" data-pagefind-ignore data-markdown={markdown}>
+  <button type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Copy this page as Markdown">
+    <Fragment set:html={ICONS.copy} /><span>Copy page</span><Fragment set:html={ICONS.chevron} />
+  </button>
+  <div role="menu" hidden>
+    <button type="button" role="menuitem">
+      <Fragment set:html={ICONS.copy} /><span><b>Copy as Markdown</b><small>Copy this page as Markdown for LLMs</small></span>
+    </button>
+    <a href={markdown} role="menuitem" target="_blank" rel="noopener noreferrer" data-astro-prefetch="false">
+      <Fragment set:html={ICONS.page} /><span><b>View as Markdown</b><small>View this page as plain Markdown</small></span>
+    </a>
+  </div>
+</div>

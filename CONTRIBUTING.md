@@ -31,14 +31,16 @@ Note that the local server needs to be running in order to run the e2e tests.
 
 `pnpm run start` will start both the dev server and collab server. If you don't need collab, use `pnpm run dev` to start just the dev server. To try the experimental `@lexical/y` collaboration (`?isCollab=true&useCollabY=true`), use `pnpm run start:y`, which starts the dev server and its Yjs 14 collab server (`pnpm run collab:y`).
 
-If you're contributing to the website or documentation, you can run docusaurus
-with:
+If you're contributing to the website or documentation, you can run the
+[site](packages/lexical-website-astro/README.md) with:
 
 - `pnpm run start:website`
 
+The examples embedded in some guides appear after a full build.
+
 A full build of the website can be done with:
 
-- `pnpm -C packages/lexical-website run build`
+- `pnpm run build-docs`
 
 ## Changesets
 

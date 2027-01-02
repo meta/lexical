@@ -76,8 +76,8 @@ function patch(css: string, key: string, value: string): string {
 }
 
 describe('style round trip', () => {
-  test('parsing what was written gives back what was parsed', () => {
-    fc.assert(
+  test('parsing what was written gives back what was parsed', async () => {
+    await fc.assert(
       fc.property(styleArbitrary, css => {
         const parsed = getStyleObjectFromCSS(css);
         expect(getStyleObjectFromCSS(getCSSFromStyleObject(parsed))).toEqual(
@@ -88,8 +88,8 @@ describe('style round trip', () => {
     );
   });
 
-  test('a patch reads back, keeps the other properties and is stable', () => {
-    fc.assert(
+  test('a patch reads back, keeps the other properties and is stable', async () => {
+    await fc.assert(
       fc.property(styleArbitrary, css => {
         const parsed = getStyleObjectFromCSS(css);
         const once = patch(css, 'color', 'blue');

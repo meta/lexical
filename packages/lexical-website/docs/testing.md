@@ -128,7 +128,7 @@ npm install --save-dev @lexical/fast-check fast-check
 import {nodeArbitrary} from '@lexical/fast-check';
 import * as fc from 'fast-check';
 
-fc.assert(
+await fc.assert(
   fc.property(nodeArbitrary(MyNode), props => {
     // props is a serialized MyNode, drawn from its own schema's domain
   }),

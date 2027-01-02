@@ -684,7 +684,11 @@ release's clients with the version of the schema they were built with.
   else an older client would show or edit wrongly. A change that touches no
   stored data (rendering, commands) needs no bump. When in doubt, bump: an
   older client then only loses the ability to edit documents a newer one
-  wrote to, never what they hold. An app that never bumps keeps today's
+  wrote to, never what they hold. Keep reading the node types and values
+  older versions stored, also once you have converted your documents: an
+  older client can still write them until it learns of the newer version,
+  which for edits made offline can be much later (see "Older app versions"
+  in [Limits](#limits)). An app that never bumps keeps today's
   behavior between versions (see "Older app versions" in [Limits](#limits)).
 - **Rendering the warning.** The message is for developers.
   Render your own banner from `code` and `data`, for example "This document
@@ -1558,13 +1562,17 @@ import {
 } from '@lexical/y/offline';
 
 // The rollout stage, from your feature flag: 'off', 'persist' or 'replay'.
-const stage: YOfflineStage = 'replay';
+const stage: YOfflineStage = getOfflineStage();
 const key = documentId;
 
 const opened = await openYOfflineStore({
   idb: {indexedDB: globalThis.indexedDB, IDBKeyRange: globalThis.IDBKeyRange},
 });
-const store = opened.ok ? opened.value : null; // null: tell the user, run at 'off'
+if (!opened.ok) {
+  tellOfflineIsUnavailable();
+}
+// At 'off', load nothing either: the session does not check its epoch then.
+const store = opened.ok && stage !== 'off' ? opened.value : null;
 const loaded = store === null ? null : await loadYOffline({key, store});
 const stored = loaded !== null && loaded.ok ? loaded.value : null;
 
@@ -2483,9 +2491,17 @@ not merge as a user might expect:
   of it, after an update tagged `SKIP_COLLAB_TAG` changes it, or after
   `BlockIdExtension` is turned on or off costs time proportional to the
   container.
-- **Older app versions.** Clients of different `schemaVersion`s never
+- **Older app versions.** Clients of different `schemaVersion`s do not
   edit a document together: the older one is read only (see
-  [Versioning your schema](#versioning-your-schema)). What follows applies
+  [Versioning your schema](#versioning-your-schema)) from the moment it
+  learns of the newer version. What it wrote before that still reaches the
+  document: edits kept on the device or made offline and, with
+  `synced: true`, what is typed until the first sync. Newer clients read text
+  as usual. But if a late write holds a node type the newer app no longer
+  registers, or a value one of its classes throws on, the document turns read
+  only for every newer client, and `readYState` and `editYState` refuse it,
+  until the app reads that type or value again (a tab that is open then has to
+  reload). What follows applies
   between clients of the same version whose classes differ (an app that did
   not bump its version), and to a newer client editing fields an older
   version wrote, such as one it removed. A client keeps the fields, text
@@ -2948,9 +2964,19 @@ flowchart LR
 
    ```ts
    import {readYState, seedYState} from '@lexical/y/headless';
-   import {$getEditor, $getRoot, $parseSerializedNode} from 'lexical';
+   import {
+     $getEditor,
+     $getRoot,
+     $parseSerializedNode,
+     type LexicalWarning,
+   } from 'lexical';
 
-   const config = {extensions: [AppNodesExtension], schemaVersion: 1};
+   const config = {
+     extensions: [AppNodesExtension],
+     // Required, or null: both calls return their warnings nowhere else.
+     onWarn: (warning: LexicalWarning) => log.warn(warning),
+     schemaVersion: 1,
+   };
 
    // 1. The content as Lexical JSON (here read from an @lexical/y room).
    const json = readYState(oldState, config, () =>
@@ -2959,6 +2985,8 @@ flowchart LR
 
    // 2. A new room holding it.
    const seed = seedYState(config, () => {
+     // The root has values of its own, such as its direction and NodeState.
+     $getRoot().updateFromJSON(json.root);
      for (const child of json.root.children) {
        $getRoot().append($parseSerializedNode(child));
      }

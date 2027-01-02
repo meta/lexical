@@ -126,10 +126,10 @@ You can leverage Lexical's command listening system. Lexical provides specific c
 - `KEY_TAB_COMMAND`
 - `KEY_ESCAPE_COMMAND`
 
-```js
+```ts
 import {KEY_ENTER_COMMAND, COMMAND_PRIORITY_LOW} from 'lexical';
 
-editor.registerCommand(KEY_ENTER_COMMAND, (event: KeyboardEvent) => {
+editor.registerCommand(KEY_ENTER_COMMAND, (event: KeyboardEvent | null) => {
   // Handle enter key presses here
   return false;
 }, COMMAND_PRIORITY_LOW);
@@ -140,7 +140,7 @@ to all keydown events. Do note, that returning `true` in your listener will prev
 other key based commands from firing, so in most cases you'll want to return `false` from
 the command listener.
 
-```js
+```ts
 import {KEY_DOWN_COMMAND, COMMAND_PRIORITY_LOW} from 'lexical';
 
 editor.registerCommand(KEY_DOWN_COMMAND, (event: KeyboardEvent) => {

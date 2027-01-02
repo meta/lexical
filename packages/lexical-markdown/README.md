@@ -14,7 +14,7 @@ import {
 
 editor.update(() => {
   const markdown = $convertToMarkdownString(TRANSFORMERS);
-  ...
+  // ...
 });
 
 editor.update(() => {
@@ -24,10 +24,20 @@ editor.update(() => {
 
 It can also be used for initializing editor's state from markdown string. Here's an example with react `<RichTextPlugin>`
 ```jsx
-<LexicalComposer initialConfig={{
-  editorState: () => $convertFromMarkdownString(markdown, TRANSFORMERS)
-}}>
-  <RichTextPlugin />
+const initialConfig = {
+  namespace: 'MyEditor',
+  // The nodes TRANSFORMERS needs, from @lexical/rich-text, @lexical/list,
+  // @lexical/code and @lexical/link
+  nodes: [HeadingNode, QuoteNode, ListNode, ListItemNode, CodeNode, LinkNode],
+  onError,
+  editorState: () => $convertFromMarkdownString(markdown, TRANSFORMERS),
+};
+
+<LexicalComposer initialConfig={initialConfig}>
+  <RichTextPlugin
+    contentEditable={<ContentEditable />}
+    ErrorBoundary={LexicalErrorBoundary}
+  />
 </LexicalComposer>
 ```
 
@@ -48,7 +58,7 @@ Can use `<MarkdownShortcutPlugin>` if using React
 import { TRANSFORMERS } from '@lexical/markdown';
 import {MarkdownShortcutPlugin} from '@lexical/react/LexicalMarkdownShortcutPlugin';
 
-<LexicalComposer>
+<LexicalComposer initialConfig={initialConfig}>
   <MarkdownShortcutPlugin transformers={TRANSFORMERS} />
 </LexicalComposer>
 ```
@@ -60,7 +70,9 @@ import {
   TRANSFORMERS,
 } from '@lexical/markdown';
 
-const editor = createEditor(...);
+const editor = createEditor({
+  nodes: [HeadingNode, QuoteNode, ListNode, ListItemNode, CodeNode, LinkNode],
+});
 registerMarkdownShortcuts(editor, TRANSFORMERS);
 ```
 

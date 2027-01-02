@@ -30,7 +30,7 @@ usually an `ElementNode`, while a video embed is a decorator.
 `DecoratorNode` is inline by default. Override `isInline()` to return `false`
 for block-level content such as horizontal rules, video embeds, or cards.
 
-```ts
+```tsx
 class VideoNode extends DecoratorNode<ReactNode> {
   isInline(): false {
     return false;

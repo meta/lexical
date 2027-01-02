@@ -22,8 +22,11 @@ Some packages in the monorepo do not get published to npm, for example:
   sites
 * `packages/lexical-playground` - the
   [playground.lexical.dev](https://playground.lexical.dev/) demo site
-* `packages/lexical-website` - the [lexical.dev](https://lexical.dev/)
-  docusaurus website that you may even be reading right now
+* `packages/lexical-website-astro` - the [lexical.dev](https://lexical.dev/)
+  website, built with Astro, that you may even be reading right now
+* `packages/lexical-website` - its guides, images and components, and the
+  Docusaurus site it replaced
+
 Internal runtime code shared by more than one package lives in
 `packages/lexical-internal` (`@lexical/internal`). Unlike the others above
 it **is** published, but only so its source resolves through normal package
@@ -245,8 +248,10 @@ a release.
 
 ### pnpm run ci-check
 
-Run Flow, TypeScript, Prettier and ESLint, validate changeset files, and check
-for removed or mismatched public exports. That last check compares with
+Run Flow, TypeScript, Prettier and ESLint, validate changeset files, type-check
+the examples in the READMEs, the guides and the doc comments, and check for
+public exports that were removed, differ between TypeScript and Flow, or are new
+and have no description in a doc comment. That last check compares with
 `upstream/main`, or `origin/main` if you have no `upstream` remote, so fetch it
 first.
 The [Changesets workflow](#changesets) checks coverage separately.

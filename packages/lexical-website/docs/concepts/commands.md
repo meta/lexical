@@ -12,7 +12,7 @@ When registering a `command` you supply a `priority` and can return `true` to ma
 
 You can view the core commands in the [`lexical` API reference](/docs/api/modules/lexical#commands-and-keyboard). Other packages define their own, listed under Commands in each package's API reference, such as [`TOGGLE_LINK_COMMAND`](/docs/api/modules/lexical_link#toggle_link_command) in `@lexical/link`. If you need a custom command for your own use case, check out the typed `createCommand(...)` function.
 
-```js
+```ts
 const HELLO_WORLD_COMMAND: LexicalCommand<string> = createCommand('HELLO_WORLD');
 
 editor.registerCommand(
@@ -85,7 +85,7 @@ The command listener will always be called from an `editor.update`, so you may u
 ```js
 const removeListener = editor.registerCommand(
   COMMAND,
-  (payload) => boolean, // Return true to stop propagation.
+  (payload) => false, // Return true to stop propagation.
   priority,
 );
 // ...
@@ -133,7 +133,7 @@ And as seen above and below, `registerCommand`'s callback can return `true` to s
 
 Here's a simplified example of handling a `KEY_TAB_COMMAND` from [`TabIndentationExtension`](https://github.com/meta/lexical/blob/main/packages/lexical-extension/src/TabIndentationExtension.ts), which is used to dispatch a `OUTDENT_CONTENT_COMMAND` or `INDENT_CONTENT_COMMAND`.
 
-```js
+```ts
 editor.registerCommand(
   KEY_TAB_COMMAND,
   (payload) => {
