@@ -13,6 +13,7 @@ import {buildEditorFromExtensions} from '@lexical/extension';
 import {
   $convertFromMarkdownString,
   $convertToMarkdownString,
+  $generateNodesFromMarkdownString,
   TRANSFORMERS,
 } from '@lexical/markdown';
 import {$getRoot} from 'lexical';
@@ -90,6 +91,48 @@ describe('code block line breaks on import', () => {
       ['linebreak', '\n'],
       ['text', 'b'],
     ]);
+  });
+
+  it.each([
+    {ending: '\n', name: 'LF'},
+    {ending: '\r\n', name: 'CRLF'},
+    {ending: '\r', name: 'CR'},
+  ])('closes a fence with $name when preserving newlines', ({ending}) => {
+    const markdown = [
+      '```js',
+      'const value = 42;',
+      '```',
+      '',
+      '# Results',
+    ].join(ending);
+    const expected = [
+      ['code', 'const value = 42;'],
+      ['paragraph', ''],
+      ['heading', 'Results'],
+    ];
+    const options = {shouldPreserveNewLines: true};
+    using editor = buildEditorFromExtensions([MarkdownTestExtension]);
+    editor.update(
+      () => {
+        const generated = $generateNodesFromMarkdownString(
+          markdown,
+          TRANSFORMERS,
+          options,
+        );
+        expect(
+          generated.map(node => [node.getType(), node.getTextContent()]),
+        ).toEqual(expected);
+        $convertFromMarkdownString(markdown, TRANSFORMERS, undefined, options);
+      },
+      {discrete: true},
+    );
+    expect(
+      editor.read(() =>
+        $getRoot()
+          .getChildren()
+          .map(node => [node.getType(), node.getTextContent()]),
+      ),
+    ).toEqual(expected);
   });
 
   it('keeps a single line as one TextNode', () => {
