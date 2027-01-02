@@ -3323,6 +3323,31 @@ export function $internalResolveSelectionPoint(
     }
     resolvedNode = $getNodeFromDOM(childDOM);
 
+    if (
+      editor._slotsUsed &&
+      resolvedNode !== null &&
+      $getSlotHostKey(resolvedNode) !== null &&
+      editor.getElementByKey(resolvedNode.getKey()) === childDOM
+    ) {
+      // The unkeyed slot container wraps just the slot value. Resolve
+      // its offsets to the edges of the slotted element.
+      if ($isElementNode(resolvedNode)) {
+        return [
+          $createPoint(
+            resolvedNode.getKey(),
+            moveSelectionToEnd ? resolvedNode.getChildrenSize() : 0,
+            'element',
+          ),
+          dirty,
+        ];
+      }
+      // A decorator falls through to the host's normal caret resolution
+      // unless the host has no parent to anchor beside.
+      const host = $getSlotHost(resolvedNode);
+      if (host !== null && host.getParent() === null) {
+        return null;
+      }
+    }
     if ($isTextNode(resolvedNode)) {
       resolvedOffset = $getTextNodeOffset(
         resolvedNode,
@@ -3401,6 +3426,10 @@ export function $internalResolveSelectionPoint(
         // value itself has no parent to anchor in. Non-slotted leaves anchor
         // in their own parent as before.
         const slotHost = $getSlotHost(resolvedElement);
+        if (slotHost !== null && slotHost.getParent() === null) {
+          // A root or slotted host has no parent to anchor beside.
+          return null;
+        }
         const anchorNode = slotHost !== null ? slotHost : resolvedElement;
         const index = anchorNode.getIndexWithinParent();
         // For wrap patterns (slot exposes an inner content element via
@@ -3675,6 +3704,31 @@ function $internalResolveSelectionPoints(
     !isSelectionWithinEditor(editor, anchorDOM, focusDOM)
   ) {
     return null;
+  }
+  // A read-only drag can start at the outer edge of a root slot and
+  // extend away from it. Anchor in the body in that case, or clamping
+  // into the slot would collapse a non-empty body selection.
+  if (
+    editor._slotsUsed &&
+    !editor.isEditable() &&
+    anchorDOM !== focusDOM &&
+    isHTMLElement(anchorDOM) &&
+    anchorDOM.hasAttribute('data-lexical-slot') &&
+    anchorDOM.parentNode !== null &&
+    anchorDOM.parentNode === editor.getRootElement()
+  ) {
+    const forward = isDOMPointAtOrAfter(
+      anchorDOM,
+      anchorOffset,
+      focusDOM,
+      focusOffset,
+    );
+    if (anchorOffset === (forward ? anchorDOM.childNodes.length : 0)) {
+      anchorOffset =
+        getIndexOfChildContaining(anchorDOM.parentNode, anchorDOM) +
+        (forward ? 1 : 0);
+      anchorDOM = anchorDOM.parentNode;
+    }
   }
   const resolvedAnchor = $internalResolveSelectionPoint(
     anchorDOM,

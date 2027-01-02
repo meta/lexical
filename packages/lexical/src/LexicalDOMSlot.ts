@@ -12,6 +12,7 @@ import type {ElementNode} from './nodes/LexicalElementNode';
 import invariant from '@lexical/internal/invariant';
 
 import {IS_APPLE_WEBKIT, IS_IOS, IS_SAFARI} from './environment';
+import {$getSlotHostKey} from './LexicalSlot';
 import {$getDocument, $getEditor} from './LexicalUtils';
 
 /**
@@ -565,18 +566,26 @@ export class ElementDOMSlot<
     const initialPath = indexPath(elementDOM, initialDOM);
     initialPath.push(initialOffset);
     const elementPath = indexPath(elementDOM, this.element);
-    let offset = element.getIndexWithinParent();
+    let after = false;
     for (let i = 0; i < elementPath.length; i++) {
       const target = initialPath[i];
       const source = elementPath[i];
       if (target === undefined || target < source) {
         break;
       } else if (target > source) {
-        offset += 1;
+        after = true;
         break;
       }
     }
-    return [element.getParentOrThrow(), offset];
+    // A slot value has no parent. A point on its wrapper belongs at the
+    // corresponding edge of its own children, inside the slot boundary.
+    if ($getSlotHostKey(element) !== null) {
+      return [element, after ? element.getChildrenSize() : 0];
+    }
+    return [
+      element.getParentOrThrow(),
+      element.getIndexWithinParent() + (after ? 1 : 0),
+    ];
   }
 }
 

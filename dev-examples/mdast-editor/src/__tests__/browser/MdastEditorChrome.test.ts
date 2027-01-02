@@ -450,6 +450,60 @@ describe('read-only', () => {
     expect(root.querySelector('.markdown-alert-menu')).toBeNull();
   });
 
+  async function mountReadOnlyFootnotes() {
+    const {editor, root} = mountEditor('Body[^a]\n\n[^a]: Note text');
+    editor.setEditable(false);
+    root.contentEditable = 'false';
+    // Let the initial editor update commit before changing the DOM selection.
+    await Promise.resolve();
+    const selection = window.getSelection()!;
+    onTestFinished(() => selection.removeAllRanges());
+    return {editor, root, selection};
+  }
+
+  test('a selection starting between the footnotes heading and list starts at the first note', async () => {
+    const {editor, root, selection} = await mountReadOnlyFootnotes();
+    const section = root.querySelector('.footnotes')!;
+    const text = section.querySelector('[data-lexical-text]')!.firstChild!;
+    selection.setBaseAndExtent(section, 1, text, 4);
+    document.dispatchEvent(new Event('selectionchange'));
+    editor.read(() => {
+      expect($getSelection()!.getTextContent()).toBe('Note');
+    });
+  });
+
+  test.each([
+    [0, 'Note'],
+    [1, ' text'],
+  ] as const)(
+    'a selection ending at offset %i of the footnotes container stays in the note',
+    async (offset, expected) => {
+      const {editor, root, selection} = await mountReadOnlyFootnotes();
+      const section = root.querySelector('.footnotes')!;
+      const text = section.querySelector('[data-lexical-text]')!.firstChild!;
+      const container = section.closest('[data-lexical-slot]')!;
+      selection.setBaseAndExtent(text, 4, container, offset);
+      document.dispatchEvent(new Event('selectionchange'));
+      editor.read(() => {
+        expect($getSelection()!.getTextContent()).toBe(expected);
+      });
+    },
+  );
+
+  test('a copy to the end of the root includes the trailing footnotes', async () => {
+    const {root, selection} = await mountReadOnlyFootnotes();
+    const body = root.querySelector('[data-lexical-text]')!.firstChild!;
+    selection.setBaseAndExtent(body, 2, root, root.childNodes.length);
+    document.dispatchEvent(new Event('selectionchange'));
+    expect(selection.toString()).toContain('Note text');
+    const event = new ClipboardEvent('copy', {
+      cancelable: true,
+      clipboardData: new DataTransfer(),
+    });
+    root.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+  });
+
   test('footnote deletion is blocked', () => {
     const {editor, root} = mountEditor(DOC);
     const before = markdownOf(editor);

@@ -2429,6 +2429,30 @@ describe('named-slots: core foundation', () => {
     });
   });
 
+  test('a point outside a wrapped slot value stays at its own edge', () => {
+    using editor = createSlotEditor();
+    editor.update(
+      () => {
+        const note = $create(WrappedSlotHostNode).append(
+          $createParagraphNode(),
+          $createParagraphNode(),
+        );
+        $setSlot($getRoot(), 'note', note);
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const note = $getSlot($getRoot(), 'note');
+      assert($isElementNode(note));
+      const dom = editor.getElementByKey(note.getKey())!;
+      const slot = $getDOMSlot(note, dom, editor);
+      expect(slot.element).not.toBe(dom);
+      expect(slot.resolveChildIndex(note, dom, dom, 0)).toEqual([note, 0]);
+      expect(slot.resolveChildIndex(note, dom, dom, 1)).toEqual([note, 2]);
+    });
+  });
+
   test('child DOM index skips prepended slots in a coexistence host', () => {
     using editor = createSlotEditor();
     let hostKey = '';
@@ -2596,16 +2620,15 @@ describe('named-slots: slot name with selector metacharacters', () => {
 // normal decorator: the point anchors adjacent to the host in the host's
 // parent, then the both-decorator guard drops it to null (a decorator caret is
 // not a RangeSelection — the consumer promotes it to a NodeSelection).
-describe('named-slots: selection resolution onto a slotted decorator', () => {
-  function resolveCaretOnDecorator(
+describe('named-slots: selection resolution at slot boundaries', () => {
+  function resolveCaret(
     editor: LexicalEditorWithDispose,
-    decoratorKey: string,
+    dom: Node,
+    offset = 0,
   ) {
-    const decoratorDom = editor.getElementByKey(decoratorKey);
-    expect(decoratorDom).not.toBe(null);
     const domSelection = getDOMSelection(editor._window ?? window);
     const range = document.createRange();
-    range.setStart(decoratorDom!, 0);
+    range.setStart(dom, offset);
     range.collapse(true);
     domSelection!.removeAllRanges();
     domSelection!.addRange(range);
@@ -2650,8 +2673,111 @@ describe('named-slots: selection resolution onto a slotted decorator', () => {
     // Before the fix the slotted path threw "Expected node N to have a
     // parent." Both paths now resolve identically: a decorator caret is not
     // captured as a RangeSelection (returns null).
-    expect(resolveCaretOnDecorator(editor, childKey)).toBe(null);
-    expect(resolveCaretOnDecorator(editor, slottedKey)).toBe(null);
+    expect(resolveCaret(editor, editor.getElementByKey(childKey)!)).toBe(null);
+    expect(resolveCaret(editor, editor.getElementByKey(slottedKey)!)).toBe(
+      null,
+    );
+  });
+
+  test.each([0, 1])(
+    'a caret at offset %i of a paragraph slot container stays in the slot',
+    offset => {
+      using editor = createSlotEditor();
+      let hostKey = '';
+      let slotKey = '';
+      editor.update(
+        () => {
+          const host = $createParagraphNode().append($createTextNode('Host'));
+          const slot = $createParagraphNode().append($createTextNode('Note'));
+          $setSlot(host, 'note', slot);
+          $getRoot().append(host);
+          hostKey = host.getKey();
+          slotKey = slot.getKey();
+        },
+        {discrete: true},
+      );
+      const container = mountSlotContainer(
+        editor,
+        hostKey,
+        'note',
+        editor.getElementByKey(hostKey)!,
+      );
+      assert(container);
+      const selection = resolveCaret(editor, container, offset);
+      assert(selection);
+      expect(selection.isCollapsed()).toBe(true);
+      expect(selection.anchor).toMatchObject({
+        key: slotKey,
+        offset,
+        type: 'element',
+      });
+    },
+  );
+
+  test.each([
+    [0, 0],
+    [1, 4],
+  ])(
+    'a caret at offset %i of a decorator slot container resolves in the host text',
+    (offset, expected) => {
+      using editor = createSlotEditor();
+      let hostKey = '';
+      let textKey = '';
+      editor.update(
+        () => {
+          const text = $createTextNode('Host');
+          const host = $createParagraphNode().append(text);
+          $setSlot(
+            host,
+            'media',
+            $createTestDecoratorNode().setIsInline(false),
+          );
+          $getRoot().append(host);
+          hostKey = host.getKey();
+          textKey = text.getKey();
+        },
+        {discrete: true},
+      );
+      const container = mountSlotContainer(
+        editor,
+        hostKey,
+        'media',
+        editor.getElementByKey(hostKey)!,
+      );
+      assert(container);
+      const selection = resolveCaret(editor, container, offset);
+      assert(selection);
+      expect(selection.isCollapsed()).toBe(true);
+      expect(selection.anchor).toMatchObject({
+        key: textKey,
+        offset: expected,
+        type: 'text',
+      });
+    },
+  );
+
+  test('a block decorator in a root slot has no range caret', () => {
+    using editor = createSlotEditor();
+    editor.update(
+      () => {
+        $setSlot(
+          $getRoot(),
+          'media',
+          $createTestDecoratorNode().setIsInline(false),
+        );
+      },
+      {discrete: true},
+    );
+    const container = mountSlotContainer(
+      editor,
+      'root',
+      'media',
+      editor.getRootElement()!,
+    );
+    assert(container);
+    expect(resolveCaret(editor, container)).toBe(null);
+    expect(resolveCaret(editor, container, 1)).toBe(null);
+    expect(resolveCaret(editor, container.firstChild!)).toBe(null);
   });
 });
 
