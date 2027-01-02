@@ -1,0 +1,19 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+/** An editor that runs, and under it the code it is made of. */
+import Example from './Example';
+
+const {html, name} = Astro.props as {html: string; name: string};
+---
+
+<div class="live-example" data-example={name}>
+  <div class="live-editor"><Example client:visible={{rootMargin: '400px'}} {name} space="" /></div>
+  <Fragment set:html={html} />
+</div>

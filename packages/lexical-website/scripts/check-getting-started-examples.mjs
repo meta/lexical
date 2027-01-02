@@ -15,7 +15,8 @@ import {startServer} from './serve-built-website.mjs';
 
 const PAGES = [
   {examples: ['vanilla-js'], path: 'quick-start'},
-  {examples: ['react-plain-text', 'react-rich'], path: 'react'},
+  // On no page, but the React guide links to them.
+  {examples: ['react-plain-text', 'react-rich']},
   {examples: ['vanilla-js-plugin'], path: 'creating-plugin'},
   {examples: ['node-state-review'], path: 'node-state'},
 ];
@@ -62,9 +63,20 @@ async function main() {
 
   try {
     for (const {examples, path} of PAGES) {
-      await page.goto(`${baseURL}/docs/getting-started/${path}`, {
-        waitUntil: 'load',
-      });
+      await page.goto(
+        `${baseURL}/docs/${path ? `getting-started/${path}` : 'intro'}`,
+        {waitUntil: 'load'},
+      );
+      if (!path) {
+        await page.setContent(
+          `<h1>Examples</h1>${examples
+            .map(
+              name =>
+                `<div data-doc-example="${name}"><iframe src="/examples/${name}/?embed"></iframe></div>`,
+            )
+            .join('')}`,
+        );
+      }
       assert.equal(
         await page.locator('[data-doc-example]').count(),
         examples.length,
@@ -91,14 +103,16 @@ async function main() {
           false,
           'An embedded editor must not steal focus',
         );
-        const button = demo.getByRole('link', {name: 'Open in StackBlitz'});
-        await expect(button).toHaveAttribute('target', '_blank');
-        await expect(button).toHaveAttribute('rel', /noopener/);
-        const url = new URL(await button.getAttribute('href'));
-        assert.equal(url.hostname, 'stackblitz.com');
-        assert.ok(url.pathname.endsWith(`/examples/${example}`));
-        assert.equal(url.searchParams.get('file'), FILES[example]);
-        assert.equal(url.searchParams.has('embed'), false);
+        if (path) {
+          const button = demo.getByRole('link', {name: 'Open in StackBlitz'});
+          await expect(button).toHaveAttribute('target', '_blank');
+          await expect(button).toHaveAttribute('rel', /noopener/);
+          const url = new URL(await button.getAttribute('href'));
+          assert.equal(url.hostname, 'stackblitz.com');
+          assert.ok(url.pathname.endsWith(`/examples/${example}`));
+          assert.equal(url.searchParams.get('file'), FILES[example]);
+          assert.equal(url.searchParams.has('embed'), false);
+        }
 
         await editor.click();
         await editor.press('ControlOrMeta+a');

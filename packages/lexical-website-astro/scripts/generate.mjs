@@ -11,7 +11,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 import {apiData, oldAnchors} from './api.mjs';
-import {DOCS, writeGuides} from './guides.mjs';
+import {DOCS, EXAMPLES, writeGuides} from './guides.mjs';
 
 const OUT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -65,9 +65,13 @@ export function guides() {
         });
       },
       'astro:server:setup': ({logger, server}) => {
-        server.watcher.add([DOCS, ...sources]);
+        const folders = [DOCS, EXAMPLES];
+        server.watcher.add([...folders, ...sources]);
         server.watcher.on('all', (_, file) => {
-          if (file.startsWith(DOCS + path.sep) || sources.includes(file)) {
+          if (
+            sources.includes(file) ||
+            folders.some(folder => file.startsWith(folder + path.sep))
+          ) {
             try {
               writeGuides(path.join(OUT, 'guides'), api);
             } catch (error) {

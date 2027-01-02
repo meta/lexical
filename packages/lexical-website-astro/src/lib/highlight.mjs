@@ -6,10 +6,7 @@
  *
  */
 
-// Colours code as the Docusaurus site does: Prism, GitHub's theme in light and
-// Dracula in dark.
-
-import {Highlight, Prism, themes} from 'prism-react-renderer';
+import {Highlight, Prism} from 'prism-react-renderer';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 
@@ -20,16 +17,37 @@ const escape = text =>
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 
-/** The lines of tokens, each with its style in a theme. */
-function tokenize(code, language, theme) {
+/** The few kinds of code that have a colour. Everything else is plain. */
+const KINDS = [
+  ['comment', /^(?:comment|prolog|doctype|cdata)$/],
+  ['string', /^(?:string|char|attr-value|template-string|inserted|url)$/],
+  [
+    'keyword',
+    /^(?:keyword|boolean|atrule|tag|selector|important|builtin|deleted)$/,
+  ],
+];
+
+/** The lines of tokens, each with its text and its kind. */
+function tokenize(code, language) {
   let lines = [];
   renderToStaticMarkup(
-    createElement(Highlight, {code, language, prism: Prism, theme}, props => {
-      lines = props.tokens.map(line =>
-        line.map(token => props.getTokenProps({token})),
-      );
-      return null;
-    }),
+    createElement(
+      Highlight,
+      {code, language, prism: Prism, theme: {plain: {}, styles: []}},
+      ({tokens}) => {
+        lines = tokens.map(line =>
+          line.map(({content, types}) => {
+            // The innermost one: a tag has code in its attributes.
+            const type = types.filter(name => name !== 'punctuation').at(-1);
+            return {
+              kind: KINDS.find(([, names]) => names.test(type))?.[0],
+              text: content,
+            };
+          }),
+        );
+        return null;
+      },
+    ),
   );
   return lines;
 }
@@ -63,45 +81,56 @@ function highlighted(source) {
   return {code: lines.join('\n'), marked};
 }
 
-function tokenHtml(light, dark) {
-  const style = [
-    ['--l', light.style?.color],
-    ['--li', light.style?.fontStyle],
-    ['--d', dark.style?.color],
-    ['--di', dark.style?.fontStyle],
-  ]
-    .filter(([, value]) => value)
-    .map(([name, value]) => `${name}:${value.replaceAll(' ', '')}`)
-    .join(';');
-  const text = escape(light.children);
-  return style ? `<span class="token" style="${style}">${text}</span>` : text;
-}
+const COPY =
+  '<button type="button" class="copy-code" data-pagefind-ignore>Copy</button>';
 
 /**
- * A code block's HTML.
+ * A code block's HTML. With `part="2-9"` only those lines show, until the
+ * reader asks for the whole file. Copy always gives all of it.
  * @param {string} source
  * @param {string | null | undefined} [lang]
  * @param {string | null | undefined} [meta] what follows the language
  */
 export function codeBlock(source, lang, meta) {
   const language = lang || 'text';
-  const title = /title="([^"]*)"/.exec(meta ?? '')?.[1];
+  const title =
+    /title="([^"]*)"/.exec(meta ?? '')?.[1] ??
+    (/^(?:ba)?sh$/.test(language) ? 'Terminal' : undefined);
+  const [, first, last] = (/part="(\d+)-(\d+)"/.exec(meta ?? '') ?? []).map(
+    Number,
+  );
   const {code, marked} = highlighted(source);
-  const light = tokenize(code, language, themes.github);
-  const dark = tokenize(code, language, themes.dracula);
-  const lines = light
-    .map((line, index) => {
-      const html = line
-        .map((token, n) => tokenHtml(token, dark[index][n]))
+  const lines = tokenize(code, language).map((line, index) => {
+    const html = line
+      .map(({kind, text}) =>
+        kind
+          ? `<span class="code-${kind}">${escape(text)}</span>`
+          : escape(text),
+      )
+      .join('')
+      // The token of an empty line.
+      .replace(/^\n$/, '');
+    return marked.has(index)
+      ? `<span class="code-marked">${html}\n</span>`
+      : `${html}\n`;
+  });
+  const shown = first
+    ? [
+        ['rest', lines.slice(0, first - 1)],
+        ['part', lines.slice(first - 1, last)],
+        ['rest', lines.slice(last)],
+      ]
+        .map(
+          ([name, part]) =>
+            `<span class="code-${name}">${part.join('')}</span>`,
+        )
         .join('')
-        // The token of an empty line.
-        .replace(/^\n$/, '');
-      return marked.has(index)
-        ? `<span class="theme-code-block-highlighted-line">${html}\n</span>`
-        : `${html}\n`;
-    })
-    .join('');
-  return `<div class="language-${language} theme-code-block">${
-    title ? `<div class="code-block-title">${escape(title)}</div>` : ''
-  }<div class="code-block-content"><pre tabindex="0" class="thin-scrollbar"><code>${lines}</code></pre></div></div>`;
+    : lines.join('');
+  const more = first
+    ? '<button type="button" class="whole-file" aria-expanded="false" data-pagefind-ignore>Show the whole file</button>'
+    : '';
+  const bar = title
+    ? `<div class="code-bar"><span>${escape(title)}</span>${more}${COPY}</div>`
+    : COPY;
+  return `<div class="code-block language-${language}">${bar}<pre tabindex="0"><code>${shown}</code></pre></div>`;
 }

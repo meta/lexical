@@ -61,7 +61,6 @@ export const finish = (html: string): string =>
           ? `<a ${before}href="${href}"${after} target="_blank" rel="noopener noreferrer">`
           : link,
     )
-    .replaceAll('<details>', '<details class="alert alert--info">')
     .replaceAll('</summary>', '</summary><div class="details-content">')
     .replaceAll('</details>', '</div></details>')
     .replace(

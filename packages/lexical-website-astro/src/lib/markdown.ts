@@ -45,10 +45,12 @@ function plain(body: string): string {
     .split(/(^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*$)/m)
     .map((part, index) =>
       index % 2
-        ? part.replace(
-            /^[ \t]*(?:\/\/|\{\/\*) highlight-(?:start|end|next-line)(?: \*\/\})?\n/gm,
-            '',
-          )
+        ? part
+            .replace(
+              /^[ \t]*(?:\/\/|\{\/\*) highlight-(?:start|end|next-line)(?: \*\/\})?\n/gm,
+              '',
+            )
+            .replace(/^(```\w+ title="[^"]*") live=.*$/m, '$1')
         : part
             .replace(
               /^[ \t]*<Callout type="(\w+)"(?: title="([^"]*)")?>$/gm,

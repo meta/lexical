@@ -90,6 +90,20 @@ function expandExamples({body, imports}, resolveSource) {
   );
 }
 
+// An example that runs on the page of packages/lexical-website-astro.
+const expandLiveExamples = (body, resolveSource) =>
+  body.replace(
+    /^<LiveExample file="([^"]+)".*$/gm,
+    (_, name) =>
+      `\`\`\`tsx title="${path.basename(name)}"\n${fs
+        .readFileSync(
+          resolveSource(`@site/../lexical-website-astro/src/examples/${name}`),
+          'utf8',
+        )
+        .replace(/^\/\*\*[\s\S]*?\*\/\s*|^\/\/ \[\/?docs:.*\n/gm, '')
+        .trim()}\n\`\`\``,
+  );
+
 function article(page, urls, resolveSource) {
   const {title, url, sourcePath} = page;
   const dir = path.dirname(sourcePath);
@@ -134,7 +148,10 @@ function article(page, urls, resolveSource) {
       .replace(/\]\(([^\s)]+)\)/g, link)
       .replace(/\n{3,}/g, '\n\n');
   }
-  const text = expandExamples(page, resolveSource)
+  const text = expandLiveExamples(
+    expandExamples(page, resolveSource),
+    resolveSource,
+  )
     .replaceAll('\r\n', '\n')
     .replace(/^# .+\n/, '')
     .replace(

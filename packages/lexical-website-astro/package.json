@@ -16,6 +16,8 @@
     "@astrojs/mdx": "8.2.0",
     "@astrojs/react": "7.1.10",
     "@astrojs/sitemap": "3.7.8",
+    "@fontsource-variable/commit-mono": "6.0.0",
+    "@fontsource-variable/mona-sans": "6.0.0",
     "@huggingface/transformers": "^4.2.0",
     "@lexical/extension": "workspace:*",
     "@lexical/hashtag": "workspace:*",

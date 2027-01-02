@@ -37,8 +37,29 @@ const {code} = Astro.props as {code: string};
     }
     async #draw() {
       const {default: mermaid} = await import('mermaid');
-      const theme = document.documentElement.dataset.theme === 'light' ? 'default' : 'dark';
-      mermaid.initialize({startOnLoad: false, theme});
+      const styles = getComputedStyle(this);
+      const color = (name: string) => styles.getPropertyValue(name).trim();
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: 'base',
+        themeVariables: {
+          background: color('--page'),
+          clusterBkg: color('--fill'),
+          clusterBorder: color('--line'),
+          edgeLabelBackground: color('--page'),
+          fontFamily: styles.fontFamily,
+          lineColor: color('--soft'),
+          mainBkg: color('--page'),
+          nodeBorder: color('--soft'),
+          primaryBorderColor: color('--soft'),
+          primaryColor: color('--page'),
+          primaryTextColor: color('--ink'),
+          secondaryColor: color('--fill'),
+          tertiaryColor: color('--fill'),
+          textColor: color('--ink'),
+          titleColor: color('--soft'),
+        },
+      });
       const {svg} = await mermaid.render(`mermaid-${crypto.randomUUID()}`, this.#source);
       this.innerHTML = svg;
       if (still && location.hash) {

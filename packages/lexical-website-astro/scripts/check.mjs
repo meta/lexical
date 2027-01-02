@@ -126,7 +126,7 @@ for (const url of [...guides, ...api.entries.map(entry => entry.url)]) {
     .replace(/`[^`\n]*`/g, '');
   const found =
     /highlight-(?:next-line|start|end)/.exec(text) ??
-    /<\/?(?:Callout|Tabs?|Mermaid|GettingStartedExample|UpdateLifecycle)\b/.exec(
+    /<\/?(?:Callout|Tabs?|Mermaid|GettingStartedExample|LiveExample|UpdateLifecycle)\b/.exec(
       prose,
     );
   if (found) {
@@ -438,40 +438,75 @@ await search.page.close();
 const copied = await open('/docs/intro', {
   permissions: ['clipboard-read', 'clipboard-write'],
 });
-const copyPage = async () => {
-  const item = copied.page.getByRole('menuitem', {name: 'Copy as Markdown'});
-  if (!(await item.isVisible())) {
-    await copied.page
-      .getByRole('button', {name: 'Copy this page as Markdown'})
-      .filter({visible: true})
-      .click();
-  }
-  await item.click();
+const copies = [];
+const clipboard = () =>
+  copied.page.evaluate(() => navigator.clipboard.readText());
+const copyWith = async button => {
+  await button.click();
+  await copied.page
+    .getByRole('button', {exact: true, name: 'Copied'})
+    .waitFor({timeout: 5000});
 };
-await copyPage();
-await copied.page
-  .getByText('Copied!')
-  .waitFor({timeout: 5000})
-  .catch(() => {});
-const clipboard = await copied.page.evaluate(() =>
-  navigator.clipboard.readText(),
-);
-report(
-  '"Copy page" copies the Markdown',
-  clipboard.startsWith('# Introduction') ? [] : [clipboard.slice(0, 80)],
-);
-await copied.page.getByText('Copied!').waitFor({state: 'hidden'});
-await copied.page.route('**/llms/**', route => route.fulfill({status: 503}));
-report(
-  '"Copy page" says when it could not',
-  await copyPage()
-    .then(() =>
-      copied.page.getByText('Could not copy').waitFor({timeout: 5000}),
-    )
-    .then(() => [])
-    .catch(() => ['no message']),
-);
+try {
+  const {page} = copied;
+  await copyWith(page.getByRole('button', {name: 'Copy prompt'}));
+  const [address] = /https:\S+/.exec(await clipboard());
+  const named = await fetch(origin + new URL(address).pathname);
+  if (!(await named.text()).startsWith('# Introduction')) {
+    copies.push(`the prompt names ${address}`);
+  }
+
+  // The button of a part gives the whole file.
+  await page.goto(`${origin}/docs/getting-started/react`);
+  const example = page.locator('.live-example').nth(1);
+  const first = example.getByText("from '@lexical/history'");
+  if (await first.isVisible()) {
+    copies.push('a part shows its whole file');
+  }
+  await copyWith(example.getByRole('button', {exact: true, name: 'Copy'}));
+  if (!(await clipboard()).startsWith('import {HistoryExtension}')) {
+    copies.push(`a part copies ${(await clipboard()).slice(0, 40)}`);
+  }
+  await example.getByRole('button', {name: 'Show the whole file'}).click();
+  await first.waitFor({timeout: 3000});
+
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new Error());
+  });
+  await page.getByRole('button', {name: 'Copy prompt'}).click();
+  await page.getByText('Could not copy').waitFor({timeout: 3000});
+} catch (error) {
+  copies.push(error.message.split('\n')[0]);
+}
+report('the buttons copy what they say', copies);
 await copied.page.close();
+
+const live = await open('/docs/getting-started/react');
+const examples = [];
+try {
+  const {page} = live;
+  const editors = page.locator('.live-editor');
+  await editors.nth(0).getByRole('textbox').click();
+  await page.keyboard.type('first');
+  const bold = editors.nth(1);
+  await bold.getByRole('textbox').click();
+  await page.keyboard.type('bold');
+  await page.keyboard.press('ControlOrMeta+a');
+  await bold.getByRole('button', {name: 'Bold'}).click();
+  await bold.locator('strong', {hasText: 'bold'}).waitFor({timeout: 3000});
+  // It loads when it comes into view.
+  await editors.nth(2).scrollIntoViewIfNeeded();
+  await editors.nth(2).getByRole('textbox').click();
+  await page.keyboard.type('kept');
+  await bold.getByRole('textbox').click();
+  await page.reload();
+  await editors.nth(2).scrollIntoViewIfNeeded();
+  await editors.nth(2).getByText('kept').waitFor({timeout: 5000});
+} catch (error) {
+  examples.push(error.message.split('\n')[0]);
+}
+report('the examples of a guide run', [...examples, ...live.problems]);
+await live.page.close();
 
 const home = await open('/');
 const editors = [];
@@ -536,7 +571,7 @@ for (const url of [
   '/docs/intro',
   '/docs/concepts/nodes',
   '/docs/concepts/updates',
-  '/docs/getting-started/react',
+  '/docs/getting-started/quick-start',
   '/docs/api',
   '/docs/api/modules/lexical',
   '/docs/api/modules/lexical/LexicalNode',
@@ -573,8 +608,8 @@ const drawer = phone.page.locator('.navbar-sidebar');
 const menu = [];
 try {
   await drawer.getByRole('link', {name: 'Node Cloning'}).click({trial: true});
-  await drawer.getByRole('button', {name: 'Extensions'}).click();
-  await drawer.getByRole('link', {name: 'Signals'}).click({trial: true});
+  await drawer.getByRole('button', {name: 'Packages'}).click();
+  await drawer.getByRole('link', {name: '@lexical/yjs'}).click({trial: true});
   await drawer.getByRole('button', {name: 'Back to main menu'}).click();
   await drawer.getByRole('link', {name: 'Community'}).click();
   await phone.page.waitForURL(`${origin}/community`, {timeout: 5000});
@@ -612,18 +647,17 @@ await check(
   `document.querySelector('.doc-sidebar .menu__link--active[aria-current=page]')?.textContent.trim() === 'Nodes'`,
 );
 await check(
-  'one category is open at a time',
-  () =>
-    docs.page
-      .locator('.doc-sidebar')
-      .getByRole('button', {name: 'Extensions'})
-      .click(),
-  `document.querySelectorAll('.doc-sidebar .menu > ul > li > :first-child [aria-expanded=true]').length === 1`,
-);
-await check(
-  'the sidebar hides',
-  () => docs.page.getByRole('button', {name: 'Collapse sidebar'}).click(),
-  `document.querySelector('.doc-sidebar').offsetWidth < 60`,
+  'a category opens and closes',
+  async () => {
+    const sidebar = docs.page.locator('.doc-sidebar');
+    await sidebar.getByRole('button', {name: 'Packages'}).click();
+    await sidebar.getByRole('link', {name: '@lexical/yjs'}).waitFor();
+    await sidebar.getByRole('button', {name: 'Concepts'}).click();
+    await sidebar.getByRole('link', {name: 'Listeners'}).waitFor({
+      state: 'hidden',
+    });
+  },
+  'true',
 );
 await check(
   'dark mode is kept',
@@ -634,7 +668,7 @@ await check(
       .click();
     await docs.page.reload();
   },
-  `document.documentElement.dataset.theme === 'dark' && document.querySelector('.doc-sidebar').offsetWidth < 60`,
+  `document.documentElement.dataset.theme === 'dark'`,
 );
 await check(
   'copied code is the code',
@@ -643,9 +677,9 @@ await check(
       .context()
       .grantPermissions(['clipboard-read', 'clipboard-write']);
     await docs.page.goto(`${origin}/docs/extensions/migration`);
-    const block = docs.page.locator('.theme-code-block').first();
+    const block = docs.page.locator('.code-block').first();
     await block.hover();
-    await block.getByRole('button', {name: 'Copy code'}).click();
+    await block.getByRole('button', {name: 'Copy'}).click();
     if (
       /\n\s*\n\s*\n/.test(
         await docs.page.evaluate(() => navigator.clipboard.readText()),

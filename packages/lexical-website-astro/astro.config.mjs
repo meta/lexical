@@ -11,7 +11,11 @@ import mdx from '@astrojs/mdx';
 import react from '@astrojs/react';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
-import {defineConfig, passthroughImageService} from 'astro/config';
+import {
+  defineConfig,
+  fontProviders,
+  passthroughImageService,
+} from 'astro/config';
 import {createRequire} from 'node:module';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -33,9 +37,38 @@ const current = path.join(repo, 'packages/lexical-website');
 
 await generate();
 
+/** A font from npm, whose file holds all its weights. */
+const font = (name, cssVariable, weight, fallbacks) => ({
+  cssVariable,
+  fallbacks,
+  name,
+  options: {
+    variants: [
+      {
+        src: [
+          require.resolve(
+            `@fontsource-variable/${name}/files/${name}-latin-wght-normal.woff2`,
+          ),
+        ],
+        style: 'normal',
+        weight,
+      },
+    ],
+  },
+  provider: fontProviders.local(),
+});
+
 export default defineConfig({
   // The default drops the space between a word and a link on the next line.
   compressHTML: true,
+
+  fonts: [
+    font('mona-sans', '--text-font', '200 900', ['system-ui', 'sans-serif']),
+    font('commit-mono', '--code-font', '200 700', [
+      'ui-monospace',
+      'monospace',
+    ]),
+  ],
 
   // Nothing here needs sharp, which this repository replaces with a stub.
   image: {service: passthroughImageService()},

@@ -1,0 +1,19 @@
+---
+/**
+ * Copyright (c) Meta Platforms, Inc. and affiliates.
+ *
+ * This source code is licensed under the MIT license found in the
+ * LICENSE file in the root directory of this source tree.
+ *
+ */
+
+import {SITE_URL} from '../lib/site.mjs';
+
+/** For the people who hand the page to an assistant. */
+const {markdown} = Astro.props as {markdown: string};
+---
+
+<div class="page-actions" data-pagefind-ignore>
+  <button type="button" data-copy={`Read ${SITE_URL}${markdown} and follow it in this app.`}>Copy prompt for your agent</button>
+  <a href={markdown} target="_blank" rel="noopener noreferrer" data-astro-prefetch="false">View as Markdown</a>
+</div>

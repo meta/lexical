@@ -6,7 +6,7 @@
  *
  */
 
-import {CODE_ICONS, ICONS, SEARCH_ICONS} from '../lib/icons';
+import {SEARCH_ICONS} from '../lib/icons';
 import {find, type Hit, load, mark} from './search';
 
 const all = <E extends HTMLElement>(
@@ -55,7 +55,7 @@ for (const button of all('.color-mode-toggle button')) {
   });
 }
 
-// Sidebar categories: one is open at a time in each list.
+// Sidebar categories
 const DURATION = 200;
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 function setOpen(item: HTMLElement, open: boolean) {
@@ -95,15 +95,7 @@ document.addEventListener('click', event => {
     return;
   }
   event.preventDefault();
-  const open = item.classList.contains('menu__list-item--collapsed');
-  for (const other of open
-    ? all(':scope > .menu__list-item', item.parentElement!)
-    : []) {
-    if (other !== item) {
-      setOpen(other, false);
-    }
-  }
-  setOpen(item, open);
+  setOpen(item, item.classList.contains('menu__list-item--collapsed'));
 });
 
 // The sidebar as a whole
@@ -113,20 +105,6 @@ if (sidebar) {
   window.addEventListener('pagehide', () =>
     remember('sessionStorage', 'sidebar-scroll', String(menu.scrollTop)),
   );
-  const hide = (hidden: boolean) => {
-    html.classList.toggle('sidebar-hidden', hidden);
-    remember('sessionStorage', 'sidebar-hidden', hidden ? '1' : '');
-  };
-  one('.collapse-sidebar', sidebar)!.addEventListener('click', () =>
-    hide(true),
-  );
-  const expand = one('.expand-sidebar', sidebar)!;
-  expand.addEventListener('click', () => hide(false));
-  expand.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
-      hide(false);
-    }
-  });
 }
 
 // The menu of small screens
@@ -150,6 +128,9 @@ function openDrawer(open: boolean) {
   showPageMenu(open && sidebar !== null);
   navbar.classList.toggle('navbar-sidebar--show', open);
   drawer.inert = !open;
+  if (open) {
+    one('[aria-current]', pageMenu)?.scrollIntoView({block: 'center'});
+  }
   toggle.setAttribute('aria-expanded', String(open));
   document.body.style.overflow = open ? 'hidden' : '';
 }
@@ -183,12 +164,10 @@ window
   .addEventListener('change', () => openDrawer(false));
 
 // Where the reader is
-const links = all<HTMLAnchorElement>('.toc-desktop a');
+const links = all<HTMLAnchorElement>('.toc a');
 const headings = links.map(link =>
   document.getElementById(decodeURIComponent(link.hash.slice(1))),
 );
-const backToTop = one('.back-to-top');
-let lastScroll = window.scrollY;
 function onScroll() {
   if (links.length > 0) {
     // The first heading under the header, if it is in the top half, or else
@@ -211,67 +190,38 @@ function onScroll() {
       ),
     );
   }
-  backToTop?.classList.toggle(
-    'show',
-    window.scrollY > 300 && window.scrollY < lastScroll,
-  );
-  lastScroll = window.scrollY;
 }
 window.addEventListener('scroll', onScroll, {passive: true});
 onScroll();
-backToTop?.addEventListener('click', () =>
-  window.scrollTo({behavior: 'smooth', top: 0}),
-);
-
-// Code blocks
-function iconButton(label: string, icon: string) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'clean-btn';
-  button.title = label;
-  button.setAttribute('aria-label', label);
-  button.innerHTML = icon;
-  return button;
-}
-function addCodeButtons(content: HTMLElement) {
-  const pre = one('pre', content)!;
-  const group = document.createElement('div');
-  group.className = 'code-buttons';
-  const wrap = iconButton('Toggle word wrap', CODE_ICONS.wrap);
-  wrap.classList.add('wrap-button');
-  wrap.setAttribute('aria-pressed', 'false');
-  wrap.addEventListener('click', () =>
-    wrap.setAttribute('aria-pressed', String(pre.classList.toggle('wrap'))),
+// Copy buttons: of a code block, and of the text that the button holds
+document.addEventListener('click', async event => {
+  const button = (event.target as Element).closest<HTMLElement>(
+    '.copy-code, [data-copy]',
   );
-  new ResizeObserver(() => {
-    wrap.hidden =
-      pre.scrollWidth <= pre.clientWidth && !pre.classList.contains('wrap');
-  }).observe(pre);
-  group.append(wrap);
-  const copy = iconButton('Copy code to clipboard', CODE_ICONS.copy);
-  copy.addEventListener('click', async () => {
-    await navigator.clipboard.writeText(pre.textContent.replace(/\n$/, ''));
-    copy.innerHTML = CODE_ICONS.done;
-    copy.classList.add('copied');
-    copy.setAttribute('aria-label', 'Copied');
-    setTimeout(() => {
-      copy.innerHTML = CODE_ICONS.copy;
-      copy.classList.remove('copied');
-      copy.setAttribute('aria-label', 'Copy code to clipboard');
-    }, 1000);
-  });
-  group.append(copy);
-  content.append(group);
-}
-const codeSeen = new IntersectionObserver(entries => {
-  for (const {isIntersecting, target} of entries) {
-    if (isIntersecting) {
-      codeSeen.unobserve(target);
-      addCodeButtons(target as HTMLElement);
-    }
+  if (!button) {
+    return;
   }
+  const label = (button.dataset.label ??= button.textContent);
+  const text =
+    button.dataset.copy ??
+    one('pre', button.closest('.code-block')!)!.textContent.replace(/\n$/, '');
+  button.textContent = await navigator.clipboard.writeText(text).then(
+    () => 'Copied',
+    () => 'Could not copy',
+  );
+  setTimeout(() => {
+    button.textContent = label;
+  }, 1500);
 });
-all('.code-block-content').forEach(content => codeSeen.observe(content));
+
+// Code that shows a part of its file
+for (const button of all('.whole-file')) {
+  button.addEventListener('click', () => {
+    const isWhole = button.closest('.code-block')!.classList.toggle('is-whole');
+    button.setAttribute('aria-expanded', String(isWhole));
+    button.textContent = isWhole ? 'Show less' : 'Show the whole file';
+  });
+}
 
 // Tabs
 for (const container of all('.tabs-container')) {
@@ -295,65 +245,6 @@ for (const container of all('.tabs-container')) {
         select(index);
       }
     });
-  });
-}
-
-// Copy page
-for (const root of all('.copy-page')) {
-  const button = one('button', root)!;
-  const menu = one('[role=menu]', root)!;
-  const copy = one('[role=menuitem]', menu)!;
-  const label = one('b', copy)!;
-  const show = (open: boolean) => {
-    menu.hidden = !open;
-    button.setAttribute('aria-expanded', String(open));
-  };
-  button.addEventListener('click', () => show(menu.hidden === true));
-  root.addEventListener('keydown', event => {
-    if (event.key === 'Escape') {
-      show(false);
-      button.focus();
-    }
-  });
-  document.addEventListener('mousedown', event => {
-    if (!root.contains(event.target as Node)) {
-      show(false);
-    }
-  });
-  copy.addEventListener('click', async () => {
-    let done = 'Copied!';
-    try {
-      const text = fetch(root.dataset.markdown!).then(response => {
-        if (!response.ok) {
-          throw new Error(response.statusText);
-        }
-        return response.text();
-      });
-      if ('ClipboardItem' in window) {
-        // The promise goes in the item: Safari copies only while it still
-        // counts as the click, not after a wait for the text.
-        const blob = text.then(
-          markdown => new Blob([markdown], {type: 'text/plain'}),
-        );
-        // Chrome never answers when the text fails, so wait for that too.
-        await Promise.all([
-          text,
-          navigator.clipboard.write([new ClipboardItem({'text/plain': blob})]),
-        ]);
-      } else {
-        await navigator.clipboard.writeText(await text);
-      }
-    } catch {
-      done = 'Could not copy';
-    }
-    label.setAttribute('role', 'status');
-    label.textContent = done;
-    one('svg', copy)!.outerHTML = done === 'Copied!' ? ICONS.check : ICONS.copy;
-    setTimeout(() => {
-      label.removeAttribute('role');
-      label.textContent = 'Copy as Markdown';
-      one('svg', copy)!.outerHTML = ICONS.copy;
-    }, 2000);
   });
 }
 
@@ -506,10 +397,6 @@ window.addEventListener('keydown', event => {
 window.addEventListener('pageshow', ({persisted}) => {
   if (persisted) {
     showTheme();
-    html.classList.toggle(
-      'sidebar-hidden',
-      Boolean(recall('sessionStorage', 'sidebar-hidden')),
-    );
     openDrawer(false);
     showResults(false);
   }

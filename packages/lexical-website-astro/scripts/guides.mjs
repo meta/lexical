@@ -154,6 +154,39 @@ function exampleCode(text) {
   );
 }
 
+export const EXAMPLES = path.join(
+  REPO,
+  'packages/lexical-website-astro/src/examples',
+);
+
+/**
+ * `<LiveExample file="react/Editor.tsx" part="save" />` -> the whole file in a
+ * fence, which says what runs above it and which lines to show. A part is
+ * between `// [docs:save]` and `// [/docs:save]` in the file.
+ */
+const liveExamples = text =>
+  mapProse(text, prose =>
+    prose.replace(
+      /^<LiveExample file="([^"]+)"(?: part="([^"]+)")? \/>$/gm,
+      (_, name, part) => {
+        const file = path.join(EXAMPLES, name);
+        const source = fs
+          .readFileSync(file, 'utf8')
+          .replace(/^\/\*\*[\s\S]*?\*\/\s*/, '');
+        const code = source.replace(/^\/\/ \[\/?docs:.*\n/gm, '').trim();
+        const {base, ext} = path.parse(name);
+        let meta = `${ext.slice(1)} title="${base}" live="${name.slice(0, -ext.length)}"`;
+        if (part) {
+          const region = extractRegion(source, part, file);
+          const first = code.slice(0, code.indexOf(region)).split('\n').length;
+          const last = first + region.split('\n').length - 1;
+          meta += ` part="${first}-${last}"`;
+        }
+        return `\n\`\`\`${meta}\n${code}\n\`\`\`\n`;
+      },
+    ),
+  );
+
 /** Drops `<!-- -->`, which MDX does not take, but not from inline code. */
 const withoutComments = text =>
   text
@@ -271,9 +304,11 @@ function convert(source, link, api) {
       .replaceAll(
         'https://stackblitz.com/github/meta/lexical/tree/main/',
         STACKBLITZ_PREFIX,
-      ),
+      )
+      // The image on a README, where it is a button.
+      .replace(/^\[!\[See API Documentation\]\([^)]*\)\]/m, '[API reference]'),
   );
-  let text = callouts(exampleCode(withLists(body, api)));
+  let text = callouts(liveExamples(exampleCode(withLists(body, api))));
   text = mapProse(text, prose =>
     tabs(withoutComments(prose))
       .replace(/^import .* from '(?:!!|@theme\/|@site\/).*;$/gm, '')
