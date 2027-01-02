@@ -28,7 +28,19 @@ import {ListExtension} from './LexicalListExtension';
 import {$createListItemNode} from './LexicalListItemNode';
 import {$createListNode, type ListNode} from './LexicalListNode';
 
-const WORD_LIST_CLASS_RE = /^MsoListParagraph(CxSp(First|Middle|Last))?$/;
+// The paragraph classes Word emits for list items. The import rule's `match`
+// selector and `isWordListParagraph` must test the SAME thing — a class token,
+// via `classList.contains` — so that every element the selector matches is
+// recognized by the collection walk. `match` spells the classes out as literal
+// `classAny` arguments (a spread of this array at module scope would pin the
+// whole module against tree-shaking, see AGENTS.md), so keep the two lists in
+// step by hand.
+const WORD_LIST_CLASSES = [
+  'MsoListParagraph',
+  'MsoListParagraphCxSpFirst',
+  'MsoListParagraphCxSpMiddle',
+  'MsoListParagraphCxSpLast',
+] as const;
 const WORD_NUMBERED_RE = /^[A-Za-z0-9]+[.)]/;
 const WORD_GENERATOR_RE = /Microsoft Word/i;
 
@@ -83,7 +95,10 @@ function stripWordMarker(el: HTMLElement): void {
 }
 
 function isWordListParagraph(node: Node): node is HTMLElement {
-  return isHTMLElement(node) && WORD_LIST_CLASS_RE.test(node.className);
+  return (
+    isHTMLElement(node) &&
+    WORD_LIST_CLASSES.some(className => node.classList.contains(className))
+  );
 }
 
 interface WordListItem {
@@ -139,7 +154,7 @@ const WordListConsumed = createImportState<WeakSet<Element> | null>(
 );
 
 const WordListParagraphRule = defineImportRule({
-  $import: (ctx, el) => {
+  $import: (ctx, el, $next) => {
     let consumed = ctx.session.get(WordListConsumed);
     if (consumed === null) {
       consumed = new WeakSet();
@@ -157,14 +172,25 @@ const WordListParagraphRule = defineImportRule({
         level: readWordListLevel(cur),
         marker: readWordMarker(cur),
       });
-      // MsoListParagraph (no CxSp suffix) is a single-item run.
+      // MsoListParagraph (no CxSp suffix) is a single-item run. Test the class
+      // token, not the whole className, so an element with an extra class still
+      // ends the run correctly.
       if (
         cur.classList.contains('MsoListParagraphCxSpLast') ||
-        cur.className === 'MsoListParagraph'
+        cur.classList.contains('MsoListParagraph')
       ) {
         break;
       }
       cur = cur.nextElementSibling;
+    }
+    if (items.length === 0) {
+      // Defensive: `match` and `isWordListParagraph` now test the same class
+      // tokens, so a matched element is always collected and `items` is
+      // non-empty here. Should that invariant ever break, defer to the normal
+      // import pipeline rather than hand an empty list to `$buildWordListTree`,
+      // which reads `items[0].marker` and would throw, aborting the whole
+      // HTML import.
+      return $next();
     }
     return [$buildWordListTree(ctx, items)];
   },
