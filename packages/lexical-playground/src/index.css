@@ -1390,6 +1390,7 @@ i.paragraph,
 
 .editor-shell .editor-image .image-resizer {
   display: block;
+  touch-action: none;
   width: 7px;
   height: 7px;
   position: absolute;

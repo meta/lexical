@@ -436,9 +436,9 @@ test.describe('Selection', () => {
       await pasteFromClipboard(page, {
         'text/html': `
           <span class="editor-image" data-lexical-decorator="true" contenteditable="false">
-            <div draggable="false">
+            <span draggable="false">
               <img src="${SAMPLE_IMAGE_URL}" alt="Yellow flower in tilt shift lens" draggable="false" style="height: inherit; max-width: 500px; width: inherit;">
-            </div>
+            </span>
           </span>
         `,
       });
@@ -497,7 +497,7 @@ test.describe('Selection', () => {
           class="editor-image"
           contenteditable="false"
           data-lexical-decorator="true">
-          <div draggable="false">${pasteImageHtml}</div>
+          <span draggable="false">${pasteImageHtml}</span>
         </span>
       `;
 

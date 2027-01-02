@@ -43,7 +43,7 @@ export default function ImageResizer({
   showCaption: boolean;
   captionsEnabled: boolean;
 }): JSX.Element {
-  const controlWrapperRef = useRef<HTMLDivElement>(null);
+  const controlWrapperRef = useRef<HTMLSpanElement>(null);
   const resizeCleanupRef = useRef<(() => void) | null>(null);
   useEffect(() => () => resizeCleanupRef.current?.(), []);
   const userSelect = useRef({
@@ -131,7 +131,7 @@ export default function ImageResizer({
   };
 
   const handlePointerDown = (
-    event: React.PointerEvent<HTMLDivElement>,
+    event: React.PointerEvent<HTMLSpanElement>,
     direction: number,
   ) => {
     if (!editor.isEditable()) {
@@ -251,7 +251,7 @@ export default function ImageResizer({
     }
   };
   return (
-    <div ref={controlWrapperRef}>
+    <span ref={controlWrapperRef}>
       {!showCaption && captionsEnabled && (
         <button
           className="image-caption-button"
@@ -262,54 +262,54 @@ export default function ImageResizer({
           Add Caption
         </button>
       )}
-      <div
+      <span
         className="image-resizer image-resizer-n"
         onPointerDown={event => {
           handlePointerDown(event, Direction.north);
         }}
       />
-      <div
+      <span
         className="image-resizer image-resizer-ne"
         onPointerDown={event => {
           handlePointerDown(event, Direction.north | Direction.east);
         }}
       />
-      <div
+      <span
         className="image-resizer image-resizer-e"
         onPointerDown={event => {
           handlePointerDown(event, Direction.east);
         }}
       />
-      <div
+      <span
         className="image-resizer image-resizer-se"
         onPointerDown={event => {
           handlePointerDown(event, Direction.south | Direction.east);
         }}
       />
-      <div
+      <span
         className="image-resizer image-resizer-s"
         onPointerDown={event => {
           handlePointerDown(event, Direction.south);
         }}
       />
-      <div
+      <span
         className="image-resizer image-resizer-sw"
         onPointerDown={event => {
           handlePointerDown(event, Direction.south | Direction.west);
         }}
       />
-      <div
+      <span
         className="image-resizer image-resizer-w"
         onPointerDown={event => {
           handlePointerDown(event, Direction.west);
         }}
       />
-      <div
+      <span
         className="image-resizer image-resizer-nw"
         onPointerDown={event => {
           handlePointerDown(event, Direction.north | Direction.west);
         }}
       />
-    </div>
+    </span>
   );
 }

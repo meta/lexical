@@ -519,13 +519,13 @@ test.describe('Markdown', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit" />
-              </div>
+              </span>
             </span>
             <br data-lexical-managed-linebreak="true" />
           </p>
@@ -559,13 +559,13 @@ test.describe('Markdown', () => {
               class="editor-image"
               contenteditable="false"
               data-lexical-decorator="true">
-              <div draggable="false">
+              <span draggable="false">
                 <img
                   alt="Yellow flower in tilt shift lens"
                   draggable="false"
                   src="${SAMPLE_IMAGE_URL}"
                   style="height: inherit; max-width: 500px; width: inherit" />
-              </div>
+              </span>
             </span>
             <span data-lexical-text="true">just text in between</span>
             <span
