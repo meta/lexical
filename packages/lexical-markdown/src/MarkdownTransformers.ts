@@ -256,7 +256,7 @@ export type TextMatchTransformer = Readonly<{
   type: 'text-match';
 }>;
 
-const ORDERED_LIST_REGEX = /^(\s*)(\d{1,})\.\s/;
+const ORDERED_LIST_REGEX = /^(\s*)(\d{1,})([.)])\s/;
 const UNORDERED_LIST_REGEX = /^(\s*)[-*+]\s/;
 const CHECK_LIST_REGEX = /^(\s*)(?:[-*+]\s)?\s?(\[(\s|x)?\])\s/i;
 const HEADING_REGEX = /^(#{1,6})\s/;
@@ -336,7 +336,7 @@ const ENDS_WITH = (regex: RegExp) =>
   new RegExp(`(?:${regex.source})$`, regex.flags);
 
 export const listMarkerState = createState('mdListMarker', {
-  parse: v => (typeof v === 'string' && /^[-*+]$/.test(v) ? v : '-'),
+  parse: v => (typeof v === 'string' && /^[-*+)]$/.test(v) ? v : '-'),
   resetOnCopyNode: true,
 });
 
@@ -758,11 +758,16 @@ const listReplace = (listType: ListType): ElementTransformer['replace'] => {
       listType === 'check' ? /^x$/i.test(match[3] || '') : undefined,
     );
     const firstMatchChar = match[0].trim()[0];
+    // An ordered list keeps only the `)` delimiter, as `.` is the default.
     const listMarker =
-      (listType === 'bullet' || listType === 'check') &&
-      firstMatchChar === listMarkerState.parse(firstMatchChar)
-        ? firstMatchChar
-        : undefined;
+      listType === 'number'
+        ? match[3] === ')'
+          ? ')'
+          : undefined
+        : (listType === 'bullet' || listType === 'check') &&
+            firstMatchChar === listMarkerState.parse(firstMatchChar)
+          ? firstMatchChar
+          : undefined;
     // A block of another kind closes every level above this line. Blank lines
     // do not: they only make the list loose, and a blank line must not decide
     // how the line after it is read, or the same sublist would be read one way
@@ -1023,12 +1028,15 @@ const $listExport = (
       const $getPrefix = () => {
         const listType = listNode.getListType();
         const listMarker = $getState(listNode, listMarkerState);
+        // `)` is an ordered delimiter only. The state outlives `setListType`, so
+        // a list that became a bullet or check list falls back to `-`.
+        const bulletMarker = listMarker === ')' ? '-' : listMarker;
         const prefix =
           listType === 'number'
-            ? `${listNode.getStart() + index}. `
+            ? `${listNode.getStart() + index}${listMarker === ')' ? ')' : '.'} `
             : listType === 'check'
-              ? `${listMarker} [${listItemNode.getChecked() ? 'x' : ' '}] `
-              : listMarker + ' ';
+              ? `${bulletMarker} [${listItemNode.getChecked() ? 'x' : ' '}] `
+              : bulletMarker + ' ';
         lastColumn = indent.length + contentPrefixLength(prefix, listType);
         return indent + prefix;
       };
@@ -1036,7 +1044,7 @@ const $listExport = (
         const text = exportChildren(node);
         return listNode.getListType() === 'number'
           ? text
-          : text.replace(/^(\s{0,3}\d+)(\.\s)/, '$1\\$2');
+          : text.replace(/^(\s{0,3}\d+)([.)]\s)/, '$1\\$2');
       };
       if (
         $isListNode(listItemNode.getFirstChild()) &&
