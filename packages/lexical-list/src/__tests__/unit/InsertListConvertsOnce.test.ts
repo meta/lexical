@@ -9,12 +9,20 @@ import {buildEditorFromExtensions} from '@lexical/extension';
 import {
   $createListItemNode,
   $createListNode,
+  $getTaskListItemChecked,
   $insertList,
+  $isListItemNode,
   $isListNode,
+  $setTaskListItemChecked,
   ListExtension,
   ListNode,
 } from '@lexical/list';
-import {$createTextNode, $getRoot, $selectAll} from 'lexical';
+import {
+  $createParagraphNode,
+  $createTextNode,
+  $getRoot,
+  $selectAll,
+} from 'lexical';
 import {assert, describe, expect, onTestFinished, test, vi} from 'vitest';
 
 describe('$insertList over a whole list', () => {
@@ -51,6 +59,49 @@ describe('$insertList over a whole list', () => {
       assert($isListNode(list));
       expect(list.getListType()).toBe('number');
       expect(list.getChildrenSize()).toBe(10);
+    });
+  });
+
+  test('items of a list merged in by the command are made plain too', () => {
+    const editor = buildEditorFromExtensions({
+      dependencies: [ListExtension],
+      name: 'test',
+    });
+    onTestFinished(() => editor.dispose());
+    const $item = (text: string) =>
+      $createListItemNode().append($createTextNode(text));
+    editor.update(
+      () => {
+        const done = $item('c');
+        $getRoot()
+          .clear()
+          .append(
+            $createListNode('bullet').append($item('a'), $item('b')),
+            $createParagraphNode().append($createTextNode('p')),
+            $createListNode('bullet').append(done, $item('d')),
+          );
+        // `- [x] c` in a bullet list
+        $setTaskListItemChecked(done, true);
+      },
+      {discrete: true},
+    );
+
+    editor.update(
+      () => {
+        $selectAll();
+        $insertList('bullet');
+      },
+      {discrete: true},
+    );
+
+    editor.read(() => {
+      const list = $getRoot().getFirstChild();
+      assert($isListNode(list));
+      expect(
+        list
+          .getChildren()
+          .map(item => $isListItemNode(item) && $getTaskListItemChecked(item)),
+      ).toEqual(new Array(5).fill(undefined));
     });
   });
 });

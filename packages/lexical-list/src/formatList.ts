@@ -118,11 +118,11 @@ function $newListFrom(list: ElementNode, listType: ListType): ListNode {
  * a task (the ListItemNode transform keeps the ticks of former task items);
  * any other list makes its task items plain items.
  */
-function $resetTaskItems(list: ListNode): void {
+function $resetTaskItems(list: ListNode, start = 0): void {
   if (list.getListType() === 'check') {
     return;
   }
-  for (const child of list.getChildren()) {
+  for (const child of list.getChildren().slice(start)) {
     if (
       $isListItemNode(child) &&
       $getTaskListItemChecked(child) !== undefined
@@ -130,6 +130,29 @@ function $resetTaskItems(list: ListNode): void {
       $setTaskListItemChecked(child, undefined);
     }
   }
+}
+
+/**
+ * Whether this command has already converted the list with `key`, where
+ * `converted` holds the number of items each converted list had when last
+ * seen. A list merged into one of them later in the command (see
+ * {@link $createListOrMerge}) appends its items, which are made the same kind
+ * here.
+ */
+function $isConvertedList(
+  list: ListNode,
+  converted: Map<NodeKey, number>,
+): boolean {
+  const key = list.getKey();
+  const size = converted.get(key);
+  if (size === undefined) {
+    return false;
+  }
+  if (list.getChildrenSize() > size) {
+    $resetTaskItems(list, size);
+    converted.set(key, list.getChildrenSize());
+  }
+  return true;
 }
 
 /**
@@ -202,6 +225,8 @@ export function $insertList(listType: ListType): void {
     }
 
     const handled = new Set();
+    // The lists this command created, with their number of items.
+    const converted = new Map<NodeKey, number>();
     const kept = $keptTops(nodes);
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
@@ -214,6 +239,7 @@ export function $insertList(listType: ListType): void {
         const listKey = list.getKey();
         if (
           $isListNode(list) &&
+          !$isConvertedList(list, converted) &&
           !handled.has(listKey) &&
           $getSlotHost(list) === null
         ) {
@@ -223,7 +249,7 @@ export function $insertList(listType: ListType): void {
           list.replace(newListNode);
           handled.add(listKey);
           // The selected nodes that follow are now in the new list.
-          handled.add(newListNode.getKey());
+          converted.set(newListNode.getKey(), newListNode.getChildrenSize());
         }
         continue;
       }
@@ -262,14 +288,18 @@ export function $insertList(listType: ListType): void {
           // A list occupying a named slot is left as-is — its slot
           // assignment is managed by the node or extension that owns the
           // slot.
-          if (!handled.has(parentKey) && $getSlotHost(parent) === null) {
+          if (
+            !$isConvertedList(parent, converted) &&
+            !handled.has(parentKey) &&
+            $getSlotHost(parent) === null
+          ) {
             const newListNode = $newListFrom(parent, listType);
             append(newListNode, parent.getChildren());
             $resetTaskItems(newListNode);
             parent.replace(newListNode);
             handled.add(parentKey);
             // The selected nodes that follow are now in the new list.
-            handled.add(newListNode.getKey());
+            converted.set(newListNode.getKey(), newListNode.getChildrenSize());
           }
 
           break;
