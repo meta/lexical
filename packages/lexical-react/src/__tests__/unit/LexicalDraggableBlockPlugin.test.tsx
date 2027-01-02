@@ -11,11 +11,20 @@ import {ContentEditable} from '@lexical/react/LexicalContentEditable';
 import {DraggableBlockPlugin_EXPERIMENTAL} from '@lexical/react/LexicalDraggableBlockPlugin';
 import {EditorRefPlugin} from '@lexical/react/LexicalEditorRefPlugin';
 import {RichTextPlugin} from '@lexical/react/LexicalRichTextPlugin';
-import {type LexicalEditor} from 'lexical';
+import {
+  BLUR_COMMAND,
+  COMMAND_PRIORITY_CRITICAL,
+  type LexicalEditor,
+} from 'lexical';
 import * as React from 'react';
 import {act, createRef} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+
+vi.mock('lexical', async importOriginal => ({
+  ...(await importOriginal<typeof import('lexical')>()),
+  IS_FIREFOX: true,
+}));
 
 const MENU_CLASS = 'draggable-block-menu';
 
@@ -70,6 +79,37 @@ describe('DraggableBlockPlugin_EXPERIMENTAL', () => {
   function hasDragHandle(): boolean {
     return anchorElem.querySelector(`.${MENU_CLASS}`) !== null;
   }
+
+  it('lets the Firefox drag handle intercept root blur before BLUR_COMMAND', async () => {
+    const editorRef =
+      createRef<LexicalEditor>() as React.RefObject<LexicalEditor>;
+    await act(async () => {
+      reactRoot.render(<Test editorRef={editorRef} />);
+    });
+
+    const editor = editorRef.current;
+    const root = editor.getRootElement()!;
+    const menu = anchorElem.querySelector(`.${MENU_CLASS}`)!;
+    const onBlur = vi.fn(() => false);
+    const unregister = editor.registerCommand(
+      BLUR_COMMAND,
+      onBlur,
+      COMMAND_PRIORITY_CRITICAL,
+    );
+    try {
+      await act(async () => {
+        root.dispatchEvent(new FocusEvent('blur', {relatedTarget: menu}));
+      });
+      expect(onBlur).not.toHaveBeenCalled();
+
+      await act(async () => {
+        root.dispatchEvent(new FocusEvent('blur', {relatedTarget: null}));
+      });
+      expect(onBlur).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+    }
+  });
 
   it('follows setEditable', async () => {
     const editorRef =
