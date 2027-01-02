@@ -16,20 +16,16 @@ interface Props {
   module: string;
   label?: string;
 }
-const {params = [], module, label = 'Parameter'} = Astro.props;
+const {params = [], module, label = 'Parameters'} = Astro.props;
 ---
 
 {params.length > 0 && (
-  <table>
-    <thead><tr><th>{label}</th><th>Type</th><th>Description</th></tr></thead>
-    <tbody>
-      {params.map(param => (
-        <tr>
-          <td><code>{param.name}{param.optional && '?'}</code></td>
-          <td><Type code={param.type} module={module} />{param.default && <Fragment> = <code>{param.default}</code></Fragment>}</td>
-          <td set:html={inline(param.doc)} />
-        </tr>
-      ))}
-    </tbody>
-  </table>
+  <dl class="params" aria-label={label}>
+    {params.map(param => (
+      <div>
+        <dt><code>{param.name}{param.optional && '?'}</code><Type code={param.type} module={module} />{param.default && <span>Default: <code>{param.default}</code></span>}</dt>
+        {param.doc && <dd set:html={inline(param.doc)} />}
+      </div>
+    ))}
+  </dl>
 )}

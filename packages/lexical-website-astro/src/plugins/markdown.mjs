@@ -15,6 +15,7 @@ const COMPONENTS = {
     "import ErrorCodePage from '/src/components/ErrorCodePage.astro'",
   GettingStartedExample:
     "import GettingStartedExample from '@site/src/components/GettingStartedExample'",
+  LiveExample: "import LiveExample from '/src/components/LiveExample.astro'",
   Mermaid: "import Mermaid from '/src/components/Mermaid.astro'",
   Tab: "import Tab from '/src/components/Tab.astro'",
   Tabs: "import Tabs from '/src/components/Tabs.astro'",
@@ -47,29 +48,34 @@ export function autoImport({sourceFormat}) {
   };
 }
 
-const component = (name, attribute, value) => ({
-  attributes: [{name: attribute, type: 'mdxJsxAttribute', value}],
+const component = (name, attributes) => ({
+  attributes: Object.entries(attributes).map(([attribute, value]) => ({
+    name: attribute,
+    type: 'mdxJsxAttribute',
+    value,
+  })),
   children: [],
   name,
   type: 'mdxJsxFlowElement',
 });
 
-/** Colours a fence, or hands a Mermaid one to the component that draws it. */
+/**
+ * Colours a fence. A Mermaid one goes to the component that draws it, and one
+ * with `live` to the component that runs it.
+ */
 export const code = {
   code(node, ctx) {
-    if (ctx.sourceFormat !== 'mdx') {
-      return {
-        type: 'html',
-        value: codeBlock(node.value, node.lang, node.meta),
-      };
+    if (node.lang === 'mermaid' && ctx.sourceFormat === 'mdx') {
+      return component('Mermaid', {code: node.value});
     }
-    return node.lang === 'mermaid'
-      ? component('Mermaid', 'code', node.value)
-      : component(
-          'CodeBlock',
-          'html',
-          codeBlock(node.value, node.lang, node.meta),
-        );
+    const html = codeBlock(node.value, node.lang, node.meta);
+    if (ctx.sourceFormat !== 'mdx') {
+      return {type: 'html', value: html};
+    }
+    const name = /live="([^"]+)"/.exec(node.meta ?? '')?.[1];
+    return name
+      ? component('LiveExample', {html, name})
+      : component('CodeBlock', {html});
   },
   name: 'code',
 };

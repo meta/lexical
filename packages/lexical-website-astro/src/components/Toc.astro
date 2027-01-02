@@ -12,7 +12,7 @@ import type {TocItem} from '../lib/html';
 const {items} = Astro.props as {items: TocItem[]};
 ---
 
-<ul class="table-of-contents table-of-contents__left-border">
+<ul class="table-of-contents">
   {items.map(({children, html, id}) => (
     <li>
       <a href={`#${id}`} class="table-of-contents__link" set:html={html} />

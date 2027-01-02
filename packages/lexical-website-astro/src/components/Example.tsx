@@ -21,6 +21,16 @@ const EXAMPLES: Record<string, LazyExoticComponent<ComponentType>> = {
       default: module.Editor,
     })),
   ),
+  'react/Editor': lazy(() =>
+    import('../examples/react/Editor').then(module => ({
+      default: module.Editor,
+    })),
+  ),
+  'react/first/Editor': lazy(() =>
+    import('../examples/react/first/Editor').then(module => ({
+      default: module.Editor,
+    })),
+  ),
   'website-chat': lazy(() => import('@examples/website-chat/Editor')),
   'website-notion': lazy(() => import('@examples/website-notion/Editor')),
   'website-rich-input': lazy(
@@ -36,7 +46,7 @@ interface ExampleProps {
 }
 
 /**
- * An editor from `examples/`, loaded in the browser when it comes into view.
+ * An editor from `examples/` or `src/examples/`, loaded in the browser when it comes into view.
  * One that fails says so in its place, and the page goes on.
  */
 export default function Example({name, space}: ExampleProps) {

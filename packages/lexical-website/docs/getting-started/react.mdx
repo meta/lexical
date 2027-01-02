@@ -1,127 +1,81 @@
 ---
+sidebar_label: React
 sidebar_position: 2
 ---
 
-import GettingStartedExample from '@site/src/components/GettingStartedExample';
-import CodeBlock from '@theme/CodeBlock';
-import AppSource from '!!example-source?region=react-app!@site/../../examples/react-rich/src/App.tsx';
-import EditorStyles from '!!example-source?region=editor-styles!@site/../../examples/react-rich/src/styles.css';
+import LiveExample from '@site/src/components/LiveExample';
 
 # Getting Started with React
 
-Use `LexicalExtensionComposer` to create an editor from one root extension and
-manage its lifetime. Extensions provide editing behavior; React components render
-the editable area and your application's UI.
+Add a rich text editor to a React app, give it a button, and save what people
+write.
 
-## Creating Basic Rich Text Editor
-
-Install the packages used below in an existing React application:
+## Install
 
 ```sh
-npm install lexical @lexical/react @lexical/extension @lexical/rich-text @lexical/history @lexical/clipboard @lexical/html
+npm install lexical @lexical/react @lexical/rich-text @lexical/history
 ```
 
-Keep all Lexical packages on the same version. Define the root extension outside
-of the component so its identity stays stable across renders. This source is
-read directly from the runnable rich-text example, including its toolbar, theme,
-and HTML style extension:
+Keep all Lexical packages on the same version.
 
-<CodeBlock language="tsx" title="examples/react-rich/src/App.tsx">
-  {AppSource}
-</CodeBlock>
+## Add an editor {#creating-basic-rich-text-editor}
 
-<CodeBlock language="css" title="examples/react-rich/src/styles.css">
-  {EditorStyles}
-</CodeBlock>
+An editor is a list of extensions. Rich text brings typing, formatting and
+paste. History brings undo and redo.
 
-Use **Open in StackBlitz** in the rich-text example below for the complete project,
-including the imported local modules and the rest of the stylesheet.
+Define the extension outside the component. A new one on each render would
+create a new editor and lose the text.
 
-The composer renders a `ContentEditable` by default. Here `contentEditable={null}`
-lets us place it inside our own layout. The composer also sets up React decorator
-rendering and its error boundary, and disposes the editor when it unmounts.
+<LiveExample file="react/first/Editor.tsx" />
 
-`RichTextExtension` registers its nodes and editing behavior, `HistoryExtension`
-provides undo and redo, and `AutoFocusExtension` focuses the editor when it mounts.
-The examples opt out of autofocus when their URL includes `?embed`, which the
-documentation embeds add to avoid taking focus from the page. Standalone examples
-and StackBlitz previews keep autofocus enabled, even inside an iframe.
-`HMRExtension` preserves editor state and history during Vite updates; React's
-composer manages editor disposal. Passing `hot: null` is a no-op when HMR is
-unavailable. The composer accepts a single root extension, so this example
-includes HMR in its dependencies. Omit it for other bundlers; TypeScript projects
-using Vite need `vite/client` types, as described in [Quick Start](quick-start.mdx#creating-an-editor-and-using-it).
-Omit autofocus if focus should stay elsewhere on your page.
-`ClipboardDOMImportExtension` enables the extensions' HTML import rules for paste.
+## Add a button {#adding-ui-to-control-text-formatting}
 
-There is no separate `nodes` list or set of behavior plugins to keep in sync with
-these dependencies. Errors throw by default; add `onError` to the root extension
-only when you need custom handling.
+Lexical has no toolbar of its own, so the interface is yours. A component gets
+the editor with `useLexicalComposerContext` and sends it
+[commands](../concepts/commands.md). Render it inside the composer.
 
-Changing the extension reference recreates the editor. Keep it at module scope,
-and choose the feature set when creating the editor. Features that support
-runtime changes expose [signals](../extensions/signals.md).
+Select some text and press **Bold**.
 
-### Plain text
+<LiveExample file="react/Editor.tsx" part="bold-button" />
 
-For a plain-text editor, install `@lexical/plain-text` and replace
-`RichTextExtension` with `PlainTextExtension` from that package. Remove
-`ClipboardDOMImportExtension`, since plain-text paste does not import HTML. Keep
-history, autofocus, and the same React composition. The plain-text example omits
-the rich-text toolbar and `StyleImportExportExtension` as well.
+## Save and load {#saving-lexical-state}
 
-<GettingStartedExample example="react-plain-text" />
+The listener runs after each change. The editor state turns into JSON that you
+can store, and `$initialEditorState` takes it back. The extension is now created
+together with the editor, so each new editor starts from what was saved last.
 
-## Adding UI to control text formatting
+`load` and `save` are yours. Here they use the browser's storage: write
+something, then reload this page.
 
-Lexical provides commands and state for your UI. A React component inside the
-composer can access the editor with `useLexicalComposerContext`:
+<LiveExample file="react/Editor.tsx" part="save" />
+
+## More you can do
+
+### Add a placeholder and a label
+
+The composer renders the editable area for you. To place it yourself, pass
+`contentEditable={null}` and render a `ContentEditable` inside:
 
 ```jsx
-import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
-import {FORMAT_TEXT_COMMAND} from 'lexical';
+import {ContentEditable} from '@lexical/react/LexicalContentEditable';
+import {LexicalExtensionComposer} from '@lexical/react/LexicalExtensionComposer';
 
-function BoldButton() {
-  const [editor] = useLexicalComposerContext();
+export function Editor() {
   return (
-    <button
-      type="button"
-      onClick={() => editor.dispatchCommand(FORMAT_TEXT_COMMAND, 'bold')}>
-      Bold
-    </button>
+    <LexicalExtensionComposer extension={extension} contentEditable={null}>
+      <ContentEditable
+        aria-label="Message"
+        aria-placeholder="Write a message"
+        placeholder={<div className="placeholder">Write a message</div>}
+      />
+    </LexicalExtensionComposer>
   );
 }
 ```
 
-Render `<BoldButton />` inside the composer alongside your editable area.
-`RichTextExtension` handles the command. UI components do not need to register the
-editing behavior again.
+The editor comes without styles. [Theming](theming.md) shows how to add yours.
 
-For reactive UI, use an extension's output signals. For example,
-`useExtensionSignalValue(HistoryExtension, 'canUndo')` tells an Undo button when it
-can be enabled. `TreeViewExtension` provides a debug panel through
-`ExtensionComponent`:
-
-```jsx
-import {ExtensionComponent} from '@lexical/react/ExtensionComponent';
-import {TreeViewExtension} from '@lexical/react/TreeViewExtension';
-
-// Render inside the composer (TreeViewExtension is already a dependency above):
-<ExtensionComponent lexical:extension={TreeViewExtension} />;
-```
-
-The runnable example includes a toolbar, the debug panel, and an extension that
-customizes HTML style import and export. Its theme classes are defined in
-`ExampleTheme.ts` and styled in `styles.css`.
-
-<GettingStartedExample example="react-rich" />
-
-## Saving Lexical State
-
-For an explicit Save action, read and serialize the editor when the user clicks.
-Use `editor.read('latest', ...)` to read the latest committed state without forcing
-a commit. `toJSON()` produces a JSON-compatible object, and `JSON.stringify()`
-produces the string you can store:
+### Save when someone clicks
 
 ```jsx
 import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
@@ -131,29 +85,42 @@ function SaveButton({onSave}) {
   return (
     <button
       type="button"
-      onClick={() => {
-        const json = editor.read('latest', () =>
-          JSON.stringify(editor.getEditorState().toJSON()),
-        );
-        onSave(json);
-      }}>
+      onClick={() => onSave(JSON.stringify(editor.getEditorState()))}>
       Save
     </button>
   );
 }
 ```
 
-Render this inside the composer and pass your persistence callback as `onSave`.
-For autosave or other subscriptions, register an update listener in an extension
-and return its cleanup function, as shown in the
-[vanilla guide](quick-start.mdx#responding-to-changes). For React UI that needs the
-current state, add `EditorStateExtension` from `@lexical/extension` and subscribe
-with `useSignalValue(useExtensionDependency(EditorStateExtension).output)`.
+### Know when a button applies
 
-### Initial content
+Extensions share what they know as [signals](../extensions/signals.md). This
+button is off when there is nothing to undo:
 
-Use `$initialEditorState` on the root extension for either serialized JSON or a
-synchronous initialization function:
+```jsx
+import {HistoryExtension} from '@lexical/history';
+import {useLexicalComposerContext} from '@lexical/react/LexicalComposerContext';
+import {useExtensionSignalValue} from '@lexical/react/useExtensionSignalValue';
+import {UNDO_COMMAND} from 'lexical';
+
+function UndoButton() {
+  const [editor] = useLexicalComposerContext();
+  const canUndo = useExtensionSignalValue(HistoryExtension, 'canUndo');
+  return (
+    <button
+      type="button"
+      disabled={!canUndo}
+      onClick={() => editor.dispatchCommand(UNDO_COMMAND, undefined)}>
+      Undo
+    </button>
+  );
+}
+```
+
+### Start with some text {#initial-content}
+
+`$initialEditorState` also takes a function, which runs once when the editor is
+created:
 
 ```js
 import {$createParagraphNode, $createTextNode, $getRoot} from 'lexical';
@@ -165,15 +132,32 @@ function $initialEditorState() {
 }
 ```
 
-Set `$initialEditorState` to this function on `appExtension`. It runs during
-editor initialization. Lexical owns subsequent edits; do not
-feed every change back into `editor.setEditorState()` as if the editor were a
-controlled input. For deliberately loading a different document, see
-[Editor State](../concepts/editor-state.md).
+After that the text belongs to the editor. Don't feed each change back into it,
+as you would with a controlled input. To load another document into the same
+editor, see [Editor State](../concepts/editor-state.md).
+
+### Use plain text {#plain-text}
+
+Install `@lexical/plain-text` and use its `PlainTextExtension` in place of
+`RichTextExtension`, as [this example](pathname:///examples/react-plain-text/) does.
+
+### Look inside while you build
+
+Both of these go in the extension's `dependencies`:
+
+- `TreeViewExtension` from `@lexical/react/TreeViewExtension` shows the
+  [nodes](../concepts/nodes.mdx) in the editor. Render it inside the composer with
+  `<ExtensionComponent lexical:extension={TreeViewExtension} />`, from
+  `@lexical/react/ExtensionComponent`.
+- `HMRExtension` from `@lexical/extension` keeps the text when Vite reloads your
+  code. Add it with
+  `configExtension(HMRExtension, {hot: import.meta.hot ?? null})`.
 
 ## Next steps
 
-- [Theming](theming.md): map node styles to your CSS.
-- [Creating an Extension](creating-plugin.mdx): package a custom node and transform.
-- [Included Extensions](../extensions/included-extensions.md): add more features.
-- [React and Lexical Extension](../extensions/react.md): integrate custom React UI.
+- [Theming](theming.md): give the editor your styles.
+- [Creating an Extension](creating-plugin.mdx): add a node and behavior of your own.
+- [Included Extensions](../extensions/included-extensions.md): lists, links, tables
+  and more.
+- [A larger example](pathname:///examples/react-rich/) with a toolbar. Its code is
+  in [`examples/react-rich`](https://github.com/meta/lexical/tree/main/examples/react-rich).

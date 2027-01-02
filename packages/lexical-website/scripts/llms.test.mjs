@@ -81,7 +81,7 @@ test('the built site serves a short index and the full documentation', async t =
   }
   assert.ok(full.includes('### DecoratorNode'));
   assert.ok(
-    !/<(?:TabItem|CodeBlock|GettingStartedExample)|@site\/|\{#|^:::|!!example-source|\/\/ highlight-next-line/m.test(
+    !/<(?:TabItem|CodeBlock|GettingStartedExample|LiveExample)|@site\/|\{#|^:::|!!example-source|\/\/ highlight-next-line/m.test(
       full,
     ),
   );

@@ -15,8 +15,11 @@ interface Props {
   items: NavItem[];
   /** The page, and the categories it is in. */
   active: NavItem[];
+  /** Whether these are under another item. */
+  inner?: boolean;
 }
-const {items, active} = Astro.props;
+const {items, active, inner = false} = Astro.props;
+const LONG = 12;
 ---
 
 {items.map(item => {
@@ -29,19 +32,20 @@ const {items, active} = Astro.props;
       </li>
     );
   }
+  const isOpen = isActive || (!inner && item.items.length <= LONG);
   return (
-    <li class:list={['menu__list-item', {'menu__list-item--collapsed': !isActive}]}>
+    <li class:list={['menu__list-item', {'menu__list-item--collapsed': !isOpen}]}>
       <div class:list={['menu__list-item-collapsible', {'menu__list-item-collapsible--active': item.url && active.at(-1) === item}]}>
         <a
           class:list={['menu__link menu__link--sublist', {'menu__link--active': isActive, 'menu__link--sublist-caret': !item.url}]}
           href={item.url ?? pagesOf(item.items)[0].url}
           role={item.url ? undefined : 'button'}
-          aria-expanded={item.url ? undefined : isActive ? 'true' : 'false'}
+          aria-expanded={item.url ? undefined : isOpen ? 'true' : 'false'}
           aria-current={active.at(-1) === item ? 'page' : undefined}
         ><span>{item.label}</span></a>
-        {item.url && <button type="button" class="clean-btn menu__caret" aria-label={`Toggle sidebar category '${item.label}'`} aria-expanded={isActive ? 'true' : 'false'}></button>}
+        {item.url && <button type="button" class="clean-btn menu__caret" aria-label={`Toggle sidebar category '${item.label}'`} aria-expanded={isOpen ? 'true' : 'false'}></button>}
       </div>
-      <ul class="menu__list"><Astro.self items={item.items} active={active} /></ul>
+      <ul class="menu__list"><Astro.self items={item.items} active={active} inner /></ul>
     </li>
   );
 })}

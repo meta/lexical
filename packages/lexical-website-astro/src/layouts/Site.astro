@@ -12,13 +12,14 @@ import '../styles/site.css';
 import Analytics from '@vercel/analytics/astro';
 import SpeedInsights from '@vercel/speed-insights/astro';
 
+import {Font} from 'astro:assets';
+
 import {ICONS} from '../lib/icons';
 import {DISCORD_URL, REPO_URL, SITE_URL} from '../lib/site.mjs';
 
 interface Props {
   title?: string;
   description?: string;
-  /** Docs pages have a line under the header. */
   docs?: boolean;
   /** The sidebar the page is in, which the header shows as current. */
   sidebar?: 'api' | 'docs';
@@ -30,9 +31,9 @@ const path = Astro.url.pathname.replace(/(?:\.html|(?<=.)\/)$/, '');
 const canonical = SITE_URL + path;
 const image = `${SITE_URL}/img/opengraph-image.png`;
 const links = [
-  {current: false, href: 'https://playground.lexical.dev/', label: 'Playground'},
   {current: sidebar === 'docs', href: '/docs/intro', label: 'Docs'},
   {current: sidebar === 'api', href: '/docs/api', label: 'API'},
+  {current: false, href: 'https://playground.lexical.dev/', label: 'Playground'},
   {current: path === '/community', href: '/community', label: 'Community'},
   {current: path === '/gallery', href: '/gallery', label: 'Demos'},
 ];
@@ -54,6 +55,8 @@ const {VERCEL, VERCEL_ENV} = process.env;
     <link rel="canonical" href={canonical} />
     <link rel="icon" href="/img/favicon.ico" />
     <link rel="sitemap" href="/sitemap-index.xml" />
+    <Font cssVariable="--text-font" preload />
+    <Font cssVariable="--code-font" />
     <meta property="og:title" content={heading} />
     {description && <meta property="og:description" content={description} />}
     <meta property="og:url" content={canonical} />
@@ -65,9 +68,6 @@ const {VERCEL, VERCEL_ENV} = process.env;
       try {
         if (localStorage.getItem('theme') === 'dark') {
           document.documentElement.dataset.theme = 'dark';
-        }
-        if (sessionStorage.getItem('sidebar-hidden')) {
-          document.documentElement.classList.add('sidebar-hidden');
         }
       } catch {}
     </script>
@@ -110,7 +110,7 @@ const {VERCEL, VERCEL_ENV} = process.env;
             <div class="navbar-search">
               <div class="navbar__search" role="search">
                 <Fragment set:html={ICONS.search} />
-                <input type="search" placeholder="Search" aria-label="Search" class="navbar__search-input" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" />
+                <input type="search" placeholder="Search" aria-label="Search" class="navbar__search-input" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list" /><kbd aria-hidden="true">⌘K</kbd>
                 <div class="search-results" id="search-results" role="listbox" aria-label="Search results" hidden></div>
               </div>
             </div>
@@ -147,13 +147,10 @@ const {VERCEL, VERCEL_ENV} = process.env;
         </div>
       </nav>
       <div class="main-wrapper"><slot /></div>
-      <footer class="w-full bg-[#E4E4E7] text-sm text-[#4B5563] dark:bg-[#27272A] dark:text-[#A1A1AA]">
-        <div class="flex flex-col items-center gap-2 px-6 py-10">
-          <div class="pt-6 text-center text-sm">Copyright © {new Date().getFullYear()} Meta Platforms, Inc. Built with Astro.</div>
-          <div class="space-x-4">
-            <a href="https://opensource.fb.com/legal/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a><a href="https://opensource.fb.com/legal/terms/" target="_blank" rel="noopener noreferrer">Terms of Use</a>
-          </div>
-        </div>
+      <footer class="site-footer">
+        <span>Copyright © {new Date().getFullYear()} Meta Platforms, Inc.</span>
+        <a href="https://opensource.fb.com/legal/privacy/" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+        <a href="https://opensource.fb.com/legal/terms/" target="_blank" rel="noopener noreferrer">Terms of Use</a>
       </footer>
     </div>
     <script>

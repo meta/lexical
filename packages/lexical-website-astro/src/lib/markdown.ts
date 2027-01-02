@@ -39,9 +39,26 @@ const NAMES: Record<string, string> = {
   warning: 'Warning',
 };
 
+/** The code of a live example: all of it once, and after that only its part. */
+function liveExamples(body: string): string {
+  const seen = new Set<string>();
+  return body.replace(
+    /^(```\w+ title="[^"]*") live="([^"]*)"(?: part="(\d+)-(\d+)")?\n([\s\S]*?)^```$/gm,
+    (_, start, file, first, last, code) => {
+      const lines = code.split('\n');
+      const shown =
+        seen.has(file) && first
+          ? `${lines.slice(first - 1, last).join('\n')}\n`
+          : code;
+      seen.add(file);
+      return `${start}\n${shown}\`\`\``;
+    },
+  );
+}
+
 /** A guide's Markdown without the components that only its page can show. */
 function plain(body: string): string {
-  return body
+  return liveExamples(body)
     .split(/(^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*$)/m)
     .map((part, index) =>
       index % 2

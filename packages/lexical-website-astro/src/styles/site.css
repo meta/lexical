@@ -7,11 +7,29 @@
  */
 
 /*
- * The look of the Docusaurus site: Infima, which is the stylesheet of
- * Docusaurus, the site's own styles, and what Docusaurus's theme adds.
+ * Infima, the stylesheet of Docusaurus, is under the pages that the two sites
+ * share. What the docs and the header look like is in theme.css.
  */
 @import 'infima/dist/css/default/default.css';
-@import '../../../lexical-website/src/css/custom.css';
+@import 'tailwindcss/theme.css';
+@import 'tailwindcss/utilities.css';
 @import './theme.css';
 
 @source '../../../lexical-website/src';
+@source '../../../../examples/website-*/src/**/*.{js,jsx,ts,tsx}';
+@source '../../../../examples/agent-example/src/**/*.{js,jsx,ts,tsx}';
+
+@custom-variant dark (&:is(html[data-theme='dark'] *));
+
+/* For the home page */
+.text-gradient {
+  @apply bg-linear-to-r from-[#76b6ff] to-[#00c896] bg-clip-text text-transparent;
+}
+.styled-button {
+  @apply w-fit rounded-md bg-[#51a2ff] text-sm font-bold text-black transition-colors duration-300 hover:bg-[#76b6ff] hover:text-black/60 hover:no-underline;
+}
+/* Infima's link styles are not for links in an editor. */
+[contenteditable] a {
+  color: inherit;
+  text-decoration: inherit;
+}

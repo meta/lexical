@@ -42,6 +42,7 @@ const description = text.length > 160 ? `${text.slice(0, 157)}...` : text;
 ---
 
 <Doc
+  code
   title={entry.name}
   description={description || `The ${entry.name} ${entry.kind} of ${entry.module}.`}
   nav={apiNav(module, entry.group)}
@@ -49,13 +50,13 @@ const description = text.length > 160 ? `${text.slice(0, 157)}...` : text;
   markdown={`/llms${entry.url}.md`}
   section={entry.module}
 >
-  <p data-pagefind-ignore data-pagefind-filter={`export:${entry.name}`}>
+  <p class="source" data-pagefind-ignore data-pagefind-filter={`export:${entry.name}`}>
     {entry.kind[0].toUpperCase() + entry.kind.slice(1)} of <a href={module.url}>{entry.module}</a>, defined in <a href={entry.source}>{fileOf(entry.source)}</a>
   </p>
 
   {entry.code && <Fragment set:html={codeBlock(entry.code, 'ts')} />}
   <Fragment set:html={entry.doc} />
-  <Params params={entry.fields} module={entry.module} label="Name" />
+  <Params params={entry.fields} module={entry.module} label="Fields" />
   <Returns returns={entry.returns} module={entry.module} />
   {signatures.map(signature => (<>
     <Fragment set:html={codeBlock(signature.code, 'ts')} />
@@ -70,12 +71,12 @@ const description = text.length > 160 ? `${text.slice(0, 157)}...` : text;
     <h2 id={id}>{title}</h2>
     {members.map(member => (<>
       <h3 id={member.id}>{member.name}</h3>
-      <p data-pagefind-ignore>Defined in: <a href={member.source}>{fileOf(member.source)}</a></p>
+      <p class="source" data-pagefind-ignore>Defined in <a href={member.source}>{fileOf(member.source)}</a></p>
       <Fragment set:html={member.doc} />
       {member.signatures.map(signature => (<>
         <Fragment set:html={codeBlock(`${member.static ? 'static ' : ''}${signature.code}`, 'ts')} />
         <Fragment set:html={signature.doc} />
-        <Params params={signature.params} module={entry.module} label={member.kind === 'property' ? 'Name' : 'Parameter'} />
+        <Params params={signature.params} module={entry.module} />
         <Returns returns={signature.returns} module={entry.module} />
         <Tags tags={signature.tags} />
       </>))}
