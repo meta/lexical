@@ -847,7 +847,14 @@ function $createNode(key: NodeKey, slot: DOMSlot | null): HTMLElement {
     const outerBefore = subTreeTextContent;
     const indent = node.__indent;
     const childrenSize = node.__size;
+    // Chromium re-resolves `dir="auto"` on each insertion into an element that
+    // has it, which makes creating a block with many children quadratic. Hold
+    // the attribute's place with an empty value until the children are in.
     $setElementDirection(dom, node);
+    const isAutoDirection = dom.getAttribute('dir') === 'auto';
+    if (isAutoDirection) {
+      dom.setAttribute('dir', '');
+    }
     if (indent !== 0) {
       setElementIndent(dom, indent);
     }
@@ -900,6 +907,10 @@ function $createNode(key: NodeKey, slot: DOMSlot | null): HTMLElement {
       const text = node.getTextContent();
       dom.__lexicalTextContent = text;
       subTreeTextContent = outerBefore + text;
+    }
+
+    if (isAutoDirection) {
+      dom.setAttribute('dir', 'auto');
     }
 
     const format = node.__format;
