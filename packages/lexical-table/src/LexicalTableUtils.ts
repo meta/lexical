@@ -327,6 +327,10 @@ export function $insertTableRowAtNode(
     const insertAfterEndRow = cellStartRow + cellNode.__rowSpan - 1;
     const insertAfterEndRowMap = gridMap[insertAfterEndRow];
     const newRow = $createTableRowNode();
+    // A cell spanning several columns appears in each of them; grow it once.
+    // setRowSpan mutates in place when the cell is already writable in this
+    // update, so a grown cell must not be grown again.
+    const visitedCells = new Set<TableCellNode>();
     for (let i = 0; i < columnCount; i++) {
       const {cell, startRow} = insertAfterEndRowMap[i];
       if (startRow + cell.__rowSpan - 1 <= insertAfterEndRow) {
@@ -341,7 +345,8 @@ export function $insertTableRowAtNode(
         newRow.append(
           $createTableCellNode(headerState).append($createParagraphNode()),
         );
-      } else {
+      } else if (!visitedCells.has(cell)) {
+        visitedCells.add(cell);
         cell.setRowSpan(cell.__rowSpan + 1);
       }
     }
@@ -356,6 +361,10 @@ export function $insertTableRowAtNode(
     const insertBeforeStartRow = cellStartRow;
     const insertBeforeStartRowMap = gridMap[insertBeforeStartRow];
     const newRow = $createTableRowNode();
+    // A cell spanning several columns appears in each of them; grow it once.
+    // setRowSpan mutates in place when the cell is already writable in this
+    // update, so a grown cell must not be grown again.
+    const visitedCells = new Set<TableCellNode>();
     for (let i = 0; i < columnCount; i++) {
       const {cell, startRow} = insertBeforeStartRowMap[i];
       if (startRow === insertBeforeStartRow) {
@@ -370,7 +379,8 @@ export function $insertTableRowAtNode(
         newRow.append(
           $createTableCellNode(headerState).append($createParagraphNode()),
         );
-      } else {
+      } else if (!visitedCells.has(cell)) {
+        visitedCells.add(cell);
         cell.setRowSpan(cell.__rowSpan + 1);
       }
     }
@@ -528,6 +538,10 @@ export function $insertTableColumnAtNode(
     }
     return cell;
   }
+  // A cell spanning several rows appears in each of them; grow it once.
+  // setColSpan mutates in place when the cell is already writable in this
+  // update, so a grown cell must not be grown again.
+  const visitedCells = new Set<TableCellNode>();
   let loopRow: TableRowNode = gridFirstChild;
   for (let i = 0; i < rowCount; i++) {
     if (i !== 0) {
@@ -586,7 +600,8 @@ export function $insertTableColumnAtNode(
           $createTableCellNodeForInsertTableColumn(headerState),
         );
       }
-    } else {
+    } else if (!visitedCells.has(currentCell)) {
+      visitedCells.add(currentCell);
       currentCell.setColSpan(currentCell.__colSpan + 1);
     }
   }
@@ -780,25 +795,31 @@ export function $deleteTableColumnAtSelection(): void {
     return;
   }
   const rowCount = gridMap.length;
+  // A cell spanning several rows or deleted columns appears in each of them;
+  // trim it once. setColSpan mutates in place when the cell is already
+  // writable in this update, so the span is read once, before it changes.
+  const visitedCells = new Set<TableCellNode>();
   for (let row = 0; row < rowCount; row++) {
     for (let column = startColumn; column <= endColumn; column++) {
       const {cell, startColumn: cellStartColumn} = gridMap[row][column];
+      if (visitedCells.has(cell)) {
+        // Don't repeat work for the same Cell
+        continue;
+      }
+      visitedCells.add(cell);
+      const colSpan = cell.__colSpan;
       if (cellStartColumn < startColumn) {
-        if (column === startColumn) {
-          const overflowLeft = startColumn - cellStartColumn;
-          // Overflowing left
-          cell.setColSpan(
-            cell.__colSpan -
-              // Possible overflow right too
-              Math.min(selectedColumnCount, cell.__colSpan - overflowLeft),
-          );
-        }
-      } else if (cellStartColumn + cell.__colSpan - 1 > endColumn) {
-        if (column === endColumn) {
-          // Overflowing right
-          const inSelectedArea = endColumn - cellStartColumn + 1;
-          cell.setColSpan(cell.__colSpan - inSelectedArea);
-        }
+        const overflowLeft = startColumn - cellStartColumn;
+        // Overflowing left
+        cell.setColSpan(
+          colSpan -
+            // Possible overflow right too
+            Math.min(selectedColumnCount, colSpan - overflowLeft),
+        );
+      } else if (cellStartColumn + colSpan - 1 > endColumn) {
+        // Overflowing right
+        const inSelectedArea = endColumn - cellStartColumn + 1;
+        cell.setColSpan(colSpan - inSelectedArea);
       } else {
         cell.remove();
       }
